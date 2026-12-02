@@ -70,12 +70,13 @@ import math
 from collections import defaultdict
 from dataclasses import replace
 
-from .centreline import Anchor, BezierPath, arc_path, cross, dot, mul, norm, plane_path, sub, unit
+from .centreline import Anchor, BezierPath, add, arc_path, cross, dot, mul, norm, plane_path, sub, unit
 from .envelope import Roof, arch_profile, closed_spline, cubic_at, spline
 from .member import Member
 from .topology import DesignError, find, joined_rooms, portals, same_piers
 
 UP = (0.0, 0.0, 1.0)
+HOOP_CLEAR_M = 0.3  # the nearest a turned hoop comes to its arch: at 0.2 m the inner hoop of the meadow room runs into the arch leg
 LATTICE = ("rib", "fill", "fine", "hoop", "ring")  # families that are notched where they cross each other
 
 
@@ -388,7 +389,11 @@ class SpiralLattice:
         radius, z = roof.top_radius - inward * onward, roof.top_z + upward * onward
         if radius < 0.15:
             return  # no room for a ring inside the rib heads
-        if roof.spine.length:  # round a spine the ring is drawn out with it: two straight sides and two half circles
+        if roof.top_tilt:  # a tilted ring: on from each rib head along the tilted section, so it lies in the tilted plane
+            bearings = roof.top_ring(roof.top_radius, 0.25)
+            ahead = [roof.top_direction(bearing) for bearing in bearings]
+            path = closed_spline([add(roof.on_lantern(bearing, 1.0)[0], mul(d, onward)) for bearing, d in zip(bearings, ahead)], ahead)
+        elif roof.spine.length:  # round a spine the ring is drawn out with it: two straight sides and two half circles
             bearings = roof.top_ring(radius, 0.25)
             path = closed_spline([(*roof._at(bearing, radius), z) for bearing in bearings], [roof.top_direction(bearing) for bearing in bearings])
         else:
@@ -414,12 +419,19 @@ class EdgeArches:
 
     A hoop is one member from pier to pier: up from a leg at one pier, out to its distance inside
     the arch, over the bay's ridge and down to a leg at the other pier.
+
+    A bay may set `hoop_tilt_deg`: its hoops are turned in plan by that angle about the point
+    where they cross the bay's ridge, so they run deeper into the room toward the bay's `to`
+    pier (positive) or its `from` pier (negative) and, lying in the roof, stand higher there.
+    No hoop comes nearer its arch than HOOP_CLEAR_M, so a hoop turned far keeps that distance at its shallow end
+    (nearer, the inner hoop runs into the arch leg). 0, or none, is the hoop parallel to its arch.
     """
 
     def __init__(self, b: Build, cfg: dict):
         self.b, self.cfg = b, cfg
         self.offsets = list(cfg.get("hoops_m", []))
         self.rim_width = b.section["arch"][0]
+        self.tilts = {bay["id"]: math.tan(math.radians(bay["hoop_tilt_deg"])) for bay in b.room["bays"] if bay.get("hoop_tilt_deg")}
         b.rim_band = max(self.offsets, default=0.0) + (cfg.get("hoop_nudge_m", 0.12) if self.offsets else 0.0)
 
     def claims(self) -> list:
@@ -504,14 +516,20 @@ class EdgeArches:
         a = (ry * wx - rx * wy) / (dy * wx - dx * wy)
         return (ox + dx * a, oy + dy * a)
 
-    def _rise(self, half, hoop_id: str, offset: float, end: tuple) -> list:
-        """Plan points of one half of a hoop: from its leg at the pier, out to its distance inside the arch, on to the bay's ridge."""
+    def _rise(self, half, hoop_id: str, offset: float, end: tuple, slope: float = 0.0) -> list:
+        """Plan points of one half of a hoop: from its leg at the pier, out to its distance inside the arch, on to the bay's ridge.
+
+        `slope` turns the hoop in plan about the ridge: it is the tangent of the hoop's tilt, signed so
+        that a positive slope takes this half deeper into the room the further it is from the ridge.
+        """
         roof, spacing = self.b.roof, self.cfg.get("hoop_sample_spacing_m", 0.45)
         (px, py), (dx, dy), n = half.foot, half.direction[:2], _inward(roof, half)
         slot = self.b.place[f"{hoop_id}@{half.side}"]
         a_slot = (slot[0] - px) * dx + (slot[1] - py) * dy
         a_end = (end[0] - px) * dx + (end[1] - py) * dy
         a_out = min(a_slot + max(1.0, 2.5 * offset), 0.8 * a_end)  # where it has reached its distance from the arch
+        if slope:
+            offset = max(HOOP_CLEAR_M, offset + slope * (a_end - a_out))
         out = (px + dx * a_out + n[0] * offset, py + dy * a_out + n[1] * offset)
         reach = math.hypot(slot[0] - px, slot[1] - py)
         run, onward = math.hypot(out[0] - slot[0], out[1] - slot[1]), math.hypot(end[0] - out[0], end[1] - out[1])
@@ -531,7 +549,11 @@ class EdgeArches:
         hoop_id = f"{pair[0].bay}.hoop{k}"
         ends = [self._meets_ridge(half, offset) for half in pair]
         ridge = tuple(sum(e[i] for e in ends) / len(ends) for i in (0, 1))
-        left, right = (self._rise(half, hoop_id, offset, ridge) for half in pair)
+        tilt = self.tilts.get(pair[0].bay)
+        if tilt:  # deeper toward the bay's `to` pier (side R) for a positive tilt
+            left, right = (self._rise(half, hoop_id, offset, ridge, tilt if half.side == "R" else -tilt) for half in pair)
+        else:
+            left, right = (self._rise(half, hoop_id, offset, ridge) for half in pair)
         samples = [roof.drape(q) for q in left + right[-2::-1]]
         samples = roof.stand(samples, pair[0].foot, b.knee)
         samples = roof.stand(samples[::-1], pair[1].foot, b.knee)[::-1]

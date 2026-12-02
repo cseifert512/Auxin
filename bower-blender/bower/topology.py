@@ -136,6 +136,12 @@ def _ring_point(room: dict, bay: dict, fraction: float) -> list[float]:
 # roof, and its own IDs: the piers the two rings share are two IDs for one pier. The first bay a
 # connection names owns the arch: its room builds the one arch the two rooms share.
 
+# How far a ring may be tilted out of level (see bower/envelope.py and EdgeArches in bower/timber.py). Past these
+# the lantern leans so far that it reads as falling over rather than as turned toward something.
+CROWN_TILT_MAX_DEG = 30.0
+LANTERN_TILT_MAX_DEG = 20.0
+HOOP_TILT_MAX_DEG = 25.0
+
 ARCH_KEYS = ("pier_height_m", "pier_radius_m", "arch_shoulder", "arch_point_deg", "arch_reach")  # what gives an arch its curve
 
 
@@ -276,6 +282,12 @@ def _room_problems(room: dict) -> list[str]:
             problems.append(f"{bay['id']}: bay type {bay['type']!r} is not generated yet")
         if bay["apex_height_m"] < room["shape"]["pier_height_m"] + 1.0 or abs(bay["apex_shift"]) >= 0.9:
             problems.append(f"{bay['id']}: apex must stand at least 1 m above the springs, with |apex_shift| below 0.9")
+        if abs(bay.get("hoop_tilt_deg", 0.0)) > HOOP_TILT_MAX_DEG:
+            problems.append(f"{bay['id']}: hoop_tilt_deg is at most {HOOP_TILT_MAX_DEG:g} degrees either way")
+    for where, key, most in (("crown", "tilt", CROWN_TILT_MAX_DEG), ("shape", "lantern_tilt", LANTERN_TILT_MAX_DEG)):
+        tilt = room[where].get(key)
+        if tilt is not None and not (isinstance(tilt, dict) and 0.0 <= tilt.get("deg", 0.0) <= most):
+            problems.append(f"{rid}: {where}.{key} is {{deg, toward_deg}} with deg from 0 to {most:g}; turn toward_deg to tilt the other way")
     if problems:
         return problems
 
@@ -380,7 +392,7 @@ def set_apex(design: dict, bay_id: str, *, height_m=None, shift=None, out_m=None
     return new, _change("set_apex", modified=modified)
 
 
-def set_crown(design: dict, room_id: str, *, height_m=None, radius_m=None, centre_m=None, spine_m=None, section=None) -> tuple[dict, dict]:
+def set_crown(design: dict, room_id: str, *, height_m=None, radius_m=None, centre_m=None, spine_m=None, section=None, tilt=None) -> tuple[dict, dict]:
     """Set any of a room's crown parameters. Every groin and ridge of the room follows.
 
     `spine_m` (two plan points) draws the crown out into a line and puts `centre_m` at its middle;
@@ -395,6 +407,8 @@ def set_crown(design: dict, room_id: str, *, height_m=None, radius_m=None, centr
         crown["radius_m"] = float(radius_m)
     if section:
         crown["section"] = {**crown.get("section", {}), **{key: float(value) for key, value in section.items()}}
+    if tilt:  # {deg, toward_deg}, either or both; values not given are kept
+        crown["tilt"] = {"deg": 0.0, "toward_deg": 0.0, **crown.get("tilt", {}), **{key: float(value) for key, value in tilt.items()}}
     if spine_m is not None:
         crown.pop("spine_m", None)
         if len(spine_m):

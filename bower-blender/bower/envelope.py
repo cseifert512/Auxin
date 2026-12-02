@@ -44,8 +44,17 @@ Shape parameters (room["shape"]):
     ridge_soften             how quickly the point of an arch is rounded off going in from it (width rounded per metre in)
     lantern_radius_m         radius of the ring where the canopy turns up into the lantern
     lantern_base_height_m    height of that ring
+    lantern_tilt             optional {deg, toward_deg}: the lantern's base ring tilted out of level (see below)
 The canopy meets each arch at its apex height. The crown's radius and height are
 the lantern's top ring.
+
+Tilted rings. room["crown"]["tilt"] tilts the top ring (the crown ring) and
+room["shape"]["lantern_tilt"] the lantern's base ring, each {deg, toward_deg}: the ring lies
+in a plane `deg` out of level that faces the compass bearing `toward_deg` (0 north, 90 east),
+so it is lowest on that side and highest on the other. The plan stays as it was; heights
+change. Up the lantern the tilt passes from the base ring's to the top ring's, and out across
+the canopy the base ring's tilt dies away to nothing at the arches, so the arches, piers and
+rim never move. A tilt of 0, or none, is the level ring and builds exactly as before.
 
 Pure Python (no bpy).
 """
@@ -228,6 +237,33 @@ def _line(p0: Vec, p1: Vec) -> BezierPath:
     return BezierPath([Anchor(p0, p0, add(p0, third)), Anchor(p1, sub(p1, third), p1)])
 
 
+# --- tilted rings ------------------------------------------------------------------------
+
+
+def _tilt(spec) -> tuple | None:
+    """A ring's tilt as (tan of its angle, facing x, facing y, angle), or None for a level ring."""
+    if not spec or not spec.get("deg"):
+        return None
+    angle, toward = math.radians(spec["deg"]), math.radians(spec.get("toward_deg", 0.0))
+    return (math.tan(angle), math.sin(toward), math.cos(toward), angle)
+
+
+def _lift(tilt, centre, xy) -> float:
+    """How far a plane through the crown's centre, tilted by `tilt`, stands above level at a plan point: below it on the side it faces."""
+    if tilt is None:
+        return 0.0
+    return -tilt[0] * ((xy[0] - centre[0]) * tilt[1] + (xy[1] - centre[1]) * tilt[2])
+
+
+def _turned(tilt, v: Vec) -> Vec:
+    """`v` turned as a level plane turns into the tilted one: about the level line square to the way it faces."""
+    k, angle = (-tilt[2], tilt[1], 0.0), tilt[3]
+    c, s = math.cos(angle), math.sin(angle)
+    kv = cross(k, v)
+    along = dot(k, v) * (1.0 - c)
+    return tuple(v[i] * c + kv[i] * s + k[i] * along for i in range(3))
+
+
 # --- the roof surface --------------------------------------------------------------------
 
 
@@ -253,6 +289,8 @@ class Roof:
         if narrowest < 0.25:
             raise DesignError(f"{room['id']}: the crown's section closes to within {max(narrowest, 0.0):.2f} m of its own axis; it needs a wider top ring or a gentler section")
         self.ridge_soften = shape.get("ridge_soften", 1.5)
+        self.top_tilt, self.base_tilt = _tilt(crown.get("tilt")), _tilt(shape.get("lantern_tilt"))
+        self.tilted = bool(self.top_tilt or self.base_tilt)
         piers = {p["id"]: p["position_m"] for p in room["piers"]}
         # A pier's funnel stops half-way to the nearer of its two neighbours, so close-set piers do not
         # fight over the roof between them. It depends only on the pier's own two bays.
@@ -339,7 +377,10 @@ class Roof:
         rim_radius, _, half, along = self.rim(bearing)
         edge = self.eave(bearing)
         run = max(rim_radius - self.base_radius, 1e-6)
-        level = self.base_z + (edge - self.base_z) * min(max((radius - self.base_radius) / run, 0.0), 1.0) ** 2  # level where it meets the lantern
+        base_z = self.base_z
+        if self.base_tilt:  # the lantern's base ring is tilted: the canopy starts from it and eases out to the arches
+            base_z += _lift(self.base_tilt, self.centre, self._at(bearing, self.base_radius))
+        level = base_z + (edge - base_z) * min(max((radius - self.base_radius) / run, 0.0), 1.0) ** 2  # level where it meets the lantern
         reach = min(self.fan_radius, 0.85 * run)
         inward = max(rim_radius - radius, 0.0)
         # The roof drops toward the arch it starts from. Further in, it answers to the arch a little
@@ -386,9 +427,15 @@ class Roof:
         return dd / length, dz / length
 
     def top_direction(self, bearing: float) -> Vec:
-        """The direction the roof is heading where it reaches the top ring at `bearing`: along its section, away from the base."""
+        """The direction the roof is heading where it reaches the top ring at `bearing`: along its section, away from the base.
+
+        With a tilted crown ring it is turned with the ring, so a rib that reaches an upright
+        lantern is cut in the ring's own plane and the ring sits square on it.
+        """
         inward, upward = self.top_slope()
         _, (c, s) = self.spine.frame(bearing)
+        if self.top_tilt:
+            return _turned(self.top_tilt, (-c * inward, -s * inward, upward))
         return (-c * inward, -s * inward, upward)
 
     def on_lantern(self, bearing: float, lam: float):
@@ -396,7 +443,25 @@ class Roof:
         (d, z), (dd, dz) = cubic_at(self.lantern, lam)
         radius = self.base_radius - d
         foot, (c, s) = self.spine.frame(bearing)
+        if self.tilted:
+            return self._tilted_lantern(bearing, lam, unit((c * dz, s * dz, dd)))
         return (foot[0] + radius * c, foot[1] + radius * s, self.base_z + z), unit((c * dz, s * dz, dd))
+
+    def _lantern_lift(self, xy, lam: float) -> float:
+        """How far a tilted lantern is raised at a plan point `lam` of the way up: the base ring's tilt passing to the top ring's."""
+        lam = min(max(lam, 0.0), 1.0)
+        return (1.0 - lam) * _lift(self.base_tilt, self.centre, xy) + lam * _lift(self.top_tilt, self.centre, xy)
+
+    def _tilted_lantern(self, bearing: float, lam: float, level_normal: Vec):
+        def at(b: float, t: float) -> Vec:
+            (d, z), _ = cubic_at(self.lantern, t)
+            foot, (c, s) = self.spine.frame(b)
+            x, y = foot[0] + (self.base_radius - d) * c, foot[1] + (self.base_radius - d) * s
+            return (x, y, self.base_z + z + self._lantern_lift((x, y), t))
+
+        lo, hi = max(lam - 1e-4, 0.0), min(lam + 1e-4, 1.0)
+        normal = unit(cross(sub(at(bearing, hi), at(bearing, lo)), sub(at(bearing + 1e-4, lam), at(bearing - 1e-4, lam))))
+        return at(bearing, lam), normal if dot(normal, level_normal) > 0.0 else mul(normal, -1.0)
 
     def meridian(self, bearing: float, t: float) -> Vec:
         """The roof point `t` of the way along the meridian at `bearing`, from the arch (0) to the crown ring (1)."""
