@@ -1,4 +1,4 @@
-"""Ring tilt is additive: every design that names no tilt, or a tilt of 0, builds exactly as before.
+"""Ring tilt and arch lean are additive: every design that names neither, or names them at 0, builds exactly as before.
 
     python tests/test_ring_tilt.py            check
     python tests/test_ring_tilt.py --write    record the fingerprints (only ever at the commit before tilt)
@@ -52,6 +52,7 @@ def with_zero_tilt(design: dict) -> dict:
         room["shape"]["lantern_tilt"] = {"deg": 0.0, "toward_deg": 211.0}
         for bay in room["bays"]:
             bay["hoop_tilt_deg"] = 0.0
+            bay["arch_lean_deg"] = 0.0
     return new
 
 
@@ -73,6 +74,8 @@ def test_the_identity_check_can_fail():
         lambda room: room["crown"].update(tilt={"deg": 0.001, "toward_deg": 0.0}),
         lambda room: room["shape"].update(lantern_tilt={"deg": 0.001, "toward_deg": 0.0}),
         lambda room: room["bays"][0].update(hoop_tilt_deg=0.001),
+        lambda room: room["bays"][0].update(arch_lean_deg=0.001),
+        lambda room: room["bays"][3].update(arch_lean_deg=-0.001),
     ):
         design = copy.deepcopy(base)
         nudge(design["rooms"][0])
@@ -137,6 +140,53 @@ def test_tilts_past_their_limits_are_refused_and_the_panel_sets_one():
     tilted = C.adjust(C.adjust(base, "R1", "crown_tilt", 12.0), "R1", "crown_tilt_toward", 180.0)
     assert tilted["rooms"][0]["crown"]["tilt"] == {"deg": 12.0, "toward_deg": 180.0}
     assert C.values(tilted, "R1")["crown_tilt"] == 12.0 and C.values(base, "R1")["crown_tilt"] == 0.0
+
+
+def test_a_leaned_arch_moves_out_above_its_springs_only():
+    """An arch leaned 12 degrees out: its apex stands out by the lean over its rise (less the ease), its legs below
+    the springs and the other bays' arches are where they were, and the roof starts on it."""
+    from bower.envelope import build_envelope, check_envelope
+
+    base = T.load(REPO / "design/six_bay_radial.json")
+    upright = {m.id: m for g in build_design_timber(base) for m in g["members"]}
+    design = copy.deepcopy(base)
+    room = design["rooms"][0]
+    bay = room["bays"][0]
+    bay["arch_lean_deg"] = 12.0
+    leaned = {m.id: m for g in build_design_timber(design) for m in g["members"]}
+    _, _, outward, _ = T.chord_frame(room, bay)
+    rise = bay["apex_height_m"] - room["shape"]["pier_height_m"]
+    reach = math.tan(math.radians(12.0)) * (rise - T.LEAN_EASE_M / 2.0)
+    for side in "LR":
+        before, after = upright[f"{bay['id']}.arch.{side}"].path, leaned[f"{bay['id']}.arch.{side}"].path
+        moved = [after.anchors[-1].co[k] - before.anchors[-1].co[k] for k in range(3)]
+        assert abs(moved[0] - outward[0] * reach) < 1e-9 and abs(moved[1] - outward[1] * reach) < 1e-9 and abs(moved[2]) < 1e-9
+        assert after.anchors[0].co == before.anchors[0].co and after.anchors[1].co == before.anchors[1].co  # the leg to the spring
+    for other in room["bays"][1:]:
+        assert leaned[f"{other['id']}.arch.L"].path.anchors == upright[f"{other['id']}.arch.L"].path.anchors
+    env = build_envelope(room, design["sampling"])
+    assert check_envelope(env)["ok"]
+    roof = Roof(room)
+    rim = roof.rim(roof.spine.locate(T.leaned_apex(room, bay))[0])
+    assert abs(rim[1] - (room["floor_z_m"] + bay["apex_height_m"])) < 0.02  # the roof's edge over the apex is the leaned apex
+
+
+def test_a_lean_past_its_limit_or_on_a_shared_arch_is_refused():
+    design = T.load(REPO / "design/six_bay_radial.json")
+    design["rooms"][0]["bays"][0]["arch_lean_deg"] = T.ARCH_LEAN_MAX_DEG + 0.5
+    try:
+        T.validate(design)
+        raise AssertionError("a lean past its limit was accepted")
+    except T.DesignError:
+        pass
+    joined = T.load(REPO / "design/two_rooms.json")
+    portal = next(bay for room in joined["rooms"] for bay in room["bays"] if bay["type"] == "portal")
+    portal["arch_lean_deg"] = 5.0
+    try:
+        T.validate(joined)
+        raise AssertionError("a lean on a shared arch was accepted")
+    except T.DesignError:
+        pass
 
 
 if __name__ == "__main__":

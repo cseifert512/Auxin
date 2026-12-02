@@ -141,6 +141,34 @@ def _ring_point(room: dict, bay: dict, fraction: float) -> list[float]:
 CROWN_TILT_MAX_DEG = 30.0
 LANTERN_TILT_MAX_DEG = 20.0
 HOOP_TILT_MAX_DEG = 25.0
+ARCH_LEAN_MAX_DEG = 20.0
+# An arch leans about the line through its two springs. Its legs stay upright below the springs, so the legs
+# at a pier still meet in one trunk; above, the lean comes on over this height, so the arch turns out of
+# the upright without a kink and stands at its full lean from there up.
+LEAN_EASE_M = 0.6
+
+
+def lean_reach(tan_lean: float, rise: float) -> float:
+    """How far out of its upright plane a leaned arch stands `rise` above its springs (inward if negative)."""
+    if rise <= 0.0:
+        return 0.0
+    ramp = rise * rise / (2.0 * LEAN_EASE_M) if rise < LEAN_EASE_M else rise - LEAN_EASE_M / 2.0
+    return tan_lean * ramp
+
+
+def lean_slope(tan_lean: float, rise: float) -> float:
+    """The tangent of the angle a leaned arch stands out of the upright at `rise` above its springs."""
+    return tan_lean * min(max(rise, 0.0) / LEAN_EASE_M, 1.0)
+
+
+def leaned_apex(room: dict, bay: dict) -> tuple[float, float, float]:
+    """Where a bay's apex stands once its arch is leaned: `apex_point` moved out (or in) square to the chord."""
+    apex = apex_point(room, bay)
+    if not bay.get("arch_lean_deg"):
+        return apex
+    _, _, outward, _ = chord_frame(room, bay)
+    reach = lean_reach(math.tan(math.radians(bay["arch_lean_deg"])), apex[2] - room["floor_z_m"] - room["shape"]["pier_height_m"])
+    return (apex[0] + outward[0] * reach, apex[1] + outward[1] * reach, apex[2])
 
 ARCH_KEYS = ("pier_height_m", "pier_radius_m", "arch_shoulder", "arch_point_deg", "arch_reach")  # what gives an arch its curve
 
@@ -282,6 +310,10 @@ def _room_problems(room: dict) -> list[str]:
             problems.append(f"{bay['id']}: bay type {bay['type']!r} is not generated yet")
         if bay["apex_height_m"] < room["shape"]["pier_height_m"] + 1.0 or abs(bay["apex_shift"]) >= 0.9:
             problems.append(f"{bay['id']}: apex must stand at least 1 m above the springs, with |apex_shift| below 0.9")
+        if abs(bay.get("arch_lean_deg", 0.0)) > ARCH_LEAN_MAX_DEG:
+            problems.append(f"{bay['id']}: arch_lean_deg is at most {ARCH_LEAN_MAX_DEG:g} degrees either way")
+        if bay.get("arch_lean_deg") and bay["type"] == "portal":
+            problems.append(f"{bay['id']}: an arch two rooms share cannot lean")
         if abs(bay.get("hoop_tilt_deg", 0.0)) > HOOP_TILT_MAX_DEG:
             problems.append(f"{bay['id']}: hoop_tilt_deg is at most {HOOP_TILT_MAX_DEG:g} degrees either way")
     for where, key, most in (("crown", "tilt", CROWN_TILT_MAX_DEG), ("shape", "lantern_tilt", LANTERN_TILT_MAX_DEG)):
@@ -312,6 +344,10 @@ def _room_problems(room: dict) -> list[str]:
     for pier, bay in zip(piers, bays):
         stops.append((pier["id"], pier["position_m"]))
         stops.append((bay["id"] + " apex", apex_point(room, bay)))
+        if bay.get("arch_lean_deg"):  # a leaned arch's apex must keep clear of the lantern as well
+            bearing, distance = spine.locate(leaned_apex(room, bay))
+            if distance < shape["lantern_radius_m"] + 0.8:
+                problems.append(f"{bay['id']}: leans its apex inside the lantern or within 0.8 m of it")
     bearings = []
     for name, p in stops:
         bearing, distance = spine.locate(p)

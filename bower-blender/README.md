@@ -147,25 +147,27 @@ registry.
 Shape parameters under each room's `shape` (arch profile, canopy, pier funnel,
 lantern) reshape the roof surface that all of the above lies in.
 
-## Tilted rings
+## Tilted rings and leaning arches
 
-A room can be made asymmetric through three rings that may be tilted out of level. Each is optional, and
-a design that names none of them, or names them at 0, builds bit for bit as before
-(`tests/test_ring_tilt.py` holds fingerprints of eight designs taken before tilt existed, and checks that
-a thousandth of a degree on any of the three does change them).
+A room can be made asymmetric through three rings that may be tilted out of level, and arches that may
+lean out of the upright. Each is optional, and a design that names none of them, or names them at 0, builds
+bit for bit as before (`tests/test_ring_tilt.py` holds fingerprints of eight designs taken before tilt
+existed, and checks that a thousandth of a degree on any of the four does change them).
 
 | `design.json` | Options | What it changes |
 |---|---|---|
 | `rooms[].crown.tilt` | `{deg, toward_deg}`, deg 0 to 30 | the crown ring (the lantern's top ring) lies in a plane `deg` out of level facing the compass bearing `toward_deg` (0 north, 90 east): lowest on that side. The ring keeps its plan; the heads of the ribs are cut in its plane and the crown ring sits square on them. In the panel: Crown, Ring tilt and Ring faces |
 | `rooms[].shape.lantern_tilt` | `{deg, toward_deg}`, deg 0 to 20 | the lantern's base ring, where the canopy turns up, tilted the same way. Up the lantern the tilt passes from the base ring's to the crown ring's; out across the canopy it dies away to nothing at the arches, so arches, piers and rim do not move |
 | `rooms[].bays[].hoop_tilt_deg` | degrees, -25 to 25 | the bay's hoops turned in plan about where they cross the bay's ridge: deeper into the room, so higher, toward the bay's `to` pier when positive. No hoop comes nearer its arch than 0.3 m (`HOOP_CLEAR_M`; at 0.2 m the inner hoop runs into the arch leg) |
+| `rooms[].bays[].arch_lean_deg` | degrees, -20 to 20 | the bay's arch leaned about the line through its two springs: out over the way in when positive, in over the room when negative. Its legs stay upright to the springs; the lean comes on over the next 0.6 m (`LEAN_EASE_M`) and holds above, so the arch keeps its heights and its profile seen square to the chord. The roof starts on the leaned arch, the ribs are housed square to its face, and the hoops follow it. Not on a portal bay, and not with paired arches |
 
 These join what a design could already say but the panel could not: an off-centre crown (`crown.centre_m`)
 and arches of different heights (`bays[].apex_height_m`). `studies/ring-tilt/` puts twelve combinations of
-them on one sheet of options.
+them on one sheet of options; `studies/arch-lean/` develops three of them with leaning arches.
 
 Known limits: a tilt is a shear, not a rotation, so a tilted ring keeps its circle in plan and is stretched
-very slightly in its own plane (2% at 12 degrees). An off-centre crown can leave a lap where four members meet
+very slightly in its own plane (2% at 12 degrees). A lean is a shear too: the arch's section stays square to
+its leaned face. An arch leaning in 15 degrees or more runs 1 to 2 cm into its outer hoop (the clearance check reports it). An off-centre crown can leave a lap where four members meet
 (marked for review in the joint schedule).
 
 ## Joints
@@ -444,7 +446,7 @@ python tests/test_controls.py
 python tests/test_lines.py
 python tests/test_ground.py
 python tests/test_slope.py
-python tests/test_ring_tilt.py      # tilt 0 rebuilds eight designs bit for bit
+python tests/test_ring_tilt.py      # tilt and lean 0 rebuild eight designs bit for bit
 python tests/survey_envelope_validity.py     # slower: random walks of edits
 ```
 
@@ -489,6 +491,7 @@ output/gate2_forms.json         record of the forms, with the long hall's milled
 output/gate3_rooms.json         record of the joined rooms: the edits, the milled check, how the roofs meet
 views/                          renders and viewport captures
 studies/ring-tilt/              twelve options made asymmetric by tilted rings, on one sheet (its own README)
+studies/arch-lean/              V06, V09 and V11 developed with leaning arches, on a second sheet
 studies/inhabited-room/         a scene study round a snapshot: the six-bay room as a place on the day it is planted,
                                 on a designed, sloping site, with a pier designed for the plant (its own README)
 ```

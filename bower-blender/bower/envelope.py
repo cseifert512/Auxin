@@ -56,6 +56,13 @@ change. Up the lantern the tilt passes from the base ring's to the top ring's, a
 the canopy the base ring's tilt dies away to nothing at the arches, so the arches, piers and
 rim never move. A tilt of 0, or none, is the level ring and builds exactly as before.
 
+Leaned arches. A bay's `arch_lean_deg` leans its arch out of the upright about the line through
+its two springs: outward for a positive lean, so the arch hangs over the way in like a porch, and
+inward for a negative one. Below the springs nothing moves; above, the lean comes on over
+topology.LEAN_EASE_M and holds from there up, so the arch keeps its heights and its profile
+seen square to the chord and only its plan moves. The roof starts on the arch where it now
+stands. 0, or none, is the upright arch and builds exactly as before.
+
 Pure Python (no bpy).
 """
 from __future__ import annotations
@@ -66,7 +73,9 @@ from dataclasses import dataclass
 
 from .centreline import Anchor, BezierPath, Vec, add, arc_path, cross, dot, mul, norm, plane_path, sub, unit
 from .spine import crown_spine
-from .topology import DesignError, apex_point, find
+from dataclasses import replace
+
+from .topology import DesignError, apex_point, chord_frame, find, lean_reach
 
 CREASE_KINDS = ("groin", "ridge")
 KAPPA = 0.5523  # Bezier handle length that makes a cubic follow a quarter ellipse
@@ -138,6 +147,9 @@ class Half:
     apex: Vec
     lo: float  # bearings of its two ends round the crown's axis, lo < hi
     hi: float
+    lean: float = 0.0  # tangent of the arch's lean out of the upright (bay["arch_lean_deg"]); negative leans in
+    out: tuple = (0.0, 0.0)  # the bay's outward horizontal normal, the way a positive lean moves the arch
+    table: tuple = ()  # for a leaned arch: (distance along from the pier, plan x, plan y) at close intervals
 
 
 # --- profiles and small geometry -------------------------------------------------------
@@ -312,7 +324,10 @@ class Roof:
                 at_pier = self.spine.locate(foot)[0]
                 lo, hi = (at_pier, at_apex) if side == "L" else (at_apex, at_pier)
                 profile = arch_profile(span - self.pier_radius, apex[2] - self.spring_z, shape)
-                self.halves.append(Half(bay["id"], side, pid, tuple(foot), (dx / span, dy / span, 0.0), span, profile, apex, lo, lo + (hi - lo) % self.period))
+                half = Half(bay["id"], side, pid, tuple(foot), (dx / span, dy / span, 0.0), span, profile, apex, lo, lo + (hi - lo) % self.period)
+                if bay.get("arch_lean_deg"):
+                    half = self._leaned(half, math.tan(math.radians(bay["arch_lean_deg"])), chord_frame(room, bay)[2])
+                self.halves.append(half)
         self._apexes.sort()
         self.piers = {pid: (tuple(xy), [h for h in self.halves if h.pier == pid]) for pid, xy in piers.items()}
         self.reach = sum(self.spine.locate(xy)[1] for xy, _ in self.piers.values()) / len(self.piers)  # how far out the piers stand
@@ -338,6 +353,62 @@ class Roof:
 
     # -- the rim: the arches -------------------------------------------------------------
 
+    def arch_points(self, half: Half, count: int = 24) -> list:
+        """A leaned arch half from its spring to the apex, as (point, rise above the springs), `count` + 1 of them."""
+        out = []
+        for i in range(count + 1):
+            (d, rise), _ = cubic_at(half.profile, i / count)
+            reach = lean_reach(half.lean, rise)
+            along = self.pier_radius + d
+            out.append(((half.foot[0] + half.direction[0] * along + half.out[0] * reach, half.foot[1] + half.direction[1] * along + half.out[1] * reach, self.spring_z + rise), rise))
+        return out
+
+    def arch_rise(self, half: Half, along: float) -> float:
+        """How high above the springs an arch half stands, `along` from its pier in plan (before any lean)."""
+        if along <= self.pier_radius:
+            return 0.0
+        return cubic_at_distance(half.profile, min(along, half.span) - self.pier_radius)[0][1]
+
+    def lean_shift(self, half: Half, along: float) -> tuple[float, float]:
+        """How far a leaned arch half stands, in plan, from where the upright arch would, `along` from its pier."""
+        if not half.lean:
+            return (0.0, 0.0)
+        reach = lean_reach(half.lean, self.arch_rise(half, along))
+        return (half.out[0] * reach, half.out[1] * reach)
+
+    def _leaned(self, half: Half, lean: float, out) -> Half:
+        steps = 240
+        table = []
+        for i in range(steps + 1):
+            along = half.span * i / steps
+            reach = lean_reach(lean, self.arch_rise(half, along))
+            table.append((along, half.foot[0] + half.direction[0] * along + out[0] * reach, half.foot[1] + half.direction[1] * along + out[1] * reach))
+        return replace(half, lean=lean, out=tuple(out), table=tuple(table))
+
+    def _leaned_rim(self, half: Half, foot, u):
+        """Where the ray from `foot` along `u` meets a leaned arch half in plan: (distance along the ray, along the half)."""
+
+        def side(row) -> float:
+            return (row[1] - foot[0]) * u[1] - (row[2] - foot[1]) * u[0]
+
+        table = half.table
+        lo, hi = 0, len(table) - 1
+        s_lo, s_hi = side(table[lo]), side(table[hi])
+        if s_lo * s_hi > 0.0:  # the ray passes beside this half: take the nearer end, as the upright arch does
+            row = table[lo] if abs(s_lo) < abs(s_hi) else table[hi]
+            return (row[1] - foot[0]) * u[0] + (row[2] - foot[1]) * u[1], row[0]
+        while hi - lo > 1:
+            mid = (lo + hi) // 2
+            if side(table[mid]) * s_lo > 0.0:
+                lo = mid
+            else:
+                hi = mid
+        a, b = table[lo], table[hi]
+        sa, sb = side(a), side(b)
+        w = sa / (sa - sb) if sa != sb else 0.0
+        x, y = a[1] + (b[1] - a[1]) * w, a[2] + (b[2] - a[2]) * w
+        return (x - foot[0]) * u[0] + (y - foot[1]) * u[1], a[0] + (b[0] - a[0]) * w
+
     def half_at(self, bearing: float) -> Half:
         for half in self.halves:
             if (bearing - half.lo) % self.period <= half.hi - half.lo:
@@ -349,6 +420,12 @@ class Roof:
         half it stands on and how far along that half (from the pier) it is."""
         half = self.half_at(bearing)
         foot, (ux, uy) = self.spine.frame(bearing)
+        if half.lean:
+            radius, along = self._leaned_rim(half, foot, (ux, uy))
+            along = min(max(along, 0.0), half.span)
+            if along <= self.pier_radius:
+                return radius, self.spring_z, half, along
+            return radius, self.spring_z + cubic_at_distance(half.profile, along - self.pier_radius)[0][1], half, along
         wx, wy = half.foot[0] - foot[0], half.foot[1] - foot[1]
         dx, dy = half.direction[0], half.direction[1]
         facing = ux * dy - uy * dx
@@ -606,6 +683,9 @@ class Roof:
         nx, ny = (dy, -dx) if dy * (half.foot[0] - self.centre[0]) - dx * (half.foot[1] - self.centre[1]) > 0 else (-dy, dx)  # outward
 
         def inside(q) -> float:
+            if half.lean:  # measured from where the leaned arch stands at that point along it
+                sx, sy = self.lean_shift(half, (q[0] - half.foot[0]) * dx + (q[1] - half.foot[1]) * dy)
+                return -((q[0] - half.foot[0] - sx) * nx + (q[1] - half.foot[1] - sy) * ny)
             return -((q[0] - half.foot[0]) * nx + (q[1] - half.foot[1]) * ny)
 
         trail = course.trail
@@ -743,11 +823,15 @@ def boundary(room: dict, roof: Roof | None = None) -> tuple[dict, dict]:
     for half in roof.halves:
         bid = half.bay
         if half.side == "L":
-            nodes[bid + ".apex"] = half.apex
+            shift = roof.lean_shift(half, half.span)  # a leaned arch carries its apex with it
+            nodes[bid + ".apex"] = (half.apex[0] + shift[0], half.apex[1] + shift[1], half.apex[2]) if half.lean else half.apex
             nodes[bid + ".crown"] = roof.on_lantern(half.hi, 1.0)[0]
             edge(bid + ".ridge", "ridge", bid + ".apex", bid + ".crown", along_meridian(half.hi))
         leg = (half.foot[0] + half.direction[0] * roof.pier_radius, half.foot[1] + half.direction[1] * roof.pier_radius, roof.spring_z)
-        edge(f"{bid}.arch.{half.side}", "arch", half.pier + ".spring", bid + ".apex", plane_path(leg, half.direction, [half.profile]))
+        if half.lean:
+            edge(f"{bid}.arch.{half.side}", "arch", half.pier + ".spring", bid + ".apex", spline([p for p, _ in roof.arch_points(half)]))
+        else:
+            edge(f"{bid}.arch.{half.side}", "arch", half.pier + ".spring", bid + ".apex", plane_path(leg, half.direction, [half.profile]))
         start, end = (half.pier, bid) if half.side == "L" else (bid, half.pier)
         # the top ring between the two: an arc round a point crown, and whatever the spine makes it otherwise
         a = nodes[start + ".crown"] if start + ".crown" in nodes else roof.on_lantern(half.lo, 1.0)[0]

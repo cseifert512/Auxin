@@ -73,7 +73,7 @@ from dataclasses import replace
 from .centreline import Anchor, BezierPath, add, arc_path, cross, dot, mul, norm, plane_path, sub, unit
 from .envelope import Roof, arch_profile, closed_spline, cubic_at, spline
 from .member import Member
-from .topology import DesignError, find, joined_rooms, portals, same_piers
+from .topology import DesignError, find, joined_rooms, lean_slope, portals, same_piers
 
 UP = (0.0, 0.0, 1.0)
 HOOP_CLEAR_M = 0.3  # the nearest a turned hoop comes to its arch: at 0.2 m the inner hoop of the meadow room runs into the arch leg
@@ -120,6 +120,34 @@ def _inward(roof: Roof, half) -> tuple:
     dx, dy = half.direction[0], half.direction[1]
     side = -dy * (roof.centre[0] - half.foot[0]) + dx * (roof.centre[1] - half.foot[1])
     return (-dy, dx, 0.0) if side > 0 else (dy, -dx, 0.0)
+
+
+def _arch_face(roof: Roof, half, z: float) -> tuple:
+    """The outward normal of a leaned arch's inner face at height `z`: square to the chord, tipped with the lean there."""
+    tilt = lean_slope(half.lean, z - roof.spring_z)
+    out = (half.out[0], half.out[1], 0.0)
+    return unit((out[0], out[1], -tilt))
+
+
+def _leaned_arch(roof: Roof, half, leg, shaft: float) -> BezierPath:
+    """An arch half that leans: upright from its foot to its spring, then through its own profile, moved out with the lean.
+
+    The section stays square to the leaned face: its width across the face, its depth in it.
+    """
+    upright = plane_path(leg, half.direction, [_shaft(shaft)])
+    points = roof.arch_points(half)
+    planar = [((half.direction[0] * dz, half.direction[1] * dz, -dd)) for (dd, dz) in (cubic_at(half.profile, i / (len(points) - 1))[1] for i in range(len(points)))]
+    axes = []
+    for i, (point, rise) in enumerate(points):
+        ahead, behind = points[min(i + 1, len(points) - 1)][0], points[max(i - 1, 0)][0]
+        tangent = unit(sub(ahead, behind))
+        across = unit((half.out[0], half.out[1], -lean_slope(half.lean, rise)))
+        depth = unit(cross(across, tangent))
+        axes.append(depth if dot(depth, planar[i]) > 0.0 else mul(depth, -1.0))
+    swept = spline([p for p, _ in points], axes)
+    spring = upright.anchors[1]
+    first = swept.anchors[0]
+    return BezierPath([upright.anchors[0], Anchor(spring.co, spring.handle_left, first.handle_right, first.depth_axis), *swept.anchors[1:]])
 
 
 def pier_places(b: Build, claims: list, rim_width: float) -> dict:
@@ -308,7 +336,7 @@ class SpiralLattice:
                     if at_pier or at_apex:
                         b.landings[(other.bay, other.side)].append(foot)
                 if not course.pier:  # cut to the arch's plane and housed into it
-                    cut = mul(_inward(roof, half), -1.0)
+                    cut = _arch_face(roof, half, samples[0][0][2]) if half.lean else mul(_inward(roof, half), -1.0)
             # a rib that reaches the top is cut level there, to seat in the crown ring
             if to_top:  # cut square to the roof's section where it ends: level under an upright lantern
                 top = samples[-1][0]
@@ -453,7 +481,10 @@ class EdgeArches:
                 continue  # the arch of this bay is shared, and the room it is joined to builds it
             leg = (half.foot[0] + half.direction[0] * roof.pier_radius, half.foot[1] + half.direction[1] * roof.pier_radius, b.z0)
             arch_id = f"{bid}.arch.{side}"
-            path = plane_path(leg, half.direction, [_shaft(shaft), tuple((d, z + shaft) for d, z in half.profile)])
+            if half.lean:
+                path = _leaned_arch(roof, half, leg, shaft)
+            else:
+                path = plane_path(leg, half.direction, [_shaft(shaft), tuple((d, z + shaft) for d, z in half.profile)])
             # The legs at a pier are mitred into one trunk; the two halves of an arch are mitred at the apex.
             b.member(arch_id, "arch", bid, path, (arch_id + ".foot", b.mitre_node(half.pier), *b.landings[(bid, side)], bid + ".apex"), half.direction)
         if not self.offsets:
@@ -467,10 +498,14 @@ class EdgeArches:
                 self._hoop(pair, k, self._clear_offset(pair[0], offset, crossings))
 
     def _inside(self, half, q) -> tuple[float, float]:
-        """A plan point as (distance along the arch half from its pier, distance inside its plane)."""
+        """A plan point as (distance along the arch half from its pier, distance inside its plane, or inside the leaned arch)."""
         n = _inward(self.b.roof, half)
         vx, vy = q[0] - half.foot[0], q[1] - half.foot[1]
-        return vx * half.direction[0] + vy * half.direction[1], vx * n[0] + vy * n[1]
+        along = vx * half.direction[0] + vy * half.direction[1]
+        if half.lean:
+            sx, sy = self.b.roof.lean_shift(half, along)
+            vx, vy = vx - sx, vy - sy
+        return along, vx * n[0] + vy * n[1]
 
     def _rib_crossings(self, half) -> list:
         """Where ribs of opposite hands cross each other in the band behind a bay's arch, in plan, as `_inside` gives them."""
@@ -525,6 +560,10 @@ class EdgeArches:
         roof, spacing = self.b.roof, self.cfg.get("hoop_sample_spacing_m", 0.45)
         (px, py), (dx, dy), n = half.foot, half.direction[:2], _inward(roof, half)
         slot = self.b.place[f"{hoop_id}@{half.side}"]
+        if half.lean < 0.0:  # an arch leaning in comes over the hoop's leg: the leg steps in by as much as the arch does above it
+            sx, sy = roof.lean_shift(half, (slot[0] - px) * dx + (slot[1] - py) * dy)
+            slot = (slot[0] + sx, slot[1] + sy)
+            self.b.place[f"{hoop_id}@{half.side}"] = slot
         a_slot = (slot[0] - px) * dx + (slot[1] - py) * dy
         a_end = (end[0] - px) * dx + (end[1] - py) * dy
         a_out = min(a_slot + max(1.0, 2.5 * offset), 0.8 * a_end)  # where it has reached its distance from the arch
@@ -542,7 +581,15 @@ class EdgeArches:
             u = 1.0 - t
             plan.append(tuple(u**3 * slot[j] + 3 * u * u * t * c1[j] + 3 * u * t * t * c2[j] + t**3 * out[j] for j in (0, 1)))
         pieces = max(1, round(onward / spacing))
-        return plan + [tuple(out[j] + (end[j] - out[j]) * i / pieces for j in (0, 1)) for i in range(1, pieces + 1)]
+        plan += [tuple(out[j] + (end[j] - out[j]) * i / pieces for j in (0, 1)) for i in range(1, pieces + 1)]
+        if half.lean:  # a hoop keeps its distance from the arch where the arch now stands; its leg stays at its place in the pier
+            moved = []
+            for q in plan:
+                sx, sy = roof.lean_shift(half, (q[0] - px) * dx + (q[1] - py) * dy)
+                w = min(1.0, math.hypot(q[0] - slot[0], q[1] - slot[1]) / max(run, 1e-9))
+                moved.append((q[0] + sx * w, q[1] + sy * w))
+            return moved
+        return plan
 
     def _hoop(self, pair: list, k: int, offset: float) -> None:
         b, roof = self.b, self.b.roof
@@ -578,6 +625,8 @@ class PairedArches:
 
     def members(self) -> None:
         b, roof = self.b, self.b.roof
+        if any(half.lean for half in roof.halves):
+            raise DesignError(f"{b.rid}: leaned arches are built by the edge arches only, not paired ones")
         shaft, reveal, crest = b.shape["pier_height_m"], self.cfg["reveal_m"], self.cfg["crest_m"]
         for half in roof.halves:
             bid, side, n = half.bay, half.side, _inward(roof, half)
