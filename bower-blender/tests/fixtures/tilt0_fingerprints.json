@@ -1,0 +1,10 @@
+{
+ "design.json": "86fcfae6613c9c580e7623bca6824065b8b3c5a325e4e00881b1423e40797ac1",
+ "design/six_bay_radial.json": "0836d750f7a4bc668b81f4cbc22cd8ba89abb46f913a9772a879c386804fd5ce",
+ "design/six_bay_meadow.json": "f8eda5ceb553c0da1e247a5996952662a1cdf2eb82be54f7de4514c1494b6b32",
+ "design/two_rooms.json": "9716ac6251c5b38deb2d760b1aba109f2f87ad721bbff18228804aad5b9f933d",
+ "../releases/six-bay-v1/design.json": "df62e9ad90244dfa80d1a2e45d2d140a41ca1f7b8c784aa950a0edb29854c173",
+ "../releases/six-bay-radial-v1/design.json": "7d075c9ceb3de28ea31e2e3e63d104c52b881f3ffd32e37de969c8a7e06fab4c",
+ "../releases/six-bay-radial-v2/design.json": "0836d750f7a4bc668b81f4cbc22cd8ba89abb46f913a9772a879c386804fd5ce",
+ "../releases/six-bay-meadow-v2/design.json": "f8eda5ceb553c0da1e247a5996952662a1cdf2eb82be54f7de4514c1494b6b32"
+}
