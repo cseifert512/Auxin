@@ -1,0 +1,81 @@
+{
+ "building": "warp-twist",
+ "paper": [
+  236,
+  233,
+  226
+ ],
+ "margin": 6,
+ "aspect": [
+  4,
+  5
+ ],
+ "pad": 0.08,
+ "out_w": 2160,
+ "seed": 11,
+ "items": [
+  {
+   "asset": "rose-bloom",
+   "at": "R1.ring.top:top",
+   "height": 0.62,
+   "anchor": "bottom",
+   "dy": 0.12,
+   "layer": "back"
+  },
+  {
+   "asset": "hops",
+   "at": "R1.B1.arch.L:foot",
+   "height": 0.6,
+   "anchor": "bottom",
+   "dx": -0.02,
+   "dy": 0.03
+  },
+  {
+   "asset": "wisteria",
+   "at": "R1.B2.arch.R:top",
+   "height": 0.55,
+   "anchor": "top",
+   "dx": 0.04
+  },
+  {
+   "asset": "fern",
+   "at": "R1.B2.arch.L:foot",
+   "height": 0.34,
+   "anchor": "bottom",
+   "dx": 0.05,
+   "dy": 0.04
+  },
+  {
+   "asset": "foxglove",
+   "at": "R1.B2.arch.R:foot",
+   "height": 0.85,
+   "anchor": "bottom",
+   "dx": 0.08,
+   "dy": 0.04
+  },
+  {
+   "asset": "cornflower",
+   "at": "R1.B1.arch.R:foot",
+   "height": 0.12,
+   "anchor": "bottom",
+   "dy": 0.06
+  },
+  {
+   "asset": "ox-eye-daisy",
+   "at": "R1.B1.arch.R:foot",
+   "height": 0.1,
+   "anchor": "bottom",
+   "dx": 0.12,
+   "dy": 0.08
+  },
+  {
+   "asset": "dandelion-clock",
+   "at": [
+    0.22,
+    0.3
+   ],
+   "height": 0.13,
+   "anchor": "centre"
+  }
+ ]
+}
