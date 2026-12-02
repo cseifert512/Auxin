@@ -1,0 +1,7 @@
+# downloaded models (see README), renders and cut-outs are remade by the scripts
+models/
+out/
+library/
+textures/*.jpg
+_*.jpg
+__pycache__/
