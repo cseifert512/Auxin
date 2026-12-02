@@ -66,7 +66,7 @@ def main(path):
     al = b[..., 3:4].astype(np.float32) / 255
     rgb = b[..., :3].astype(np.float32) * al + PAPER * (1 - al)
     bldg = np.dstack([rgb, cv2.GaussianBlur(paper.astype(np.float32), (0, 0), 0.7) * 255]).astype(np.uint8)
-    # the studio draws this same cut, so what is arranged is what is rendered
+    # the Arrange step draws this same cut, so what is arranged is what is rendered
     cv2.imwrite(os.path.join(HERE, "out", r["building"] + "-cut.png"), bldg)
     if r.get("cut_only"):
         return

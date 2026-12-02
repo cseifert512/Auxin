@@ -5,3 +5,5 @@ library/
 textures/*.jpg
 _*.jpg
 __pycache__/
+photos/
+.cache/

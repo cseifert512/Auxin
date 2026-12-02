@@ -45,8 +45,8 @@ def depth(img):
     lo, hi = np.percentile(d, 1), np.percentile(d, 99)
     return np.clip((d - lo) / (hi - lo + 1e-6), 0, 1)
 
-def sam(img, pos, neg):
-    """Mask of the thing under the positive points (normalised x,y), avoiding the negative ones."""
+def sam_embed(img):
+    """SlimSAM's picture encoding: the slow half (about 2 s), done once per picture."""
     h, w = img.shape[:2]
     s = 1024 / max(h, w)
     rh, rw = round(h * s), round(w * s)
@@ -55,6 +55,14 @@ def sam(img, pos, neg):
     pad = np.zeros((1024, 1024, 3), np.float32)
     pad[:rh, :rw] = x
     emb, pe = sess("slimsam-vision-encoder.onnx").run(None, {"pixel_values": pad.transpose(2, 0, 1)[None]})
+    return emb, pe, (h, w)
+
+def sam(img, pos, neg, enc=None):
+    """Mask of the thing under the positive points (normalised x,y), avoiding the negative ones.
+    enc: sam_embed(img), when the picture has been encoded already."""
+    emb, pe, (h, w) = enc or sam_embed(img)
+    s = 1024 / max(h, w)
+    rh, rw = round(h * s), round(w * s)
     pts = [(px * rw, py * rh) for px, py in pos] + [(px * rw, py * rh) for px, py in neg]
     lab = [1] * len(pos) + [0] * len(neg)
     iou, masks = sess("slimsam-decoder.onnx").run(None, {
@@ -149,9 +157,40 @@ def compose(img, mask, paper):
     out = np.dstack([rgb, a]).astype(np.uint8)
     ys, xs = np.nonzero(paper)
     if len(ys) == 0:
-        raise SystemExit("nothing was cut: move the point onto the plant")
+        raise ValueError("nothing was cut: move the point onto the plant")
     y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
     return out[y0:y1, x0:x1], (int(x0), int(y0), int(x1 - x0), int(y1 - y0))
+
+def find_mask(img, d, pos, neg=(), mode="sam", tol=0.12, sky=False, cloud_v=165, enc=None, use_depth=True):
+    """The cut's mask, before any paper: what the CLI and the page both use."""
+    iou = 0.0
+    m = np.zeros(img.shape[:2], np.uint8)
+    if mode in ("sam", "both"):
+        m, iou = sam(img, pos, neg, enc)
+        if use_depth:
+            m = keep_near(m, d)
+    if mode in ("depth", "both"):
+        dl = depth_layer(d, pos, tol)
+        m = dl if mode == "depth" else (m | dl)
+    if sky:
+        m = sky_matte(img, m, cloud_v)
+    return m, iou
+
+def finish(img, m, margin, seed):
+    """Tear the paper round a mask: the RGBA cut-out and its box in the picture."""
+    m = tear_frame(m, seed)
+    paper = torn(m, img, margin, seed)
+    paper = tear_frame(paper, seed + 1, depth=10)
+    rgba, box = compose(img, m, paper)
+    return rgba, box, m
+
+def crop_frac(img, crop):
+    """The part of the picture inside crop = [x0, y0, x1, y1] (fractions)."""
+    if not crop:
+        return img
+    x0, y0, x1, y1 = crop
+    H0, W0 = img.shape[:2]
+    return img[int(y0 * H0):int(y1 * H0), int(x0 * W0):int(x1 * W0)].copy()
 
 def pt(s):
     x, y = (float(v) for v in s.split(","))
@@ -178,28 +217,17 @@ def main():
                     help="x0,y0,x1,y1 as fractions: cut only from this part of the photo; its edges tear like the frame's. Points stay in whole-photo fractions")
     a = ap.parse_args()
     os.makedirs(a.out_dir, exist_ok=True)
-    img = load(a.image, a.long)
+    img = crop_frac(load(a.image, a.long), a.crop)
     if a.crop:
         x0, y0, x1, y1 = a.crop
-        H0, W0 = img.shape[:2]
-        img = img[int(y0 * H0):int(y1 * H0), int(x0 * W0):int(x1 * W0)].copy()
         rel = lambda p: [(p[0] - x0) / (x1 - x0), (p[1] - y0) / (y1 - y0)]
         a.point = [rel(p) for p in a.point]; a.neg = [rel(p) for p in a.neg]
     d = depth(img)
-    iou = 0.0
-    if a.mode in ("sam", "both"):
-        m, iou = sam(img, a.point, a.neg)
-        if not a.no_depth:
-            m = keep_near(m, d)
-    if a.mode in ("depth", "both"):
-        dl = depth_layer(d, a.point, a.tol)
-        m = dl if a.mode == "depth" else (m | dl)
-    if a.sky:
-        m = sky_matte(img, m, a.cloud_v)
-    m = tear_frame(m, a.seed)
-    paper = torn(m, img, a.margin, a.seed)
-    paper = tear_frame(paper, a.seed + 1, depth=10)
-    rgba, box = compose(img, m, paper)
+    m, iou = find_mask(img, d, a.point, a.neg, a.mode, a.tol, a.sky, a.cloud_v, use_depth=not a.no_depth)
+    try:
+        rgba, box, m = finish(img, m, a.margin, a.seed)
+    except ValueError as e:
+        raise SystemExit(str(e))
     cv2.imwrite(os.path.join(a.out_dir, a.id + ".png"), rgba)
     meta = {"id": a.id, "source": os.path.basename(a.image), "credit": a.credit, "licence": a.licence,
             "points": a.point, "negative": a.neg, "crop": a.crop, "sam_iou": round(iou, 3), "box_px": box,

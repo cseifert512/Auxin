@@ -5,18 +5,27 @@ own photographs, with plants cut out along their own silhouettes and torn on pap
 collages on the Bower Rebirth board (Slabbinck, Webb, Dresmé, Pfeffer, Diehl), not its glitch work.
 Nothing is generated: two local models only find edges and depth, and every pixel is a photograph's.
 
+**Bower Collage** is one page for the whole job: `python -P serve.py --photos <folder of your photos>`, then
+open `http://127.0.0.1:5320/collage/`. Four steps across the top:
+
+1. **Cut**: pick or drop a photo, click the plant (Alt-click what should not come). The cut shows as you
+   click; Save puts it in the library with the photo's credit. *Whole plant* keeps everything as near as
+   the click; *One flower* outlines one thing; *Remove the sky* for branches; *Frame a part* for wide shots.
+2. **Arrange**: pick a cut-out (or drag it on) and click near the building: it holds on to the nearest
+   member's foot or top. Drag, wheel to size, `F` flip, `B` behind, `Del`, `Ctrl+Z`. Sheets save themselves.
+3. **Treat**: the picture filters (ten, from the Rebirth board, `effects.js`) on one piece, the building
+   or the whole sheet. A treated piece or building is saved as a new version; the original stays.
+4. **Export**: shape, paper, width; Make the image runs `compose.py` and the sheet's treatment, and lists
+   the credits.
+
+Behind the page, and usable alone:
+
 | Step | File | Makes |
 |---|---|---|
-| Cut a plant | `cutout.py <photo> library --id roses --mode depth --point 0.45,0.3` | `library/<id>.png` (RGBA, torn paper margin), `.json` (credit), `-check.jpg` |
+| Cut a plant | `cutout.py <photo> library --id roses --mode depth --point 0.45,0.3` | `library/<id>.png` (RGBA, torn paper margin), `.json` (credit) |
 | Photo patches | `textures.py <photos_dir> textures` | `textures/*.jpg` and `textures.json` (credits) |
-| Clad a snapshot | `python -P serve.py`, open `http://127.0.0.1:5320/collage/still.html?variant=patches&save=bldg-patches` | `out/bldg-patches.png` (transparent) and `.json` (every member's foot and top on the page) |
+| Clad a snapshot | open `/collage/still.html?variant=patches&save=bldg-patches` on the server | `out/bldg-patches.png` and `.json` (every member's foot and top) |
 | Compose | `compose.py recipes/still-02.json` | `out/still-02.jpg` and `.credits.json` |
-| Arrange | `compose.py --cut bldg-patches` once, then `http://127.0.0.1:5320/collage/studio.html` | `recipes/<name>.json`; Render runs `compose.py` on it |
-
-A recipe places each cut-out on a member (`"at": "R1.B1.arch.R:foot"`), at a share of the building's
-height, in front of or behind it. The studio writes the same file: pick a cut-out, click near a member
-(it snaps to the nearest foot or top), drag to nudge, wheel to size, `F` flip, `B` behind or in front,
-`Del` remove, Render to see `compose.py`'s result.
 
 **Models** (CPU, onnxruntime, put in `models/`):
 - Depth Anything V2 Small, `onnx-community/depth-anything-v2-small`, `onnx/model.onnx` (99 MB), saved as `depth-anything-v2-small.onnx`
