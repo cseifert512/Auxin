@@ -48,6 +48,8 @@ function patch(name) {
         : /\.fill\./.test(name) ? (r < 0.5 ? "meadow" : "lawn")
         : /\.fine\./.test(name) ? (r < 0.6 ? "pine" : "sky") : "bark";
     scale = 0.55 + 0.6 * r3; off = [r2 * 0.6, r * 0.6];
+    // living: no sky or sea, only what grows (the blue laths were garish); ink: the same, in grey
+    if (VARIANT === "living" || VARIANT === "ink") key = { sky: "meadow", sea: "pine" }[key] || key;
   }
   return new THREE.ShaderMaterial({
     uniforms: { map: { value: tex[key] }, res: { value: new THREE.Vector2(W, H) }, scale: { value: scale },
@@ -57,14 +59,27 @@ function patch(name) {
       void main(){ vec2 uv = gl_FragCoord.xy / res.y * scale + off;
         vec3 c = texture2D(map, uv).rgb;
         float d = max(dot(normalize(vN), L), 0.);
-        gl_FragColor = vec4(c * (0.70 + 0.34 * d), 1.);
+        c *= 0.70 + 0.34 * d;
+        ${VARIANT === "ink" ? "float g = dot(c, vec3(.3,.59,.11)); c = vec3(smoothstep(.08,.85,g));" : ""}
+        gl_FragColor = vec4(c, 1.);
         #include <colorspace_fragment>
       }`,
   });
 }
 
 say("loading " + SNAP);
-const gltf = await new GLTFLoader().loadAsync(`../releases/${SNAP}/bower.glb`);
+// ?glb=six-bay-meadow-v2.twist loads a warped copy from warped/ (warp.py); ?fit=1 pulls the camera
+// back along its own line until the whole building is in frame
+const GLB = q.get("glb");
+const gltf = await new GLTFLoader().loadAsync(GLB ? `warped/${GLB}.glb` : `../releases/${SNAP}/bower.glb`);
+if (q.get("fit")) {
+  const box = new THREE.Box3().setFromObject(gltf.scene), c = box.getCenter(new THREE.Vector3());
+  const r = box.getBoundingSphere(new THREE.Sphere()).radius * +(q.get("fit"));
+  const dir = cam.position.clone().sub(new THREE.Vector3(...(q.get("at") || "0,2.7,0").split(",").map(Number))).normalize();
+  const fov = Math.min(cam.fov, cam.fov * cam.aspect) * Math.PI / 180;
+  cam.position.copy(c).addScaledVector(dir, r / Math.sin(fov / 2)); cam.lookAt(c);
+  cam.updateMatrixWorld(); cam.updateProjectionMatrix();
+}
 const marks = [];
 gltf.scene.traverse(o => {
   if (!o.isMesh) return;

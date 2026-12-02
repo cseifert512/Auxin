@@ -1,0 +1,73 @@
+{
+ "building": "warp-wave",
+ "paper": [
+  236,
+  233,
+  226
+ ],
+ "margin": 6,
+ "aspect": [
+  4,
+  5
+ ],
+ "pad": 0.08,
+ "out_w": 2160,
+ "seed": 51,
+ "items": [
+  {
+   "asset": "espalier-pears",
+   "at": "R1.ring.top:top",
+   "height": 0.45,
+   "anchor": "bottom",
+   "dy": 0.16,
+   "layer": "back"
+  },
+  {
+   "asset": "pear",
+   "at": "R1.B2.arch.L:top",
+   "height": 0.14,
+   "anchor": "top",
+   "dy": 0.02
+  },
+  {
+   "asset": "rose-pair",
+   "at": "R1.B1.arch.L:foot",
+   "height": 0.36,
+   "anchor": "bottom",
+   "dx": 0.02,
+   "dy": 0.03
+  },
+  {
+   "asset": "foxglove",
+   "at": "R1.B3.arch.L:foot",
+   "height": 0.7,
+   "anchor": "bottom",
+   "dx": 0.03,
+   "dy": 0.03
+  },
+  {
+   "asset": "wild-carrot",
+   "at": "R1.B2.arch.L:foot",
+   "height": 0.26,
+   "anchor": "bottom",
+   "dy": 0.04
+  },
+  {
+   "asset": "teasel-dry",
+   "at": "R1.B2.arch.R:foot",
+   "height": 0.38,
+   "anchor": "bottom",
+   "rot": 12,
+   "dx": -0.04,
+   "dy": 0.03
+  },
+  {
+   "asset": "cornflower",
+   "at": "R1.B1.arch.R:foot",
+   "height": 0.1,
+   "anchor": "bottom",
+   "dx": 0.08,
+   "dy": 0.06
+  }
+ ]
+}

@@ -36,4 +36,12 @@ Cut-outs from a wide photo: `--crop x0,y0,x1,y1` cuts from one part of it (its e
 `--mode depth` (the near layer joined to the point) gives the best plant silhouettes, stems and gaps
 included; `--mode sam` outlines one object (a single flower); `both` joins them.
 
+**Warped buildings** (`warp.py`): Blender bends a frozen snapshot for collage, never writing to `releases/`.
+`blender -b --factory-startup -P warp.py -- six-bay-meadow-v2 spire --amount 1 --seed 3` writes
+`warped/six-bay-meadow-v2.spire.glb`; warps are twist, bend, melt, burst, spire, wave, fold. Every member keeps its
+name, so cut-outs still hold on to its foot and top. Clad one with
+`/collage/still.html?glb=six-bay-meadow-v2.spire&variant=ink&fit=0.72&save=warp-spire` (`fit` frames the whole
+building; `variant=living` drops the sky and sea patches, `ink` does the same in grey). Recipes `still-04` to `still-10`
+are made from the seven warps. All finished stills are on the **Stills** page, `/collage/gallery.html`.
+
 `still.html` loads three.js 0.160 from jsdelivr.

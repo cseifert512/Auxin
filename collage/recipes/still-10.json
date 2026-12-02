@@ -1,0 +1,70 @@
+{
+ "building": "warp-melt",
+ "paper": [
+  236,
+  233,
+  226
+ ],
+ "margin": 6,
+ "aspect": [
+  4,
+  5
+ ],
+ "pad": 0.08,
+ "out_w": 2160,
+ "seed": 71,
+ "items": [
+  {
+   "asset": "birches",
+   "at": "R1.ring.top:top",
+   "height": 1.1,
+   "anchor": "bottom",
+   "dy": 0.06,
+   "layer": "back"
+  },
+  {
+   "asset": "teasel-dry",
+   "at": "R1.B1.arch.L:foot",
+   "height": 0.65,
+   "anchor": "bottom",
+   "dy": 0.03,
+   "rot": -6
+  },
+  {
+   "asset": "seedstalk",
+   "at": "R1.B1.arch.R:foot",
+   "height": 0.7,
+   "anchor": "bottom",
+   "dy": 0.03
+  },
+  {
+   "asset": "haw-low",
+   "at": "R1.B2.arch.R:foot",
+   "height": 0.14,
+   "anchor": "bottom",
+   "dy": 0.03
+  },
+  {
+   "asset": "wisteria",
+   "at": "R1.B1.arch.L:top",
+   "height": 0.45,
+   "anchor": "top",
+   "dx": 0.03
+  },
+  {
+   "asset": "fern",
+   "at": "R1.B2.arch.L:foot",
+   "height": 0.28,
+   "anchor": "bottom",
+   "dy": 0.05
+  },
+  {
+   "asset": "ox-eye-daisy",
+   "at": "R1.B1.arch.R:foot",
+   "height": 0.12,
+   "anchor": "bottom",
+   "dx": 0.1,
+   "dy": 0.08
+  }
+ ]
+}

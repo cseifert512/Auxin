@@ -1,0 +1,10 @@
+{"building": "warp-spire", "paper": [236, 233, 226], "margin": 6, "aspect": [4, 5], "pad": 0.08, "out_w": 2160, "seed": 21, "items": [
+ {"asset": "birches", "at": "R1.ring.top:top", "height": 0.55, "anchor": "bottom", "dy": 0.05, "layer": "back"},
+ {"asset": "foxglove-spire", "at": "R1.B1.arch.L:foot", "height": 0.75, "anchor": "bottom", "dx": -0.02, "dy": 0.02},
+ {"asset": "foxglove-spire", "at": "R1.B2.arch.R:foot", "height": 0.62, "anchor": "bottom", "flip": true, "dx": 0.02, "dy": 0.02},
+ {"asset": "teasel-dry", "at": "R1.B1.arch.R:foot", "height": 0.4, "anchor": "bottom", "rot": -10, "dy": 0.02},
+ {"asset": "wild-carrot", "at": "R1.B2.arch.L:foot", "height": 0.24, "anchor": "bottom", "dx": 0.03, "dy": 0.04},
+ {"asset": "honeysuckle", "at": "R1.B2.arch.L:top", "height": 0.12, "anchor": "centre", "dx": 0.02, "dy": 0.08},
+ {"asset": "haw-pair", "at": "R1.B1.arch.L:top", "height": 0.08, "anchor": "top", "dx": -0.04, "dy": 0.1},
+ {"asset": "fern", "at": "R1.B6.arch.R:foot", "height": 0.22, "anchor": "bottom", "dx": -0.05, "dy": 0.02}
+]}
