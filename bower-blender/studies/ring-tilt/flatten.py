@@ -1,19 +1,22 @@
 """Lay each variant's transparent renders on the sheet's ivory, for a lighter sheet: plan and elevation as RGB PNG, the view as JPEG.
 
-    blender -b --factory-startup --python studies/ring-tilt/flatten.py
+    blender -b --factory-startup --python studies/ring-tilt/flatten.py [-- <study folder>]
 
-Writes v*/plan-sheet.png, elevation-sheet.png and view-sheet.jpg beside the renders; sheet.py uses them when present.
+The study folder is studies/ring-tilt unless another (studies/arch-lean) is named.
+
+Writes v*/plan-sheet.png, elevation-sheet.png, view-sheet.jpg and inside-sheet.jpg beside the renders; the sheets use them when present.
 """
+import sys
 from pathlib import Path
 
 import bpy
 import numpy as np
 
-HERE = Path(__file__).resolve().parent
+HERE = Path(sys.argv[sys.argv.index("--") + 1]).resolve() if "--" in sys.argv and len(sys.argv) > sys.argv.index("--") + 1 else Path(__file__).resolve().parent
 IVORY = np.array([0xFA, 0xF8, 0xF0], dtype=np.float32) / 255.0
 
-for folder in sorted(HERE.glob("v[0-9][0-9]")):
-    for name, fmt, ext in (("plan", "PNG", "png"), ("elevation", "PNG", "png"), ("view", "JPEG", "jpg")):
+for folder in sorted(HERE.glob("v[0-9][0-9]*")):
+    for name, fmt, ext in (("plan", "PNG", "png"), ("elevation", "PNG", "png"), ("view", "JPEG", "jpg"), ("inside", "JPEG", "jpg")):
         source = folder / f"{name}.png"
         if not source.exists():
             continue

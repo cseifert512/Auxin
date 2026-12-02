@@ -1,0 +1,412 @@
+{
+ "v06": {
+  "band": "as picked",
+  "title": "The front lifts: front arch 0.8 m higher, the back 0.8 m lower",
+  "detail": "Lantern base tilted 6 degrees and crown ring 12 degrees with it, rising to the front.",
+  "build": {
+   "members": 111,
+   "joints": {
+    "joints": 617,
+    "by_kind": {
+     "alongside": 12,
+     "base": 48,
+     "cross_lap": 366,
+     "crown_seat": 24,
+     "housing": 132,
+     "mitre": 6,
+     "paired_heads": 12,
+     "pier_mitre": 6,
+     "scarf": 11
+    },
+    "third_depth_laps": 70,
+    "to_review": 12,
+    "reached_by_plants": 0,
+    "splayed_laps": 0,
+    "laps_left_uncut": 0,
+    "laps_whose_walls_must_follow_a_turn": 0
+   },
+   "joints_to_review": 12,
+   "review_reasons": {
+    "the two run alongside each other here; no lap is set out": 12
+   },
+   "collisions": [],
+   "seconds": 1.5
+  }
+ },
+ "v06a": {
+  "band": "arch lean",
+  "title": "V06 with a porch: the front arch leans out 12 degrees",
+  "detail": "Its apex reaches 0.7 m out over the way in.",
+  "build": {
+   "members": 111,
+   "joints": {
+    "joints": 618,
+    "by_kind": {
+     "alongside": 8,
+     "base": 50,
+     "cross_lap": 371,
+     "crown_seat": 24,
+     "housing": 130,
+     "mitre": 6,
+     "paired_heads": 12,
+     "pier_mitre": 6,
+     "scarf": 11
+    },
+    "third_depth_laps": 78,
+    "to_review": 8,
+    "reached_by_plants": 0,
+    "splayed_laps": 0,
+    "laps_left_uncut": 0,
+    "laps_whose_walls_must_follow_a_turn": 0
+   },
+   "joints_to_review": 8,
+   "review_reasons": {
+    "the two run alongside each other here; no lap is set out": 8
+   },
+   "collisions": [],
+   "seconds": 1.6
+  }
+ },
+ "v06b": {
+  "band": "arch lean",
+  "title": "V06 leaning forward: front arch out 12, back arch in 8 degrees",
+  "detail": "The whole room tips toward the entrance, the way the rings already do.",
+  "build": {
+   "members": 111,
+   "joints": {
+    "joints": 655,
+    "by_kind": {
+     "alongside": 8,
+     "base": 50,
+     "cross_lap": 409,
+     "crown_seat": 24,
+     "housing": 130,
+     "mitre": 6,
+     "paired_heads": 12,
+     "pier_mitre": 6,
+     "scarf": 10
+    },
+    "third_depth_laps": 64,
+    "to_review": 10,
+    "reached_by_plants": 0,
+    "splayed_laps": 0,
+    "laps_left_uncut": 0,
+    "laps_whose_walls_must_follow_a_turn": 0
+   },
+   "joints_to_review": 10,
+   "review_reasons": {
+    "four members meet here: each of these two is already cut from both faces, so this lap needs its own detail": 2,
+    "the two run alongside each other here; no lap is set out": 8
+   },
+   "collisions": [],
+   "seconds": 3.5
+  }
+ },
+ "v06c": {
+  "band": "arch lean",
+  "title": "V06 opening its front half: the three front arches out 8 degrees",
+  "detail": "The two arches either side of the front lean out with it; the back three stay upright.",
+  "build": {
+   "members": 111,
+   "joints": {
+    "joints": 620,
+    "by_kind": {
+     "alongside": 8,
+     "base": 54,
+     "cross_lap": 373,
+     "crown_seat": 24,
+     "housing": 126,
+     "mitre": 6,
+     "paired_heads": 12,
+     "pier_mitre": 6,
+     "scarf": 11
+    },
+    "third_depth_laps": 80,
+    "to_review": 8,
+    "reached_by_plants": 0,
+    "splayed_laps": 0,
+    "laps_left_uncut": 0,
+    "laps_whose_walls_must_follow_a_turn": 0
+   },
+   "joints_to_review": 8,
+   "review_reasons": {
+    "the two run alongside each other here; no lap is set out": 8
+   },
+   "collisions": [],
+   "seconds": 1.9
+  }
+ },
+ "v09": {
+  "band": "as picked",
+  "title": "Arches rising round the ring, 4.0 to 5.5 m bay by bay",
+  "detail": "Crown ring tilted 12 degrees toward the lowest arch; hoops turned 12 degrees the same way round.",
+  "build": {
+   "members": 111,
+   "joints": {
+    "joints": 618,
+    "by_kind": {
+     "alongside": 12,
+     "base": 48,
+     "cross_lap": 366,
+     "crown_seat": 24,
+     "housing": 132,
+     "mitre": 6,
+     "paired_heads": 12,
+     "pier_mitre": 6,
+     "scarf": 12
+    },
+    "third_depth_laps": 78,
+    "to_review": 12,
+    "reached_by_plants": 0,
+    "splayed_laps": 0,
+    "laps_left_uncut": 0,
+    "laps_whose_walls_must_follow_a_turn": 0
+   },
+   "joints_to_review": 12,
+   "review_reasons": {
+    "the two run alongside each other here; no lap is set out": 12
+   },
+   "collisions": [],
+   "seconds": 2.7
+  }
+ },
+ "v09a": {
+  "band": "arch lean",
+  "title": "V09 with every arch leaning out 8 degrees",
+  "detail": "A wider, more open ring of arches round the same climb.",
+  "build": {
+   "members": 111,
+   "joints": {
+    "joints": 600,
+    "by_kind": {
+     "base": 60,
+     "cross_lap": 360,
+     "crown_seat": 24,
+     "housing": 120,
+     "mitre": 6,
+     "paired_heads": 12,
+     "pier_mitre": 6,
+     "scarf": 12
+    },
+    "third_depth_laps": 106,
+    "to_review": 18,
+    "reached_by_plants": 0,
+    "splayed_laps": 0,
+    "laps_left_uncut": 0,
+    "laps_whose_walls_must_follow_a_turn": 0
+   },
+   "joints_to_review": 18,
+   "review_reasons": {
+    "four members meet here: each of these two is already cut from both faces, so this lap needs its own detail": 18
+   },
+   "collisions": [],
+   "seconds": 3.3
+  }
+ },
+ "v09b": {
+  "band": "arch lean",
+  "title": "V09 with the lean following the climb: lowest arch in 6, tallest out 12 degrees",
+  "detail": "Each arch leans 3.6 degrees further out than the one before it.",
+  "build": {
+   "members": 111,
+   "joints": {
+    "joints": 665,
+    "by_kind": {
+     "alongside": 8,
+     "base": 56,
+     "cross_lap": 418,
+     "crown_seat": 24,
+     "housing": 124,
+     "mitre": 6,
+     "paired_heads": 12,
+     "pier_mitre": 6,
+     "scarf": 11
+    },
+    "third_depth_laps": 88,
+    "to_review": 10,
+    "reached_by_plants": 0,
+    "splayed_laps": 0,
+    "laps_left_uncut": 0,
+    "laps_whose_walls_must_follow_a_turn": 0
+   },
+   "joints_to_review": 10,
+   "review_reasons": {
+    "four members meet here: each of these two is already cut from both faces, so this lap needs its own detail": 2,
+    "the two run alongside each other here; no lap is set out": 8
+   },
+   "collisions": [],
+   "seconds": 2.0
+  }
+ },
+ "v09c": {
+  "band": "arch lean",
+  "title": "V09 with one porch at the top of the climb: the tallest arch out 15 degrees",
+  "detail": "Only the 5.5 m arch leans; the rest stand upright.",
+  "build": {
+   "members": 111,
+   "joints": {
+    "joints": 619,
+    "by_kind": {
+     "alongside": 8,
+     "base": 50,
+     "cross_lap": 371,
+     "crown_seat": 24,
+     "housing": 130,
+     "mitre": 6,
+     "paired_heads": 12,
+     "pier_mitre": 6,
+     "scarf": 12
+    },
+    "third_depth_laps": 81,
+    "to_review": 8,
+    "reached_by_plants": 0,
+    "splayed_laps": 0,
+    "laps_left_uncut": 0,
+    "laps_whose_walls_must_follow_a_turn": 0
+   },
+   "joints_to_review": 8,
+   "review_reasons": {
+    "the two run alongside each other here; no lap is set out": 8
+   },
+   "collisions": [],
+   "seconds": 1.7
+  }
+ },
+ "v11": {
+  "band": "as picked",
+  "title": "Opening to the front: front arch 6.0 m, back arch 4.0 m",
+  "detail": "Lantern base tilted 10 and crown ring 20 degrees, rising to the front; the front bay's hoops turned 12 degrees.",
+  "build": {
+   "members": 111,
+   "joints": {
+    "joints": 619,
+    "by_kind": {
+     "alongside": 12,
+     "base": 48,
+     "cross_lap": 366,
+     "crown_seat": 24,
+     "housing": 132,
+     "mitre": 6,
+     "paired_heads": 12,
+     "pier_mitre": 6,
+     "scarf": 13
+    },
+    "third_depth_laps": 72,
+    "to_review": 12,
+    "reached_by_plants": 0,
+    "splayed_laps": 0,
+    "laps_left_uncut": 0,
+    "laps_whose_walls_must_follow_a_turn": 0
+   },
+   "joints_to_review": 12,
+   "review_reasons": {
+    "the two run alongside each other here; no lap is set out": 12
+   },
+   "collisions": [],
+   "seconds": 2.0
+  }
+ },
+ "v11a": {
+  "band": "arch lean",
+  "title": "V11 with a deep porch: the 6.0 m front arch leans out 15 degrees",
+  "detail": "It reaches 1.1 m out over the way in.",
+  "build": {
+   "members": 111,
+   "joints": {
+    "joints": 623,
+    "by_kind": {
+     "alongside": 8,
+     "base": 50,
+     "cross_lap": 374,
+     "crown_seat": 24,
+     "housing": 130,
+     "mitre": 6,
+     "paired_heads": 12,
+     "pier_mitre": 6,
+     "scarf": 13
+    },
+    "third_depth_laps": 80,
+    "to_review": 8,
+    "reached_by_plants": 0,
+    "splayed_laps": 0,
+    "laps_left_uncut": 0,
+    "laps_whose_walls_must_follow_a_turn": 0
+   },
+   "joints_to_review": 8,
+   "review_reasons": {
+    "the two run alongside each other here; no lap is set out": 8
+   },
+   "collisions": [],
+   "seconds": 2.4
+  }
+ },
+ "v11b": {
+  "band": "arch lean",
+  "title": "V11 drawn together: front arch out 15, back arch in 8, back sides in 5 degrees",
+  "detail": "The low back closes over the room as the front opens.",
+  "build": {
+   "members": 111,
+   "joints": {
+    "joints": 660,
+    "by_kind": {
+     "alongside": 8,
+     "base": 50,
+     "cross_lap": 412,
+     "crown_seat": 24,
+     "housing": 130,
+     "mitre": 6,
+     "paired_heads": 12,
+     "pier_mitre": 6,
+     "scarf": 12
+    },
+    "third_depth_laps": 80,
+    "to_review": 10,
+    "reached_by_plants": 0,
+    "splayed_laps": 0,
+    "laps_left_uncut": 0,
+    "laps_whose_walls_must_follow_a_turn": 0
+   },
+   "joints_to_review": 10,
+   "review_reasons": {
+    "four members meet here: each of these two is already cut from both faces, so this lap needs its own detail": 2,
+    "the two run alongside each other here; no lap is set out": 8
+   },
+   "collisions": [],
+   "seconds": 1.5
+  }
+ },
+ "v11c": {
+  "band": "arch lean",
+  "title": "V11 as a hood: the 6.0 m front arch leans in 10 degrees",
+  "detail": "The tall front arch bows over the way in instead of opening it.",
+  "build": {
+   "members": 113,
+   "joints": {
+    "joints": 623,
+    "by_kind": {
+     "alongside": 12,
+     "base": 48,
+     "cross_lap": 366,
+     "crown_seat": 24,
+     "housing": 136,
+     "mitre": 6,
+     "paired_heads": 12,
+     "pier_mitre": 6,
+     "scarf": 13
+    },
+    "third_depth_laps": 70,
+    "to_review": 12,
+    "reached_by_plants": 0,
+    "splayed_laps": 0,
+    "laps_left_uncut": 0,
+    "laps_whose_walls_must_follow_a_turn": 0
+   },
+   "joints_to_review": 12,
+   "review_reasons": {
+    "the two run alongside each other here; no lap is set out": 12
+   },
+   "collisions": [],
+   "seconds": 1.5
+  }
+ }
+}

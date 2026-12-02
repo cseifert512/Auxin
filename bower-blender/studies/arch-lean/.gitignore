@@ -1,0 +1,9 @@
+# remade by render.py, flatten.py and sheet.py; the .glb files are about 4 MB each
+v*/*.glb
+v*/*.png
+v*/*.jpg
+# carries this machine's font paths
+sheet.html
+# the sheet is local only (Daniel, 2026-12-01): this repository is public
+options-sheet.png
+options-sheet.pdf
