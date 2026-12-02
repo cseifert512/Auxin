@@ -1,0 +1,120 @@
+{
+ "ok": true,
+ "variant": "v07",
+ "detail": "full",
+ "renders": [
+  "plan.png",
+  "elevation.png",
+  "view.png"
+ ],
+ "blender_checks": {
+  "milled": {
+   "members_milled": 110,
+   "cutters": 932,
+   "volume_removed_m3": 1.003,
+   "left_open": []
+  },
+  "meshes_closed": true,
+  "collisions_estimated": [],
+  "mesh_intersections_in_scene": {
+   "pairs_touching_under_1mm": 19,
+   "lattice_pairs_still_intersecting": 17,
+   "laps_not_clean": [
+    [
+     "R1.rib.ccw.01",
+     "R1.rib.cw.08",
+     39.6
+    ],
+    [
+     "R1.rib.cw.03",
+     "R1.fine.ccw.15",
+     10.1
+    ],
+    [
+     "R1.rib.cw.05",
+     "R1.B6.hoop0",
+     1.5
+    ],
+    [
+     "R1.rib.ccw.06",
+     "R1.fill.cw.01",
+     2.2
+    ],
+    [
+     "R1.rib.ccw.10",
+     "R1.B6.hoop0",
+     25.6
+    ],
+    [
+     "R1.rib.ccw.10",
+     "R1.B6.hoop1",
+     43.8
+    ],
+    [
+     "R1.fill.cw.01",
+     "R1.B5.hoop0",
+     29.9
+    ],
+    [
+     "R1.fill.cw.01",
+     "R1.B5.hoop1",
+     36.9
+    ],
+    [
+     "R1.fill.ccw.02",
+     "R1.B2.hoop0",
+     31.9
+    ],
+    [
+     "R1.fill.ccw.08",
+     "R1.fine.cw.07",
+     26.4
+    ],
+    [
+     "R1.fill.cw.11",
+     "R1.B4.hoop0",
+     1.2
+    ],
+    [
+     "R1.fill.cw.11",
+     "R1.B4.hoop1",
+     33.6
+    ],
+    [
+     "R1.fine.cw.12",
+     "R1.B1.hoop0",
+     25.9
+    ],
+    [
+     "R1.fine.cw.12",
+     "R1.B1.hoop1",
+     35.9
+    ],
+    [
+     "R1.fine.ccw.15",
+     "R1.B5.hoop0",
+     2.1
+    ],
+    [
+     "R1.fine.ccw.15",
+     "R1.B5.hoop1",
+     14.8
+    ],
+    [
+     "R1.fine.cw.16",
+     "R1.B2.hoop1",
+     8.9
+    ]
+   ],
+   "clashes": [
+    [
+     "R1.rib.cw.05",
+     "R1.B6.arch.R",
+     1.6
+    ]
+   ]
+  },
+  "max_centreline_deviation_m": 2.255012616914907e-06
+ },
+ "glb": "bower.glb"
+}

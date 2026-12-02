@@ -1,0 +1,408 @@
+{
+ "v01": {
+  "band": "symmetric",
+  "title": "Baseline: the meadow room on level ground",
+  "detail": "Six equal bays, arches 4.6 m, a level crown ring 6.3 m up.",
+  "build": {
+   "members": 111,
+   "joints": {
+    "joints": 613,
+    "by_kind": {
+     "alongside": 12,
+     "base": 48,
+     "cross_lap": 366,
+     "crown_seat": 24,
+     "housing": 132,
+     "mitre": 6,
+     "paired_heads": 12,
+     "pier_mitre": 6,
+     "scarf": 7
+    },
+    "third_depth_laps": 68,
+    "to_review": 12,
+    "reached_by_plants": 0,
+    "splayed_laps": 0,
+    "laps_left_uncut": 0,
+    "laps_whose_walls_must_follow_a_turn": 0
+   },
+   "joints_to_review": 12,
+   "review_reasons": {
+    "the two run alongside each other here; no lap is set out": 12
+   },
+   "collisions": [],
+   "seconds": 1.2
+  }
+ },
+ "v02": {
+  "band": "gentle",
+  "title": "Crown ring tilted 8 degrees toward the front",
+  "detail": "The ring is 0.14 m lower over the front bay than over the back.",
+  "build": {
+   "members": 111,
+   "joints": {
+    "joints": 613,
+    "by_kind": {
+     "alongside": 12,
+     "base": 48,
+     "cross_lap": 366,
+     "crown_seat": 24,
+     "housing": 132,
+     "mitre": 6,
+     "paired_heads": 12,
+     "pier_mitre": 6,
+     "scarf": 7
+    },
+    "third_depth_laps": 72,
+    "to_review": 12,
+    "reached_by_plants": 0,
+    "splayed_laps": 0,
+    "laps_left_uncut": 0,
+    "laps_whose_walls_must_follow_a_turn": 0
+   },
+   "joints_to_review": 12,
+   "review_reasons": {
+    "the two run alongside each other here; no lap is set out": 12
+   },
+   "collisions": [],
+   "seconds": 1.2
+  }
+ },
+ "v03": {
+  "band": "gentle",
+  "title": "Crown ring tilted 15 degrees toward the front",
+  "detail": "The oculus looks out over the entrance.",
+  "build": {
+   "members": 111,
+   "joints": {
+    "joints": 613,
+    "by_kind": {
+     "alongside": 12,
+     "base": 48,
+     "cross_lap": 366,
+     "crown_seat": 24,
+     "housing": 132,
+     "mitre": 6,
+     "paired_heads": 12,
+     "pier_mitre": 6,
+     "scarf": 7
+    },
+    "third_depth_laps": 72,
+    "to_review": 12,
+    "reached_by_plants": 0,
+    "splayed_laps": 0,
+    "laps_left_uncut": 0,
+    "laps_whose_walls_must_follow_a_turn": 0
+   },
+   "joints_to_review": 12,
+   "review_reasons": {
+    "the two run alongside each other here; no lap is set out": 12
+   },
+   "collisions": [],
+   "seconds": 1.6
+  }
+ },
+ "v04": {
+  "band": "gentle",
+  "title": "Hoops turned 20 degrees, every bay the same way round",
+  "detail": "Each hoop runs deeper into the room at its east-going end: a slow pinwheel behind the arches.",
+  "build": {
+   "members": 111,
+   "joints": {
+    "joints": 613,
+    "by_kind": {
+     "alongside": 12,
+     "base": 48,
+     "cross_lap": 366,
+     "crown_seat": 24,
+     "housing": 132,
+     "mitre": 6,
+     "paired_heads": 12,
+     "pier_mitre": 6,
+     "scarf": 7
+    },
+    "third_depth_laps": 80,
+    "to_review": 12,
+    "reached_by_plants": 0,
+    "splayed_laps": 0,
+    "laps_left_uncut": 0,
+    "laps_whose_walls_must_follow_a_turn": 0
+   },
+   "joints_to_review": 12,
+   "review_reasons": {
+    "the two run alongside each other here; no lap is set out": 12
+   },
+   "collisions": [],
+   "seconds": 1.6
+  }
+ },
+ "v05": {
+  "band": "gentle",
+  "title": "Crown 0.8 m off centre toward the back, ring tilted 12 degrees toward the front",
+  "detail": "The lantern sits back and its ring turns to face the way in.",
+  "build": {
+   "members": 109,
+   "joints": {
+    "joints": 632,
+    "by_kind": {
+     "alongside": 1,
+     "base": 54,
+     "cross_lap": 400,
+     "crown_seat": 24,
+     "housing": 122,
+     "mitre": 6,
+     "paired_heads": 12,
+     "pier_mitre": 6,
+     "scarf": 7
+    },
+    "third_depth_laps": 88,
+    "to_review": 1,
+    "reached_by_plants": 0,
+    "splayed_laps": 0,
+    "laps_left_uncut": 0,
+    "laps_whose_walls_must_follow_a_turn": 0
+   },
+   "joints_to_review": 1,
+   "review_reasons": {
+    "the two run alongside each other here; no lap is set out": 1
+   },
+   "collisions": [],
+   "seconds": 1.3
+  }
+ },
+ "v06": {
+  "band": "bold",
+  "title": "The front lifts: front arch 0.8 m higher, the back 0.8 m lower",
+  "detail": "Lantern base tilted 6 degrees and crown ring 12 degrees with it, rising to the front.",
+  "build": {
+   "members": 111,
+   "joints": {
+    "joints": 617,
+    "by_kind": {
+     "alongside": 12,
+     "base": 48,
+     "cross_lap": 366,
+     "crown_seat": 24,
+     "housing": 132,
+     "mitre": 6,
+     "paired_heads": 12,
+     "pier_mitre": 6,
+     "scarf": 11
+    },
+    "third_depth_laps": 70,
+    "to_review": 12,
+    "reached_by_plants": 0,
+    "splayed_laps": 0,
+    "laps_left_uncut": 0,
+    "laps_whose_walls_must_follow_a_turn": 0
+   },
+   "joints_to_review": 12,
+   "review_reasons": {
+    "the two run alongside each other here; no lap is set out": 12
+   },
+   "collisions": [],
+   "seconds": 1.4
+  }
+ },
+ "v07": {
+  "band": "bold",
+  "title": "Leaning toward a view to the south-west",
+  "detail": "Crown 0.8 m toward it, crown ring tilted 18 degrees to face it, the arch facing it 0.7 m higher.",
+  "build": {
+   "members": 110,
+   "joints": {
+    "joints": 607,
+    "by_kind": {
+     "base": 53,
+     "cross_lap": 371,
+     "crown_seat": 24,
+     "housing": 125,
+     "mitre": 6,
+     "paired_heads": 12,
+     "pier_mitre": 6,
+     "scarf": 10
+    },
+    "third_depth_laps": 89,
+    "to_review": 2,
+    "reached_by_plants": 0,
+    "splayed_laps": 0,
+    "laps_left_uncut": 0,
+    "laps_whose_walls_must_follow_a_turn": 0
+   },
+   "joints_to_review": 2,
+   "review_reasons": {
+    "four members meet here: each of these two is already cut from both faces, so this lap needs its own detail": 2
+   },
+   "collisions": [],
+   "seconds": 1.4
+  }
+ },
+ "v08": {
+  "band": "bold",
+  "title": "One side lifted: the east arches 0.9 m higher, the west 0.9 m lower",
+  "detail": "Lantern base tilted 8 degrees and crown ring 14 degrees, both rising to the east.",
+  "build": {
+   "members": 111,
+   "joints": {
+    "joints": 617,
+    "by_kind": {
+     "alongside": 12,
+     "base": 48,
+     "cross_lap": 366,
+     "crown_seat": 24,
+     "housing": 132,
+     "mitre": 6,
+     "paired_heads": 12,
+     "pier_mitre": 6,
+     "scarf": 11
+    },
+    "third_depth_laps": 66,
+    "to_review": 12,
+    "reached_by_plants": 0,
+    "splayed_laps": 0,
+    "laps_left_uncut": 0,
+    "laps_whose_walls_must_follow_a_turn": 0
+   },
+   "joints_to_review": 12,
+   "review_reasons": {
+    "the two run alongside each other here; no lap is set out": 12
+   },
+   "collisions": [],
+   "seconds": 1.3
+  }
+ },
+ "v09": {
+  "band": "bold",
+  "title": "Arches rising round the ring, 4.0 to 5.5 m bay by bay",
+  "detail": "Crown ring tilted 12 degrees toward the lowest arch; hoops turned 12 degrees the same way round.",
+  "build": {
+   "members": 111,
+   "joints": {
+    "joints": 618,
+    "by_kind": {
+     "alongside": 12,
+     "base": 48,
+     "cross_lap": 366,
+     "crown_seat": 24,
+     "housing": 132,
+     "mitre": 6,
+     "paired_heads": 12,
+     "pier_mitre": 6,
+     "scarf": 12
+    },
+    "third_depth_laps": 78,
+    "to_review": 12,
+    "reached_by_plants": 0,
+    "splayed_laps": 0,
+    "laps_left_uncut": 0,
+    "laps_whose_walls_must_follow_a_turn": 0
+   },
+   "joints_to_review": 12,
+   "review_reasons": {
+    "the two run alongside each other here; no lap is set out": 12
+   },
+   "collisions": [],
+   "seconds": 1.5
+  }
+ },
+ "v10": {
+  "band": "bold",
+  "title": "A hood: crown 1.3 m toward the back, its ring tilted 22 degrees to face the front",
+  "detail": "The back arches 0.6 m higher; the lantern base tilted 6 degrees down to the front.",
+  "build": {
+   "members": 105,
+   "joints": {
+    "joints": 617,
+    "by_kind": {
+     "base": 50,
+     "cross_lap": 391,
+     "crown_seat": 24,
+     "housing": 118,
+     "mitre": 6,
+     "paired_heads": 12,
+     "pier_mitre": 6,
+     "scarf": 10
+    },
+    "third_depth_laps": 100,
+    "to_review": 2,
+    "reached_by_plants": 0,
+    "splayed_laps": 0,
+    "laps_left_uncut": 0,
+    "laps_whose_walls_must_follow_a_turn": 0
+   },
+   "joints_to_review": 2,
+   "review_reasons": {
+    "four members meet here: each of these two is already cut from both faces, so this lap needs its own detail": 2
+   },
+   "collisions": [],
+   "seconds": 1.3
+  }
+ },
+ "v11": {
+  "band": "bold",
+  "title": "Opening to the front: front arch 6.0 m, back arch 4.0 m",
+  "detail": "Lantern base tilted 10 and crown ring 20 degrees, rising to the front; the front bay's hoops turned 12 degrees.",
+  "build": {
+   "members": 111,
+   "joints": {
+    "joints": 619,
+    "by_kind": {
+     "alongside": 12,
+     "base": 48,
+     "cross_lap": 366,
+     "crown_seat": 24,
+     "housing": 132,
+     "mitre": 6,
+     "paired_heads": 12,
+     "pier_mitre": 6,
+     "scarf": 13
+    },
+    "third_depth_laps": 72,
+    "to_review": 12,
+    "reached_by_plants": 0,
+    "splayed_laps": 0,
+    "laps_left_uncut": 0,
+    "laps_whose_walls_must_follow_a_turn": 0
+   },
+   "joints_to_review": 12,
+   "review_reasons": {
+    "the two run alongside each other here; no lap is set out": 12
+   },
+   "collisions": [],
+   "seconds": 1.3
+  }
+ },
+ "v12": {
+  "band": "bold",
+  "title": "Crown ring alone at the limit: tilted 30 degrees toward the front",
+  "detail": "Everything else as the baseline: how far the ring alone can go.",
+  "build": {
+   "members": 111,
+   "joints": {
+    "joints": 613,
+    "by_kind": {
+     "alongside": 12,
+     "base": 48,
+     "cross_lap": 366,
+     "crown_seat": 24,
+     "housing": 132,
+     "mitre": 6,
+     "paired_heads": 12,
+     "pier_mitre": 6,
+     "scarf": 7
+    },
+    "third_depth_laps": 64,
+    "to_review": 12,
+    "reached_by_plants": 0,
+    "splayed_laps": 0,
+    "laps_left_uncut": 0,
+    "laps_whose_walls_must_follow_a_turn": 0
+   },
+   "joints_to_review": 12,
+   "review_reasons": {
+    "the two run alongside each other here; no lap is set out": 12
+   },
+   "collisions": [],
+   "seconds": 1.3
+  }
+ }
+}
