@@ -1,0 +1,10 @@
+[
+ {"id": "torn-wide",             "label": "Wide torn paper"},
+ {"id": "torn-wide+plate",       "label": "Wide torn paper on a specimen plate"},
+ {"id": "torn-wide+grid",        "label": "Wide torn paper under a ruled grid"},
+ {"id": "torn-wide+faded",       "label": "Wide torn paper, faded print"},
+ {"id": "torn-wide+plate+faded", "label": "Specimen plate, wide torn, faded print"},
+ {"id": "scissor+plate",         "label": "Specimen plate, scissor cut"},
+ {"id": "scissor+faded",         "label": "Scissor cut, faded print"},
+ {"id": "torn+plate",            "label": "Specimen plate, narrow torn (for comparison)"}
+]

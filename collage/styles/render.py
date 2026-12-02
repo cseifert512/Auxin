@@ -104,21 +104,31 @@ def render(recipe, style_id, lay=None, name="recipe"):
     lay = lay or layout(recipe)
     ctx = {"W": lay["W"], "H": lay["H"], "seed": recipe.get("seed", 4), "paper": np.array(recipe.get("paper", [236, 233, 226]), np.float32)[::-1],
            "name": name, "S": lay["S"]}
-    return styles.STYLES[style_id]["fn"](lay["pieces"], ctx)
+    return styles.resolve(style_id)(lay["pieces"], ctx)
+
+def listed(fname):
+    """The style ids (or combinations) in styles.json / combos.json."""
+    return [e["id"] for e in json.load(open(os.path.join(HERE, fname), encoding="utf8"))]
 
 def main():
     import argparse, styles
     ap = argparse.ArgumentParser()
-    ap.add_argument("recipe"); ap.add_argument("--style"); ap.add_argument("--all", action="store_true")
+    ap.add_argument("recipe")
+    ap.add_argument("--style", help='one id or a combination, e.g. "torn-wide+plate"')
+    ap.add_argument("--all", action="store_true", help="every style in styles.json")
+    ap.add_argument("--combos", action="store_true", help="every combination in combos.json")
     ap.add_argument("--out", default=os.path.join(HERE, "out"))
     a = ap.parse_args()
     recipe = json.load(open(a.recipe, encoding="utf8"))
     name = os.path.splitext(os.path.basename(a.recipe))[0]
     d = os.path.join(a.out, name); os.makedirs(d, exist_ok=True)
     lay = layout(recipe)
-    ids = list(styles.STYLES) if a.all else [a.style or recipe.get("style", "clean")]
-    for sid in ids:
-        img = render(recipe, sid, lay, name)
+    if a.all: specs = listed("styles.json")
+    elif a.combos: specs = listed("combos.json")
+    else: specs = [a.style or recipe.get("style", "clean")]
+    for spec in specs:
+        sid = "+".join(styles.parse(spec))
+        img = render(recipe, spec, lay, name)
         p = os.path.join(d, sid + ".jpg")
         cv2.imwrite(p, np.clip(img, 0, 255).astype(np.uint8), [cv2.IMWRITE_JPEG_QUALITY, 93])
         print(p)

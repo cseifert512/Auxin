@@ -1,23 +1,28 @@
 # Collage styles
 
-Eight ways to cut and print the same collage. A style is chosen by its id: the recipe's `"style"` key
-(see `styles.json`), or `--style` on the command line.
+A style is an edge treatment plus zero or more finish layers. The recipe's `"style"` is one id, a list, or ids joined with `+`:
 
-    python -P render.py recipes/c1-living-meadow.json --style torn      # one style
-    python -P render.py recipes/c1-living-meadow.json --all             # all eight, same crop
-    python -P sheets.py                                                 # labelled sheets, overview, 1:1 detail
-    python -P test_styles.py                                            # the torn edge and the registry
+    "style": "torn"                       "style": ["torn-wide", "plate"]       "style": "scissor+faded"
 
-| id | what it is |
-|---|---|
-| clean | the tool's own cut (control) |
-| torn | torn paper, white fibrous deckle, lift shadow (`tear.py`) |
-| scissor | straight facets, thin white border |
-| strips | torn strips of muted stock behind torn pieces |
-| riso | two-ink halftone, out of register |
-| grid | ruled module over the clean cut, lattice over the building |
-| plate | specimen plate on graph paper, keylines, numbered leaders |
-| faded | torn paper on aged stock |
+| kind | id | what it is |
+|---|---|---|
+| edge | clean | the tool's own cut (control) |
+| edge | torn | torn paper, white fibrous deckle, lift shadow (`tear.py`) |
+| edge | torn-wide | the same tear with about twice the white margin |
+| edge | scissor | straight facets, thin white border |
+| layer | plate | graph-paper ground, hairline keylines, numbered leaders, legend |
+| layer | grid | ruled module and a fine lattice over the building |
+| layer | faded | aged print: lifted blacks, warm cast, dust |
+
+One edge at most. A layer used alone brings its natural edge (plate: keylined cut, grid: clean, faded: torn), so each
+single id renders exactly as before styles were composable (`baseline.json`, checked by `test_styles.py`).
+`strips` and `riso` are kept as single ids only; they were dropped by ruling and do not combine.
+
+    python -P render.py recipes/c1-living-meadow.json --style torn-wide+plate
+    python -P render.py recipes/c1-living-meadow.json --all        # styles.json
+    python -P render.py recipes/c1-living-meadow.json --combos     # combos.json
+    python -P sheets.py                                            # sheets, overview, 1:1 crops
+    python -P test_styles.py
 
 Assets (cut-outs, building renders) are not in git; they are read from the collage tool's working folder
 (`COLLAGE_ASSETS` overrides it) and never written. `out/` is git-ignored like the rest of the renders.

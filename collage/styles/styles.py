@@ -1,14 +1,12 @@
-"""The collage styles. Each is a function (pieces, ctx) -> float32 BGR page, registered under a style id.
+"""The collage styles, composable. A style is an edge treatment plus zero or more finish layers.
 
-ids (also listed, with a one-line description, in styles.json):
-  clean    the tool's own cut: a white margin, a soft shadow (the control)
-  torn     torn paper: white fibrous deckle, lift shadow, paper grain  (tear.py)
-  scissor  hand-scissor cut: straight facets, a thin white border, a hairline of shadow
-  strips   torn paper strips layered behind torn pieces
-  riso     two-ink halftone print, slightly out of register, on paper
-  grid     grid over growth: a ruled module over the clean cut, fine lattice over the building
-  plate    specimen plate on graph paper: keylines, numbered leaders, a legend
-  faded    torn paper printed on aged stock: lifted blacks, warm cast, dust
+  edges   clean | torn | torn-wide | scissor       how each cut piece is edged and lifted off the page
+  layers  plate | grid | faded                      the ground and finish: graph-paper plate, ruled grid, aged print
+
+A recipe's "style" is one id ("torn"), a list (["torn-wide", "plate"]) or the same joined with "+" ("torn-wide+plate").
+A layer on its own brings its natural edge (plate: keylined cut, grid: clean cut, faded: torn), so every single id
+renders exactly as before the styles became composable (baseline.json holds the proof). strips and riso are kept
+as single ids but were dropped by Daniel's ruling (1 Dec 2026) and cannot be combined.
 """
 import os, sys
 import numpy as np, cv2
@@ -86,17 +84,6 @@ def text(img, xy, s, size=20, fill=(48, 52, 50), bold=False, anchor="la"):
 def pretty(name):
     return name.replace("-", " ").capitalize()
 
-# ---------------------------------------------------------------- clean (control)
-
-@style("clean", "Clean cut (control)", "The tool's own cut: white margin, soft shadow.")
-def s_clean(pieces, ctx):
-    canvas = ground(ctx)
-    u8 = np.clip(canvas, 0, 255).astype(np.uint8)
-    canvas = u8.astype(np.float32)
-    for p in pieces:
-        # compose.over draws the shadow and the piece onto a float page in place
-        clean_over(canvas, p.rgba, p.x, p.y)
-    return canvas
 
 # ---------------------------------------------------------------- torn
 
@@ -116,11 +103,11 @@ def draw_torn(pieces, ctx, canvas, shadow=True, tone=None):
         paste(canvas, rgb, a, x, y)
     return canvas
 
-@style("torn", "Torn paper", "White fibrous deckle, lift shadow, paper grain.")
-def s_torn(pieces, ctx):
-    canvas = ground(ctx)
-    draw_torn(pieces, ctx, canvas)
-    return grain(canvas, ctx["seed"] + 9, 0.8)
+TORN_HALO = {   # torn-wide: the white margin about twice as wide (plants 6..24 px, building 4..13 px), a few more fibres
+    "torn": dict(halo_p=(3.0, 9.0), halo_b=(2.0, 4.5), fibres=1.0),
+    "torn-wide": dict(halo_p=(6.0, 18.0), halo_b=(4.0, 9.0), fibres=1.3)}
+
+# ---------------------------------------------------------------- scissor
 
 # ---------------------------------------------------------------- scissor
 
@@ -156,29 +143,27 @@ def _facets(core, eps, rng, jitter, S=3):
         cv2.fillPoly(out, [poly], 0 if hole else 255)
     return out
 
-@style("scissor", "Hand-scissor cut", "Straight facets, a thin white border, a hairline of shadow.")
-def s_scissor(pieces, ctx):
-    canvas = ground(ctx)
-    for p in pieces:
-        rng = np.random.default_rng(seed_of(ctx["name"], "scissor", p.name, p.idx))
-        S = 3
-        b = 5.0 if p.kind == "building" else 7.0
-        pad = int(b) + 6
-        core = cv2.copyMakeBorder(p.core, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=0)
-        eps_in, eps_out = (2.4, 3.2) if p.kind == "building" else (4.2, 5.0)
-        inner = _facets(core, eps_in, rng, 0.35, S)
-        wide = cv2.dilate(core, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (int(2 * b) | 1, int(2 * b) | 1)))
-        outer = _facets(wide, eps_out, rng, 0.55, S)
-        a_in = cv2.resize(inner, (core.shape[1], core.shape[0]), interpolation=cv2.INTER_AREA).astype(np.float32) / 255
-        a_out = cv2.resize(outer, (core.shape[1], core.shape[0]), interpolation=cv2.INTER_AREA).astype(np.float32) / 255
-        rgb = cv2.copyMakeBorder(p.rgba[..., :3], pad, pad, pad, pad, cv2.BORDER_REPLICATE).astype(np.float32)
-        white = np.array([240, 245, 247], np.float32) * (0.985 + 0.012 * np.random.default_rng(3).normal(0, 1, a_in.shape).astype(np.float32))[..., None]
-        col = rgb * a_in[..., None] + white * (1 - a_in[..., None])
-        x, y = p.x - pad, p.y - pad
-        drop_shadow(canvas, a_out, x, y, 2, 4, 3.2, 0.22)
-        drop_shadow(canvas, a_out, x, y, 0, 1, 0.9, 0.2)
-        paste(canvas, col, a_out, x, y)
-    return grain(canvas, ctx["seed"] + 9, 0.8)
+def scissor_piece(p, ctx, tone=None):
+    """The picture cut with scissors: straight facets, a thin white border. Returns (rgb, alpha, x, y)."""
+    rng = np.random.default_rng(seed_of(ctx["name"], "scissor", p.name, p.idx))
+    S = 3
+    b = 5.0 if p.kind == "building" else 7.0
+    pad = int(b) + 6
+    core = cv2.copyMakeBorder(p.core, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=0)
+    eps_in, eps_out = (2.4, 3.2) if p.kind == "building" else (4.2, 5.0)
+    inner = _facets(core, eps_in, rng, 0.35, S)
+    wide = cv2.dilate(core, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (int(2 * b) | 1, int(2 * b) | 1)))
+    outer = _facets(wide, eps_out, rng, 0.55, S)
+    a_in = cv2.resize(inner, (core.shape[1], core.shape[0]), interpolation=cv2.INTER_AREA).astype(np.float32) / 255
+    a_out = cv2.resize(outer, (core.shape[1], core.shape[0]), interpolation=cv2.INTER_AREA).astype(np.float32) / 255
+    rgb = cv2.copyMakeBorder(p.rgba[..., :3], pad, pad, pad, pad, cv2.BORDER_REPLICATE).astype(np.float32)
+    if tone is not None:
+        rgb = tone(rgb)
+    white = np.array([240, 245, 247], np.float32) * (0.985 + 0.012 * np.random.default_rng(3).normal(0, 1, a_in.shape).astype(np.float32))[..., None]
+    col = rgb * a_in[..., None] + white * (1 - a_in[..., None])
+    return col, a_out, p.x - pad, p.y - pad
+
+# ---------------------------------------------------------------- strips and riso (dropped by ruling, kept as single ids)
 
 # ---------------------------------------------------------------- strips
 
@@ -250,7 +235,7 @@ def s_riso(pieces, ctx):
     out = paper * (1 - d1[..., None] * (1 - INK1 / 255)) * (1 - d2[..., None] * (1 - INK2 / 255) * 0.92)
     return grain(out, ctx["seed"] + 9, 1.0)
 
-# ---------------------------------------------------------------- grid
+# ---------------------------------------------------------------- grid layer
 
 def ruled(ctx, canvas, major, minor_alpha=0.0, col=(92, 104, 98), alpha=0.2):
     H, W = canvas.shape[:2]
@@ -260,14 +245,10 @@ def ruled(ctx, canvas, major, minor_alpha=0.0, col=(92, 104, 98), alpha=0.2):
     for y in range(0, H, major):
         canvas[y:y + 1, :] = canvas[y:y + 1, :] * (1 - alpha) + c * alpha
 
-@style("grid", "Grid over growth", "A ruled module over the clean cut; a fine lattice where the building stands.")
-def s_grid(pieces, ctx):
+def grid_overlay(canvas, pieces, ctx):
+    """A ruled module over everything, a fine lattice over the building, register marks, grid references, one gold dimension line."""
     W, H = ctx["W"], ctx["H"]
     M = 108
-    canvas = ground(ctx)
-    for p in pieces:
-        clean_over(canvas, p.rgba, p.x, p.y)
-    # fine lattice over the building only: the cell a plant is read against
     b = next(p for p in pieces if p.kind == "building")
     bh, bw = b.core.shape
     lat = np.zeros((H, W), np.float32)
@@ -279,7 +260,6 @@ def s_grid(pieces, ctx):
     lat = cv2.GaussianBlur(lat, (0, 0), 0.6) * 0.30
     canvas = canvas * (1 - lat[..., None]) + np.array([60, 66, 62], np.float32) * lat[..., None]
     ruled(ctx, canvas, M, alpha=0.20)
-    # register marks at the module crossings, grid references along two edges, one gold dimension line (gold marks measurement)
     ink = np.array([62, 70, 66], np.float32)
     for x in range(M, W, M):
         for y in range(M, H, M):
@@ -294,12 +274,14 @@ def s_grid(pieces, ctx):
     cv2.line(canvas, (gx, b.y), (gx, b.y + bh), gold, 2, cv2.LINE_AA)
     for yy in (b.y, b.y + bh):
         cv2.line(canvas, (gx - 9, yy), (gx + 9, yy), gold, 2, cv2.LINE_AA)
-    return grain(canvas, ctx["seed"] + 9, 0.7)
+    return canvas
 
-# ---------------------------------------------------------------- plate
+# ---------------------------------------------------------------- plate layer
 
-@style("plate", "Specimen plate", "Graph paper, keylined cut-outs, numbered leaders and a legend.")
-def s_plate(pieces, ctx):
+PLATE_INK = (46, 52, 50)
+
+def plate_ground(ctx):
+    """Graph paper: a fine 18 px rule, a heavier one every fifth."""
     W, H = ctx["W"], ctx["H"]
     canvas = np.empty((H, W, 3), np.float32); canvas[:] = np.array([232, 238, 240], np.float32)
     canvas += tear.fibre_grain(H, W, np.random.default_rng(ctx["seed"] + 3))[..., None] * 1.0
@@ -311,32 +293,39 @@ def s_plate(pieces, ctx):
     for y in range(0, H, m1):
         a, c = (0.9, grid_major) if y % m5 == 0 else (0.55, grid_minor)
         canvas[y, :] = canvas[y, :] * (1 - a) + c * a
-    ink = (46, 52, 50)
+    return canvas
+
+def plate_cut(p, ctx, tone=None):
+    """The plate's own edge: a crisp cut with a hairline keyline. Returns (rgb, alpha, x, y)."""
+    rng = np.random.default_rng(seed_of(ctx["name"], "plate", p.name, p.idx))
+    pad = 8
+    core = cv2.copyMakeBorder(p.core, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=0)
+    S = 3
+    inner = _facets(core, 1.6, rng, 0.2, S)
+    wide = cv2.dilate(core, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)))
+    outer = _facets(wide, 2.2, rng, 0.3, S)
+    sz = (core.shape[1], core.shape[0])
+    a_in = cv2.resize(inner, sz, interpolation=cv2.INTER_AREA).astype(np.float32) / 255
+    a_out = cv2.resize(outer, sz, interpolation=cv2.INTER_AREA).astype(np.float32) / 255
+    key = np.clip(a_out - cv2.erode(a_out, np.ones((3, 3), np.uint8)), 0, 1)      # a hairline on the cut
+    rgb = cv2.copyMakeBorder(p.rgba[..., :3], pad, pad, pad, pad, cv2.BORDER_REPLICATE).astype(np.float32)
+    if tone is not None:
+        rgb = tone(rgb)
+    white = np.array([242, 246, 247], np.float32)
+    col = rgb * a_in[..., None] + white * (1 - a_in[..., None])
+    col = col * (1 - key[..., None] * 0.8) + np.array(PLATE_INK, np.float32) * key[..., None] * 0.8
+    return col, a_out, p.x - pad, p.y - pad
+
+def plate_marks(canvas, pieces, ctx):
+    """Numbered leaders off each plant, a frame, a title and a legend in the free band at the foot."""
+    W, H = ctx["W"], ctx["H"]
+    ink = PLATE_INK
     labels = []
     for p in pieces:
-        rng = np.random.default_rng(seed_of(ctx["name"], "plate", p.name, p.idx))
-        pad = 8
-        core = cv2.copyMakeBorder(p.core, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=0)
-        S = 3
-        inner = _facets(core, 1.6, rng, 0.2, S)
-        wide = cv2.dilate(core, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)))
-        outer = _facets(wide, 2.2, rng, 0.3, S)
-        sz = (core.shape[1], core.shape[0])
-        a_in = cv2.resize(inner, sz, interpolation=cv2.INTER_AREA).astype(np.float32) / 255
-        a_out = cv2.resize(outer, sz, interpolation=cv2.INTER_AREA).astype(np.float32) / 255
-        key = np.clip(a_out - cv2.erode(a_out, np.ones((3, 3), np.uint8)), 0, 1)      # a hairline on the cut
-        rgb = cv2.copyMakeBorder(p.rgba[..., :3], pad, pad, pad, pad, cv2.BORDER_REPLICATE).astype(np.float32)
-        white = np.array([242, 246, 247], np.float32)
-        col = rgb * a_in[..., None] + white * (1 - a_in[..., None])
-        col = col * (1 - key[..., None] * 0.8) + np.array(ink, np.float32) * key[..., None] * 0.8
-        x, y = p.x - pad, p.y - pad
-        drop_shadow(canvas, a_out, x, y, 1, 2, 1.8, 0.13)
-        paste(canvas, col, a_out, x, y)
         if p.kind == "plant":
             ys, xs = np.nonzero(p.core)
             if len(ys):
                 labels.append((p, p.x + int(xs.max()), p.y + int(ys.min())))
-    # numbered leaders: a short rule off the piece's upper right, a numeral in a ring
     n = 0
     names = []
     for p, ex, ey in labels:
@@ -347,7 +336,6 @@ def s_plate(pieces, ctx):
         cv2.circle(canvas, (cx, cy), 15, (242, 246, 247), -1, cv2.LINE_AA)
         cv2.circle(canvas, (cx, cy), 15, ink, 1, cv2.LINE_AA)
         canvas = text(canvas, (cx, cy), str(n), 16, ink, anchor="mm")
-    # legend and a frame, in the free band at the foot of the page
     fx0, fx1, fy0, fy1 = 40, W - 40, 40, H - 40
     cv2.rectangle(canvas, (fx0, fy0), (fx1, fy1), ink, 1, cv2.LINE_AA)
     canvas = text(canvas, (fx0 + 22, fy0 + 20), "PLATE 1", 22, ink, bold=True)
@@ -357,9 +345,9 @@ def s_plate(pieces, ctx):
     for i, (k, nm) in enumerate(names):
         col, row = i % 3, i // 3
         canvas = text(canvas, (fx0 + 22 + col * ((fx1 - fx0 - 44) // 3), ly + row * 26), f"{k:>2}  {pretty(nm)}", 18, ink)
-    return grain(canvas, ctx["seed"] + 9, 0.6)
+    return canvas
 
-# ---------------------------------------------------------------- faded
+# ---------------------------------------------------------------- faded layer
 
 def faded_tone(rgb):
     """An aged print: blacks lifted, saturation down, a warm cast, a trace of softness."""
@@ -370,12 +358,97 @@ def faded_tone(rgb):
     f = 0.19 + f * 0.70
     return cv2.GaussianBlur(np.clip(f, 0, 1) * 255, (0, 0), 0.55)
 
-@style("faded", "Faded print", "Torn paper on aged stock: lifted blacks, a warm cast, dust.")
-def s_faded(pieces, ctx):
-    canvas = ground(ctx) * np.array([0.97, 0.985, 1.0], np.float32)
-    draw_torn(pieces, ctx, canvas, tone=faded_tone)
+CAST = np.array([0.97, 0.985, 1.0], np.float32)
+
+def faded_finish(canvas, ctx):
+    """Dust on the print."""
     rng = np.random.default_rng(ctx["seed"] + 31)
     H, W = canvas.shape[:2]
     dust = (cv2.GaussianBlur(rng.normal(0, 1, (H, W)).astype(np.float32), (0, 0), 0.8) * 2.0 > 2.1).astype(np.float32)
-    canvas = canvas * (1 - 0.34 * dust[..., None]) + 0.34 * dust[..., None] * 240
-    return grain(canvas, ctx["seed"] + 9, 1.3)
+    return canvas * (1 - 0.34 * dust[..., None]) + 0.34 * dust[..., None] * 240
+
+# ---------------------------------------------------------------- the engine
+
+EDGES = ("clean", "torn", "torn-wide", "scissor")
+LAYERS = ("plate", "grid", "faded")
+NATURAL_EDGE = {"plate": "plate-cut", "grid": "clean", "faded": "torn"}   # what a layer used alone brings with it
+LABELS = {"clean": ("Clean cut (control)", "The tool's own cut: white margin, soft shadow."),
+          "torn": ("Torn paper", "White fibrous deckle, lift shadow, paper grain."),
+          "torn-wide": ("Wide torn paper", "The torn margin about twice as wide, so it reads at sheet size."),
+          "scissor": ("Hand-scissor cut", "Straight facets, a thin white border, a hairline of shadow."),
+          "plate": ("Specimen plate", "Graph paper, keylined cut-outs, numbered leaders and a legend."),
+          "grid": ("Grid over growth", "A ruled module over the clean cut; a fine lattice where the building stands."),
+          "faded": ("Faded print", "Torn paper on aged stock: lifted blacks, a warm cast, dust.")}
+
+def parse(spec):
+    """"torn-wide+plate", ["torn-wide", "plate"] or "torn" -> a list of ids, validated."""
+    ids = spec.split("+") if isinstance(spec, str) else list(spec)
+    ids = [i.strip() for i in ids if i.strip()]
+    if not ids:
+        raise ValueError("empty style")
+    if len(ids) == 1 and (ids[0] in LABELS or ids[0] in ("strips", "riso")):
+        return ids
+    bad = [i for i in ids if i not in EDGES + LAYERS]
+    if bad:
+        raise ValueError(f"unknown or uncombinable style id {bad}; edges {EDGES}, layers {LAYERS}")
+    if sum(i in EDGES for i in ids) > 1:
+        raise ValueError(f"one edge treatment at a time: {ids}")
+    if len(set(ids)) != len(ids):
+        raise ValueError(f"repeated id: {ids}")
+    return ids
+
+def retone(rgba, tone):
+    out = rgba.copy()
+    out[..., :3] = np.clip(tone(rgba[..., :3].astype(np.float32)), 0, 255).astype(np.uint8)
+    return out
+
+def paint_piece(canvas, p, ctx, edge, tone):
+    if edge == "clean":
+        clean_over(canvas, p.rgba if tone is None else retone(p.rgba, tone), p.x, p.y)   # draws its own shadow
+    elif edge in TORN_HALO:
+        rgb, a = torn_piece(p, ctx, tone=tone, **TORN_HALO[edge])
+        x, y = p.x - 36, p.y - 36
+        lift(canvas, a, x, y)
+        paste(canvas, rgb, a, x, y)
+    elif edge == "scissor":
+        col, a, x, y = scissor_piece(p, ctx, tone)
+        drop_shadow(canvas, a, x, y, 2, 4, 3.2, 0.22)
+        drop_shadow(canvas, a, x, y, 0, 1, 0.9, 0.2)
+        paste(canvas, col, a, x, y)
+    elif edge == "plate-cut":
+        col, a, x, y = plate_cut(p, ctx, tone)
+        drop_shadow(canvas, a, x, y, 1, 2, 1.8, 0.13)
+        paste(canvas, col, a, x, y)
+
+def compose_style(spec):
+    ids = parse(spec)
+    if len(ids) == 1 and ids[0] in ("strips", "riso"):
+        return STYLES[ids[0]]["fn"]
+    edges = [i for i in ids if i in EDGES]
+    layers = [i for i in ids if i in LAYERS]
+    edge = edges[0] if edges else NATURAL_EDGE[layers[0]]
+    def fn(pieces, ctx):
+        canvas = plate_ground(ctx) if "plate" in layers else ground(ctx)
+        if "faded" in layers:
+            canvas = canvas * CAST
+        elif edge == "clean" and not layers:
+            canvas = np.clip(canvas, 0, 255).astype(np.uint8).astype(np.float32)   # as the control always was
+        tone = faded_tone if "faded" in layers else None
+        for p in pieces:
+            paint_piece(canvas, p, ctx, edge, tone)
+        if "grid" in layers:
+            canvas = grid_overlay(canvas, pieces, ctx)
+        if "plate" in layers:
+            canvas = plate_marks(canvas, pieces, ctx)
+        if "faded" in layers:
+            canvas = faded_finish(canvas, ctx)
+        amount = 1.3 if "faded" in layers else 0.6 if "plate" in layers else 0.7 if "grid" in layers else (0.8 if edge != "clean" else 0)
+        return grain(canvas, ctx["seed"] + 9, amount) if amount else canvas
+    return fn
+
+for _sid, (_label, _about) in LABELS.items():
+    STYLES[_sid] = {"fn": compose_style([_sid]), "label": _label, "about": _about}
+
+def resolve(spec):
+    """The renderer for a recipe's "style" (one id, a list, or ids joined with +)."""
+    return compose_style(spec)

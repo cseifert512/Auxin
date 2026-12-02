@@ -10,9 +10,33 @@ import tear, styles
 
 def test_registry():
     ids = [s["id"] for s in json.load(open(os.path.join(HERE, "styles.json"), encoding="utf8"))]
-    assert ids == list(styles.STYLES), (ids, list(styles.STYLES))
+    assert set(ids) <= set(styles.STYLES), (ids, list(styles.STYLES))
     for r in os.listdir(os.path.join(HERE, "recipes")):
-        assert json.load(open(os.path.join(HERE, "recipes", r), encoding="utf8"))["style"] in ids
+        assert styles.parse(json.load(open(os.path.join(HERE, "recipes", r), encoding="utf8"))["style"])
+    for c in json.load(open(os.path.join(HERE, "combos.json"), encoding="utf8")):
+        assert styles.parse(c["id"]) == c["id"].split("+")
+
+def test_combination_rules():
+    assert styles.parse(["torn-wide", "plate"]) == ["torn-wide", "plate"]
+    assert styles.parse("scissor+faded") == ["scissor", "faded"]
+    for bad in ("torn+scissor", "plate+plate", "riso+plate", "nonsense", ""):
+        try: styles.parse(bad)
+        except ValueError: continue
+        raise AssertionError("accepted " + repr(bad))
+
+def test_single_ids_unchanged_by_composition():
+    """Each single id renders byte-identical to the render made before styles became composable (baseline.json).
+    Needs the collage assets; skipped without them."""
+    import hashlib, render, assets
+    base = json.load(open(os.path.join(HERE, "baseline.json"), encoding="utf8"))
+    recipe = json.load(open(os.path.join(HERE, base["recipe"]), encoding="utf8"))
+    if not os.path.isdir(assets.path("library")):
+        print("skip (no assets)"); return
+    lay = render.layout(recipe)
+    for sid, want in base["sha1"].items():
+        img = np.clip(render.render(recipe, sid, lay, "c1-living-meadow"), 0, 255).astype(np.uint8)
+        got = hashlib.sha1(cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 93])[1].tobytes()).hexdigest()
+        assert got == want, (sid, "changed")
 
 def disc():
     core = np.zeros((420, 420), np.uint8); cv2.circle(core, (210, 210), 120, 1, -1)
