@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Collage studio</title>
+<!-- Arrange cut-out plants on a clad snapshot, one at a time. Writes the same recipe compose.py reads,
+     and draws the same placement maths, so what is arranged here is what Render makes.
+     Served by serve.py: http://127.0.0.1:5320/collage/studio.html -->
+<style>
+:root{--paper:#ece9e2;--ink:#1d1d19;--muted:#1d1d1999;--rule:#1d1d1922;--leaf:#3f4a30;--gold:#d4b570}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#f6f5f1;color:var(--ink);font:14px/1.4 ui-sans-serif,system-ui,sans-serif}
+body{display:grid;grid-template-rows:auto 1fr;height:100vh}
+header{display:flex;gap:10px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--rule);flex-wrap:wrap}
+header h1{font:600 16px/1 ui-serif,Georgia,serif;margin:0 10px 0 0}
+button,select,input{font:inherit;color:inherit}
+button{border:1px solid var(--rule);background:#fff;border-radius:6px;padding:6px 11px;cursor:pointer}
+button:hover{border-color:var(--muted)}
+button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+button.primary{background:var(--leaf);color:#fff;border-color:var(--leaf)}
+select,input[type=text]{border:1px solid var(--rule);border-radius:6px;padding:6px 8px;background:#fff}
+.sp{flex:1}
+#status{color:var(--muted);font-size:13px}
+main{display:grid;grid-template-columns:200px minmax(0,1fr) 250px;min-height:0}
+#lib{overflow:auto;border-right:1px solid var(--rule);padding:10px}
+#lib h2,#insp h2{font:600 12px/1 ui-monospace,monospace;color:var(--muted);margin:4px 0 10px;text-transform:none}
+.cut{display:grid;grid-template-columns:56px 1fr;gap:8px;align-items:center;padding:6px;border-radius:8px;cursor:pointer;border:1px solid transparent}
+.cut:hover{background:#fff;border-color:var(--rule)}
+.cut.armed{background:#fff;border-color:var(--leaf);box-shadow:inset 3px 0 0 var(--leaf)}
+.cut img{width:56px;height:56px;object-fit:contain;background:var(--paper);border-radius:6px}
+.cut b{font-weight:600;font-size:13px}
+.cut small{display:block;color:var(--muted);font-size:11px}
+#stage{position:relative;min-height:0;overflow:hidden;background:#dcd9d2;display:grid;place-items:center}
+canvas{max-width:100%;max-height:100%;box-shadow:0 2px 14px #0002;cursor:default}
+canvas.placing{cursor:crosshair}
+canvas.dragging{cursor:grabbing}
+#hint{position:absolute;left:12px;bottom:10px;font-size:13px;color:var(--muted);background:#f6f5f1d9;padding:4px 8px;border-radius:6px}
+#insp{overflow:auto;border-left:1px solid var(--rule);padding:12px}
+.row{margin:0 0 12px}
+.row label{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-bottom:4px}
+.row input[type=range]{width:100%}
+.btns{display:flex;flex-wrap:wrap;gap:6px}
+.empty{color:var(--muted)}
+#shot{position:fixed;inset:0;background:#000c;display:none;place-items:center;z-index:9}
+#shot img{max-width:92vw;max-height:88vh;box-shadow:0 4px 30px #0008}
+#shot p{position:absolute;top:10px;left:14px;color:#fff;margin:0}
+kbd{font:11px ui-monospace,monospace;border:1px solid var(--rule);border-radius:3px;padding:0 4px;background:#fff}
+</style>
+<header>
+  <h1>Collage studio</h1>
+  <select id="recipes" aria-label="Open a recipe"></select>
+  <input id="name" type="text" size="14" aria-label="Recipe name">
+  <button id="save">Save</button>
+  <button id="render" class="primary">Render</button>
+  <button id="members">Members</button>
+  <span class="sp"></span>
+  <span id="status">loading</span>
+</header>
+<main>
+  <section id="lib"><h2>Cut-outs</h2><div id="cuts"></div></section>
+  <section id="stage"><canvas id="cv"></canvas><div id="hint"></div></section>
+  <aside id="insp"><h2>Selected</h2><div id="props"><p class="empty">Pick a cut-out on the left, then click on the building to place it. Click a placed one to change it.</p></div></aside>
+</main>
+<div id="shot"><p>Rendered by compose.py. Click to close.</p><img alt="Rendered collage"></div>
+<script type="module">
+const $ = s => document.querySelector(s);
+const cv = $("#cv"), ctx = cv.getContext("2d");
+const say = t => ($("#status").textContent = t);
+const img = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error(src)); i.src = src; });
+
+let R = null;              // the recipe being arranged
+let B = null;              // building: {cut, marks, byname, bh, W, H}
+const lib = new Map();     // id -> {img, alpha (Uint8ClampedArray), w, h, meta}
+let sel = -1, armed = null, showMembers = false, hoverMark = null, drag = null;
+
+/* ---------- loading ---------- */
+async function loadBuilding(name) {
+  const [raw, cut, marks] = await Promise.all([img(`out/${name}.png`), img(`out/${name}-cut.png`), fetch(`out/${name}.json`).then(r => r.json())]);
+  // the building's height on the page, measured as compose.py does (alpha > 8 in the raw render)
+  const c = new OffscreenCanvas(raw.width, raw.height), x = c.getContext("2d"); x.drawImage(raw, 0, 0);
+  const a = x.getImageData(0, 0, raw.width, raw.height).data;
+  let y0 = 1e9, y1 = -1;
+  for (let y = 0; y < raw.height; y++) for (let i = y * raw.width * 4 + 3, e = i + raw.width * 4; i < e; i += 4) if (a[i] > 8) { if (y < y0) y0 = y; y1 = y; break; }
+  B = { cut, marks: marks.marks, byname: Object.fromEntries(marks.marks.map(m => [m.name, m])), bh: y1 - y0, W: raw.width, H: raw.height, name };
+  cv.width = B.W; cv.height = B.H;
+}
+async function loadLibrary() {
+  const items = await fetch("/api/library").then(r => r.json());
+  await Promise.all(items.map(async m => {
+    const i = await img(`library/${m.id}.png`);
+    const c = new OffscreenCanvas(i.width, i.height), x = c.getContext("2d"); x.drawImage(i, 0, 0);
+    lib.set(m.id, { img: i, alpha: x.getImageData(0, 0, i.width, i.height).data, w: i.width, h: i.height, meta: m });
+  }));
+  $("#cuts").replaceChildren(...items.map(m => {
+    const d = document.createElement("div"); d.className = "cut"; d.dataset.id = m.id;
+    d.innerHTML = `<img src="library/${m.id}.png" alt=""><span><b>${m.id}</b><small>${m.credit || ""}</small></span>`;
+    d.onclick = () => arm(armed === m.id ? null : m.id);
+    return d;
+  }));
+}
+async function openRecipe(name) {
+  R = await fetch(`recipes/${name}.json`).then(r => r.json());
+  $("#name").value = name; sel = -1;
+  if (!B || B.name !== R.building) await loadBuilding(R.building);
+  R.items = R.items.filter(it => lib.has(it.asset));
+  props(); draw(); say(`${name}: ${R.items.length} cut-outs on ${R.building}`);
+}
+async function listRecipes(pick) {
+  const names = await fetch("/api/recipes").then(r => r.json());
+  $("#recipes").replaceChildren(...names.map(n => Object.assign(document.createElement("option"), { value: n, textContent: n })));
+  $("#recipes").value = pick || names.at(-1);
+}
+
+/* ---------- placement maths, the same as compose.py ---------- */
+function anchorPoint(it) {
+  if (typeof it.at === "string") { const [m, end] = it.at.split(":"); const k = B.byname[m]; return k ? k[end].slice(0, 2) : [B.W / 2, B.H / 2]; }
+  return [it.at[0] * B.W, it.at[1] * B.H];
+}
+function geom(it) {
+  const L = lib.get(it.asset), s = (it.height ?? 0.4) * B.bh / L.h, w = L.w * s, h = L.h * s;
+  const r = (it.rot || 0) * Math.PI / 180, nh = h * Math.abs(Math.cos(r)) + w * Math.abs(Math.sin(r));
+  const [x, y] = anchorPoint(it), dx = (it.dx || 0) * B.bh, dy = (it.dy || 0) * B.bh;
+  const anc = it.anchor || "bottom";
+  // compose.py rotates about the bottom centre, then sets the rotated box's bottom, top or middle on the point
+  const py = anc === "bottom" ? y + dy : anc === "top" ? y + dy + nh : y + dy + nh / 2;
+  return { L, s, w, h, r, px: x + dx, py, ax: x, ay: y };
+}
+function drawItem(it, i) {
+  const g = geom(it);
+  ctx.save();
+  ctx.translate(g.px, g.py); ctx.rotate(-g.r); if (it.flip) ctx.scale(-1, 1);
+  ctx.shadowColor = "rgba(60,55,50,.24)"; ctx.shadowBlur = 12; ctx.shadowOffsetX = 5; ctx.shadowOffsetY = 7;
+  ctx.drawImage(g.L.img, -g.w / 2, -g.h, g.w, g.h);
+  ctx.restore();
+  if (i === sel) {
+    ctx.save(); ctx.translate(g.px, g.py); ctx.rotate(-g.r);
+    ctx.strokeStyle = "#d4b570"; ctx.lineWidth = 3; ctx.setLineDash([10, 7]); ctx.strokeRect(-g.w / 2, -g.h, g.w, g.h);
+    ctx.restore();
+    ctx.fillStyle = "#d4b570"; ctx.beginPath(); ctx.arc(g.ax, g.ay, 9, 0, 7); ctx.fill();
+  }
+}
+function hitItem(x, y) {
+  for (let i = R.items.length - 1; i >= 0; i--) {
+    // front items are drawn last, so test them first
+    const order = drawOrder(); const k = order[i], it = R.items[k], g = geom(it);
+    const c = Math.cos(g.r), s = Math.sin(g.r), lx0 = x - g.px, ly0 = y - g.py;
+    let lx = lx0 * c - ly0 * s, ly = lx0 * s + ly0 * c;   // undo the rotation
+    if (it.flip) lx = -lx;
+    const u = Math.floor((lx + g.w / 2) / g.s), v = Math.floor((ly + g.h) / g.s);
+    if (u < 0 || v < 0 || u >= g.L.w || v >= g.L.h) continue;
+    if (g.L.alpha[(v * g.L.w + u) * 4 + 3] > 40) return k;
+  }
+  return -1;
+}
+const drawOrder = () => [...R.items.keys()].filter(k => R.items[k].layer === "back").concat([...R.items.keys()].filter(k => R.items[k].layer !== "back"));
+
+/* ---------- drawing ---------- */
+function draw() {
+  if (!R || !B) return;
+  const p = R.paper || [236, 233, 226];
+  ctx.fillStyle = `rgb(${p})`; ctx.fillRect(0, 0, B.W, B.H);
+  R.items.forEach((it, i) => it.layer === "back" && drawItem(it, i));
+  ctx.save(); ctx.shadowColor = "rgba(60,55,50,.2)"; ctx.shadowBlur = 10; ctx.shadowOffsetX = 4; ctx.shadowOffsetY = 6;
+  ctx.drawImage(B.cut, 0, 0); ctx.restore();
+  R.items.forEach((it, i) => it.layer !== "back" && drawItem(it, i));
+  if (showMembers || armed) {
+    for (const m of B.marks) for (const end of ["foot", "top"]) {
+      const [x, y] = m[end], hot = hoverMark && hoverMark.m === m && hoverMark.end === end;
+      ctx.beginPath(); ctx.arc(x, y, hot ? 16 : 9, 0, 7);
+      ctx.fillStyle = end === "foot" ? "rgba(63,74,48,.85)" : "rgba(212,181,112,.95)"; ctx.fill();
+      ctx.lineWidth = 3; ctx.strokeStyle = "#f6f5f1"; ctx.stroke();
+    }
+    if (hoverMark) {
+      const [x, y] = hoverMark.m[hoverMark.end];
+      ctx.font = "600 26px ui-monospace,monospace"; ctx.lineWidth = 6; ctx.strokeStyle = "#f6f5f1"; ctx.fillStyle = "#1d1d19";
+      const t = `${hoverMark.m.name} ${hoverMark.end}`; ctx.strokeText(t, x + 16, y - 14); ctx.fillText(t, x + 16, y - 14);
+    }
+  }
+}
+
+/* ---------- inspector ---------- */
+function props() {
+  const it = R && R.items[sel];
+  if (!it) { $("#props").innerHTML = `<p class="empty">Pick a cut-out on the left, then click on the building to place it. Click a placed one to change it, drag to move it.</p><p class="empty"><kbd>wheel</kbd> size · <kbd>F</kbd> flip · <kbd>B</kbd> behind or in front · <kbd>Del</kbd> remove</p>`; return; }
+  const at = typeof it.at === "string" ? it.at : `free (${it.at.map(v => v.toFixed(2)).join(", ")})`;
+  const credit = lib.get(it.asset)?.meta.credit || "";
+  $("#props").innerHTML = `
+    <p><b>${it.asset}</b><br><small class="empty">${credit}</small></p>
+    <p class="empty" style="font-size:12px">On ${at}</p>
+    <div class="row"><label>Size <span id="hv"></span></label><input id="h" type="range" min="0.05" max="1.6" step="0.01"></div>
+    <div class="row"><label>Turn <span id="rv"></span></label><input id="r" type="range" min="-180" max="180" step="1"></div>
+    <div class="row"><label>Sits on the point by its</label><div class="btns">${["bottom", "centre", "top"].map(a => `<button data-anc="${a}" class="${(it.anchor || "bottom") === a ? "on" : ""}">${a}</button>`).join("")}</div></div>
+    <div class="row"><div class="btns">
+      <button id="flip" class="${it.flip ? "on" : ""}">Flip</button>
+      <button id="layer">${it.layer === "back" ? "Behind building" : "In front"}</button>
+      <button id="up">Forward</button><button id="down">Backward</button>
+      <button id="dup">Duplicate</button><button id="del">Remove</button></div></div>`;
+  const h = $("#h"), r = $("#r");
+  h.value = it.height ?? 0.4; r.value = it.rot || 0; $("#hv").textContent = (+h.value).toFixed(2); $("#rv").textContent = r.value + "°";
+  h.oninput = () => { it.height = +h.value; $("#hv").textContent = (+h.value).toFixed(2); draw(); };
+  r.oninput = () => { it.rot = +r.value; $("#rv").textContent = r.value + "°"; draw(); };
+  $("#props").querySelectorAll("[data-anc]").forEach(b => b.onclick = () => { it.anchor = b.dataset.anc; props(); draw(); });
+  $("#flip").onclick = () => { it.flip = !it.flip; props(); draw(); };
+  $("#layer").onclick = () => { it.layer = it.layer === "back" ? "front" : "back"; props(); draw(); };
+  $("#up").onclick = () => move(1); $("#down").onclick = () => move(-1);
+  $("#dup").onclick = () => { R.items.push({ ...it, dx: (it.dx || 0) + 0.04 }); sel = R.items.length - 1; props(); draw(); };
+  $("#del").onclick = remove;
+}
+function move(d) { const j = sel + d; if (j < 0 || j >= R.items.length) return; [R.items[sel], R.items[j]] = [R.items[j], R.items[sel]]; sel = j; props(); draw(); }
+function remove() { if (sel < 0) return; R.items.splice(sel, 1); sel = -1; props(); draw(); }
+function arm(id) {
+  armed = id;
+  document.querySelectorAll(".cut").forEach(d => d.classList.toggle("armed", d.dataset.id === id));
+  cv.classList.toggle("placing", !!id);
+  $("#hint").textContent = id ? `Click on the building to place ${id}. Green dots are member feet, gold are tops; it snaps to the nearest.` : "";
+  draw();
+}
+
+/* ---------- pointer ---------- */
+const toCanvas = e => { const b = cv.getBoundingClientRect(); return [(e.clientX - b.left) * B.W / b.width, (e.clientY - b.top) * B.H / b.height]; };
+function nearestMark(x, y, within) {
+  let best = null, bd = within;
+  for (const m of B.marks) for (const end of ["foot", "top"]) { const d = Math.hypot(m[end][0] - x, m[end][1] - y); if (d < bd) { bd = d; best = { m, end }; } }
+  return best;
+}
+cv.addEventListener("pointermove", e => {
+  if (!R) return;
+  const [x, y] = toCanvas(e), snap = 40 * B.W / cv.getBoundingClientRect().width;
+  if (drag) {
+    const it = R.items[sel];
+    it.dx = drag.dx + (x - drag.x) / B.bh; it.dy = drag.dy + (y - drag.y) / B.bh; draw(); return;
+  }
+  const hm = (armed || showMembers) ? nearestMark(x, y, snap) : null;
+  if ((hm && hm.m) !== (hoverMark && hoverMark.m) || (hm && hm.end) !== (hoverMark && hoverMark.end)) { hoverMark = hm; draw(); }
+});
+cv.addEventListener("pointerdown", e => {
+  if (!R) return;
+  const [x, y] = toCanvas(e), snap = 40 * B.W / cv.getBoundingClientRect().width;
+  if (armed) {
+    const hm = nearestMark(x, y, snap);
+    R.items.push({ asset: armed, at: hm ? `${hm.m.name}:${hm.end}` : [+(x / B.W).toFixed(4), +(y / B.H).toFixed(4)],
+                   height: 0.3, anchor: hm && hm.end === "top" ? "centre" : "bottom", dx: 0, dy: 0, rot: 0, flip: false, layer: "front" });
+    sel = R.items.length - 1; arm(null); props(); draw(); return;
+  }
+  sel = hitItem(x, y); props(); draw();
+  if (sel >= 0) { const it = R.items[sel]; drag = { x, y, dx: it.dx || 0, dy: it.dy || 0 }; cv.setPointerCapture(e.pointerId); cv.classList.add("dragging"); }
+});
+cv.addEventListener("pointerup", () => { drag = null; cv.classList.remove("dragging"); });
+cv.addEventListener("wheel", e => {
+  if (sel < 0) return; e.preventDefault();
+  const it = R.items[sel]; it.height = Math.max(0.05, Math.min(1.6, (it.height ?? 0.4) * Math.exp(-e.deltaY * 0.001))); props(); draw();
+}, { passive: false });
+addEventListener("keydown", e => {
+  if (e.target.matches("input,select") || sel < 0) { if (e.key === "Escape") arm(null); return; }
+  const it = R.items[sel];
+  if (e.key === "Delete" || e.key === "Backspace") remove();
+  else if (e.key === "f" || e.key === "F") { it.flip = !it.flip; props(); draw(); }
+  else if (e.key === "b" || e.key === "B") { it.layer = it.layer === "back" ? "front" : "back"; props(); draw(); }
+  else if (e.key === "Escape") { sel = -1; props(); draw(); }
+});
+
+/* ---------- save and render ---------- */
+const nameOk = () => { const n = $("#name").value.trim(); if (!/^[\w-]+$/.test(n)) { say("Name the recipe with letters, digits, - or _"); return null; } return n; };
+async function save() {
+  const n = nameOk(); if (!n) return null;
+  const r = await fetch(`/api/recipe/${n}`, { method: "POST", body: JSON.stringify(R) });
+  if (!r.ok) { say("Could not save"); return null; }
+  await listRecipes(n); say(`Saved recipes/${n}.json`); return n;
+}
+$("#save").onclick = save;
+$("#render").onclick = async () => {
+  const n = await save(); if (!n) return;
+  say("Rendering with compose.py…");
+  const r = await fetch(`/api/compose/${n}`, { method: "POST" }), j = await r.json();
+  if (!r.ok) { say("Render failed: " + (j.error || "").split("\n").filter(Boolean).at(-1)); return; }
+  $("#shot img").src = j.jpg + "?t=" + Date.now(); $("#shot").style.display = "grid"; say(`Rendered out/${n}.jpg`);
+};
+$("#shot").onclick = () => ($("#shot").style.display = "none");
+$("#members").onclick = () => { showMembers = !showMembers; $("#members").classList.toggle("on", showMembers); draw(); };
+$("#recipes").onchange = () => openRecipe($("#recipes").value);
+
+try {
+  await loadLibrary(); await listRecipes("still-02"); await openRecipe($("#recipes").value);
+} catch (err) { say("Could not load: " + err.message); console.error(err); }
+</script>
+</html>

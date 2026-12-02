@@ -97,6 +97,17 @@ def depth_layer(d, pos, tol):
     keep = {lab[int(py * (h - 1)), int(px * (w - 1))] for px, py in pos} - {0}
     return np.isin(lab, list(keep)).astype(np.uint8)
 
+def sky_matte(img, mask, cloud_v=165):
+    """Remove sky (blue, or bright and colourless cloud) from a mask, for branches and stalks against the sky."""
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    hh, ss, vv = (hsv[..., i].astype(np.int16) for i in range(3))
+    sky = ((hh >= 92) & (hh <= 128) & (ss > 35) & (vv > 110)) | ((ss < 40) & (vv > cloud_v))
+    sky = cv2.morphologyEx(sky.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    m = (mask & (1 - sky)).astype(np.uint8)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(m, connectivity=8)
+    keep = np.zeros(n, bool); keep[1:] = st[1:, cv2.CC_STAT_AREA] > 0.0004 * m.size
+    return keep[lab].astype(np.uint8)
+
 def tear_frame(mask, seed, depth=70):
     """Where a plant runs off the photograph, tear it instead of leaving the camera's straight crop."""
     rng = np.random.default_rng(seed + 11)
@@ -161,9 +172,19 @@ def main():
     ap.add_argument("--mode", choices=["sam", "depth", "both"], default="sam",
                     help="sam: outline the thing under the point; depth: the near layer joined to the point")
     ap.add_argument("--tol", type=float, default=0.12, help="depth mode: how far behind the point still counts")
+    ap.add_argument("--sky", action="store_true", help="remove sky from the cut (branches against the sky)")
+    ap.add_argument("--cloud-v", type=int, default=165, help="with --sky: colourless pixels brighter than this are cloud (lower it for grey cloud)")
+    ap.add_argument("--crop", type=lambda s: [float(v) for v in s.split(",")], default=None,
+                    help="x0,y0,x1,y1 as fractions: cut only from this part of the photo; its edges tear like the frame's. Points stay in whole-photo fractions")
     a = ap.parse_args()
     os.makedirs(a.out_dir, exist_ok=True)
     img = load(a.image, a.long)
+    if a.crop:
+        x0, y0, x1, y1 = a.crop
+        H0, W0 = img.shape[:2]
+        img = img[int(y0 * H0):int(y1 * H0), int(x0 * W0):int(x1 * W0)].copy()
+        rel = lambda p: [(p[0] - x0) / (x1 - x0), (p[1] - y0) / (y1 - y0)]
+        a.point = [rel(p) for p in a.point]; a.neg = [rel(p) for p in a.neg]
     d = depth(img)
     iou = 0.0
     if a.mode in ("sam", "both"):
@@ -173,13 +194,15 @@ def main():
     if a.mode in ("depth", "both"):
         dl = depth_layer(d, a.point, a.tol)
         m = dl if a.mode == "depth" else (m | dl)
+    if a.sky:
+        m = sky_matte(img, m, a.cloud_v)
     m = tear_frame(m, a.seed)
     paper = torn(m, img, a.margin, a.seed)
     paper = tear_frame(paper, a.seed + 1, depth=10)
     rgba, box = compose(img, m, paper)
     cv2.imwrite(os.path.join(a.out_dir, a.id + ".png"), rgba)
     meta = {"id": a.id, "source": os.path.basename(a.image), "credit": a.credit, "licence": a.licence,
-            "points": a.point, "negative": a.neg, "sam_iou": round(iou, 3), "box_px": box,
+            "points": a.point, "negative": a.neg, "crop": a.crop, "sam_iou": round(iou, 3), "box_px": box,
             "size_px": [rgba.shape[1], rgba.shape[0]], "plant_share": round(float(m.mean()), 4)}
     with open(os.path.join(a.out_dir, a.id + ".json"), "w", encoding="utf8") as f:
         json.dump(meta, f, indent=2)

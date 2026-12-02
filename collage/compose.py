@@ -66,6 +66,10 @@ def main(path):
     al = b[..., 3:4].astype(np.float32) / 255
     rgb = b[..., :3].astype(np.float32) * al + PAPER * (1 - al)
     bldg = np.dstack([rgb, cv2.GaussianBlur(paper.astype(np.float32), (0, 0), 0.7) * 255]).astype(np.uint8)
+    # the studio draws this same cut, so what is arranged is what is rendered
+    cv2.imwrite(os.path.join(HERE, "out", r["building"] + "-cut.png"), bldg)
+    if r.get("cut_only"):
+        return
 
     credits = {"building": {"snapshot": marks["snapshot"], "variant": marks["variant"],
                             "patches": json.load(open(os.path.join(HERE, "textures", "textures.json")))},
@@ -128,4 +132,9 @@ def main(path):
     print(out + ".jpg")
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    if sys.argv[1] == "--cut":   # compose.py --cut bldg-patches: only the building's torn cut-out
+        tmp = os.path.join(HERE, "out", "_cut.json")
+        json.dump({"building": sys.argv[2], "items": [], "cut_only": True}, open(tmp, "w"))
+        main(tmp); os.remove(tmp)
+    else:
+        main(sys.argv[1])
