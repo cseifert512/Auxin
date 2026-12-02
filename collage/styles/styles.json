@@ -1,0 +1,10 @@
+[
+ {"id": "clean",   "label": "Clean cut (control)",   "about": "The tool's own cut: white margin, soft shadow."},
+ {"id": "torn",    "label": "Torn paper",            "about": "White fibrous deckle, lift shadow, paper grain."},
+ {"id": "scissor", "label": "Hand-scissor cut",      "about": "Straight facets, a thin white border, a hairline of shadow."},
+ {"id": "strips",  "label": "Layered torn strips",   "about": "Torn strips of muted stock behind torn pieces."},
+ {"id": "riso",    "label": "Riso duotone",          "about": "Two-ink halftone, a little out of register, on paper."},
+ {"id": "grid",    "label": "Grid over growth",      "about": "A ruled module over the clean cut; a fine lattice where the building stands."},
+ {"id": "plate",   "label": "Specimen plate",        "about": "Graph paper, keylined cut-outs, numbered leaders and a legend."},
+ {"id": "faded",   "label": "Faded print",           "about": "Torn paper on aged stock: lifted blacks, a warm cast, dust."}
+]

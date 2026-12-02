@@ -1,0 +1,118 @@
+{
+ "building": "bldg-patches",
+ "paper": [
+  236,
+  233,
+  226
+ ],
+ "margin": 6,
+ "seed": 7,
+ "aspect": [
+  1,
+  1
+ ],
+ "pad": 0.06,
+ "out_w": 2160,
+ "items": [
+  {
+   "asset": "birches",
+   "at": "R1.ring.top:top",
+   "height": 0.9,
+   "anchor": "bottom",
+   "dy": 0.1,
+   "layer": "back"
+  },
+  {
+   "asset": "pine-crown",
+   "at": "R1.B5.arch.R:foot",
+   "height": 0.22,
+   "anchor": "bottom",
+   "dy": 0.02,
+   "layer": "back"
+  },
+  {
+   "asset": "foxglove",
+   "at": "R1.B6.arch.R:foot",
+   "height": 0.7,
+   "anchor": "bottom",
+   "dx": -0.04,
+   "dy": 0.03
+  },
+  {
+   "asset": "teasel-dry",
+   "at": "R1.B1.arch.L:foot",
+   "height": 0.42,
+   "anchor": "bottom",
+   "dx": 0.02,
+   "dy": 0.03,
+   "rot": 8
+  },
+  {
+   "asset": "honeysuckle",
+   "at": "R1.B2.arch.L:top",
+   "height": 0.16,
+   "anchor": "centre",
+   "dx": -0.05
+  },
+  {
+   "asset": "wisteria",
+   "at": "R1.B1.arch.R:top",
+   "height": 0.38,
+   "anchor": "top",
+   "dx": 0.02
+  },
+  {
+   "asset": "wild-carrot",
+   "at": "R1.B1.arch.R:foot",
+   "height": 0.3,
+   "anchor": "bottom",
+   "dy": 0.05
+  },
+  {
+   "asset": "seedstalk",
+   "at": "R1.B2.arch.R:foot",
+   "height": 0.45,
+   "anchor": "bottom",
+   "dy": 0.03
+  },
+  {
+   "asset": "ox-eye-daisy",
+   "at": "R1.B2.arch.L:foot",
+   "height": 0.13,
+   "anchor": "bottom",
+   "dx": 0.04,
+   "dy": 0.07
+  },
+  {
+   "asset": "cornflower",
+   "at": "R1.B2.arch.L:foot",
+   "height": 0.11,
+   "anchor": "bottom",
+   "dx": 0.14,
+   "dy": 0.05
+  },
+  {
+   "asset": "dandelion-clock",
+   "at": [
+    0.79,
+    0.37
+   ],
+   "height": 0.12,
+   "anchor": "centre"
+  },
+  {
+   "asset": "haw-pair",
+   "at": "R1.B5.arch.L:top",
+   "height": 0.07,
+   "anchor": "top",
+   "dy": 0.02
+  }
+ ],
+ "style": "torn",
+ "detail": [
+  0.05,
+  0.5,
+  0.34,
+  0.8
+ ]
+}
