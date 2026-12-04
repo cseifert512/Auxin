@@ -1,3 +1,6 @@
 __pycache__/
 *.pyc
 *.blend1
+
+# costing sets: made by scripts/costing_set.py from a snapshot, and remade the same from it
+output/costing/

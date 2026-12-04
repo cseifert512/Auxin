@@ -372,6 +372,43 @@ Two things it found about the generator, which any drawing of a changing room ha
   then up to 5 m longer or shorter in the next state. On the first tour this happens at 24 of 54 steps. Ribs are
   therefore measured from their heads, so that the part two states share is compared like for like.
 
+## A costing set for a fabricator
+
+`scripts/costing_set.py <snapshot>` makes what a timber fabricator needs to give a first price, from a snapshot and
+nothing else. No Blender, about a minute. It reads `../releases/<snapshot>/`, changes nothing there, and writes
+`output/costing/<snapshot>/`, which git ignores: the set is remade the same from the snapshot.
+
+```bash
+pip install openpyxl ezdxf rhino3dm        # once; numpy, scipy and matplotlib are needed too
+python scripts/costing_set.py six-bay-radial-v1 --date "4 December 2026"
+```
+
+| File | What it is |
+|---|---|
+| `<snapshot>-drawings.pdf` | A3 sheets: cover and notes, the model's renders where there are any, plan, elevation and section, where each part type is, one sheet a part type, the schedule, the joints |
+| `<snapshot>-schedule.xlsx` | Part types, every member, joints |
+| `<snapshot>-centrelines.dxf` | Centre lines as splines (the snapshot's exact curves) and each member's edges, in millimetres |
+| `<snapshot>-model.3dm` | The same for Rhino, with each member's four faces as surfaces |
+
+A bender prices a curved member from its section, its length, how tightly it bends and whether it bends one way or
+two. `costing/analysis.py` measures exactly that on the snapshot's own curves: each member's bending in the
+direction of its section's depth and in the direction of its width, and how far its section turns along it. Members
+that are the same shape, or mirror images, are one part type: `six-bay-radial-v1` is 111 members in 13.
+
+Two things it found, which anyone reading a snapshot's `members.csv` should know:
+
+- **`min_bend_radius_m` is the radius at one point, and that point is a join.** A centre line is a chain of short
+  cubics and its bend steps where two meet. A rib of `six-bay-radial-v1` is scheduled at 0.68 m, and is under 0.8 m
+  for 20 mm of its 6.5 m. Read over half a metre, as a template would read it, its tightest bend is 1.29 m. The
+  costing set schedules that, with the radius at a point beside it. It refits nothing: a smooth curve through the
+  same anchors leaves the centre lines by up to 11 mm. Fairing the curves belongs in the generator.
+- **Two laps on a closed ring are scheduled as long as the ring** (`joints.csv`, `R1.ring.fine` with two ribs:
+  24.029 m). The set leaves them out of the lap lengths it quotes.
+
+The line drawings are the members' sections swept along their centre lines, with hidden lines removed
+(`costing/hidden.py`). Joints are counted and described from the joint schedule, and seen in the renders; they are
+not cut into the line drawings.
+
 ## Regenerate the scene
 
 In Blender (5.1 or later), from the Python console, the Text Editor or the MCP connector:
@@ -454,6 +491,8 @@ bower/blender_scene.py          writes the design into Blender, at outline, draf
 bower/blender_ui.py             the panel: sliders, live handles, rebuild buttons
 scripts/                        entry points run inside Blender
 scripts/tour_states.py          every state between a list of forms, and a trial building at each (no Blender)
+scripts/costing_set.py          a costing set for a fabricator from a snapshot: drawings, schedule, DXF, 3dm (no Blender)
+costing/                        what that script is made of: measuring, hidden-line drawing, sheets, exports
 tests/                          geometry, topology and timber tests
 output/bower_v1.blend           the scene as last saved
 output/member_schedule.csv      one row per primary member
