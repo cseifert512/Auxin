@@ -438,6 +438,15 @@ Two faults the first set found in `six-bay-radial-v1`, both since put right in t
 - **Two laps on a closed ring were scheduled as long as the ring** (24.029 m), because they sat where the ring's
   curve starts and ends. `joints.py` now measures a lap across that point like any other: 0.2 m.
 
+One thing the set says of `six-bay-radial-v3` that the generator does not yet answer: **how the lattice goes
+together.** The walls of a lap are the sides of the member that crosses, which stand square to the roof there, so
+the outer member goes on along the roof's normal at that lap, give or take 1.6 degrees (a 3 mm clearance over a
+notch 110 deep). A member that lies outside two or more others goes on to all of them at once. `Snapshot.entry()`
+in `costing/analysis.py` asks whether one straight line serves all of those laps: for none of the 78 such members
+does it, because the roof turns by up to 63 degrees between the laps of one member. Which member lies outside
+which never runs in a loop, so there is an order to place them in. The joints sheet says all this and asks the
+fabricator how they would have it go together: shorter pieces, or laps cut to one line of entry.
+
 ## Regenerate the scene
 
 In Blender (5.1 or later), from the Python console, the Text Editor or the MCP connector:

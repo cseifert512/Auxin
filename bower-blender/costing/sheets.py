@@ -252,7 +252,7 @@ def cover(book: Book, axon: hidden.Drawing, files: list[str], contents: list[str
     s.heading(x, y, "Notes", 8.5)
     notes = [
         "Concept geometry, for budget pricing only. Not for fabrication.",
-        "Sections, joint depths and clearances are provisional. No structural design has been done.",
+        "Sections, joint depths and clearances are provisional. No structural design has been done: no loads have been worked out, among them the weight of the plants and the wind on them in full leaf.",
         "Dimensions are in millimetres; levels are in millimetres above the floor.",
         "Section: h is the depth, square to the roof surface, and b the width, in the roof surface. Arch: h is in the plane of the arch. Crown ring: h is vertical.",
         "Lengths are on the centre line. Volumes are net.",
@@ -660,7 +660,7 @@ def schedule_sheet(book: Book) -> None:
     if arch and (arch.rep.width, arch.rep.depth) == (0.26, 0.4):
         slim = 0.18 * 0.30 * sum(x.length for x in arch.members)
         full = sum(x.width * x.depth * x.length for x in arch.members)
-        notes.append(f"Alternative we are considering: AR1 at 180 × 300 in place of 260 × 400, with nothing else changed. Net volume of the arches {slim:.2f} m³ in place of {full:.2f}, and of the whole {volume - full + slim:.2f} m³ in place of {volume:.2f}. A price for both would help us.")
+        notes.append(f"Alternative we are considering: AR1 at 180 × 300 in place of 260 × 400, with nothing else changed. Net volume of the arches {slim:.2f} m³ in place of {full:.2f}, and of the whole {volume - full + slim:.2f} m³ in place of {volume:.2f}. A price for both would help us. Neither size has been checked by an engineer, and the smaller is much the weaker.")
     y -= 6
     for n, note in enumerate(notes, 1):
         s.text(14, y, f"{n}", size=7, color=SOFT)
@@ -711,12 +711,24 @@ def joint_sheet(book: Book) -> None:
         if joints.get("splayed_laps")
         else ""
     )
+    entry = snap.entry()
+    together = ""
+    if entry["members"] and entry["free"] < entry["members"]:
+        few = "none" if not entry["free"] else f"only {entry['free']}"
+        order = "The members can be placed one after another, inner ones first: nowhere do they lie over each other in a loop. " if entry["ordered"] else ""
+        together = (
+            f"How the lattice goes together is not worked out. {order}But a lap's walls stand square to the roof where it is cut, and the roof curves: "
+            f"{few} of the {entry['members']} members that are lowered on to two or more others goes on along one straight line within the clearance. "
+            f"Between the laps of one member the roof turns by up to {entry['turn_deg']:.0f}°. As modelled, a long member would have to come in shorter pieces, "
+            "or its laps be cut to one line of entry.\n \n"
+        )
     y = s.paragraph(
         14,
         y - 6,
         f"A half lap is cut to half the depth of the section (110 in a section 220 deep). Where a member is crossed on both faces at one place it keeps the middle third and the two laps are a third deep: {joints.get('third_depth_laps', 0)} of the laps. "
         "The walls of a lap follow the sides of the member that crosses, which is itself curved, with a clearance of 3. The model treats every joint as machined to the true shape of what it receives.\n \n"
         + splayed
+        + together
         + "The joints are set out by the model and are provisional. They locate the members. How each is fixed (screws, bolts, steel) is not designed, and nothing here is a structural check.",
         width=170,
         size=7.5,
@@ -727,9 +739,9 @@ def joint_sheet(book: Book) -> None:
     questions = [
         "At these sections, which radii can you bend with your usual laminations, and where does the price step up as the radius tightens?",
         "The lattice members bend two ways and twist. Would you bend them to shape, or bend a simpler blank and mill the rest? What does each cost?",
-        "Which of these joints would you machine, and which would you rather we changed or left to site?",
-        "The longest piece you would make and deliver, and where you would splice the hoops and rings.",
-        "Species and treatment for a structure that stands outdoors uncovered, and the life you would expect of it.",
+        "Which of these joints would you machine, and which would you rather we changed or left to site? How would you want the lattice to go together?",
+        "The longest piece you would make and deliver, and where and how you would splice the hoops and rings: glued in your works, or joined on site.",
+        "Species, glue and treatment for a structure that stands outdoors uncovered and is grown over by climbing plants, so that the timber stays damp and water can lie in the joints. Should the laps drain? What life would you expect of it?",
         "What you would change in this geometry to bring the price down the most.",
     ]
     yq = 271
