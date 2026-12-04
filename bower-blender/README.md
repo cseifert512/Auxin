@@ -399,11 +399,12 @@ Two things it found, which anyone reading a snapshot's `members.csv` should know
 
 - **`min_bend_radius_m` is the radius at one point, and that point is a join.** A centre line is a chain of short
   cubics and its bend steps where two meet. A rib of `six-bay-radial-v1` is scheduled at 0.68 m, and is under 0.8 m
-  for 20 mm of its 6.5 m. Read over half a metre, as a template would read it, its tightest bend is 1.29 m. The
+  for under 40 mm of its 6.5 m. Read over half a metre, as a template would read it, its tightest bend is 1.29 m. The
   costing set schedules that, with the radius at a point beside it. It refits nothing: a smooth curve through the
   same anchors leaves the centre lines by up to 11 mm. Fairing the curves belongs in the generator.
 - **Two laps on a closed ring are scheduled as long as the ring** (`joints.csv`, `R1.ring.fine` with two ribs:
-  24.029 m). The set leaves them out of the lap lengths it quotes.
+  24.029 m). Both sit on the ring's seam, where its curve starts and ends; every other lap is 0.10 to 0.25 m. The set
+  leaves the two out of the lap lengths it quotes.
 
 The line drawings are the members' sections swept along their centre lines, with hidden lines removed
 (`costing/hidden.py`). Joints are counted and described from the joint schedule, and seen in the renders; they are
