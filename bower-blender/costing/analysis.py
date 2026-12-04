@@ -11,14 +11,15 @@ whose depth axis is given along it, so its bending splits exactly into two parts
 and its twist is how fast the depth axis turns about the centre line. All three are measured on
 the snapshot's exact Bezier curves, not on sampled points.
 
-A centre line in a snapshot is a chain of short cubics, and its bend steps at every join. The
-tightest radius at a single point (which is what the snapshot's own member schedule gives) is
-therefore tighter than the piece is as a whole: a rib is under 800 mm radius for 20 mm of its
-length. So a radius is also measured as a template would read it, over a gauge length of half a
-metre: the circle through the points a quarter of a metre either side of a station, which is
-close to what a smooth curve through the same anchors gives. That is the radius scheduled first,
-with the radius at a point beside it. Nothing is refitted or smoothed: a smooth curve put
-through the same anchors leaves the snapshot's centre lines by up to 11 mm.
+A centre line in a snapshot is a chain of short cubics. In a snapshot made since the model's
+curves were faired (December 2026) the bend runs through every join without a step, and the
+tightest radius at a point is the piece's own. In an earlier one the bend steps at every join,
+so the tightest radius at a single point is tighter than the piece is as a whole: a rib is under
+800 mm radius for under 40 mm of its length. `Member.step` is the largest step in a member's
+bend at a join, and `Snapshot.fair` says whether any member has one. A radius is also measured
+as a template would read it, over a gauge length of half a metre: the circle through the points
+a quarter of a metre either side of a station. That is the radius scheduled first, with the
+radius at a point beside it. Nothing is refitted or smoothed here.
 
 Members that are the same shape, or mirror images of each other, are one part type: one bending
 form, or a form and its mirror.
@@ -34,6 +35,7 @@ from pathlib import Path
 import numpy as np
 from scipy.interpolate import CubicSpline
 
+FAIR_STEP = 0.01  # 1/m: a step in bend smaller than this at a join is none. A snapshot's control points are rounded to 0.01 mm, which alone leaves up to 0.002; an unfaired rib steps by over 1
 FAMILY_ORDER = ("arch", "hoop", "rib", "fill", "fine", "ring", "crown")
 MARK = {"arch": "AR", "hoop": "HP", "rib": "RB", "fill": "FL", "fine": "FN", "ring": "RG", "crown": "CR"}
 FAMILY_NAME = {
@@ -78,6 +80,7 @@ class Member:
     tau: np.ndarray = None  # twist rate, rad/m
     kd_gauge: np.ndarray = None  # the same two curvatures read over the gauge length; NaN within half a gauge of an open end
     kw_gauge: np.ndarray = None
+    step: float = 0.0  # the largest step in bend at a join of the centre line, 1/m
     scarfs: list = field(default_factory=list)  # (station, length) of each splice
     ends: tuple = ("", "")
     mark: str = ""
@@ -198,8 +201,25 @@ def _evaluate(bezier: np.ndarray):
     return np.vstack(P), np.vstack(T), np.vstack(K)
 
 
+def _bend_step(bezier: np.ndarray, closed: bool) -> float:
+    """The largest step in bend where two of a chain's cubics meet, 1/m: nothing, on a fair curve."""
+
+    def bend(vel, acc):
+        return np.cross(np.cross(vel, acc), vel) / np.linalg.norm(vel) ** 4
+
+    ends = []
+    for a, b in zip(bezier[:-1], bezier[1:]):
+        p0, p1, p2, p3 = a[0], a[2], b[1], b[0]
+        ends.append((bend(3 * (p1 - p0), 6 * (p2 - 2 * p1 + p0)), bend(3 * (p3 - p2), 6 * (p3 - 2 * p2 + p1))))
+    steps = [np.linalg.norm(after[0] - before[1]) for before, after in zip(ends[:-1], ends[1:])]
+    if closed and len(ends) > 1:
+        steps.append(np.linalg.norm(ends[0][0] - ends[-1][1]))
+    return float(max(steps, default=0.0))
+
+
 def _measure(m: Member, points: np.ndarray, depth_axes: np.ndarray) -> None:
     m.P, m.T, K = _evaluate(m.bezier)
+    m.step = _bend_step(m.bezier, m.closed)
     m.s = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(m.P, axis=0), axis=1))])
     sampled = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))])
     sampled *= m.s[-1] / sampled[-1]
@@ -300,10 +320,17 @@ class Snapshot:
     members: list
     joints: list
     types: list
+    milled: dict | None = None  # member ID -> (vertices, triangles): the finished timbers, where the snapshot has them
+    edges: dict | None = None  # member ID -> the drawn edges of its finished timber
 
     @property
     def by_id(self) -> dict:
         return {m.id: m for m in self.members}
+
+    @property
+    def fair(self) -> bool:
+        """True where no member's bend steps at a join of its centre line."""
+        return max(m.step for m in self.members) < FAIR_STEP
 
 
 def _same_shape(a: Member, b: Member) -> bool:
@@ -384,4 +411,12 @@ def load(folder: Path) -> Snapshot:
             for m in g:
                 m.mark = mark
             types.append(PartType(mark, family, g, Counter(m.hand for m in g)))
-    return Snapshot(manifest["name"], folder, manifest, design, members, joints, types)
+    finished = edges = None
+    if (folder / "bower.glb").exists():
+        from . import milled
+
+        meshes = milled.read(folder / "bower.glb")
+        if all(m.id in meshes for m in members):
+            finished = {m.id: meshes[m.id] for m in members}
+            edges = {key: milled.edges(*mesh) for key, mesh in finished.items()}
+    return Snapshot(manifest["name"], folder, manifest, design, members, joints, types, finished, edges)

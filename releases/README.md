@@ -13,6 +13,7 @@ snapshot under a new name.
 | `six-bay-v1` | 2026-11-14 | One six-bay room, every joint milled. Source commit `342d327`, tag `model/six-bay-v1`. |
 | `six-bay-radial-v1` | 2026-11-14 | The same room set out regularly: piers on one 6.2 m circle about the crown, equal bays, one apex height (4.6 m), so every bay is the same and each is its own mirror image. From `design/six_bay_radial.json`. Made on `5ee3b94` plus work not yet committed; not tagged yet. |
 | `six-bay-radial-v2` | 2026-11-14 | The same room, centre lines unchanged, with 18 of its 390 cross laps cut splayed: the laps a grown planting showed a clinging plant gets to (`bower-blender` README, "Joints the plants reach"). The joint schedule notes those 18, and 4 housings that still want a detail. Every member is milled and closed. One of the 18 does not come out clean (`R1.fine.ccw.08` with `R1.B3.hoop1`: the two still overlap by 1.8 mm at the closer fit), beside the six laps that were already not clean in v1. Made in a windowless Blender on `17eff3e` plus the scripts that made it; not tagged. |
+| `six-bay-radial-v3` | 2026-12-04 | The room of `six-bay-radial-v2`, with the same members, sections and 631 joints, and its curves made fair: no member's bend steps from one radius to another, round the closed rings as well, and no section turns at a rate that steps, which had creased the edges of a hoop by up to 9 degrees (`bower-blender` README, "Fair curves"). Legs are exactly straight to a knee 0.8 m below the pier's top, and an arch's bend grows over 0.3 m where its leg ends. Centre lines have moved, by up to 16 mm in a hoop where it turns into its leg and by under 7 mm elsewhere, so this is a new model and not v2 redrawn: tightest radii 0.99 m (hoop), 1.04 m (rib), 1.63 m (arch). The two laps on a ring's seam are scheduled at their true 0.2 m. Meshes are swept at 40 mm stations in place of 80, and every lap comes out clean, the one v2 names included. Every member is milled and closed, no collisions. Made with Blender 5.3.0 as a Python module (see Making one), source commit `044133d`, tag `model/six-bay-radial-v3`. The costing set is made from this one. |
 | `six-bay-radial-open-pier` | 2026-11-14 | A study, not a design that has been chosen: the room of `six-bay-radial-v1` with the ring that the lattice's legs stand on at each pier opened to 1.2 m, so that the plants at a pier stand further apart. It exists so that the drawings can show that room; its joints are as v1 cuts them. Every member is milled and closed; 18 laps do not come out clean. Made in a windowless Blender on `1788fd0` from the design the trial of it was grown on; not tagged. |
 | `six-bay-meadow-v1` | 2026-11-15 | The opened-pier room standing on sloping ground: a site that falls 1 in 25, with each pier's legs cut to that pier's own level (`foot_z_m`, 0 to 0.48 m below the highest pier), so no platform is levelled for it. Nothing above the feet has moved; seven hoops are long enough to gain a scarf (620 joints). From `design/six_bay_meadow.json`, source commit `45d6fd8`, tag `model/six-bay-meadow-v1`. For `bower-blender/studies/inhabited-room/`, where its site is. |
 | `six-bay-meadow-v2` | 2026-11-15 | The same room on the same sloping ground with slimmer arches, 180 by 300 mm in place of 260 by 400, so that they read as kin to the lattice they carry: the arches go from 45% of the timber to 30% (13.7 m3 in all, from 17.4). The same 620 joints, meshes closed, no collisions. A provisional section, not an engineered one. From `design/six_bay_meadow.json`, source commit `146c23a`, tag `model/six-bay-meadow-v2`. The inhabited-room study and its grown run use this one. |
@@ -69,3 +70,19 @@ runpy.run_path(r"C:\BOWER\Auxin\bower-blender\scripts\export_snapshot.py")["main
 
 The script rebuilds the scene from `design.json` first, so a snapshot is what
 the source generates. Then commit the folder and tag it `model/<name>`.
+
+Without a window, `scripts/export_headless.py` does the same and writes how it
+went to `bower-blender/output/export_<name>.log`:
+
+```bash
+blender --background --factory-startup --python scripts/export_headless.py -- <name> <design file> <git commit>
+```
+
+It needs Blender's Python and not the application. Where Blender is not
+installed, its module from PyPI will do, in an environment of its own outside the repository
+(`six-bay-radial-v3` was made this way, with `bpy` 5.3.0 on Python 3.13):
+
+```bash
+python -m venv ~/bpy-env && ~/bpy-env/Scripts/pip install bpy==5.3.0
+cd bower-blender && ~/bpy-env/Scripts/python scripts/export_headless.py -- <name> <design file> <git commit>
+```

@@ -1,13 +1,16 @@
 """The costing set's files for CAD and for a spreadsheet, beside the drawings.
 
     <snapshot>-centrelines.dxf   every centre line as a spline (the snapshot's exact curve) and each
-                                 member's four edges as 3D polylines, on a layer for each part type
-    <snapshot>-model.3dm         the same for Rhino: centre lines as curves, each member's four faces
-                                 as surfaces in one group, named by member
+                                 member's edges as 3D lines and polylines (within 0.5 mm of the model's), on a
+                                 layer for each part type
+    <snapshot>-model.3dm         the same for Rhino: centre lines as curves, and each member as a
+                                 solid, named by member
     <snapshot>-schedule.xlsx     part types, every member, and the joints
 
 All in millimetres, Z up, origin on the floor under the crown. Each file needs its own library
-and is skipped without it. Members are swept sections: joints are not cut into them.
+and is skipped without it. Where the snapshot has the model's finished timbers (milled.py) a
+member's edges and its solid are those: its ends cut and its joints milled, as a mesh. Where it
+has not, they are its section swept along its centre line, square-ended and with no joints cut.
 """
 from __future__ import annotations
 
@@ -19,8 +22,10 @@ from pathlib import Path
 import numpy as np
 
 from .analysis import FAMILY_NAME, FAMILY_ORDER, GAUGE_M, Snapshot
+from .hidden import thinned
 
 EDGE_SPACING_M = 0.1
+EDGE_WITHIN_M = 0.0005  # a finished timber's edge is written as a polyline that keeps within this of the model's
 COLOUR = {"arch": 1, "hoop": 5, "rib": 3, "fill": 4, "fine": 6, "ring": 30, "crown": 2}  # AutoCAD colour index
 RGB = {"arch": (200, 60, 50), "hoop": (40, 90, 200), "rib": (30, 140, 60), "fill": (0, 160, 170), "fine": (170, 60, 170), "ring": (220, 130, 20), "crown": (150, 130, 0)}
 
@@ -54,11 +59,19 @@ def write_dxf(snapshot: Snapshot, path: Path) -> bool:
             spans = len(m.bezier) - 1
             knots = [0.0] * 4 + [float(k) for k in range(1, spans) for _ in range(3)] + [float(spans)] * 4
             msp.add_open_spline([tuple(p) for p in control], degree=3, knots=knots, dxfattribs={"layer": f"CENTRE-{t.mark}"})
-            corners = m.corners(EDGE_SPACING_M) * 1000.0
-            for edge in corners:
-                msp.add_polyline3d([tuple(p) for p in edge], dxfattribs={"layer": f"EDGES-{t.mark}"})
-            for end in (0, -1) if not m.closed else ():
-                msp.add_polyline3d([tuple(p) for p in corners[:, end]], close=True, dxfattribs={"layer": f"EDGES-{t.mark}"})
+            if snapshot.edges:
+                for edge in snapshot.edges[m.id][0]:
+                    edge = (thinned(edge, EDGE_WITHIN_M) * 1000.0).tolist()
+                    if len(edge) == 2:
+                        msp.add_line(tuple(edge[0]), tuple(edge[1]), dxfattribs={"layer": f"EDGES-{t.mark}"})
+                    else:
+                        msp.add_polyline3d([tuple(p) for p in edge], dxfattribs={"layer": f"EDGES-{t.mark}"})
+            else:
+                corners = m.corners(EDGE_SPACING_M) * 1000.0
+                for edge in corners:
+                    msp.add_polyline3d([tuple(p) for p in edge], dxfattribs={"layer": f"EDGES-{t.mark}"})
+                for end in (0, -1) if not m.closed else ():
+                    msp.add_polyline3d([tuple(p) for p in corners[:, end]], close=True, dxfattribs={"layer": f"EDGES-{t.mark}"})
             at = m.P[len(m.P) // 2] * 1000.0
             msp.add_text(f"{t.mark} {m.id}", height=40.0, dxfattribs={"layer": f"CENTRE-{t.mark}"}).set_placement(tuple(at))
     doc.saveas(path)
@@ -105,6 +118,17 @@ def write_3dm(snapshot: Snapshot, path: Path) -> bool:
             knots = [0.0] * 3 + [float(k) for k in range(1, spans) for _ in range(3)] + [float(spans)] * 3
             model.Objects.AddCurve(curve(_control_points(m.bezier), knots), attributes(centre, m.id))
 
+            if snapshot.milled:  # the finished timber, as the model made it
+                points, faces = snapshot.milled[m.id]
+                mesh = r.Mesh()
+                for x, y, z in (points * 1000.0).tolist():
+                    mesh.Vertices.Add(x, y, z)
+                for a, b, c in faces.tolist():
+                    mesh.Faces.AddFace(a, b, c)
+                mesh.Normals.ComputeNormals()
+                mesh.Compact()
+                model.Objects.AddMesh(mesh, attributes(solid, m.id))
+                continue
             corners = m.corners(EDGE_SPACING_M) * 1000.0
             if corners.shape[1] < 4:
                 continue
@@ -227,7 +251,9 @@ def write_xlsx(snapshot: Snapshot, path: Path, date: str) -> bool:
         "Dimensions in millimetres. Lengths are on the centre line. Volumes are net: b × h × length, with no allowance for oversize blanks or waste.",
         "Section: h is the depth, square to the roof surface; b is the width, in the roof surface. Arch: h is in the plane of the arch. Crown ring: h is vertical.",
         f"Tightest radius, depth direction: the smallest radius at which the centre line bends toward the section's depth, read over any {gauge} mm of the piece, as a template would read it. Width direction: the same toward its width. A piece with both is bent two ways.",
-        "Tightest radius at a point: the model's curves are chains of short segments and the bend steps where two meet, so at single points the radius is tighter than the piece is as a whole. This is that figure, both directions together.",
+        ("Tightest radius at a point: the tightest radius anywhere along the centre line, both directions together. Along every piece the bend changes gradually: nowhere does one radius give way to another at once."
+         if snapshot.fair else
+         "Tightest radius at a point: the model's curves are chains of short segments and the bend steps where two meet, so at single points the radius is tighter than the piece is as a whole. This is that figure, both directions together."),
         "Twist: the most the section turns about the centre line, measured from the start of the piece.",
         "As drawn and mirrored: the two hands of a part type are mirror images of each other.",
         "Pieces: members over 12 m, and closed rings, are spliced with scarf joints in the model. Where the splices are is open.",
@@ -271,7 +297,7 @@ def write(snapshot: Snapshot, out: Path, date: str, log=print) -> list[tuple[str
     wanted = [
         (f"{snapshot.name}-schedule.xlsx", "Schedule: part types, every member, joints", lambda p: write_xlsx(snapshot, p, date), "openpyxl"),
         (f"{snapshot.name}-centrelines.dxf", "3D centre lines and member edges, millimetres (DXF)", lambda p: write_dxf(snapshot, p), "ezdxf"),
-        (f"{snapshot.name}-model.3dm", "The same as curves and surfaces (Rhino)", lambda p: write_3dm(snapshot, p), "rhino3dm"),
+        (f"{snapshot.name}-model.3dm", "The same for Rhino: centre lines as curves, " + ("every member as a solid with its joints cut" if snapshot.milled else "members as surfaces"), lambda p: write_3dm(snapshot, p), "rhino3dm"),
     ]
     written = []
     for name, what, make, library in wanted:

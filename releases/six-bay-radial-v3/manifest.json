@@ -1,0 +1,122 @@
+{
+  "schema": "bower.snapshot/1",
+  "name": "six-bay-radial-v3",
+  "created": "2026-12-04",
+  "source_commit": "044133d",
+  "generated_from": "design.json in this folder, by scripts/export_snapshot.py",
+  "units": "m",
+  "axes": {
+    "up": "+Z",
+    "north": "+Y",
+    "bower.glb": "glTF convention: +Y up, metres"
+  },
+  "status": "Concept geometry. Sections, joint depths and clearances are provisional; nothing here is a structural, fabrication or horticultural check.",
+  "model": {
+    "rooms": [
+      {
+        "id": "R1",
+        "bays": 6,
+        "piers": 6
+      }
+    ],
+    "members": 111,
+    "members_by_family": {
+      "arch": 12,
+      "crown": 1,
+      "fill": 24,
+      "fine": 36,
+      "hoop": 12,
+      "rib": 24,
+      "ring": 2
+    },
+    "total_length_m": 621.6,
+    "total_volume_m3": 17.12,
+    "joints": {
+      "joints": 631,
+      "by_kind": {
+        "base": 48,
+        "cross_lap": 390,
+        "crown_seat": 24,
+        "housing": 132,
+        "mitre": 6,
+        "paired_heads": 12,
+        "pier_mitre": 6,
+        "scarf": 13
+      },
+      "third_depth_laps": 72,
+      "to_review": 22,
+      "reached_by_plants": 22,
+      "splayed_laps": 18,
+      "laps_left_uncut": 0,
+      "laps_whose_walls_must_follow_a_turn": 0
+    },
+    "bounds_m": {
+      "min": [
+        -6.15,
+        -5.37,
+        0.0
+      ],
+      "max": [
+        6.15,
+        5.37,
+        6.32
+      ]
+    }
+  },
+  "checks_at_export": [
+    {
+      "room": "R1",
+      "meshes_closed": true,
+      "collisions_estimated": 0,
+      "milled": {
+        "members_milled": 111,
+        "cutters": 1128,
+        "volume_removed_m3": 1.442,
+        "left_open": []
+      },
+      "mesh_intersections_in_scene": {
+        "pairs_touching_under_1mm": 12,
+        "lattice_pairs_still_intersecting": 0,
+        "laps_not_clean": [],
+        "clashes": []
+      },
+      "max_centreline_deviation_m": 1.4178455982368974e-06
+    }
+  ],
+  "tools": {
+    "blender": "5.3.0",
+    "bower.blend": "library of the collection BOWER_V1 and everything in it",
+    "bower.glb": "glTF binary of collection 21_PRIMARY_MESHES"
+  },
+  "files": {
+    "bower.blend": {
+      "bytes": 4008467,
+      "sha256": "bd0d6d14dcb3e566c4ca1653161e8bbcece0e97260f69b4121314608193a2a25"
+    },
+    "bower.glb": {
+      "bytes": 8025364,
+      "sha256": "7e12caeec562f48b0f95f824ff6a7d48b07779e0b30481d0fb8c2cb06620b7a8"
+    },
+    "centrelines.json": {
+      "bytes": 441101,
+      "sha256": "c21f38f00deac400d792cac380e432bcd1b68701e575a174d652efb4d7a6e5f1"
+    },
+    "design.json": {
+      "bytes": 15435,
+      "sha256": "5275af2b97741a10a38a1e54d5ffb5bd280a3e953535794a9edf393080513411"
+    },
+    "joints.csv": {
+      "bytes": 98817,
+      "sha256": "0a4858362a3d8a208648b2d28614d9b6ceaea2d372239378f01bd04a79c79ca4"
+    },
+    "members.csv": {
+      "bytes": 17055,
+      "sha256": "4045cc81233eba2f094e419ebb1de71c2da4869a4aa1abd5d8dba242c9adb7fa"
+    }
+  },
+  "use": {
+    "blender": "File > Link > bower.blend > Collection. Link 21_PRIMARY_MESHES for the timber, 20_PRIMARY_CENTERLINES for the centreline curves, or BOWER_V1 for everything generated.",
+    "other tools": "bower.glb holds the timber meshes; each mesh carries its member ID.",
+    "data": "centrelines.json, members.csv and joints.csv are keyed by member ID."
+  }
+}

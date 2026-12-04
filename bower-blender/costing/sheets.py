@@ -7,7 +7,7 @@
 
 Every scaled view is true to its scale when the sheet is printed at A3. Dimensions are in
 millimetres. Line drawings are the members' sections swept along their centre lines, with hidden
-lines removed (hidden.py); joints are scheduled, and shown in the model views, not cut into them.
+lines removed (hidden.py), from the snapshot's finished timbers where it has them: ends cut and joints milled.
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ from matplotlib.backends.backend_pdf import PdfPages
 from matplotlib.collections import LineCollection, PolyCollection
 from PIL import Image
 
-from . import hidden
+from . import hidden, milled
 from .analysis import FAMILY_NAME, FAMILY_ROLE, GAUGE_M, PartType, Snapshot
 
 plt.rcParams.update({"font.family": ["Arial", "DejaVu Sans"], "pdf.fonttype": 42, "axes.unicode_minus": False})
@@ -185,8 +185,15 @@ def level(ax, x, z, label, reach_mm=9.0):
 # ---------------------------------------------------------------------------------- general
 
 
-def whole(snapshot: Snapshot, view: hidden.View, pixels=3000, facet=hidden.MESH_SPACING_M) -> hidden.Drawing:
-    return hidden.draw(hidden.solids(snapshot.members, spacing=facet), view, pixels)
+def parts(snapshot: Snapshot, facet=hidden.MESH_SPACING_M) -> list:
+    """Every member ready to draw: its finished timber where the snapshot has them, else its section swept square-ended."""
+    if snapshot.milled:
+        return [hidden.mesh_solid(i, *snapshot.milled[m.id], snapshot.edges[m.id]) for i, m in enumerate(snapshot.members)]
+    return hidden.solids(snapshot.members, spacing=facet)
+
+
+def whole(snapshot: Snapshot, view: hidden.View, pixels=3000, facet=hidden.MESH_SPACING_M, simplify=hidden.SIMPLIFY_M, shortest=0.0) -> hidden.Drawing:
+    return hidden.draw(parts(snapshot, facet), view, pixels, simplify, shortest)
 
 
 def place(sheet: Sheet, drawing: hidden.Drawing, x, y, w, h, scale=None, heavy=0.7, fine=0.25, colour=None):
@@ -218,8 +225,9 @@ def cover(book: Book, axon: hidden.Drawing, files: list[str], contents: list[str
         width=86,
     )
     model = snap.manifest["model"]
-    solid = np.vstack([m.corners(0.2).reshape(-1, 3) for m in snap.members])
+    solid = np.vstack([points for points, _ in snap.milled.values()] if snap.milled else [m.corners(0.2).reshape(-1, 3) for m in snap.members])
     low, high = solid.min(axis=0), solid.max(axis=0)
+    cut = f"; {sum(milled.volume(*mesh) for mesh in snap.milled.values()):.2f} m³ once the joints are cut" if snap.milled else ""
     radius = snap.design["rooms"][0]["layout"]["outline"]["radius_m"]
     joints = model["joints"]
     pieces = sum(len(m.pieces()) for m in snap.members)
@@ -233,7 +241,7 @@ def cover(book: Book, axon: hidden.Drawing, files: list[str], contents: list[str
             ("Overall", f"{mm(high[0] - low[0])} × {mm(high[1] - low[1])} on plan, {mm(high[2])} high"),
             ("Members", f"{len(snap.members)}, in {len(snap.types)} part types; {pieces} pieces as modelled"),
             ("Length", f"{model['total_length_m']:.1f} m on centre lines"),
-            ("Net volume", f"{model['total_volume_m3']:.2f} m³  (b × h × length, no allowance for waste)"),
+            ("Net volume", f"{model['total_volume_m3']:.2f} m³  (b × h × length, no allowance for waste){cut}"),
             ("Joints", f"{joints['joints']}, of which {joints['by_kind']['cross_lap']} half laps and {joints['by_kind']['housing']} housings"),
         ],
         split=22,
@@ -247,7 +255,8 @@ def cover(book: Book, axon: hidden.Drawing, files: list[str], contents: list[str
         "Dimensions are in millimetres; levels are in millimetres above the floor.",
         "Section: h is the depth, square to the roof surface, and b the width, in the roof surface. Arch: h is in the plane of the arch. Crown ring: h is vertical.",
         "Lengths are on the centre line. Volumes are net.",
-        "The line drawings show each member as its section swept along its centre line. Joints are scheduled, and shown in the model views, not cut into the line drawings.",
+        ("The line drawings are made from the model's finished timbers: every end is cut and every joint is milled, as in the model views."
+         if snap.milled else "The line drawings show each member as its section swept along its centre line. Joints are scheduled, and shown in the model views, not cut into the line drawings."),
         "Timber: glued laminated softwood. Species, strength class and surface quality to be agreed. It stands outdoors, uncovered (we take that as service class 3).",
         "Fixings, footings and any steel are not designed and are not part of this set.",
     ]
@@ -276,7 +285,8 @@ def model_views(book: Book, pictures: list[tuple[Path, str]]) -> None:
         ax.imshow(np.asarray(picture), interpolation="lanczos")
         ax.axis("off")
         s.text(x, y + 3.6, caption, size=7, color=SOFT)
-    s.text(14, 28.5, "Rendered from the model the drawings are made from. Unlike the line drawings, these show the joints as cut. The grey block is a standing person, 1 750 high.", size=6.5, color=SOFT)
+    same = "The line drawings that follow are drawn from the same timbers." if book.snapshot.milled else "Unlike the line drawings, these show the joints as cut."
+    s.text(14, 28.5, f"Rendered from the model the drawings are made from. {same} The grey block is a standing person, 1 750 high.", size=6.5, color=SOFT)
 
 
 def plan_sheet(book: Book) -> None:
@@ -361,10 +371,20 @@ def elevation_sheet(book: Book) -> None:
 
     point, normal = (0.0, 0.0, 0.0), (-1.0, 0.0, 0.0)
     view = hidden.View((1.0, 0.0, 0.0))
-    section = hidden.draw(hidden.solids(snap.members, clip=(point, normal)), view, 3000)
+    if snap.milled:
+        kept, faces = [], []
+        for part in parts(snap):
+            piece, cut = hidden.slice_solid(part, point, normal)
+            if piece is not None:
+                kept.append(piece)
+                faces += cut
+        section = hidden.draw(kept, view, 3000)
+    else:
+        section = hidden.draw(hidden.solids(snap.members, clip=(point, normal)), view, 3000)
+        faces = hidden.cut_faces(snap.members, point, normal)
     ax = s.viewport(12, 30, 250, 118, scale, (0.0, 3.1))
     lines(ax, section)
-    cuts = [view.xy(face) for face in hidden.cut_faces(snap.members, point, normal)]
+    cuts = [view.xy(face) for face in faces]
     ax.add_collection(PolyCollection(cuts, facecolors=INK, edgecolors=INK, linewidths=0.3))
     ax.plot([-8.2, 8.2], [0, 0], color=INK, lw=0.9)
     dim(ax, (section.bounds[0], 0), (section.bounds[2], 0), 9, side=-1.0)
@@ -435,18 +455,28 @@ def part_sheet(book: Book, t: PartType, top_view: hidden.Drawing) -> None:
     box = lay["box"]
     scale = fit_scale(box[0] * 1.12 + 0.2, max(box[1] * 1.18 + 0.15, box[2] * 2.2), 262.0, 118.0)
     s = Sheet(book, f"{t.mark}  {FAMILY_NAME[t.family]}", f"1:{scale}")
-    part = [hidden.solid(0, m.corners(0.04), m.closed)]
+    part = [hidden.mesh_solid(0, *snap.milled[m.id], snap.edges[m.id]) if snap.milled else hidden.solid(0, m.corners(0.04), m.closed)]
     origin = m.P[0]
 
     def local(points):
         return np.asarray(points) - origin
 
     part[0].edges = [local(e) for e in part[0].edges]
-    part[0].quads = local(part[0].quads)
+    part[0].tris = local(part[0].tris)
     centre = local(m.P)
-    face_view, edge_view = hidden.View(w, up=v), hidden.View(-v, up=w)
 
+    def inked(drawing: hidden.Drawing) -> float:
+        return sum(float(np.linalg.norm(np.diff(line, axis=0), axis=1).sum()) for line in drawing.lines)
+
+    side = 1.0
+    face_view = hidden.View(w, up=v)
     face = hidden.draw(part, face_view, 2600)
+    if snap.milled:  # seen from the side that shows more of what is cut into it: an arch's housings are all in one face
+        other_view = hidden.View(-w, up=v)
+        other = hidden.draw(part, other_view, 2600)
+        if inked(other) > 1.05 * inked(face):
+            side, face_view, face = -1.0, other_view, other
+    edge_view = hidden.View(-v, up=side * w)
     cx, cy = (face.bounds[0] + face.bounds[2]) / 2.0, (face.bounds[1] + face.bounds[3]) / 2.0
     ax = s.viewport(14, 152, 266, 126, scale, (cx, cy + 4.0 * scale / 1000.0))
     lines(ax, face)
@@ -454,12 +484,13 @@ def part_sheet(book: Book, t: PartType, top_view: hidden.Drawing) -> None:
     ax.plot(line[:, 0], line[:, 1], color=SOFT, lw=0.3, dashes=(10, 3, 2, 3))
     start, end = line[0], line[-1]
     if not m.closed:
-        dim(ax, start, end, 10 + (box[1] - lay["rise"]) * 500.0 / scale, side=-1.0)
+        dim(ax, *((start, end) if start[0] <= end[0] else (end, start)), 10 + (box[1] - lay["rise"]) * 500.0 / scale, side=-1.0)
         high = line[np.abs(line[:, 1] - start[1]).argmax()]
         foot = start + (end - start) * ((high - start) @ (end - start)) / ((end - start) @ (end - start))
         if lay["rise"] * 1000.0 / scale > 6.0:
             dim(ax, foot, high, 0.0, label=f"rise {mm(lay['rise'])}")
-        for at, word, text, align in ((start, "START", m.ends[0], "left"), (end, "END", m.ends[1], "right")):
+        first, last = ("left", "right") if start[0] <= end[0] else ("right", "left")
+        for at, word, text, align in ((start, "START", m.ends[0], first), (end, "END", m.ends[1], last)):
             ax.text(at[0], face.bounds[3] + 7.5 * ax.paper, f"{word}: {text}", fontsize=6.5, ha=align, va="bottom", color=SOFT)
     else:
         dim(ax, (face.bounds[0], face.bounds[1]), (face.bounds[2], face.bounds[1]), 7, side=-1.0)
@@ -485,7 +516,7 @@ def part_sheet(book: Book, t: PartType, top_view: hidden.Drawing) -> None:
     line = edge_view.xy(centre)
     ax.plot(line[:, 0], line[:, 1], color=SOFT, lw=0.3, dashes=(10, 3, 2, 3))
     s.heading(14, 150, "On its edge: the same piece seen from below the first view")
-    s.scale_bar(232, 99, scale, metres=1.0 if scale <= 25 else 2.0)
+    s.scale_bar(232 if scale > 20 else 214, 99, scale, metres=1.0 if scale <= 25 else 2.0)
 
     # how it bends, and how its section turns, along its length
     limit = max(float(np.nanmax(np.abs(m.kd_gauge))), float(np.nanmax(np.abs(m.kw_gauge))), 0.12)
@@ -537,7 +568,7 @@ def part_sheet(book: Book, t: PartType, top_view: hidden.Drawing) -> None:
         ("Bent", t.bending),
         (f"Tightest radius,", f"{mm(m.r_depth)} in the depth direction (h)"),
         (f"read over {mm(GAUGE_M)}", f"{mm(m.r_width)} in the width direction (b)"),
-        ("Tightest at a point", f"{mm(m.r_point)} as modelled: see the schedule's note"),
+        ("Tightest at a point", f"{mm(m.r_point)}" + ("" if snap.fair else " as modelled: see the schedule's note")),
         ("Twist", "none" if twisting < 1.0 else f"{twisting:.0f}° at most from START, up to {m.twist_rate_deg:.0f}° in any {mm(GAUGE_M)}"),
     ]
     if m.closed:
@@ -616,7 +647,9 @@ def schedule_sheet(book: Book) -> None:
     notes = [
         "Dimensions in millimetres. Length is on the centre line. Rise is measured in the plane the piece lies nearest to, from its chord; out of plane is how far its centre line leaves that plane, in all. For a ring, rise is its size across.",
         f"Tightest R, depth direction: the smallest radius at which the centre line bends toward the section's depth, h, read over any {mm(GAUGE_M)} of the piece as a template would read it. Width direction: the same toward its width, b. A piece with both is bent two ways. Twist is the most its section turns about its centre line, from its start.",
-        f"Tightest R at a point: the model's curves are chains of short segments and the bend steps where two meet, so at single points the radius is tighter than the piece is as a whole (a rib is under 800 radius for 20 of its length). This is that figure, both directions together. We would fair these steps out before fabrication; the radius read over {mm(GAUGE_M)} is the one to price from.",
+        (f"Tightest R at a point: the tightest radius anywhere along the centre line, both directions together. Along every piece the bend changes gradually and the section turns gradually: nowhere does one radius give way to another at once. The radius read over {mm(GAUGE_M)} is close to it, and is the one a template would show."
+         if snap.fair else
+         f"Tightest R at a point: the model's curves are chains of short segments and the bend steps where two meet, so at single points the radius is tighter than the piece is as a whole. This is that figure, both directions together. We would fair these steps out before fabrication; the radius read over {mm(GAUGE_M)} is the one to price from."),
         "Mirrored: the two hands are mirror images of each other and want a mirrored form. AR1: the twelve arch halves are one flat shape; six are machined as the mirror of the other six.",
         "Pieces: members over 12 m, and closed rings, are spliced with scarf joints in the model. Where the splices are is open, and yours to advise. RG2 and CR1 are flat rings with the section set at a constant angle; RG1 is a flat ring whose section turns as it goes round.",
         "Volumes are net (b × h × length). Cuts are counted from the model's joint schedule: see the next sheet.",
@@ -669,12 +702,20 @@ def joint_sheet(book: Book) -> None:
     body.append(["Total", sum(kinds.values()), "", ""])
     y = table(s, 14, 280, [28, 14, 62, 150], ["Joint", "Number", "Cut in each member, mm", "What it is"], body, bold_last=True, row_h=6.2, align=["left", "right", "left", "left"])
     joints = snap.manifest["model"]["joints"]
+    detail = snap.design["timber"]["joints"].get("plant_detail", {})
+    splayed = (
+        f"{joints['splayed_laps']} of the laps are cut splayed, because a climbing plant's stem reaches them: each wall bears on the crossing member over {detail.get('land_m', 0.03) * 1000:.0f} "
+        f"at its middle and opens by {detail.get('mouth_m', 0.04) * 1000:.0f} to either side, so that a stem lies in an open pocket and is not held in a slot. On the plan they are the laps whose notch is wider than the member in it.\n \n"
+        if joints.get("splayed_laps")
+        else ""
+    )
     y = s.paragraph(
         14,
         y - 6,
         f"A half lap is cut to half the depth of the section (110 in a section 220 deep). Where a member is crossed on both faces at one place it keeps the middle third and the two laps are a third deep: {joints.get('third_depth_laps', 0)} of the laps. "
         "The walls of a lap follow the sides of the member that crosses, which is itself curved, with a clearance of 3. The model treats every joint as machined to the true shape of what it receives.\n \n"
-        "The joints are set out by the model and are provisional. They locate the members. How each is fixed (screws, bolts, steel) is not designed, and nothing here is a structural check.",
+        + splayed
+        + "The joints are set out by the model and are provisional. They locate the members. How each is fixed (screws, bolts, steel) is not designed, and nothing here is a structural check.",
         width=170,
         size=7.5,
     )
@@ -704,7 +745,7 @@ def build(snapshot: Snapshot, path: Path, date: str, pictures: list[tuple[Path, 
     book = Book(snapshot, date)
     log("  drawing the whole room")
     axon = whole(snapshot, hidden.axonometric(205.0, 28.0), 3200)
-    top_view = whole(snapshot, hidden.axonometric(205.0, 55.0), 2200, facet=0.3)  # drawn small, 26 times: coarse, to keep the file small
+    top_view = whole(snapshot, hidden.axonometric(205.0, 55.0), 2200, facet=0.3, simplify=0.02, shortest=0.12)  # drawn small, on every part sheet: coarse, to keep the file small
     titles = ["Cover, notes and list of sheets"] + (["Views of the 3D model"] if pictures else []) + ["Plan", "South elevation and section A-A", "Part types: where each one is"]
     titles += [f"{t.mark}  {FAMILY_NAME[t.family]}" for t in snapshot.types] + ["Schedule of part types", "Joints and machining"]
     contents = [f"{book.prefix}-{n:02d}   {title}" for n, title in enumerate(titles, 1)]
