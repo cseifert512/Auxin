@@ -116,10 +116,11 @@ class Sheet:
     def scale_bar(self, x, y, scale, metres=2.0):
         length = metres * 1000.0 / scale
         self.page.plot([x, x + length], [y, y], color=INK, lw=0.6)
-        for i in range(int(metres) + 1):
-            xi = x + i * 1000.0 / scale
+        step = 1.0 if metres >= 1.0 else metres
+        for i in range(int(round(metres / step)) + 1):
+            xi = x + i * step * 1000.0 / scale
             self.page.plot([xi, xi], [y, y + 1.4], color=INK, lw=0.6)
-            self.text(xi, y - 1.0, f"{i}", size=5.5, ha="center", color=SOFT)
+            self.text(xi, y - 1.0, f"{i * step:g}", size=5.5, ha="center", color=SOFT)
         self.text(x + length + 2, y + 1.2, f"m   1:{scale}", size=6, color=SOFT, va="center")
 
 
@@ -516,7 +517,8 @@ def part_sheet(book: Book, t: PartType, top_view: hidden.Drawing) -> None:
     line = edge_view.xy(centre)
     ax.plot(line[:, 0], line[:, 1], color=SOFT, lw=0.3, dashes=(10, 3, 2, 3))
     s.heading(14, 150, "On its edge: the same piece seen from below the first view")
-    s.scale_bar(232 if scale > 20 else 214, 99, scale, metres=1.0 if scale <= 25 else 2.0)
+    metres = next(m for m in (2.0, 1.0, 0.5, 0.2, 0.1) if m * 1000.0 / scale <= 55.0 or m == 0.1)  # a bar that stays in the drawing's panel
+    s.scale_bar(232 if metres * 1000.0 / scale <= 42.0 else 214, 99, scale, metres=metres)
 
     # how it bends, and how its section turns, along its length
     limit = max(float(np.nanmax(np.abs(m.kd_gauge))), float(np.nanmax(np.abs(m.kw_gauge))), 0.12)
