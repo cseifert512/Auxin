@@ -404,6 +404,46 @@ def _shaft(height: float) -> tuple:
     return ((0.0, 0.0), (0.0, height / 3.0), (0.0, 2.0 * height / 3.0), (0.0, height))
 
 
+ARCH_EASE_M = 0.3  # timber["arches"]["ease_m"] where a design does not give it
+
+
+def _leg_and_arch(shaft: float, profile: tuple, ease: float) -> list:
+    """An arch half in its plane, as cubics: an upright leg, then its profile from the springing to the apex.
+
+    A leg that ran straight to the springing and turned there would step at once from no bend to
+    the profile's full bend. So the end of the leg and the start of the profile are replaced by one
+    cubic whose bend grows from nothing: it leaves the leg's line below the springing and joins the
+    profile `ease` metres along it, in the profile's direction and with the profile's bend there.
+    The rest of the profile is untouched. With `ease` 0 the leg runs straight to the springing.
+    """
+    lifted = tuple((d, z + shaft) for d, z in profile)
+    while ease > 0.01:
+        # the profile's parameter where it has run `ease` from the springing
+        t, run, last = 0.0, 0.0, lifted[0]
+        while run < ease and t < 0.5:
+            t += 0.002
+            here = cubic_at(lifted, t)[0]
+            run, last = run + math.hypot(here[0] - last[0], here[1] - last[1]), here
+        # the profile from there on, as a cubic of its own (de Casteljau)
+        ab, bc, cd = (tuple(lifted[k][i] + (lifted[k + 1][i] - lifted[k][i]) * t for i in (0, 1)) for k in range(3))
+        abc, bcd = (tuple(p[i] + (q[i] - p[i]) * t for i in (0, 1)) for p, q in ((ab, bc), (bc, cd)))
+        join = tuple(abc[i] + (bcd[i] - abc[i]) * t for i in (0, 1))
+        rest = (join, bcd, cd, lifted[3])
+        out = math.hypot(bcd[0] - join[0], bcd[1] - join[1])
+        along = ((bcd[0] - join[0]) / out, (bcd[1] - join[1]) / out)  # the profile's direction at the join
+        bend = 2.0 / 3.0 * abs((bcd[0] - join[0]) * (cd[1] - bcd[1]) - (bcd[1] - join[1]) * (cd[0] - bcd[0])) / out**3
+        if along[0] < 1e-6 or bend < 1e-6:
+            break  # the profile starts straight: there is no step to ease
+        back = join[0] / along[0]  # from the join back along its tangent to the leg's line
+        top = join[1] - back * along[1]
+        gap = 1.5 * bend * back * back / along[0]  # sets the bend at the join to the profile's own
+        if top - 2.0 * gap > 0.25 * shaft:
+            leave = top - 2.0 * gap  # where the leg stops being straight
+            return [_shaft(leave), ((0.0, leave), (0.0, top - gap), (0.0, top), join), rest]
+        ease *= 0.5  # no room on a short leg: a shorter ease
+    return [_shaft(shaft), lifted]
+
+
 class EdgeArches:
     """One arch per bay standing on the roof's edge, with the lattice housed into it and hoops inside it.
 
@@ -441,7 +481,7 @@ class EdgeArches:
                 continue  # the arch of this bay is shared, and the room it is joined to builds it
             leg = (half.foot[0] + half.direction[0] * roof.pier_radius, half.foot[1] + half.direction[1] * roof.pier_radius, b.z0)
             arch_id = f"{bid}.arch.{side}"
-            path = plane_path(leg, half.direction, [_shaft(shaft), tuple((d, z + shaft) for d, z in half.profile)])
+            path = plane_path(leg, half.direction, _leg_and_arch(shaft, half.profile, self.cfg.get("ease_m", ARCH_EASE_M)))
             # The legs at a pier are mitred into one trunk; the two halves of an arch are mitred at the apex.
             b.member(arch_id, "arch", bid, path, (arch_id + ".foot", b.mitre_node(half.pier), *b.landings[(bid, side)], bid + ".apex"), half.direction)
         if not self.offsets:
@@ -562,13 +602,14 @@ class PairedArches:
             leg = (half.foot[0] + half.direction[0] * roof.pier_radius, half.foot[1] + half.direction[1] * roof.pier_radius)
             rise = half.apex[2] - b.z0 - shaft
             inner_id = f"{bid}.inner.{side}"
-            inner = [_shaft(shaft), tuple((d, z + shaft) for d, z in half.profile)]
+            ease = self.cfg.get("ease_m", ARCH_EASE_M)
+            inner = _leg_and_arch(shaft, half.profile, ease)
             if bid not in b.lent:
                 b.member(inner_id, "inner", bid, plane_path((leg[0], leg[1], b.z0), half.direction, inner), (inner_id + ".foot", b.mitre_node(half.pier), *b.landings[(bid, side)], bid + ".inner.apex"), half.direction)
             if bid in b.portals:
                 continue  # no arch stands proud of a bay that opens into another room
             proud = (leg[0] - n[0] * reveal, leg[1] - n[1] * reveal, b.z0)
-            outer = [_shaft(shaft), tuple((d, z + shaft) for d, z in arch_profile(half.span - roof.pier_radius, rise + crest, b.shape))]
+            outer = _leg_and_arch(shaft, arch_profile(half.span - roof.pier_radius, rise + crest, b.shape), ease)
             b.member(f"{bid}.arch.{side}", "arch", bid, plane_path(proud, half.direction, outer), (f"{bid}.arch.{side}.foot", bid + ".apex"), half.direction)
 
 

@@ -632,12 +632,13 @@
     "piers": {
       "legs": true,
       "gap_m": 0.03,
-      "ring_radius_m": 0.34
+      "ring_radius_m": 0.34,
+      "knee_drop_m": 0.8
     },
     "bend_radius_review_m": 3.0,
     "sampling": {
       "curve_resolution_u": 12,
-      "mesh_station_spacing_m": 0.08,
+      "mesh_station_spacing_m": 0.04,
       "export_station_spacing_m": 0.1
     }
   },

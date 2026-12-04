@@ -108,6 +108,30 @@ def _crossings(lattice: list[Member], shallowest: float = 0.03) -> list:
     step, cell, reach = 0.05, 0.2, 0.12
     stations = [m.path.stations(step) for m in lattice]
     nodes = [set(m.nodes) for m in lattice]
+    # A closed member (a ring) comes back to where it started: its last station is its first again, so
+    # a crossing at that seam is met at both ends of its stations. There, station indices are counted on
+    # past the seam, so that the stretch the two members overlap for is the short way round the ring.
+    turns = [len(along) - 1 if norm(sub(along[0].point, along[-1].point)) < 1e-6 else 0 for along in stations]
+
+    def unwound(index: int, near: int, turn: int) -> int:
+        """A station index of a closed member, counted from `near` the short way round."""
+        return index + turn * round((near - index) / turn) if turn else index
+
+    def arc(i: int, index: int) -> float:
+        """Arc length at a station index of member i; an index counted past the seam gives a length past it."""
+        if not turns[i]:
+            return stations[i][index].s
+        return stations[i][index % turns[i]].s + lattice[i].path.length * (index // turns[i])
+
+    def frame(i: int, s: float):
+        return lattice[i].path.station_at(s % lattice[i].path.length if turns[i] else s)
+
+    def about(i: int, over: tuple, s: float) -> tuple:
+        """A stretch of a closed member, moved whole turns so that it lies about the station `s`."""
+        if not turns[i]:
+            return over
+        shift = lattice[i].path.length * round((s - (over[0] + over[1]) / 2.0) / lattice[i].path.length)
+        return (over[0] + shift, over[1] + shift)
 
     def key(p):
         return (math.floor(p[0] / cell), math.floor(p[1] / cell), math.floor(p[2] / cell))
@@ -140,9 +164,13 @@ def _crossings(lattice: list[Member], shallowest: float = 0.03) -> list:
                 run = []
             run.append(hit)
         runs.append(run)
+        if turns[i] and len(runs) > 1 and runs[0][0][0] <= 8 and runs[-1][-1][0] >= turns[i] - 8:
+            # one crossing at the seam of the first member, met at both ends of its stations
+            runs = runs[1:-1] + [runs[-1] + [(k + turns[i], d, l) for k, d, l in runs[0]]]
         for run in runs:
             k, _, l = min(run, key=lambda h: h[1])
-            a, b = stations[i][k], stations[j][l]
+            run = [(hk, d, unwound(hl, l, turns[j])) for hk, d, hl in run]
+            a, b = stations[i][k % turns[i] if turns[i] else k], stations[j][l]
             crossing = True
             for _ in range(3):  # closest approach of the two tangent lines, re-taken from the new stations
                 c = dot(a.tangent, b.tangent)
@@ -153,15 +181,15 @@ def _crossings(lattice: list[Member], shallowest: float = 0.03) -> list:
                 da = (c * dot(b.tangent, r) - dot(a.tangent, r)) / (1.0 - c * c)
                 db = (dot(b.tangent, r) - c * dot(a.tangent, r)) / (1.0 - c * c)
                 span = 0.08 if 1.0 - c * c >= 0.03 else 0.4  # a shallow crossing may lie well along from the nearest samples
-                a = lattice[i].path.station_at(a.s + max(-span, min(span, da)))
-                b = lattice[j].path.station_at(b.s + max(-span, min(span, db)))
+                a = frame(i, a.s + max(-span, min(span, da)))
+                b = frame(j, b.s + max(-span, min(span, db)))
             if not crossing:
                 if len({h[0] for h in run}) > 6:  # alongside each other for 0.3 m or more
                     found.append((i, j, a, None, None))
             elif norm(sub(a.point, b.point)) < 0.1:
                 close = [h for h in run if h[1] < (lattice[i].width + lattice[j].width) / 2.0 + 0.01] or [(k, 0.0, l)]
-                over_i = (stations[i][min(h[0] for h in close)].s, stations[i][max(h[0] for h in close)].s)
-                over_j = (stations[j][min(h[2] for h in close)].s, stations[j][max(h[2] for h in close)].s)
+                over_i = about(i, (arc(i, min(h[0] for h in close)), arc(i, max(h[0] for h in close))), a.s)
+                over_j = about(j, (arc(j, min(h[2] for h in close)), arc(j, max(h[2] for h in close))), b.s)
                 found.append((i, j, a, b, (over_i, over_j)))
     return found
 
@@ -226,9 +254,16 @@ def find_joints(members: list[Member], timber: dict) -> tuple[list[Joint], dict,
             sine = max(abs(dot(here.tangent, there.width_axis)), 0.06)
             straight = (other.width / 2.0 + clearance + member.width / 2.0) / sine + 0.005
             reach[member.id].append(((mine[0] + mine[1]) / 2.0, max(straight, (mine[1] - mine[0]) / 2.0 + 0.03), sign, lap))
+    def apart(member: Member, s1: float, s2: float) -> float:
+        """How far apart two stations of a member are along it: the short way round, for a closed one."""
+        gap, length = abs(s1 - s2), member.path.length
+        if norm(sub(member.path.anchors[0].co, member.path.anchors[-1].co)) < 1e-6:
+            gap = min(gap % length, length - gap % length)
+        return gap
+
     for member_id, mine in reach.items():
         for s1, r1, sign1, lap in mine:
-            if any(sign2 != sign1 and abs(s1 - s2) < r1 + r2 for s2, r2, sign2, _ in mine):
+            if any(sign2 != sign1 and apart(by_id[member_id], s1, s2) < r1 + r2 for s2, r2, sign2, _ in mine):
                 lap["shifts"].add(sign1 * by_id[member_id].depth / 6.0)  # toward the room for an inner-face lap, away for an outer
 
     for lap in laps:

@@ -129,7 +129,7 @@ def test_every_cable_keeps_clear_of_every_other_member():
                         x, y, z = abs(dot(v, st.width_axis)) - m.width / 2.0, abs(dot(v, st.depth_axis)) - m.depth / 2.0, abs(dot(v, st.tangent)) - 0.027
                         nearest = min(nearest, math.sqrt(max(x, 0.0) ** 2 + max(y, 0.0) ** 2 + max(z, 0.0) ** 2) if max(x, y, z) > 0.0 else max(x, y, z))
     assert nearest >= cfg["clear_m"], nearest
-    assert nearest >= report["nearest_other_member_m"]["clear_m"] - 1e-6  # the grid missed nothing nearer
+    assert nearest >= report["nearest_other_member_m"]["clear_m"] - 5.1e-5  # the grid missed nothing nearer (the report is rounded to a tenth of a millimetre)
 
 
 def test_standoffs_are_spaced_by_the_bend_and_kept_out_of_joints():

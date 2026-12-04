@@ -55,7 +55,7 @@ import math
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 
-from .centreline import Anchor, BezierPath, Vec, add, arc_path, cross, dot, mul, norm, plane_path, sub, unit
+from .centreline import Anchor, BezierPath, Vec, add, arc_path, cross, dot, fair, mul, norm, plane_path, solved, sub, unit
 from .spine import crown_spine
 from .topology import DesignError, apex_point, find
 
@@ -201,25 +201,79 @@ def cubic_at_distance(cubic, distance: float):
     return cubic_at(cubic, 0.5 * (lo + hi))
 
 
+def _run(points) -> int:
+    """How far a straight run goes from the first point: the index of the last point in line, 0 where the first three are not."""
+    last = 0
+    while last + 2 < len(points) and _straight(points[0], points[last + 1], points[last + 2]):
+        last += 1
+    return last + 1 if last else 0
+
+
+def _straight(a: Vec, b: Vec, c: Vec) -> bool:
+    return norm(cross(sub(b, a), sub(c, b))) < 1e-9 * norm(sub(b, a)) * norm(sub(c, b))
+
+
 def spline(points, depth_axes=None) -> BezierPath:
-    """A smooth path through `points`: at each one it runs parallel to the chord between its neighbours."""
-    last = len(points) - 1
+    """A fair path through `points`: its bend changes gradually all the way along, and never steps.
+
+    This is the curve a thin batten takes when it is sprung through the points (`fair`, set out
+    on the chord lengths between them): direction and bend are both continuous at every point.
+    A timber bent to it has no place where one radius gives way to another at once, so its
+    tightest radius is a property of the whole curve and not of one join.
+
+    At a free end the batten carries no bend. Where the points start or end with a straight run
+    (three or more in line: a leg standing on its footing) the path is exactly straight along
+    the run, and the curve leaves the end of the run along its line with no bend, so the bend
+    grows from nothing. For that the first point beyond the run is not passed through exactly:
+    it goes where the batten puts it.
+    """
+    points = [tuple(p) for p in points]
+    count = len(points)
+    h = [norm(sub(b, a)) for a, b in zip(points, points[1:])]
+    lead = _run(points)
+    tail = count - 1 - _run(points[::-1])
+    slopes = [None] * count
+    if tail <= lead:  # in line from end to end
+        lead, tail = count - 1, count - 1
+    for i in range(count):  # along a straight run the path keeps the run's direction
+        if i <= lead and lead:
+            slopes[i] = unit(sub(points[lead], points[0]))
+        elif i >= tail and tail < count - 1:
+            slopes[i] = unit(sub(points[-1], points[tail]))
+    if tail > lead:
+        leaving, arriving = (slopes[lead] if lead else None), (slopes[tail] if tail < count - 1 else None)
+        if tail - lead + 1 >= 2 + (leaving is not None) + (arriving is not None):
+            points[lead : tail + 1], slopes[lead : tail + 1] = fair(points[lead : tail + 1], h[lead:tail], leaving, arriving)
+        else:  # too few points between the runs to let one go: the path leaves along each run, and its bend starts at once
+            lower, diagonal, upper, right = [0.0], [1.0], [0.0], [leaving]
+            if leaving is None:
+                diagonal, upper, right = [2.0], [1.0], [mul(sub(points[lead + 1], points[lead]), 3.0 / h[lead])]
+            for i in range(lead + 1, tail):
+                lower.append(1.0 / h[i - 1])
+                diagonal.append(2.0 * (1.0 / h[i - 1] + 1.0 / h[i]))
+                upper.append(1.0 / h[i])
+                right.append(mul(add(mul(sub(points[i], points[i - 1]), 1.0 / h[i - 1] ** 2), mul(sub(points[i + 1], points[i]), 1.0 / h[i] ** 2)), 3.0))
+            if arriving is None:
+                lower, diagonal, upper, right = lower + [1.0], diagonal + [2.0], upper + [0.0], right + [mul(sub(points[tail], points[tail - 1]), 3.0 / h[tail - 1])]
+            else:
+                lower, diagonal, upper, right = lower + [0.0], diagonal + [1.0], upper + [0.0], right + [arriving]
+            slopes[lead : tail + 1] = solved(lower, diagonal, upper, right)
     anchors = []
     for i, p in enumerate(points):
-        along = unit(sub(points[min(i + 1, last)], points[max(i - 1, 0)]))
-        before = norm(sub(p, points[i - 1])) / 3.0 if i else 0.0
-        after = norm(sub(points[i + 1], p)) / 3.0 if i < last else 0.0
-        anchors.append(Anchor(p, sub(p, mul(along, before)), add(p, mul(along, after)), depth_axes[i] if depth_axes else None))
+        before, after = (h[i - 1] / 3.0 if i else 0.0), (h[i] / 3.0 if i < count - 1 else 0.0)
+        anchors.append(Anchor(p, sub(p, mul(slopes[i], before)), add(p, mul(slopes[i], after)), depth_axes[i] if depth_axes else None))
     return BezierPath(anchors)
 
 
 def closed_spline(points, depth_axes=None) -> BezierPath:
-    """A smooth closed path through `points`, ending where it starts."""
-    count, anchors = len(points), []
+    """A fair closed path through `points`, ending where it starts: as `spline`, with no ends."""
+    count = len(points)
+    h = [norm(sub(points[(i + 1) % count], points[i])) for i in range(count)]  # h[i]: from point i to the next
+    _, slopes = fair(points, h, closed=True)
+    anchors = []
     for i in range(count + 1):
-        p, before, after = points[i % count], points[(i - 1) % count], points[(i + 1) % count]
-        along = unit(sub(after, before))
-        anchors.append(Anchor(p, sub(p, mul(along, norm(sub(p, before)) / 3.0)), add(p, mul(along, norm(sub(after, p)) / 3.0)), depth_axes[i % count] if depth_axes else None))
+        k = i % count
+        anchors.append(Anchor(points[k], sub(points[k], mul(slopes[k], h[k - 1] / 3.0)), add(points[k], mul(slopes[k], h[k] / 3.0)), depth_axes[k] if depth_axes else None))
     return BezierPath(anchors)
 
 

@@ -48,7 +48,8 @@ def test_every_form_is_a_valid_room_with_a_clean_timber_model():
         members, joints = built(design)
         assert clearances(members)["collisions"] == [], name
         assert sum(m.family == "arch" for m in members) == 2 * len(room(design)["bays"]), name
-        assert sum(1 for j in joints if j.review) <= 4, name
+        # What is left to review is ribs that run alongside a finer member up a trunk, close but clear of it: eight pairs at most.
+        assert sum(1 for j in joints if j.review) <= 8 and sum(1 for j in joints if j.review and j.kind != "alongside") <= 1, name
 
 
 def test_the_section_makes_a_flare_a_dome_an_oculus_or_a_trunk():

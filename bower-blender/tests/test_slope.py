@@ -180,11 +180,15 @@ def test_the_ground_at_a_pier_is_set_out_at_that_piers_level():
     flat_zones = [z for p in LEVEL["rooms"][0]["piers"] for z in G.beside_pier(flat_planted, flat_group, p["id"])]
     flat = G.lay({**flat_planted, "ground": {"root_zones": flat_zones}}, flat_group, flat_joints, flat_lines)
     assert len(laid["footings"]) == len(flat["footings"]) == 6
-    assert len(laid["feeders"]) == len(flat["feeders"]) and len(laid["handovers"]) == len(flat["handovers"])
+    assert len(laid["feeders"]) == len(flat["feeders"])
+    # Every line handed over on level ground is handed over here. A longer leg may leave room for a further stretch of line, with a hand-over of its own.
+    assert {(h.line, h.pier) for h in flat["handovers"]} <= {(h.line, h.pier) for h in laid["handovers"]} and len(laid["handovers"]) <= len(flat["handovers"]) + 6
     # A hand-over is made at the same place on the roof, so it is higher above ground that has fallen away: by no more than the longest leg has grown.
     drop = -min(p.get("foot_z_m", 0.0) for p in SLOPE["rooms"][0]["piers"])
-    (lo, hi), (was_lo, was_hi) = laid["report"]["handover_height_m"], flat["report"]["handover_height_m"]
-    assert was_lo - 0.05 <= lo <= was_lo + drop + 0.05 and was_hi - 0.05 <= hi <= was_hi + drop + 0.05, (lo, hi, was_lo, was_hi)
+    feet = {p["id"]: p.get("foot_z_m", 0.0) for p in SLOPE["rooms"][0]["piers"]}
+    here = {(h.line, h.pier): h.end[2] - feet[h.pier] for h in laid["handovers"]}
+    for h in flat["handovers"]:  # to within one step of the 0.1 m at which a tie is looked for along the two cables
+        assert h.end[2] - 0.1 <= here[(h.line, h.pier)] <= h.end[2] + drop + 0.1, (h.line, h.pier, here[(h.line, h.pier)], h.end[2])
 
 
 if __name__ == "__main__":

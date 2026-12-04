@@ -100,10 +100,11 @@ def test_arch_legs_stand_upright_and_the_halves_meet_at_the_apex():
         left, right = BY_ID[f"{bay['id']}.arch.L"], BY_ID[f"{bay['id']}.arch.R"]
         assert norm(sub(left.path.anchors[-1].co, right.path.anchors[-1].co)) < 1e-9
         for half in (left, right):
-            foot, spring = half.path.anchors[0].co, half.path.anchors[1].co
+            foot, leave = half.path.anchors[0].co, half.path.anchors[1].co
             assert abs(foot[2] - FLOOR) < 1e-9
-            assert math.hypot(spring[0] - foot[0], spring[1] - foot[1]) < 1e-9
-            assert abs(spring[2] - foot[2] - ROOM["shape"]["pier_height_m"]) < 1e-9
+            assert math.hypot(leave[0] - foot[0], leave[1] - foot[1]) < 1e-9
+            # the leg is straight until it eases into the arch, which it starts to do below the springing
+            assert 0.5 * ROOM["shape"]["pier_height_m"] < leave[2] - foot[2] < ROOM["shape"]["pier_height_m"]
         for k in range(HOOPS):  # a hoop is one member, standing on the floor at both of the bay's piers
             assert len(feet(BY_ID[f"{bay['id']}.hoop{k}"])) == 2
 

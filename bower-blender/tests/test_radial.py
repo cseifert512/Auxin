@@ -153,6 +153,80 @@ def test_without_a_detail_a_reached_joint_is_noted_and_cut_as_before():
         assert sum("which is not designed" in j.review for j in noted) == len(DESIGN["timber"]["joints"]["reached_by_plants"]["joints"])
 
 
+def test_no_members_bend_steps_and_no_edge_of_one_is_creased():
+    """Along every member the bend changes gradually and the section turns gradually: at no join of its
+    centreline does one radius give way to another at once, and no edge of the timber has a crease."""
+    for group in build_design_timber(DESIGN):
+        for m in group["members"]:
+            p, n = m.path, m.path.TABLE_STEPS
+            closed = math.dist(p.anchors[0].co, p.anchors[-1].co) < 1e-6
+            joins = [(seg - 1, seg) for seg in range(1, p.segment_count)] + ([(p.segment_count - 1, 0)] if closed else [])
+            for before, after in joins:
+                step = abs(p.curvature(before, 1.0) - p.curvature(after, 0.0))
+                assert step < 1e-6, (m.id, before, step)  # 1/m: a radius of 1 m against one of 1.000001 m
+            # each of the section's four corners, just before and just after every join: one line, not two that meet at an angle
+            reach = 2e-4
+            for seg in range(1, p.segment_count):
+                s = p._lengths[seg * n]
+                for a in (-1.0, 1.0):
+                    for b in (-1.0, 1.0):
+                        def corner(at):
+                            st = p.station_at(at)
+                            return tuple(st.point[k] + a * m.depth / 2.0 * st.depth_axis[k] + b * m.width / 2.0 * st.width_axis[k] for k in range(3))
+                        c0, c1, c2, c3 = corner(s - 3 * reach), corner(s - reach), corner(s + reach), corner(s + 3 * reach)
+                        u, v = [c1[k] - c0[k] for k in range(3)], [c3[k] - c2[k] for k in range(3)]
+                        cosine = sum(x * y for x, y in zip(u, v)) / math.sqrt(sum(x * x for x in u) * sum(y * y for y in v))
+                        assert math.degrees(math.acos(min(1.0, cosine))) < 0.1, (m.id, round(s, 2))  # it was up to 9 degrees
+
+
+def test_a_leg_is_straight_and_its_bend_grows_from_nothing_where_it_ends():
+    for group in build_design_timber(DESIGN):
+        legs = 0
+        for m in group["members"]:
+            if m.family not in ("fill", "hoop"):
+                continue
+            for path in (m.path, m.path.reversed()):
+                a0, a1, a2 = (a.co for a in path.anchors[:3])
+                if abs(a0[2] - ROOM["floor_z_m"]) > 1e-9 or math.dist(a0[:2], a2[:2]) > 1e-9:
+                    continue
+                legs += 1
+                top = path._lengths[2 * path.TABLE_STEPS]
+                assert abs(top - (a2[2] - a0[2])) < 1e-9, m.id  # as long as it is tall: straight
+                for i in range(41):
+                    st = path.station_at(top * i / 40.0)
+                    assert math.dist(st.point[:2], a0[:2]) < 1e-9 and abs(st.tangent[2] - 1.0) < 1e-12, (m.id, i)
+                assert path.curvature(1, 1.0) < 1e-9 and path.curvature(2, 0.0) < 1e-9, m.id  # no bend where the leg ends
+                assert 0.0 < path.curvature(2, 0.5) < path.curvature(2, 1.0), m.id  # and it grows from there
+        assert legs == 36, legs  # twelve fill members and both ends of twelve hoops
+
+
+def test_a_lap_where_a_ring_starts_and_ends_is_as_short_as_any_other():
+    """A ring's centreline ends where it starts. A member that crosses it there is lapped over the width
+    of the two timbers, not over the whole way round the ring."""
+    for group in build_design_timber(DESIGN):
+        by_id = {m.id: m for m in group["members"]}
+        joints, _, cutters = find_joints(group["members"], DESIGN["timber"])
+        rows = [r for r in joint_rows(joints) if r["kind"] == "cross_lap"]
+        assert len(rows) == 390
+        at_a_seam = 0
+        for r in rows:
+            for side in ("a", "b"):
+                m, at, length = by_id[r[f"member_{side}"]], float(r[f"{side}_at_m"]), float(r[f"{side}_length_m"])
+                assert 0.09 < length < 0.26, (r["id"], length)
+                if math.dist(m.path.anchors[0].co, m.path.anchors[-1].co) < 1e-6 and min(at, m.path.length - at) < 0.15:
+                    at_a_seam += 1
+        assert at_a_seam == 2, at_a_seam
+        # and what is milled out of a lattice member for its joints stays beside that member
+        for member_id, meshes in cutters.items():
+            m = by_id[member_id]
+            if m.family == "arch":
+                continue  # an arch is mitred at the apex and at its pier by cuts that reach right across it
+            points = [st.point for st in m.path.stations(0.1)]
+            for mesh in meshes:
+                for v in mesh[0][:: max(1, len(mesh[0]) // 12)]:
+                    assert min(math.dist(v, p) for p in points) < 0.6, member_id
+
+
 if __name__ == "__main__":
     tests = [fn for name, fn in sorted(globals().items()) if name.startswith("test_")]
     for fn in tests:

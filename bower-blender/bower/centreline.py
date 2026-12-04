@@ -52,6 +52,107 @@ def reject(v: Vec, axis: Vec) -> Vec:
     return sub(v, mul(axis, dot(v, axis)))
 
 
+def solved(lower, diagonal, upper, right) -> list:
+    """The solution of a tridiagonal system whose right-hand sides are vectors (the Thomas algorithm)."""
+    count = len(diagonal)
+    diagonal, right = list(diagonal), [tuple(r) for r in right]
+    for i in range(1, count):
+        w = lower[i] / diagonal[i - 1]
+        diagonal[i] -= w * upper[i - 1]
+        right[i] = sub(right[i], mul(right[i - 1], w))
+    out = [None] * count
+    out[-1] = mul(right[-1], 1.0 / diagonal[-1])
+    for i in range(count - 2, -1, -1):
+        out[i] = mul(sub(right[i], mul(out[i + 1], upper[i])), 1.0 / diagonal[i])
+    return out
+
+
+def fair(values, steps, start: Vec | None = None, end: Vec | None = None, closed: bool = False) -> tuple[list, list]:
+    """The fair curve through `values` set `steps` apart: the values it passes through, and its slope at each.
+
+    Between each two values the curve is one cubic, and where two cubics meet their slope and the
+    rate at which the slope changes both carry through: nothing steps anywhere along it. This is
+    the curve a thin batten takes when it is sprung through the values. Used for the points of a
+    centreline (where the rate the slope changes is the bend) and for the way a section faces
+    along it (where it is the rate the section turns).
+
+    An end is free unless a slope is given for it: the batten carries no bend there. With a slope
+    given (`start`, `end`) the curve leaves that end with that slope and with no bend either, so
+    it can run on from something straight without a step. One batten cannot be held to both and
+    still pass through every value, so the value next to that end is let go: it comes back where
+    the batten puts it. A closed curve (`closed`, `steps` one for each value, the last back to the
+    first) has no ends.
+    """
+    count = len(values)
+    values = [tuple(v) for v in values]
+    zero = (0.0, 0.0, 0.0)
+    if closed:
+        lower = [1.0 / steps[i - 1] for i in range(count)]
+        upper = [1.0 / steps[i] for i in range(count)]
+        diagonal = [2.0 * (lower[i] + upper[i]) for i in range(count)]
+        right = [mul(add(mul(sub(values[i], values[i - 1]), lower[i] ** 2), mul(sub(values[(i + 1) % count], values[i]), upper[i] ** 2)), 3.0) for i in range(count)]
+        # The first and last equations each reach round to the other end. Solved as a tridiagonal
+        # system put right by one correction (Sherman and Morrison).
+        gamma = -diagonal[0]
+        trimmed = list(diagonal)
+        trimmed[0] -= gamma
+        trimmed[-1] -= lower[0] * upper[-1] / gamma
+        y = solved(lower, trimmed, upper, right)
+        z = solved(lower, trimmed, upper, [(gamma, 0.0, 0.0)] + [zero] * (count - 2) + [(upper[-1], 0.0, 0.0)])
+        scale = 1.0 + z[0][0] + lower[0] * z[-1][0] / gamma
+        carry = mul(add(y[0], mul(y[-1], lower[0] / gamma)), 1.0 / scale)
+        return values, [sub(y[i], mul(carry, z[i][0])) for i in range(count)]
+    if count < 2 + (start is not None) + (end is not None):
+        raise ValueError("too few values to leave an end with a given slope and no bend")
+    last = count - 1
+    # Each equation: lower * slope before + diagonal * slope here + upper * slope after = a sum of the values.
+    lower, diagonal, upper = [0.0] * count, [0.0] * count, [0.0] * count
+    weights = [{} for _ in range(count)]  # the right-hand side: value index -> its weight
+    extra = [zero] * count  # and what is added to it outright
+    for i in range(1, last):
+        a, b = 1.0 / steps[i - 1], 1.0 / steps[i]
+        lower[i], diagonal[i], upper[i] = a, 2.0 * (a + b), b
+        weights[i] = {i - 1: -3.0 * a * a, i: 3.0 * (a * a - b * b), i + 1: 3.0 * b * b}
+    if start is None:  # no bend: 2 m0 + m1 = 3 (v1 - v0) / h0
+        diagonal[0], upper[0], weights[0] = 2.0, 1.0, {0: -3.0 / steps[0], 1: 3.0 / steps[0]}
+    else:
+        diagonal[0], extra[0] = 1.0, tuple(start)
+    if end is None:
+        diagonal[last], lower[last], weights[last] = 2.0, 1.0, {last - 1: -3.0 / steps[-1], last: 3.0 / steps[-1]}
+    else:
+        diagonal[last], extra[last] = 1.0, tuple(end)
+    # A value that is let go is where no bend at its end puts it: v1 = v0 + h0 (2 m0 + m1) / 3, and
+    # v[last - 1] = v[last] - h (2 m[last] + m[last - 1]) / 3. Put into every equation that names it.
+    for given, free, held, sign, step in ((start, 1, 0, 1.0, steps[0]), (end, last - 1, last, -1.0, steps[-1])):
+        if given is None:
+            continue
+        for i in range(count):
+            w = weights[i].pop(free, 0.0)
+            if not w:
+                continue
+            weights[i][held] = weights[i].get(held, 0.0) + w
+            extra[i] = add(extra[i], mul(given, sign * w * 2.0 * step / 3.0))
+            shift = sign * w * step / 3.0  # of the free value's own slope, taken to the left-hand side
+            if i == free:
+                diagonal[i] -= shift
+            elif i == free + 1:
+                lower[i] -= shift
+            else:
+                upper[i] -= shift
+    right = []
+    for i in range(count):
+        total = extra[i]
+        for k, w in weights[i].items():
+            total = add(total, mul(values[k], w))
+        right.append(total)
+    slopes = solved(lower, diagonal, upper, right)
+    if start is not None:
+        values[1] = add(values[0], mul(add(mul(slopes[0], 2.0), slopes[1]), steps[0] / 3.0))
+    if end is not None:
+        values[last - 1] = sub(values[last], mul(add(mul(slopes[last], 2.0), slopes[last - 1]), steps[-1] / 3.0))
+    return values, slopes
+
+
 @dataclass(frozen=True)
 class Anchor:
     """One Bezier anchor: a point, its two handles and the section depth direction there.
@@ -87,6 +188,7 @@ class BezierPath:
         if len(self.anchors) < 2:
             raise ValueError("a path needs at least two anchors")
         self._lengths = self._arc_table()
+        self._faces = None
 
     @property
     def segment_count(self) -> int:
@@ -148,12 +250,58 @@ class BezierPath:
         seg = min(int(u), self.segment_count - 1)
         return seg, min(max(u - seg, 0.0), 1.0)
 
+    def _facing(self) -> tuple:
+        """How the section faces along the path: at each anchor its arc length, the way it faces and the rate that changes.
+
+        The way a section faces is given at the anchors. Between them it is carried by a fair curve
+        over arc length (`fair`), so the rate at which a section turns never steps: blended in a
+        straight line from one anchor to the next, that rate would step at every anchor, and each
+        edge of the timber would have a slight crease there. Where the path starts or ends with
+        anchors that all face one way (a leg) the section faces that way all along them, and
+        begins to turn only gradually where they end.
+        """
+        if self._faces is None:
+            axes = [a.depth_axis for a in self.anchors]
+            if any(a is None for a in axes):
+                raise ValueError("this path has no depth axes, so it cannot give section frames")
+            n, last = self.TABLE_STEPS, len(axes) - 1
+            at = [self._lengths[i * n] for i in range(last + 1)]
+            steps = [b - a for a, b in zip(at, at[1:])]
+            still = (0.0, 0.0, 0.0)
+
+            def same(i: int, j: int) -> bool:
+                return norm(sub(axes[i], axes[j])) < 1e-12
+
+            lead = 0
+            while lead < last and same(lead + 1, 0):
+                lead += 1
+            tail = last
+            while tail > lead and same(tail - 1, last):
+                tail -= 1
+            slopes = [still] * (last + 1)
+            if tail > lead:
+                closed = last >= 3 and not lead and tail == last and norm(sub(self.anchors[0].co, self.anchors[-1].co)) < 1e-6 and same(0, last)
+                if closed:
+                    _, round_ = fair(axes[:-1], steps, closed=True)
+                    slopes = round_ + [round_[0]]
+                else:
+                    leaving, arriving = (still if lead else None), (still if tail < last else None)
+                    if tail - lead + 1 < 2 + (leaving is not None) + (arriving is not None):
+                        leaving = arriving = None  # too few anchors between two legs to turn that gently
+                    axes[lead : tail + 1], slopes[lead : tail + 1] = fair(axes[lead : tail + 1], steps[lead:tail], leaving, arriving)
+            self._faces = (at, axes, slopes)
+        return self._faces
+
     def _station(self, s: float, seg: int, t: float) -> Station:
         tangent = unit(self.velocity(seg, t))
-        a, b = self.anchors[seg].depth_axis, self.anchors[seg + 1].depth_axis
-        if a is None or b is None:
-            raise ValueError("this path has no depth axes, so it cannot give section frames")
-        hint = add(mul(a, 1.0 - t), mul(b, t))
+        at, axes, slopes = self._facing()
+        step = at[seg + 1] - at[seg]
+        u = min(1.0, max(0.0, (s - at[seg]) / step))
+        u2, u3 = u * u, u * u * u
+        hint = add(
+            add(mul(axes[seg], 2.0 * u3 - 3.0 * u2 + 1.0), mul(axes[seg + 1], 3.0 * u2 - 2.0 * u3)),
+            add(mul(slopes[seg], (u3 - 2.0 * u2 + u) * step), mul(slopes[seg + 1], (u3 - u2) * step)),
+        )
         depth = unit(reject(hint, tangent))
         return Station(s, self.point(seg, t), tangent, depth, cross(depth, tangent))
 
