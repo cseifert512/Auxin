@@ -443,9 +443,28 @@ together.** The walls of a lap are the sides of the member that crosses, which s
 the outer member goes on along the roof's normal at that lap, give or take 1.6 degrees (a 3 mm clearance over a
 notch 110 deep). A member that lies outside two or more others goes on to all of them at once. `Snapshot.entry()`
 in `costing/analysis.py` asks whether one straight line serves all of those laps: for none of the 78 such members
-does it, because the roof turns by up to 63 degrees between the laps of one member. Which member lies outside
+does it, because the roof turns by up to 64 degrees between the laps of one member. Which member lies outside
 which never runs in a loop, so there is an order to place them in. The joints sheet says all this and asks the
 fabricator how they would have it go together: shorter pieces, or laps cut to one line of entry.
+
+`scripts/lattice_entry.py <snapshot>` works out what each way of putting that right would take, from
+`costing/entry.py`: for any group of laps that one piece goes on to together it finds the best line, and how far
+each lap's wall then has to open at the face (the notch's depth times the tangent of the angle between the line
+and the wall). It draws the result into `output/assembly/`, which git ignores. For `six-bay-radial-v3`:
+
+| Way | What it takes |
+|---|---|
+| 1. Whole members, each lap opened to its member's one line | A lap opens by 19 mm at the median and 50 at the worst; 296 of 384 open by more than 10 |
+| 2. Shorter pieces, each on a line of its own | For no lap to open by more than 3 mm the 84 ribs become 330 pieces; 10 mm, 192 pieces; 20 mm, 138 |
+| 3. The same members stacked in three layers, 100 deep and seated 15 into each other | Whole members; a seat opens by 3 mm at the median and 7 at the worst; the lattice is 270 deep where it is 220 |
+
+The opening goes with the depth of the notch and with how fast the roof turns (about 17 degrees a metre here,
+a radius near 3.3 m), not with which member lies outside which: the model's order is every clockwise rib inside every anticlockwise one, and two
+other orders that were tried need more pieces, not fewer.
+Way 3's figures are way 1's scaled to the shallower seat, not a lattice remodelled in layers. The members' housed
+ends bind as well, whichever way is taken, and are not worked out. `--solids` checks the sums against the
+finished timbers and needs Blender's Python module: pulled back along its best line, none of the 78 comes off,
+and each first cuts into a neighbour at 0.9 of the distance the sums give, at the median.
 
 ## Regenerate the scene
 
@@ -531,6 +550,7 @@ bower/blender_ui.py             the panel: sliders, live handles, rebuild button
 scripts/                        entry points run inside Blender
 scripts/tour_states.py          every state between a list of forms, and a trial building at each (no Blender)
 scripts/costing_set.py          a costing set for a fabricator from a snapshot: drawings, schedule, DXF, 3dm (no Blender)
+scripts/lattice_entry.py        what it would take for a snapshot's lapped lattice to go together, way by way (no Blender)
 costing/                        what that script is made of: measuring, hidden-line drawing, sheets, exports
 tests/                          geometry, topology and timber tests
 output/bower_v1.blend           the scene as last saved

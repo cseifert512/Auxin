@@ -4,3 +4,6 @@ __pycache__/
 
 # costing sets: made by scripts/costing_set.py from a snapshot, and remade the same from it
 output/costing/
+
+# what scripts/lattice_entry.py draws: remade the same from a snapshot
+output/assembly/

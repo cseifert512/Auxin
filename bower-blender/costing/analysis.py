@@ -333,60 +333,28 @@ class Snapshot:
         return max(m.step for m in self.members) < FAIR_STEP
 
     def entry(self) -> dict:
-        """Whether the lapped lattice can go together from whole members.
+        """Whether the lapped lattice can go together from whole members (see entry.py).
 
-        At a lap one member lies outside the other. The walls of each notch are the sides of the member that crosses,
-        and those stand square to the roof there: the outer member goes on along the roof's normal at that lap, give or
-        take what the clearance allows over the notch's depth. A member that lies outside two or more others goes on to
-        all of them at once, so one straight line has to serve every one of those laps. Where the roof turns between
-        them, a wall leans from that line by the notch's depth times the tangent of the angle.
+        `members` is how many members lie outside two or more others, and so go on to all of them at once; `free` how
+        many of those go on along one straight line without a lap's wall having to open by more than the clearance;
+        `opens_m` the most any lap would have to open; `turn_deg` the most the roof turns between the laps of one member;
+        `ordered` whether "lies outside" never runs in a loop, so that the members can be placed one after another."""
+        from . import entry
 
-        `members` is how many members lie outside two or more others; `free` how many of them go on along one line
-        within the clearance; `turn_deg` the most the roof turns between the laps of one member; `lean_m` the most a
-        wall leans from the best line; `ordered` whether "lies outside" never runs in a loop, so that the members can
-        be placed one after another, inner ones first."""
-        by_id = self.by_id
+        found = entry.laps(self)
         clearance = float(self.design["timber"]["joints"].get("lap_clearance_m", 0.001))
-
-        def station(m, at):
-            return min(int(np.searchsorted(m.s, min(max(at, 0.0), m.length))), len(m.s) - 1)
-
-        laps, outside = defaultdict(list), defaultdict(set)
-        for j in self.joints:
-            if j["kind"] != "cross_lap" or {j["a_face"], j["b_face"]} != {"outer", "inner"}:
+        out = {"members": 0, "free": 0, "opens_m": 0.0, "turn_deg": 0.0, "ordered": bool(entry.layers(found)) or not found}
+        for group in entry.by_outer(found).values():
+            if len(group) < 2:
                 continue
-            inner, outer = ("a", "b") if j["a_face"] == "outer" else ("b", "a")  # a notch in a member's outer face takes the member outside it
-            low, high = by_id[j[f"member_{inner}"]], by_id[j[f"member_{outer}"]]
-            i, k = station(low, float(j[f"{inner}_at_m"])), station(high, float(j[f"{outer}_at_m"]))
-            normal = np.cross(low.T[i], high.T[k])
-            normal /= np.linalg.norm(normal)
-            laps[high.id].append((normal if normal @ high.D[k] > 0 else -normal, float(j[f"{outer}_depth_m"])))
-            outside[low.id].add(high.id)
-        found = {"members": 0, "free": 0, "turn_deg": 0.0, "lean_m": 0.0}
-        for cut in laps.values():
-            if len(cut) < 2:
-                continue
-            normals, depths = np.array([n for n, _ in cut]), np.array([d for _, d in cut])
-            line = normals.mean(axis=0)
-            line /= np.linalg.norm(line)
-            lean = float((depths * np.tan(np.arccos(np.clip(normals @ line, -1.0, 1.0)))).max())
-            found["members"] += 1
-            found["free"] += lean <= clearance
-            found["lean_m"] = max(found["lean_m"], lean)
-            found["turn_deg"] = max(found["turn_deg"], float(np.degrees(np.arccos(np.clip(normals @ normals.T, -1.0, 1.0))).max()))
-        placed, waiting = set(), {key for key in outside} | {m for v in outside.values() for m in v}
-        under = defaultdict(set)
-        for low, highs in outside.items():
-            for high in highs:
-                under[high].add(low)
-        while True:  # place whatever has nothing unplaced beneath it; what is left over at the end lies in a loop
-            ready = {m for m in waiting if under[m] <= placed}
-            if not ready:
-                break
-            placed |= ready
-            waiting -= ready
-        found["ordered"] = not waiting
-        return found
+            _, room, top = entry.best_line(group)
+            opens = float(max(room.max(), top.max()))
+            normals = np.array([lap.out_outer for lap in group])
+            out["members"] += 1
+            out["free"] += opens <= clearance
+            out["opens_m"] = max(out["opens_m"], opens)
+            out["turn_deg"] = max(out["turn_deg"], float(np.degrees(np.arccos(np.clip(normals @ normals.T, -1.0, 1.0))).max()))
+        return out
 
 
 def _same_shape(a: Member, b: Member) -> bool:
