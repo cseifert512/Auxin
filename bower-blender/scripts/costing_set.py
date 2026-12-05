@@ -9,7 +9,7 @@ Reads ../releases/<snapshot>/ and changes nothing in it. Writes output/costing/<
     <snapshot>-drawings.pdf      the drawing set, A3 sheets
     <snapshot>-schedule.xlsx     the part types, every member and the joints
     <snapshot>-centrelines.dxf   centre lines as splines and the members' edges, in millimetres
-    <snapshot>-model.3dm         the same for Rhino, with each member as a solid
+    <snapshot>-model.3dm         the same for Rhino, with each member as a closed mesh
     <snapshot>-cad.zip           the dxf and the 3dm together, to send
 
 Where the snapshot holds bower.glb, the line drawings, the edges and the solids are the finished

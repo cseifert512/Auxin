@@ -332,18 +332,26 @@ class Snapshot:
         """True where no member's bend steps at a join of its centre line."""
         return max(m.step for m in self.members) < FAIR_STEP
 
-    def entry(self) -> dict:
+    def entry(self, lean_m: float | None = None) -> dict:
         """Whether the lapped lattice can go together from whole members (see entry.py).
 
         `members` is how many members lie outside two or more others, and so go on to all of them at once; `free` how
         many of those go on along one straight line without a lap's wall having to open by more than the clearance;
         `opens_m` the most any lap would have to open; `turn_deg` the most the roof turns between the laps of one member;
-        `ordered` whether "lies outside" never runs in a loop, so that the members can be placed one after another."""
+        `ordered` whether "lies outside" never runs in a loop, so that the members can be placed one after another.
+
+        With `lean_m`, also what it takes for no lap's wall to lean by more than that, the pieces of a member meeting
+        over a crossing: `of` members that lie outside others come in `pieces` pieces, `most` of them to one member,
+        and `marks` are the letters of those members' part types."""
         from . import entry
 
         found = entry.laps(self)
         clearance = float(self.design["timber"]["joints"].get("lap_clearance_m", 0.001))
         out = {"members": 0, "free": 0, "opens_m": 0.0, "turn_deg": 0.0, "ordered": bool(entry.layers(found)) or not found}
+        if lean_m:
+            split = {m: entry.pieces(group, lean_m, lean_m, meet_on_laps=True) for m, group in entry.by_outer(found).items()}
+            marks = {self.by_id[m].mark.rstrip("0123456789") for m in split}
+            out.update(of=len(split), pieces=sum(len(p) for p in split.values()), most=max((len(p) for p in split.values()), default=1), marks=sorted(marks - {""}))
         for group in entry.by_outer(found).values():
             if len(group) < 2:
                 continue

@@ -680,6 +680,9 @@ JOINT_WORDS = {
 }
 
 
+LEAN_M = 0.020  # the most a lap's wall is taken to lean over its depth, where the joints sheet counts the pieces a lattice would come in
+
+
 def joint_sheet(book: Book) -> None:
     snap = book.snapshot
     s = Sheet(book, "Joints and machining")
@@ -711,16 +714,21 @@ def joint_sheet(book: Book) -> None:
         if joints.get("splayed_laps")
         else ""
     )
-    entry = snap.entry()
+    entry = snap.entry(LEAN_M)
     together = ""
     if entry["members"] and entry["free"] < entry["members"]:
         few = "none" if not entry["free"] else f"only {entry['free']}"
         order = "The members can be placed one after another, inner ones first: nowhere do they lie over each other in a loop. " if entry["ordered"] else ""
+        which = f" ({', '.join(entry['marks'])})" if entry["marks"] else ""
         together = (
-            f"How the lattice goes together is not worked out. {order}But a lap's walls stand square to the roof where it is cut, and the roof curves: "
+            f"How the lattice goes together. {order}The laps are drawn with their walls square to the roof where each is cut, and the roof curves: as drawn, "
             f"{few} of the {entry['members']} members that are lowered on to two or more others goes on along one straight line within the clearance. "
-            f"Between the laps of one member the roof turns by up to {entry['turn_deg']:.0f}°. As modelled, a long member would have to come in shorter pieces, "
-            "or its laps be cut to one line of entry.\n \n"
+            f"Between the laps of one member the roof turns by up to {entry['turn_deg']:.0f}°.\n \n"
+            "What we intend, and the model does not yet show: the lattice stays flush, on one layer, and its laps are milled after bending, with their walls leaned to the one line "
+            "along which each piece goes on. The lean is taken inside the joint, off the member that crosses, so that a lap stays tight at both faces. "
+            f"For no wall to lean by more than {LEAN_M * 1000:.0f} over its depth, the longer members come in up to {entry['most']} pieces, which meet over a crossing: "
+            f"{entry['pieces']} pieces in place of the {entry['of']} members that are lowered on to others{which}, with {entry['pieces'] - entry['of']} butt joints between them. "
+            "The housed ends of those members want the same lean. None of this is drawn or scheduled yet: the schedule counts whole members.\n \n"
         )
     y = s.paragraph(
         14,

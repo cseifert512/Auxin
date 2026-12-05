@@ -297,7 +297,7 @@ def write(snapshot: Snapshot, out: Path, date: str, log=print) -> list[tuple[str
     wanted = [
         (f"{snapshot.name}-schedule.xlsx", "Schedule: part types, every member, joints", lambda p: write_xlsx(snapshot, p, date), "openpyxl"),
         (f"{snapshot.name}-centrelines.dxf", "3D centre lines and member edges, millimetres (DXF)", lambda p: write_dxf(snapshot, p), "ezdxf"),
-        (f"{snapshot.name}-model.3dm", "The same for Rhino: centre lines as curves, " + ("every member as a solid with its joints cut" if snapshot.milled else "members as surfaces"), lambda p: write_3dm(snapshot, p), "rhino3dm"),
+        (f"{snapshot.name}-model.3dm", "The same for Rhino: centre lines as curves, " + ("every member as a closed mesh with its joints cut" if snapshot.milled else "members as surfaces"), lambda p: write_3dm(snapshot, p), "rhino3dm"),
     ]
     written = []
     for name, what, make, library in wanted:
