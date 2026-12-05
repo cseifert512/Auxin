@@ -14,6 +14,9 @@ The ways compared (costing/entry.py has the reasoning):
     2  shorter pieces, each going on along a line of its own, so that no lap opens by more than a limit
     3  the same members stacked in layers and seated a little into each other, in place of lapped flush
 
+Ways 1 and 2 keep the lattice flush, on one layer. An opening can be a gap at the face of the notch, or it can
+come off the member that crosses, inside the joint, where it does not show: both are given.
+
 --solids checks the sums against the snapshot's finished timbers (bower.glb). It needs Blender's Python
 module (pip install bpy): each member is pulled back along its best line a millimetre at a time until it
 cuts into a member that lies inside it.
@@ -45,17 +48,21 @@ def measure(snap) -> dict:
     """Everything the table and the drawings need."""
     found = entry.laps(snap)
     on = entry.by_outer(found)
-    whole = {}  # way 1: lap ID -> how far it opens, m
+    width = {m.id: m.width for m in snap.members}
+    whole, taken = {}, []  # way 1: lap ID -> how far it opens, m; and each opening as a share of the width of the member it would come off
     for group in on.values():
         if len(group) == 1:
             whole[group[0].id] = 0.0
             continue
         _, room, top = entry.best_line(group)
         whole.update({lap.id: float(max(r, t)) for lap, r, t in zip(group, room, top)})
-    broken = {}  # way 2: limit in mm -> member ID -> its pieces
+        for lap, r, t in zip(group, room, top):
+            taken += [r / width[lap.inner], t / width[lap.outer]]  # the room-side opening comes off the inner member, the top one off the outer
+    broken, meeting = {}, {}  # way 2: limit in mm -> member ID -> its pieces; and the same with pieces meeting over crossings
     for limit in LIMITS_MM:
         broken[limit] = {m: entry.pieces(group, limit / 1000.0, limit / 1000.0) for m, group in on.items()}
-    return {"laps": found, "on": on, "whole": whole, "broken": broken, "layers": entry.layers(found)}
+        meeting[limit] = {m: entry.pieces(group, limit / 1000.0, limit / 1000.0, meet_on_laps=True) for m, group in on.items()}
+    return {"laps": found, "on": on, "whole": whole, "taken": np.array(taken), "broken": broken, "meeting": meeting, "layers": entry.layers(found)}
 
 
 def lengths(snap, split: dict) -> np.ndarray:
@@ -78,13 +85,20 @@ def table(snap, found: dict) -> dict:
     print("\n1  whole members, laps opened to one line each")
     print(f"   a lap opens by: median {np.median(many):.0f} mm, nine in ten under {np.percentile(many, 90):.0f}, worst {many.max():.0f}")
     print(f"   of {len(many)} laps: {(many <= clearance).sum()} within the clearance, {((many > clearance) & (many <= 10)).sum()} up to 10 mm, {((many > 10) & (many <= 20)).sum()} from 10 to 20, {(many > 20).sum()} over 20")
+    taken = found["taken"] * 100.0
+    print(f"   taken off the member that crosses instead, inside the joint: {np.median(taken):.0f}% of its width at the median, nine in ten under {np.percentile(taken, 90):.0f}%, worst {taken.max():.0f}%")
     print("\n2  shorter pieces, each on a line of its own")
+    narrowest = min(snap.by_id[m].width for m in found["on"]) * 1000.0
     rows = {}
     for limit, split in found["broken"].items():
         n = sum(len(p) for p in split.values())
         long = lengths(snap, split)
         rows[limit] = (n, n - len(split), float(np.median(long)))
         print(f"   no lap opens by more than {limit:2d} mm: {n} pieces in place of {len(split)}, {n - len(split)} breaks, a piece {np.median(long):.2f} m long at the median, the shortest {long.min():.2f}")
+        over = found["meeting"][limit]
+        between = sum(1 for parts in over.values() for a, b in zip(parts, parts[1:]) if a[-1].id != b[0].id)
+        count = sum(len(p) for p in over.values())
+        print(f"      pieces meeting over a crossing: {count} pieces, {count - len(over) - between} breaks hidden from the room and {between} left between crossings; {limit} mm is {100.0 * limit / narrowest:.0f}% of the narrowest member's width")
     print(f"\n3  the same members stacked, {STACK_DEPTH_M * 1000:.0f} deep and seated {STACK_SEAT_M * 1000:.0f} into each other, in {max(found['layers'].values()) + 1} layers")
     print(f"   a seat opens by: median {np.median(stacked):.0f} mm, nine in ten under {np.percentile(stacked, 90):.0f}, worst {stacked.max():.0f}; {(stacked <= clearance).sum()} of {len(stacked)} within the clearance")
     pitch = STACK_DEPTH_M - STACK_SEAT_M

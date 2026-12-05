@@ -454,9 +454,16 @@ and the wall). It draws the result into `output/assembly/`, which git ignores. F
 
 | Way | What it takes |
 |---|---|
-| 1. Whole members, each lap opened to its member's one line | A lap opens by 19 mm at the median and 50 at the worst; 296 of 384 open by more than 10 |
-| 2. Shorter pieces, each on a line of its own | For no lap to open by more than 3 mm the 84 ribs become 330 pieces; 10 mm, 192 pieces; 20 mm, 138 |
+| 1. Whole members, each lap opened to its member's one line | A lap opens by 19 mm at the median and 50 at the worst; 296 of 384 open by more than 10. Taken off the member that crosses instead, an opening is 18% of that member's width at the median and 63% at the worst |
+| 2. Shorter pieces, each on a line of its own | For no lap to open by more than 3 mm the 84 ribs become 330 pieces; 10 mm, 192 pieces; 20 mm, 138. With the pieces meeting over crossings: 20 mm, 144 pieces, 54 of their 60 breaks hidden from the room |
 | 3. The same members stacked in three layers, 100 deep and seated 15 into each other | Whole members; a seat opens by 3 mm at the median and 7 at the worst; the lattice is 270 deep where it is 220 |
+
+Ways 1 and 2 keep the lattice flush, on one layer, and an opening in them need not show. It can be a gap, the
+notch wider at its face. Or it can come off the member that passes through the notch, which then keeps its full
+width at the face and is narrower by the opening at mid-depth, the notch's wall leaning to match: the joint is
+tight on both faces of the lattice, and what is given up is timber inside the joint (20 mm is a third of the
+narrowest rib's width). A break between two pieces can sit over a crossing, where the member that crosses hides it
+from the room. Neither the leaned walls nor the breaks are in the generator, and no break has a fixing designed.
 
 The opening goes with the depth of the notch and with how fast the roof turns (about 17 degrees a metre here,
 a radius near 3.3 m), not with which member lies outside which: the model's order is every clockwise rib inside every anticlockwise one, and two

@@ -13,6 +13,12 @@ So any group of laps that one piece goes on to together has a best line, and wit
 opening at each lap. This module finds both, and from them the fewest pieces a member can come in
 for no lap to open by more than is allowed.
 
+An opening need not show. It can be cut as a gap, the notch wider at its face. Or it can be taken
+off the member that passes through the notch: that member keeps its full width at the face and is
+narrower by the opening at mid-depth, the notch's wall leans to match, and the joint is tight on
+both faces of the lattice. Either way the piece goes on along the same line. What the second costs
+is timber inside the joint, so an opening is also given here as a share of that member's width.
+
 `scripts/lattice_entry.py` prints what this finds for a snapshot and draws it. With --solids it also
 checks these sums against the snapshot's finished timbers, by pulling each member back along its
 line and finding where it first cuts into a neighbour.
@@ -109,19 +115,29 @@ def best_line(group: list[Lap], room_weight: float = 1.0, top_weight: float = 1.
     return (e, *openings(e, group))
 
 
-def pieces(group: list[Lap], allow_room: float, allow_top: float) -> list[list[Lap]]:
+def pieces(group: list[Lap], allow_room: float, allow_top: float, meet_on_laps: bool = False) -> list[list[Lap]]:
     """The fewest pieces one member's laps fall into if no lap may open by more than is allowed on each face.
 
     Taking laps in order for as long as they fit gives the fewest, because a lap added never lets the others open less.
+
+    With `meet_on_laps` two pieces meet over a crossing, where the member that crosses hides the break from the
+    room: the lap they meet on then belongs to both. Where two neighbouring laps cannot share a line, the break
+    stays between them.
     """
+
+    def fits(laps_of_piece):
+        if len(laps_of_piece) < 2:
+            return True
+        _, room, top = best_line(laps_of_piece, 1.0 / allow_room, 1.0 / allow_top)
+        return room.max() <= allow_room + 1e-9 and top.max() <= allow_top + 1e-9
+
     out, piece = [], []
     for lap in group:
-        _, room, top = best_line(piece + [lap], 1.0 / allow_room, 1.0 / allow_top)
-        if piece and (room.max() > allow_room + 1e-9 or top.max() > allow_top + 1e-9):
-            out.append(piece)
-            piece = [lap]
-        else:
+        if not piece or fits(piece + [lap]):
             piece = piece + [lap]
+            continue
+        out.append(piece)
+        piece = [piece[-1], lap] if meet_on_laps and fits([piece[-1], lap]) else [lap]
     out.append(piece)
     return out
 
