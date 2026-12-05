@@ -2,7 +2,8 @@
 
     general      cover, model views, plan, elevation and section
     part types   where each sits, then one sheet a type: the piece laid out in its own plane, seen
-                 on its face and on its edge, with its bending and twist plotted along its length
+                 on its face and on its edge with its joints numbered, the piece in place with a short
+                 length of every member that joins it, and its bending and twist plotted along its length
     schedules    the part types with what a bender prices from, and the joints
 
 Every scaled view is true to its scale when the sheet is printed at A3. Dimensions are in
@@ -411,15 +412,18 @@ def type_caption(t: PartType) -> str:
     return f"{FAMILY_NAME[t.family]}   × {count}"
 
 
-def highlight(snapshot: Snapshot, t: PartType):
+def highlight(snapshot: Snapshot, t: PartType, one: str | None = None):
+    """Colours for a drawing of the whole room: one part type black, the rest faint, and `one` member of it in colour."""
     chosen = {i for i, m in enumerate(snapshot.members) if m.mark == t.mark}
-    return lambda i: INK if i in chosen else FAINT
+    the_one = {i for i, m in enumerate(snapshot.members) if m.id == one}
+    return lambda i: SERIES[1] if i in the_one else INK if i in chosen else FAINT
 
 
-def emphasised(drawing: hidden.Drawing, snapshot: Snapshot, t: PartType) -> hidden.Drawing:
-    """The same drawing with one part type's lines last, so that they lie on top of the others."""
+def emphasised(drawing: hidden.Drawing, snapshot: Snapshot, t: PartType, one: str | None = None) -> hidden.Drawing:
+    """The same drawing with one part type's lines last, so that they lie on top of the others, and `one` member's last of all."""
     chosen = {i for i, m in enumerate(snapshot.members) if m.mark == t.mark}
-    order = sorted(range(len(drawing.lines)), key=lambda k: drawing.member[k] in chosen)
+    the_one = {i for i, m in enumerate(snapshot.members) if m.id == one}
+    order = sorted(range(len(drawing.lines)), key=lambda k: (drawing.member[k] in chosen) + (drawing.member[k] in the_one))
     return hidden.Drawing([drawing.lines[k] for k in order], [drawing.member[k] for k in order], [drawing.profile[k] or drawing.member[k] in chosen for k in order], drawing.bounds)
 
 
@@ -449,12 +453,88 @@ def radius_ticks(limit: float):
     return ticks, labels
 
 
+STUB_M = 0.25  # in-place views: how far a joining member is drawn either side of the joint
+MOST_NUMBERED = 16  # a piece with more joints than this has them counted, not numbered
+IN_PLACE_SCALES = (2, 5, 10, 20, 25, 50, 75, 100, 150, 200)
+NEIGHBOUR = "#8f8f8f"
+
+
+def joins(snap: Snapshot, m) -> list[dict]:
+    """Every joint a member has with another member, in order along it: where, with which, and what it is in words."""
+    out = []
+    for j in snap.joints:
+        for side, far in (("a", "b"), ("b", "a")):
+            other = snap.by_id.get(j[f"member_{far}"])
+            if j[f"member_{side}"] != m.id or other is None or other.id == m.id:
+                continue
+            where = np.array([float(j["x_m"]), float(j["y_m"]), float(j["z_m"])])
+            i, k = int(np.linalg.norm(m.P - where, axis=1).argmin()), int(np.linalg.norm(other.P - where, axis=1).argmin())
+            share = ""
+            operation, depth, skew = j[f"{side}_operation"], float(j[f"{side}_depth_m"] or 0.0), abs(float(j[f"{side}_skew_deg"] or 0.0))
+            if j["kind"] == "cross_lap":
+                share = "half" if not depth or abs(depth / m.depth - 0.5) <= 0.08 else "two thirds" if depth > m.depth / 2.0 else "a third"
+                words = "half lap" if share == "half" else f"lap {mm(depth)} deep"
+                if "splayed" in (j.get("review") or ""):
+                    words = "splayed " + words
+                if skew > 0.5:
+                    words += f", {skew:.0f}° off square"
+            elif j["kind"] == "housing":
+                words = "this piece's end is let into it" if operation == "shoulder" else "its end is let into this piece"
+            elif j["kind"] == "crown_seat":
+                words = "its head is seated under this piece" if operation == "housing" else "this piece's head is seated under it"
+            elif j["kind"] == "paired_heads":
+                words = "its head lies beside this one's"
+            else:
+                words = JOINT_WORDS.get(j["kind"], (j["kind"],))[0].lower()
+            out.append({"at": float(m.s[i]), "i": i, "other": other, "k": k, "where": where, "words": words, "share": share})
+    out.sort(key=lambda r: r["at"])
+    return out
+
+
+def stub(snap: Snapshot, index: int, other, k: int, half: float = STUB_M):
+    """A short length of a member either side of one of its stations, ready to draw: its finished timber where the snapshot has it."""
+    p, t = other.P[k], other.T[k] / np.linalg.norm(other.T[k])
+    if not snap.milled:
+        keep = np.flatnonzero(np.abs(other.s - other.s[k]) <= half)
+        return hidden.solid(index, other.corners()[:, keep], False) if len(keep) > 1 else None
+    part = hidden.mesh_solid(index, *snap.milled[other.id], snap.edges[other.id])
+    for point, normal in ((p - half * t, t), (p + half * t, -t)):
+        part, _ = hidden.slice_solid(part, point, normal)
+        if part is None:
+            return None
+    reach = 2.0 * half + max(other.width, other.depth)  # a member that bends round comes back between the two planes: keep what is near
+    near = [n for n, e in enumerate(part.edges) if np.linalg.norm(e.mean(axis=0) - p) <= reach]
+    part.edges, part.sides = [part.edges[n] for n in near], [part.sides[n] for n in near]
+    part.tris = part.tris[np.linalg.norm(part.tris.mean(axis=1) - p, axis=1) <= reach]
+    return part if len(part.tris) else None
+
+
+def tag(ax, at, n) -> None:
+    ax.text(at[0], at[1], str(n), fontsize=5.2, ha="center", va="center", color=INK, zorder=6, bbox=dict(boxstyle="circle,pad=0.22", fc="white", ec=INK, lw=0.35))
+
+
 def part_sheet(book: Book, t: PartType, top_view: hidden.Drawing) -> None:
     snap, m = book.snapshot, t.rep
     u, v, w = m.frame()
     lay = m.layout()
     box = lay["box"]
-    scale = fit_scale(box[0] * 1.12 + 0.2, max(box[1] * 1.18 + 0.15, box[2] * 2.2), 262.0, 118.0)
+    found = joins(snap, m)
+    numbered = 0 < len(found) <= MOST_NUMBERED
+    # The piece on its face and on its edge, and the piece in place with what joins it: under the face view where the
+    # piece is long and low, and at the right of it where it is tall.
+    beside = fit_scale(box[0] * 1.12 + 0.2, max(box[1] * 1.18 + 0.15, box[2] * 2.2), 146.0, 118.0)
+    below = next((n for n in SCALES if box[0] * 1.12 + 0.2 <= 0.262 * n and box[2] * 2.2 <= 0.118 * n and box[1] * 1000.0 / n + 36.0 <= 68.0), None)
+    under = below is not None and below <= beside
+    scale = below if under else beside
+    if under:
+        tall = box[1] * 1000.0 / scale + 36.0  # the face view's height on the sheet
+        fx, fy, fw, fh = 14.0, 278.0 - tall, 266.0, tall
+        px, py, pw, ph = 14.0, 154.0, 186.0, 115.0 - tall
+        hx, hy, lx, ly = 14.0, 273.0 - tall, 206.0, 266.0 - tall
+    else:
+        fx, fy, fw, fh = 14.0, 152.0, 150.0, 126.0
+        px, py, pw, ph = 170.0, 150.0, 110.0, 126.0
+        hx, hy, lx, ly = 170.0, 284.0, 170.0, 144.0
     s = Sheet(book, f"{t.mark}  {FAMILY_NAME[t.family]}", f"1:{scale}")
     part = [hidden.mesh_solid(0, *snap.milled[m.id], snap.edges[m.id]) if snap.milled else hidden.solid(0, m.corners(0.04), m.closed)]
     origin = m.P[0]
@@ -479,7 +559,7 @@ def part_sheet(book: Book, t: PartType, top_view: hidden.Drawing) -> None:
             side, face_view, face = -1.0, other_view, other
     edge_view = hidden.View(-v, up=side * w)
     cx, cy = (face.bounds[0] + face.bounds[2]) / 2.0, (face.bounds[1] + face.bounds[3]) / 2.0
-    ax = s.viewport(14, 152, 266, 126, scale, (cx, cy + 4.0 * scale / 1000.0))
+    ax = s.viewport(fx, fy, fw, fh, scale, (cx, cy + 4.0 * scale / 1000.0))
     lines(ax, face)
     line = face_view.xy(centre)
     ax.plot(line[:, 0], line[:, 1], color=SOFT, lw=0.3, dashes=(10, 3, 2, 3))
@@ -492,7 +572,7 @@ def part_sheet(book: Book, t: PartType, top_view: hidden.Drawing) -> None:
             dim(ax, foot, high, 0.0, label=f"rise {mm(lay['rise'])}")
         first, last = ("left", "right") if start[0] <= end[0] else ("right", "left")
         for at, word, text, align in ((start, "START", m.ends[0], first), (end, "END", m.ends[1], last)):
-            ax.text(at[0], face.bounds[3] + 7.5 * ax.paper, f"{word}: {text}", fontsize=6.5, ha=align, va="bottom", color=SOFT)
+            ax.text(at[0], face.bounds[3] + 9.0 * ax.paper, f"{word}: {text}", fontsize=6.5, ha=align, va="bottom", color=SOFT)
     else:
         dim(ax, (face.bounds[0], face.bounds[1]), (face.bounds[2], face.bounds[1]), 7, side=-1.0)
         dim(ax, (face.bounds[2], face.bounds[1]), (face.bounds[2], face.bounds[3]), 7, side=-1.0)
@@ -504,21 +584,100 @@ def part_sheet(book: Book, t: PartType, top_view: hidden.Drawing) -> None:
     for i, r, marker, colour, axis in tight:
         if np.isfinite(r):
             ax.plot(*line[i], marker=marker, ms=4.5, mfc=colour, mec="white", mew=0.6)
+    if numbered:  # each joint's number, on the piece's outer side, clear of what is cut into it
+        for n, r in enumerate(found, 1):
+            i = r["i"]
+            along = line[min(i + 2, len(line) - 1)] - line[max(i - 2, 0)]
+            across = np.array([-along[1], along[0]]) / max(float(np.linalg.norm(along)), 1e-9)
+            outward = float(across @ face_view.xy(-m.D[i]))
+            if outward < -0.35 or (abs(outward) <= 0.35 and across[1] < 0):  # the outer side where the view shows it, else above
+                across = -across
+            half = abs(float(across @ face_view.xy(m.D[i]))) * m.depth / 2.0 + abs(float(across @ face_view.xy(m.W[i]))) * m.width / 2.0
+            tag(ax, line[i] + across * (half + 4.5 * ax.paper), n)
     s.heading(14, 284, "On its face: seen square to the plane the piece lies nearest to")
-    s.page.plot([158], [282.4], marker="o", ms=4.5, mfc=SERIES[0], mec="white", mew=0.6)
-    s.page.plot([211], [282.4], marker="s", ms=4.5, mfc=SERIES[1], mec="white", mew=0.6)
-    s.text(160.5, 283.6, "tightest bend in the depth direction (h)", size=6.5, color=SOFT)
-    s.text(213.5, 283.6, "tightest bend in the width direction (b)", size=6.5, color=SOFT)
+    for mx, my, marker, colour, words in ((158.0, 282.4, "o", SERIES[0], "tightest bend in the depth direction (h)"), (211.0, 282.4, "s", SERIES[1], "tightest bend in the width direction (b)")) if under else (
+        (15.5, 277.2, "o", SERIES[0], "tightest bend in the depth direction (h)"),
+        (72.0, 277.2, "s", SERIES[1], "tightest bend in the width direction (b)"),
+    ):
+        s.page.plot([mx], [my], marker=marker, ms=4.5, mfc=colour, mec="white", mew=0.6)
+        s.text(mx + 2.5, my + 1.2, words, size=6.5, color=SOFT)
 
     edge = hidden.draw(part, edge_view, 2600)
     ey = (edge.bounds[1] + edge.bounds[3]) / 2.0
-    ax = s.viewport(14, 96, 266, 50, scale, (cx, ey))
+    ax = s.viewport(fx, 96, fw, 50, scale, (cx, ey))
     lines(ax, edge)
     line = edge_view.xy(centre)
     ax.plot(line[:, 0], line[:, 1], color=SOFT, lw=0.3, dashes=(10, 3, 2, 3))
     s.heading(14, 150, "On its edge: the same piece seen from below the first view")
     metres = next(m for m in (2.0, 1.0, 0.5, 0.2, 0.1) if m * 1000.0 / scale <= 55.0 or m == 0.1)  # a bar that stays in the drawing's panel
-    s.scale_bar(232 if metres * 1000.0 / scale <= 42.0 else 214, 99, scale, metres=metres)
+    s.scale_bar(fx + fw - (48 if metres * 1000.0 / scale <= 42.0 else 66), 99, scale, metres=metres)
+
+    # in place: the piece with a short length of every member that joins it, seen from the side most of its joints are cut in
+    outer, inner = int(m.row["laps_cut_on_outer_face"]), int(m.row["laps_cut_on_inner_face"])
+    run = side * u  # the same way round as the face view
+    if outer + inner:
+        out = -m.D.mean(axis=0) / np.linalg.norm(m.D.mean(axis=0))
+        eye, seen = (out, "from outside") if outer >= inner else (-out, "from inside the room")
+    else:
+        eye, seen = side * w, "from the side its joints are cut in"
+    aside = np.cross(eye, run)
+    toward = eye + 0.5 * aside / max(float(np.linalg.norm(aside)), 1e-9) + 0.15 * run
+    view = hidden.View(toward, up=np.cross(toward, run))
+    here = list(part)
+    for n, r in enumerate(found, 1):
+        piece = stub(snap, n, r["other"], r["k"])
+        if piece is not None:
+            piece.edges, piece.tris = [local(e) for e in piece.edges], local(piece.tris)
+            here.append(piece)
+    placed = hidden.draw(here, view, 2400)
+    order = sorted(range(len(placed.lines)), key=lambda k: placed.member[k] == 0)  # the piece's own lines last, on top
+    placed = hidden.Drawing([placed.lines[k] for k in order], [placed.member[k] for k in order], [placed.profile[k] for k in order], placed.bounds)
+    x0, y0, x1, y1 = placed.bounds
+    if numbered:
+        rows = [(str(n), r["other"].mark, r["words"]) for n, r in enumerate(found, 1)]
+    else:  # counted: a lap that is not a half lap is a third or two thirds deep, give or take what the curve does to it
+
+        def broadly(r):
+            words = r["words"].split(",")[0]
+            if " deep" in words:
+                words = words.split("lap")[0] + "lap, " + ("two thirds" if "two" in r["share"] else "a third") + " deep"
+            return words
+
+        counts = Counter((r["other"].mark, broadly(r)) for r in found)
+        rows = [(f"{c} ×", mark, words) for (mark, words), c in sorted(counts.items(), key=lambda item: (-item[1], item[0]))]
+    rows = rows[:MOST_NUMBERED]
+    splay = any("splayed" in r["words"] for r in found)
+    if not under:  # beside the face view: the view at the top of its panel, as large as leaves room for the list under it
+        top, floor = 272.0, 98.0
+        ph = top - floor - (len(rows) * 3.1 + (9.0 if splay else 0.0) + 5.0)
+    scale_p = next((n for n in IN_PLACE_SCALES if (x1 - x0) * 1000.0 / n <= pw - 14.0 and (y1 - y0) * 1000.0 / n <= ph - 14.0), IN_PLACE_SCALES[-1])
+    if not under:
+        ph = min(ph, (y1 - y0) * 1000.0 / scale_p + 16.0)
+        py, ly = top - ph, top - ph - 4.0
+    ax = s.viewport(px, py, pw, ph, scale_p, ((x0 + x1) / 2.0, (y0 + y1) / 2.0))
+    lines(ax, placed, heavy=0.65, fine=0.22, colour=lambda k: INK if k == 0 else NEIGHBOUR)
+    if numbered:  # each number beyond the end of the member that joins there
+        for n, r in enumerate(found, 1):
+            way = view.xy(r["other"].T[r["k"]] / np.linalg.norm(r["other"].T[r["k"]]))
+            reach = float(np.linalg.norm(way))
+            if reach < 0.2:  # seen end on: set the number off across the piece
+                along = view.xy(m.T[r["i"]])
+                way, reach = np.array([-along[1], along[0]]) / max(float(np.linalg.norm(along)), 1e-9), 0.4
+            way = way / np.linalg.norm(way) * (1.0 if way[1] >= 0 else -1.0)
+            tag(ax, view.xy(local(r["where"])) + way * (STUB_M * reach + (4.0 + 3.4 * (n % 2)) * ax.paper), n)  # every other one further out, so that neighbours do not sit on each other
+    s.heading(hx, hy, "In place, with what joins it cut short", 8.5 if under else 10)
+    if under:
+        s.text(hx, hy - 3.6, f"Seen {seen}. This piece black, a short length of each member that joins it grey.  1:{scale_p}", size=6.5, color=SOFT)
+    else:
+        s.text(hx, hy - 5.6, f"Seen {seen}.  1:{scale_p}", size=6.5, color=SOFT)
+        s.text(hx, hy - 8.6, "This piece black, a short length of each member that joins it grey.", size=6.5, color=SOFT)
+    for a_, b_, c_ in rows:
+        s.text(lx, ly, a_, size=6, fontweight="bold")
+        s.text(lx + 7, ly, b_, size=6)
+        s.text(lx + 16, ly, c_, size=6, color=SOFT)
+        ly -= 3.1
+    if splay:
+        s.paragraph(lx, ly - 0.8, "Splayed: opened by 40 at each mouth, so that a plant's stem is not held in a slot. See the last sheet.", width=56, size=5.8, leading=2.7, color=SOFT)
 
     # how it bends, and how its section turns, along its length
     limit = max(float(np.nanmax(np.abs(m.kd_gauge))), float(np.nanmax(np.abs(m.kw_gauge))), 0.12)
@@ -564,7 +723,7 @@ def part_sheet(book: Book, t: PartType, top_view: hidden.Drawing) -> None:
     twisting = float(np.abs(twist).max())
     facts = [
         ("Quantity", f"{t.quantity}" + (f": {hands[0]} as drawn and {hands[1]} mirrored" if len(hands) == 2 else ", all alike")),
-        ("Section  b × h", f"{mm(m.width)} × {mm(m.depth)}"),
+        ("Finished section", f"{mm(m.width)} × {mm(m.depth)}  (b × h), the same all along"),
         ("Length, centre line", mm(m.length)),
         ("Made in", "one piece" if len(pieces) == 1 else f"{len(pieces)} pieces as modelled: " + " + ".join(mm(p) for p in pieces) + f", each with a {mm(m.scarfs[0][1])} scarf lap; where to splice is open"),
         ("Bent", t.bending),
@@ -581,6 +740,13 @@ def part_sheet(book: Book, t: PartType, top_view: hidden.Drawing) -> None:
         ("Net volume", f"{volume:.3f} m³ each, {volume * t.quantity:.2f} m³ in all"),
         ("Cuts in each", f"{cuts['laps'][0]} half laps, {cuts['housings'][0]} housings, {cuts['other'][0]} end cuts and others"),
     ]
+    if cuts["laps"][0]:  # the two hands cross the same members, but one lies outside them where the other lies inside
+        by_hand = {}
+        for one in t.members:
+            by_hand.setdefault(one.hand, Counter())[(int(one.row["laps_cut_on_outer_face"]), int(one.row["laps_cut_on_inner_face"]))] += 1
+        own = by_hand[m.hand].most_common(1)[0][0]
+        others = [c.most_common(1)[0][0] for hand, c in by_hand.items() if hand != m.hand]
+        facts += [("Laps by face", f"{own[0]} in the outer face, {own[1]} in the room-side face" + (f"; the mirrored hand {others[0][0]} and {others[0][1]}" if others and others[0] != own else ""))]
     y = s.rows(x, y - 3, facts, split=31, size=7, leading=4.2, width=50)
 
     # its section, to scale
@@ -590,10 +756,11 @@ def part_sheet(book: Book, t: PartType, top_view: hidden.Drawing) -> None:
     s.page.add_patch(plt.Rectangle((sx, sy), sw, sh, fc="#efefef", ec=INK, lw=0.7))
     s.text(sx + sw / 2, sy - 1.5, f"b {mm(m.width)}", size=6.5, ha="center")
     s.text(sx - 1.5, sy + sh / 2, f"h {mm(m.depth)}", size=6.5, ha="right", va="center")
-    s.text(x, y - 3, f"Section, 1:{section_scale}", size=7, color=SOFT)
+    s.text(x, y - 3, f"Finished section, 1:{section_scale}", size=7, color=SOFT)
 
-    place(s, emphasised(top_view, snap, t), x + 50, EDGE + STRIP + 3, 68, 62, heavy=0.5, fine=0.15, colour=highlight(snap, t))
-    s.text(x + 50, EDGE + STRIP + 68, "Where it is", size=7, color=SOFT)
+    place(s, emphasised(top_view, snap, t, m.id), x + 50, EDGE + STRIP + 3, 68, 62, heavy=0.5, fine=0.15, colour=highlight(snap, t, m.id))
+    s.text(x + 50, EDGE + STRIP + 70.5, "Where it is, seen from above", size=7, fontweight="bold")
+    s.text(x + 50, EDGE + STRIP + 67.2, "The one drawn here orange, the others of its type black.", size=6, color=SOFT)
 
 
 # --------------------------------------------------------------------------------- schedules
@@ -741,6 +908,18 @@ def joint_sheet(book: Book) -> None:
         width=170,
         size=7.5,
     )
+    s.heading(14, y - 8, "How we have assumed it is made")
+    steps = [
+        "Each member is one glue-laminated piece of one rectangular section all along. The section on every sheet, b × h, is the finished section after planing, not a blank and not a lamination: b is its width in the surface of the roof, h its depth square to that surface.",
+        "It is laid up and bent to its main curve first: in the depth direction (h) for the arches, hoops and ribs, in the width direction (b) for the rings, which lie flat.",
+        "Where it also bends the other way and twists, as the hoops and ribs do, it is given that shape next: bent again, or milled out of the bent blank, whichever you advise (question 2).",
+        "Every lap, housing and end cut is milled last, into the finished shape, so that each joint is true to the members as they are and the faces of the lattice come flush.",
+        "The volumes are the finished section along the centre line. Nothing is added for the blank, for planing or for waste.",
+    ]
+    ys = y - 17
+    for n, step in enumerate(steps, 1):
+        s.text(14, ys, f"{n}", size=8, fontweight="bold")
+        ys = s.paragraph(20, ys, step, width=164, size=7.5) - 2.0
     x = 280
     s.page.plot([x - 6, x - 6], [EDGE + STRIP, PAGE_H - EDGE], color=INK, lw=0.4)
     s.heading(x, 280, "What we would like your view on")
