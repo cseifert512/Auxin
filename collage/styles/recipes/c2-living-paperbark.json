@@ -1,0 +1,64 @@
+{
+ "building": "bldg-patches-only-living",
+ "paper": [
+  236,
+  233,
+  226
+ ],
+ "margin": 6,
+ "seed": 4,
+ "aspect": [
+  1,
+  1
+ ],
+ "pad": 0.06,
+ "out_w": 2160,
+ "items": [
+  {
+   "asset": "paperbark",
+   "at": "R1.ring.top:top",
+   "height": 0.95,
+   "anchor": "bottom",
+   "dy": 0.04,
+   "layer": "back"
+  },
+  {
+   "asset": "pine",
+   "at": "R1.B6.arch.R:foot",
+   "height": 0.36,
+   "anchor": "bottom",
+   "dx": -0.06,
+   "dy": 0.03
+  },
+  {
+   "asset": "roses",
+   "at": "R1.B1.arch.R:foot",
+   "height": 0.78,
+   "anchor": "bottom",
+   "dx": 0.04,
+   "dy": 0.03
+  },
+  {
+   "asset": "aster",
+   "at": "R1.B2.arch.R:foot",
+   "height": 0.4,
+   "anchor": "bottom",
+   "dx": 0.02,
+   "dy": 0.04
+  },
+  {
+   "asset": "redshrub",
+   "at": "R1.B2.arch.L:top",
+   "height": 0.34,
+   "anchor": "top",
+   "dx": 0.03
+  }
+ ],
+ "style": "torn",
+ "detail": [
+  0.05,
+  0.5,
+  0.34,
+  0.8
+ ]
+}
