@@ -1,0 +1,22 @@
+{
+  "compilerOptions": {
+    "target": "es2023",
+    "lib": ["es2023", "dom"],
+    "module": "preserve",
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "erasableSyntaxOnly": true,
+    "noEmit": true,
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "skipLibCheck": true,
+    "typeRoots": ["../../../Horti-code-ture/node_modules/@types"],
+    "types": [],
+    "paths": {
+      "three": ["../../../Horti-code-ture/node_modules/@types/three/index.d.ts"],
+      "three/addons/*": ["../../../Horti-code-ture/node_modules/@types/three/examples/jsm/*"]
+    }
+  },
+  "include": ["src/**/*.ts"]
+}

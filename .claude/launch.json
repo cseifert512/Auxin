@@ -24,6 +24,12 @@
       "runtimeExecutable": "python",
       "runtimeArgs": ["-m", "http.server", "5313", "--directory", "drawings-in-code/exports/deck"],
       "port": 5313
+    },
+    {
+      "name": "meadow",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["Horti-code-ture/node_modules/vite/bin/vite.js", "--config", "drawings-in-code/sketches/meadow/vite.config.js"],
+      "port": 5314
     }
   ]
 }
