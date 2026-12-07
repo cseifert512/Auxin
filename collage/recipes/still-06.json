@@ -1,0 +1,73 @@
+{
+ "building": "warp-bend",
+ "paper": [
+  236,
+  233,
+  226
+ ],
+ "margin": 6,
+ "aspect": [
+  4,
+  5
+ ],
+ "pad": 0.08,
+ "out_w": 2160,
+ "seed": 31,
+ "items": [
+  {
+   "asset": "birches",
+   "at": "R1.ring.top:top",
+   "height": 0.6,
+   "anchor": "bottom",
+   "dy": 0.02,
+   "layer": "back"
+  },
+  {
+   "asset": "ivy-flowers",
+   "at": "R1.B2.arch.R:top",
+   "height": 0.2,
+   "anchor": "top",
+   "dx": 0.02
+  },
+  {
+   "asset": "fiddlehead",
+   "at": "R1.B3.arch.R:foot",
+   "height": 0.22,
+   "anchor": "centre",
+   "rot": -30,
+   "dx": 0.04
+  },
+  {
+   "asset": "teasel",
+   "at": "R1.B6.arch.R:foot",
+   "height": 0.42,
+   "anchor": "bottom",
+   "dx": -0.06,
+   "dy": 0.02
+  },
+  {
+   "asset": "roses",
+   "at": "R1.B4.arch.R:foot",
+   "height": 0.45,
+   "anchor": "bottom",
+   "dx": 0.02,
+   "dy": 0.03
+  },
+  {
+   "asset": "aster",
+   "at": "R1.B5.arch.R:foot",
+   "height": 0.26,
+   "anchor": "bottom",
+   "dx": -0.05,
+   "dy": 0.04
+  },
+  {
+   "asset": "dandelion-clock",
+   "at": "R1.B1.arch.R:foot",
+   "height": 0.1,
+   "anchor": "centre",
+   "dx": -0.06,
+   "dy": -0.06
+  }
+ ]
+}

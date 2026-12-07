@@ -1,0 +1,13 @@
+{
+  "building": "bldg-patches",
+  "paper": [236, 233, 226],
+  "margin": 16,
+  "seed": 4,
+  "items": [
+    {"asset": "paperbark", "at": [0.56, 0.74], "height": 1.15, "anchor": "bottom", "layer": "back"},
+    {"asset": "pine", "at": [0.27, 0.76], "height": 0.42, "anchor": "bottom", "layer": "back"},
+    {"asset": "roses", "at": "R1.B1.arch.R:foot", "height": 0.62, "anchor": "bottom", "dx": 0.05, "dy": 0.02},
+    {"asset": "aster", "at": "R1.B2.arch.R:foot", "height": 0.42, "anchor": "bottom", "dx": 0.02, "dy": 0.03},
+    {"asset": "redshrub", "at": "R1.B2.arch.L:top", "height": 0.38, "anchor": "top", "rot": 0}
+  ]
+}

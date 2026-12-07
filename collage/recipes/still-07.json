@@ -1,0 +1,12 @@
+{"building": "warp-burst", "paper": [236, 233, 226], "margin": 6, "aspect": [4, 5], "pad": 0.08, "out_w": 2160, "seed": 41, "items": [
+ {"asset": "pine-crown", "at": "R1.ring.top:top", "height": 0.5, "anchor": "bottom", "dy": 0.08, "layer": "back"},
+ {"asset": "aster-flower", "at": "R1.ring.fine:top", "height": 0.14, "anchor": "centre", "dy": -0.12},
+ {"asset": "cornflower", "at": "R1.B3.arch.L:top", "height": 0.13, "anchor": "centre", "dx": 0.08, "dy": -0.1},
+ {"asset": "ox-eye-daisy", "at": "R1.B1.arch.L:top", "height": 0.15, "anchor": "centre", "dx": -0.1, "dy": -0.12},
+ {"asset": "rose-bloom", "at": "R1.B2.arch.R:top", "height": 0.18, "anchor": "centre", "dx": 0.05, "dy": -0.25},
+ {"asset": "haw-pair", "at": "R1.B6.arch.R:top", "height": 0.09, "anchor": "centre", "dx": -0.12, "dy": -0.05},
+ {"asset": "seedstalk", "at": "R1.B2.arch.L:foot", "height": 0.5, "anchor": "bottom", "dy": 0.04},
+ {"asset": "wild-carrot", "at": "R1.B1.arch.R:foot", "height": 0.26, "anchor": "bottom", "dx": -0.05, "dy": 0.05},
+ {"asset": "fern", "at": "R1.B3.arch.L:foot", "height": 0.3, "anchor": "bottom", "dx": -0.02, "dy": 0.04},
+ {"asset": "dandelion-clock", "at": [0.86, 0.3], "height": 0.12, "anchor": "centre"}
+]}

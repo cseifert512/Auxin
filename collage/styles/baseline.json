@@ -1,0 +1,12 @@
+{
+ "recipe": "recipes/c1-living-meadow.json",
+ "sha1": {
+  "clean": "a58a0c83a42e7bdd00766d402b4d4cd568e638c9",
+  "torn": "e09556e199d1511a149dde54551a9fe066d517cb",
+  "scissor": "237e8cc1e157a3c14f9d6db7f73949bbb91909ac",
+  "grid": "6f5eb7361d34fbd6b99f320b25104aaa0d685143",
+  "plate": "9fe1d8c2805fcf57f049dbb628bb56bd9e199b26",
+  "faded": "85a6519db4c86b0e437cdb9c3e9e921fe79863b3"
+ },
+ "note": "JPEG bytes of the single-id renders before styles became composable (commit ed29f17)"
+}
