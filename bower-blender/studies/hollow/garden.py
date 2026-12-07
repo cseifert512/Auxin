@@ -1,11 +1,12 @@
-"""The garden around the hollow, as data: species, zones, drifts, specimens, climbers, and what can be heard and smelt.
+"""The garden around the hollow, as data: species, zones, every plant, specimens, climbers, and what can be heard and smelt.
 
 Pure Python and numpy, no Blender. `hollow.py` calls `plan(site)` and `senses(site, planting)` and writes the results to
-planting.json and senses.json; the Blender stand-ins are drawn from planting.json, and the final plants are meant to be
-grown from it in three.js.
+planting.json and senses.json; Blender draws exactly the plants listed there, and so can the web scene.
 
-Every plant number here is provisional, from general horticultural descriptions, and unchecked. Positions are given as
-drift outlines and densities, not plant by plant.
+The planting is a community, not blocks: every square metre holds several species, drawn from a blended matrix, the
+structure perennials' overlapping group fields (sized by each species' sociability), a scatter of tall see-through plants
+that recur through the whole garden, strays outside their groups, and a feathered band of scented low plants along the
+paths. Every plant number here is provisional, from general horticultural descriptions, and unchecked.
 """
 
 import math
@@ -78,6 +79,10 @@ _S = [
     ("rodgersia_podophylla", "Rodgersia podophylla", "rodgersia", "bold_leaf", (0.8, 1.1), 0.9, ("#4a6030", "#a0482a", "#4a3a2c"), [6, 7], None, "rain on the leaves", ["bees"]),
     ("iris_pseudacorus", "Iris pseudacorus", "yellow flag", "marginal", (0.8, 1.2), 0.5, ("#e0c020", "#9a8a3a", "#6a5a3a"), [5, 6, 7], None, None, ["bees", "dragonfly perches"]),
     ("nymphaea_alba", "Nymphaea (hardy, small)", "water lily", "floating", (0.0, 0.05), 0.9, ("#f2eee8", "#6a5a2a", "#3a3020"), [6, 7, 8, 9], "faint, sweet, mornings", None, ["dragonflies", "frogs", "shade for fish"]),
+    # scatter: tall, see-through accents through the whole garden
+    ("verbena_bonariensis", "Verbena bonariensis", "purpletop vervain", "screen", (1.2, 1.6), 0.4, ("#8a5ab8", "#5a4a3a", "#3a3028"), [7, 8, 9, 10], "faint honey", None, ["butterflies", "bees"]),
+    ("digitalis_ferruginea", "Digitalis ferruginea", "rusty foxglove", "spire", (1.1, 1.5), 0.4, ("#b8783a", "#6a5032", "#3c3026"), [6, 7, 8], None, None, ["bumblebees"]),
+    ("thalictrum_elin", "Thalictrum 'Elin'", "meadow rue", "screen", (1.8, 2.4), 0.6, ("#c8b0d8", "#7a6a48", "#4a3e30"), [6, 7, 8], None, "fine stems tick in wind", ["hoverflies"]),
     ("moss_mix", "Bryophyta, mixed (Thuidium, Polytrichum, Plagiomnium)", "moss", "groundcover", (0.01, 0.06), 0.3, ("#5a8a2a", "#5a8a2a", "#4a7a2a"), [], "damp moss, all year", None, ["water bears", "springtails"]),
 ]
 
@@ -98,6 +103,20 @@ def species_table():
 
 SPECIES = species_table()
 
+# how a species keeps company (Hansen and Stahl): 1 singly, 2 small groups of 3-5, 3 loose groups of 8-15, 4 patches 2-5 m long
+SOCIABILITY = {
+    "sesleria_autumnalis": 4, "sporobolus_heterolepis": 3, "echinacea_pallida": 2, "salvia_caradonna": 3, "stachys_hummelo": 3, "eryngium_yuccifolium": 1,
+    "agastache_blue_fortune": 2, "allium_summer_beauty": 2, "calamintha_nepeta": 3, "thymus_serpyllum": 4,
+    "molinia_transparent": 1, "panicum_shenandoah": 3, "calamagrostis_karl_foerster": 3, "veronicastrum_fascination": 2, "helenium_moerheim_beauty": 3,
+    "monarda_scorpion": 3, "phlox_paniculata": 2, "sanguisorba_red_thunder": 2,
+    "hakonechloa_macra": 4, "luzula_sylvatica": 4, "actaea_simplex": 2, "epimedium_rubrum": 4, "astrantia_major": 3, "geranium_rozanne": 3,
+    "dryopteris_filix_mas": 2, "matteuccia_struthiopteris": 4,
+    "molinia_caerulea": 3, "carex_elata": 3, "filipendula_ulmaria": 3, "eutrochium_maculatum": 1, "lythrum_salicaria": 2, "iris_sibirica": 3,
+    "sanguisorba_officinalis": 2, "persicaria_firetail": 2, "caltha_palustris": 3, "mentha_aquatica": 4, "juncus_effusus": 3,
+    "darmera_peltata": 3, "rodgersia_podophylla": 2, "iris_pseudacorus": 3, "nymphaea_alba": 3,
+    "verbena_bonariensis": 1, "digitalis_ferruginea": 1, "thalictrum_elin": 1, "moss_mix": 4,
+}
+
 
 def tall(sid):
     return SPECIES[sid]["height_m"][1] > EDGE_TALL
@@ -112,28 +131,37 @@ def per_m2(sid):
 # bearings anticlockwise from +X about c; r from c
 
 ZONES = {
-    "south": {"name": "scented low meadow", "bearings": (-150, -40), "r": (7.0, 20.0),
-              "matrix": {"sesleria_autumnalis": 6.0, "sporobolus_heterolepis": 3.0},
-              "drifts": ["echinacea_pallida", "salvia_caradonna", "stachys_hummelo", "eryngium_yuccifolium", "agastache_blue_fortune", "allium_summer_beauty"],
-              "edge": ["thymus_serpyllum", "calamintha_nepeta"], "habitat": "dry"},
-    "east": {"name": "tall grasses", "bearings": (-40, 40), "r": (7.5, 20.0),
-             "matrix": {"molinia_transparent": 2.0, "panicum_shenandoah": 2.0},
-             "drifts": ["calamagrostis_karl_foerster", "veronicastrum_fascination", "helenium_moerheim_beauty", "monarda_scorpion", "phlox_paniculata", "sanguisorba_red_thunder"],
-             "edge": ["sesleria_autumnalis"], "habitat": "dry"},
-    "north": {"name": "woodland edge", "bearings": (40, 150), "r": (8.0, 22.0),
-              "matrix": {"hakonechloa_macra": 4.0, "luzula_sylvatica": 3.0},
-              "drifts": ["actaea_simplex", "epimedium_rubrum", "astrantia_major", "geranium_rozanne", "dryopteris_filix_mas", "matteuccia_struthiopteris"],
-              "edge": [], "habitat": "shade"},
-    "west": {"name": "wet meadow", "bearings": (150, 210), "r": (7.0, 20.0),
-             "matrix": {"molinia_caerulea": 4.0, "carex_elata": 3.0},
-             "drifts": ["filipendula_ulmaria", "eutrochium_maculatum", "lythrum_salicaria", "iris_sibirica", "sanguisorba_officinalis", "persicaria_firetail"],
-             "edge": ["carex_elata"], "habitat": "moist"},
-    "bog": {"name": "bog", "matrix": {"carex_elata": 3.0, "juncus_effusus": 2.0},
-            "drifts": ["caltha_palustris", "mentha_aquatica", "juncus_effusus"], "edge": [], "habitat": "bog"},
-    "hollow": {"name": "the hollow inside the piers", "matrix": {"moss_mix": 20.0, "carex_elata": 1.0},
-               "drifts": ["dryopteris_filix_mas", "matteuccia_struthiopteris", "darmera_peltata", "rodgersia_podophylla", "carex_elata", "iris_pseudacorus", "nymphaea_alba", "moss_mix"],
-               "edge": [], "habitat": "hollow"},
+    "south": {"name": "scented low meadow", "bearings": (-150, -40),
+              "matrix": {"sesleria_autumnalis": 0.45, "sporobolus_heterolepis": 0.35, "calamintha_nepeta": 0.2},
+              "structure": ["echinacea_pallida", "salvia_caradonna", "stachys_hummelo", "agastache_blue_fortune", "allium_summer_beauty"],
+              "edge": ["thymus_serpyllum", "calamintha_nepeta"]},
+    "east": {"name": "tall grasses", "bearings": (-40, 40),
+             "matrix": {"molinia_transparent": 0.4, "panicum_shenandoah": 0.4, "sesleria_autumnalis": 0.2},
+             "structure": ["calamagrostis_karl_foerster", "veronicastrum_fascination", "helenium_moerheim_beauty", "monarda_scorpion", "phlox_paniculata", "sanguisorba_red_thunder"],
+             "edge": []},
+    "north": {"name": "woodland edge", "bearings": (40, 150),
+              "matrix": {"hakonechloa_macra": 0.4, "luzula_sylvatica": 0.4, "epimedium_rubrum": 0.2},
+              "structure": ["actaea_simplex", "astrantia_major", "geranium_rozanne", "dryopteris_filix_mas", "matteuccia_struthiopteris"],
+              "edge": []},
+    "west": {"name": "wet meadow", "bearings": (150, 210),
+             "matrix": {"molinia_caerulea": 0.45, "carex_elata": 0.35, "mentha_aquatica": 0.2},
+             "structure": ["filipendula_ulmaria", "eutrochium_maculatum", "lythrum_salicaria", "iris_sibirica", "sanguisorba_officinalis", "persicaria_firetail"],
+             "edge": []},
+    "bog": {"name": "bog", "matrix": {"carex_elata": 0.45, "juncus_effusus": 0.35, "mentha_aquatica": 0.2},
+            "structure": ["caltha_palustris", "iris_pseudacorus", "filipendula_ulmaria", "lythrum_salicaria"], "edge": []},
+    "hollow": {"name": "the hollow inside the piers", "matrix": {"carex_elata": 0.4, "luzula_sylvatica": 0.35, "epimedium_rubrum": 0.25},
+               "structure": ["dryopteris_filix_mas", "matteuccia_struthiopteris", "darmera_peltata", "rodgersia_podophylla", "iris_pseudacorus", "astrantia_major", "nymphaea_alba"],
+               "edge": []},
 }
+LAYER = {}
+for _z in ZONES.values():
+    for _s in _z["structure"] + _z["edge"]:
+        LAYER.setdefault(_s, "structure")
+for _s in ["molinia_transparent", "sanguisorba_red_thunder", "sanguisorba_officinalis", "eryngium_yuccifolium", "allium_summer_beauty", "verbena_bonariensis", "digitalis_ferruginea", "thalictrum_elin"]:
+    LAYER.setdefault(_s, "scatter")
+for _z in ZONES.values():
+    for _s in _z["matrix"]:
+        LAYER[_s] = "matrix"
 ZONE_IDS = {"south": 1, "east": 2, "north": 3, "west": 4, "bog": 5, "hollow": 6}
 
 
@@ -166,10 +194,16 @@ def zone_of(site, f):
 # --- where a plant may go ------------------------------------------------------------------------------------------------
 
 def _seats(site):
-    """Circles that stand for seats and platforms: centre, radius."""
-    out = [(site.sun, site.sun_r + 0.15)]
-    out.append((site.hide["centre"], 1.35))
-    out.append((site.north_bench["centre"], 1.1))
+    """Circles that stand for the timber forms off the paths (the eddy is a path): centre, radius."""
+    out = []
+    leaf = site.hide_outline()
+    for k in range(0, len(leaf), 6):
+        out.append((leaf[k], 0.5))
+    out.append((leaf.mean(axis=0), 1.1))
+    sc = site.serpentine_curve(0.25)
+    for p, n, lift in zip(sc["points"], sc["inward"], sc["lift"]):
+        if lift > 0.05:
+            out.append((p + n * 0.35, 0.68))  # the seat from its back (behind the line) to its toe
     return out
 
 
@@ -187,7 +221,7 @@ def clear(site, f, sid):
 def habitat(site, f, sid):
     """Where this species grows, read from the ground."""
     h, form = f["h"], SPECIES[sid]["form"]
-    above_pool = h > land.WL + 0.03
+    above_pool = (h > land.WL + 0.03) | (f["s"] > 2.5)  # the pool's level only matters near the pool
     in_bog_water = np.zeros(h.shape, bool)
     for q in site.bog_pools:
         in_bog_water |= (np.hypot(f["x"] - q["centre"][0], f["y"] - q["centre"][1]) < q["r"] * 1.05) & (h < q["level"])
@@ -196,13 +230,18 @@ def habitat(site, f, sid):
     if form == "floating":
         return (h < land.WL - 0.25) & (f["s"] < -0.5)
     if sid == "iris_pseudacorus":
-        return (f["w_shelf"] > 0.4) & (h < land.WL + 0.04) & (h > land.WL - 0.32) | ((f["s"] > -0.3) & (f["s"] < 0.6) & (h < land.WL + 0.15) & (h > land.WL - 0.2))
+        return (f["w_shelf"] > 0.4) & (f["s"] < 1.0) & (h < land.WL + 0.04) & (h > land.WL - 0.32) | ((f["s"] > -0.3) & (f["s"] < 0.6) & (h < land.WL + 0.15) & (h > land.WL - 0.2))
     if sid == "darmera_peltata":
         return dry_land & (f["d_runnel"] < 1.6) & (f["t_runnel"] < site.runnel_main + 0.02)
     if sid == "moss_mix":
         return dry_land & ((f["d_hum"] < 2.3) | (f["ridge_d"] < 1.4) | (f["d_runnel"] < 1.0) | ((f["s"] > 0) & (f["s"] < 0.9)))
-    if sid in ("caltha_palustris", "mentha_aquatica", "juncus_effusus"):
+    if sid == "caltha_palustris":
+        return ~in_bog_water & (f["bog_q"] < 1.05)
+    if sid == "juncus_effusus":
         return ~in_bog_water & ((f["bog_q"] < 1.05) | (f["d_swale"] < 1.0))
+    if sid == "mentha_aquatica":
+        b = np.degrees(f["bearing"])
+        return ~in_bog_water & above_pool & ((f["bog_q"] < 1.1) | (f["d_swale"] < 2.5) | (((b > 140) | (b < -140)) & (f["r"] > 6.5)))
     return dry_land
 
 
@@ -216,8 +255,6 @@ def fields_at(site, x, y):
     return f
 
 
-# --- drifts ----------------------------------------------------------------------------------------------------------------
-
 def _sector(c, b0, b1, r0, r1, step_deg=4.0):
     bs = np.arange(b0, b1 + 1e-6, step_deg)
     outer = [polar(c, b, r1) for b in bs]
@@ -225,247 +262,291 @@ def _sector(c, b0, b1, r0, r1, step_deg=4.0):
     return np.array(outer + inner)
 
 
-def _star(seed, radii):
-    a = np.linspace(0, 2 * np.pi, len(radii), endpoint=False)
-    return seed + np.stack([np.cos(a), np.sin(a)], -1) * radii[:, None]
+# --- the planting: communities, not blocks -----------------------------------------------------------------------------
+#
+# Every square metre holds several species. Candidate sites are spread over the planted ground at about 7.7 per m²; at each
+# site a layer is drawn (scatter about 7%, structure about a third where the structure fields are strong, matrix the rest)
+# and then a species within it, by weighted chance from what the ground there carries:
+#   matrix     the zone's three matrix species, their shares drifting on a slow noise, cross-faded between zones
+#   structure  each perennial's presence field: soft clump kernels sized by its sociability, stretched along the flow round
+#              the Bower, repeated across its zone, plus small stray kernels up to three group radii out (self-seeding)
+#   scatter    a few tall see-through and accent plants at a steady low rate through every zone
+#   edge band  the scented low plants, densest within 0.6 m of a path's edge, thinning out by 2 m, mixed with the matrix
+# Big plants then push away smaller neighbours closer than about 0.38 of their spread.
+
+SCATTER = ["molinia_transparent", "sanguisorba_red_thunder", "sanguisorba_officinalis", "eryngium_yuccifolium", "allium_summer_beauty",
+           "verbena_bonariensis", "digitalis_ferruginea", "thalictrum_elin"]
+LAYER_CODES = {"matrix": 0, "structure": 1, "scatter": 2, "stray": 3, "edge band": 4}
+SPACING = 0.36  # candidate sites: about 7.7 per m²
+BLEND = 1.75  # half-width of the band over which neighbouring zones cross-fade
+P_SCATTER, P_STRUCTURE = 0.07, 0.33
+# group sizes by sociability (Hansen and Stahl): radius along the flow, across it, groups per species in a zone
+SOC_GROUPS = {1: (0.35, 0.35, (6, 9)), 2: (0.6, 0.5, (4, 6)), 3: (1.2, 0.8, (3, 5)), 4: (2.0, 0.95, (3, 4))}
 
 
-def _drift(site, i, seeds, axes, sid, zone_mask, rng, cap):
-    """One drift: grown out from its seed until it meets a neighbour's ground, unsuitable ground, or its own length."""
-    seed, t = seeds[i], axes[i]
-    n_rays, step = 40, 0.1
-    a_len, b_len = cap
-    angles = np.linspace(0, 2 * np.pi, n_rays, endpoint=False)
-    dirs = np.stack([np.cos(angles), np.sin(angles)], -1)
-    rs = np.arange(step, a_len + step, step)
-    P = seed[None, None, :] + dirs[:, None, :] * rs[None, :, None]
-    x, y = P[..., 0], P[..., 1]
-    f = fields_at(site, x, y)
-    # nearest seed in a metric stretched along each seed's own axis, so the cells come out long and interlock
-    best = np.full(x.shape, np.inf)
-    owner = np.full(x.shape, -1)
-    for j, (sj, tj) in enumerate(zip(seeds, axes)):
-        vx, vy = x - sj[0], y - sj[1]
-        along_, across = vx * tj[0] + vy * tj[1], -vx * tj[1] + vy * tj[0]
-        d = np.hypot(along_ / 2.2, across) * (1.0 + 0.12 * land.ripple(x, y, 0.9, j * 1.7))
-        better = d < best
-        best, owner = np.where(better, d, best), np.where(better, j, owner)
-    vx, vy = x - seed[0], y - seed[1]
-    along_, across = vx * t[0] + vy * t[1], -vx * t[1] + vy * t[0]
-    inside_cap = (along_ / a_len) ** 2 + (across / b_len) ** 2 <= 1.0
-    ok = (owner == i) & inside_cap & allowed(site, f, sid) & zone_mask(f)
-    radii = np.zeros(n_rays)
-    for k in range(n_rays):
-        bad = np.where(~ok[k])[0]
-        radii[k] = rs[bad[0] - 1] if len(bad) and bad[0] > 0 else (0.0 if len(bad) else rs[-1])
-    for _ in range(2):
-        radii = 0.25 * np.roll(radii, 1) + 0.5 * radii + 0.25 * np.roll(radii, -1)
-    radii *= 0.97 + 0.06 * rng.random(n_rays)
-    poly = _star(seed, radii)
-    return poly
-
-
-def _poisson(rng, candidates, spacing, k):
-    """Pick up to k points from candidates no closer than spacing."""
-    order = rng.permutation(len(candidates))
-    out = []
-    for i in order:
-        p = candidates[i]
-        if all(np.hypot(*(p - q)) >= spacing for q in out):
-            out.append(p)
-            if len(out) >= k:
-                break
-    return np.array(out)
-
-
-def _length(poly):
-    d = poly[:, None, :] - poly[None, :, :]
-    return float(np.sqrt((d ** 2).sum(-1)).max())
-
-
-def _cluster_seeds(site, species, rng, pts, fz, seeds, sp_of, spacing=2.5):
-    """Two groups of drifts per zone, each with one drift of every species, packed close so the drifts meet and interlock.
-    Within a group the tallest species take the seeds furthest from a path."""
-    far = fz["d_path"] - land.PATH_W / 2
-    ok = np.ones(len(pts), bool)
-    for sid in species:
-        ok &= clear(site, fz, sid) & habitat(site, fz, sid)
-    ok &= far > 1.0
-    cand = pts[ok]
-    farc = far[ok]
-    centres = []
-    for want_far in (True, False):
-        pool = cand[(farc > 4.5)] if want_far else cand[(farc > 1.5) & (farc < 4.5)]
-        if not len(pool):
-            pool = cand
-        for _ in range(200):
-            q = pool[rng.integers(len(pool))]
-            if all(np.hypot(*(q - c0)) > 9.0 for c0 in centres):
-                centres.append(q)
-                break
-    by_height = sorted(species, key=lambda sid: SPECIES[sid]["height_m"][1])
-    for c0 in centres:
-        near = cand[np.hypot(cand[:, 0] - c0[0], cand[:, 1] - c0[1]) < 6.5]
-        group = []
-        for _ in range(400):
-            if len(group) >= len(species) or not len(near):
-                break
-            q = near[rng.integers(len(near))]
-            if all(np.hypot(*(q - g)) >= spacing for g in group + seeds):
-                group.append(q)
-        gf = fields_at(site, np.array([g[0] for g in group]), np.array([g[1] for g in group]))
-        order = np.argsort(gf["d_path"])
-        for rank, gi in enumerate(order):
-            seeds.append(group[gi])
-            sp_of.append(by_height[min(rank, len(by_height) - 1)])
-
-
-def _habitat_seeds(site, zname, species, rng, pts, fz, seeds, sp_of, n):
-    """Small places: each species twice where it can grow, the rest to whichever species fits."""
-    # each species places two seeds where it can grow, then the rest go to whichever species suits the spot best
-    for rnd in range(2):
-        for sid in species:
-            if len(seeds) >= n:
-                break
-            ok = allowed(site, fz, sid)
-            far = fz["d_path"] - land.PATH_W / 2
-            want = ok & (far > (2.0 if SPECIES[sid]["height_m"][1] > 1.0 else 0.4))
-            if SPECIES[sid]["height_m"][1] <= 0.6:
-                want &= far < 5.0
-            if want.sum() < 5:
-                want = ok
-            cand = pts[want]
-            if not len(cand):
-                continue
-            for _ in range(60):
-                p = cand[rng.integers(len(cand))]
-                if all(np.hypot(*(p - q)) > (0.9 if SPECIES[sid]["form"] == "floating" else 1.3) for q in seeds):
-                    seeds.append(p)
-                    sp_of.append(sid)
-                    break
-    extra = [sid for sid in species if sid not in ("nymphaea_alba", "iris_pseudacorus")]
-    while len(seeds) < n:
-        sid = extra[len(seeds) % len(extra)]
-        cand = pts[allowed(site, fz, sid)]
-        placed = False
-        for _ in range(60):
-            p = cand[rng.integers(len(cand))] if len(cand) else None
-            if p is not None and all(np.hypot(*(p - q)) > 1.3 for q in seeds):
-                seeds.append(p)
-                sp_of.append(sid)
-                placed = True
-                break
-        if not placed:
-            break
-
-
-def _zone_drifts(site, zname, zid, rng, grid, gf, gz):
-    """Seeds for a zone's drifts, species chosen so tall ones stand back from the paths, each species at least twice."""
-    spec = ZONES[zname]
-    species = spec["drifts"]
-    n = int(np.clip(2 * len(species), 7, 12)) if zname != "hollow" else 16
-    in_zone = gz == zid
-    zone_mask = (lambda f, zid=zid: zone_of(site, f) == zid)
-    # candidate seed positions: in the zone and clear for the shortest species, so some are left for every species
-    pts, fz = grid[in_zone], {k: v[in_zone] if isinstance(v, np.ndarray) and v.shape == gz.shape else v for k, v in gf.items()}
-    seeds, sp_of = [], []
-    if zname in ("bog", "hollow"):
-        _habitat_seeds(site, zname, species, rng, pts, fz, seeds, sp_of, n)
-    else:
-        _cluster_seeds(site, species, rng, pts, fz, seeds, sp_of)
-    seeds = np.array(seeds)
-    # the long axis runs round the Bower (tangential) in the garden; along the ground's fall in the hollow, roughly
-    axes = []
-    for p in seeds:
-        rad = (p - site.c) / np.linalg.norm(p - site.c)
-        tang = np.array([-rad[1], rad[0]])
-        a = math.radians(rng.normal(0, 25))
-        axes.append(np.array([tang[0] * math.cos(a) - tang[1] * math.sin(a), tang[0] * math.sin(a) + tang[1] * math.cos(a)]))
-    axes = np.array(axes)
-    drifts = []
-    small = zname in ("bog", "hollow")
-    for i, sid in enumerate(sp_of):
-        cap = (rng.uniform(1.0, 2.0), rng.uniform(0.6, 1.1)) if small else (rng.uniform(1.6, 3.5), rng.uniform(1.0, 1.9))
-        if SPECIES[sid]["form"] == "floating":
-            cap = (rng.uniform(0.8, 1.3), rng.uniform(0.5, 0.8))
-        poly = _drift(site, i, seeds, axes, sid, zone_mask, rng, cap)
-        area = polygon_area(poly)
-        if area < 0.6:
-            continue
-        drifts.append({"species": sid, "plants_per_m2": per_m2(sid), "outline": np.round(poly, 3).tolist(),
-                       "area_m2": round(area, 2), "length_m": round(_length(poly), 2)})
-    # any species left with fewer than two drifts gets more, on ground no drift has taken
-    for sid in species:
-        tries = 0
-        while sum(d["species"] == sid for d in drifts) < 2 and tries < 25:
-            tries += 1
-            free = allowed(site, fz, sid)
-            for d in drifts:
-                free &= ~inside_polygon(pts[:, 0], pts[:, 1], np.array(d["outline"]))
-            cand = pts[free]
-            if not len(cand):
-                break
-            p = cand[rng.integers(len(cand))]
-            if min(np.hypot(*(seeds - p).T)) < 1.0:
-                continue
-            rad = (p - site.c) / np.linalg.norm(p - site.c)
-            seeds = np.vstack([seeds, p])
-            axes = np.vstack([axes, [-rad[1], rad[0]]])
-            cap = (rng.uniform(1.0, 2.0), rng.uniform(0.6, 1.1)) if small else (rng.uniform(1.6, 3.5), rng.uniform(1.0, 1.9))
-            poly = _drift(site, len(seeds) - 1, seeds, axes, sid, zone_mask, rng, cap)
-            area = polygon_area(poly)
-            if area >= 0.6:
-                drifts.append({"species": sid, "plants_per_m2": per_m2(sid), "outline": np.round(poly, 3).tolist(),
-                               "area_m2": round(area, 2), "length_m": round(_length(poly), 2)})
-    return drifts
-
-
-def _edges(site):
-    """Every gravel edge low plants can line: the paths (both sides) and the sun circle's rim."""
-    out = []
-    for pname, path in site.paths.items():
-        out.append((pname, path["points"], path["s"], land.PATH_W / 2, path["boardwalk"] > 0.01, (1, -1)))
-    a = np.linspace(0, 2 * np.pi, 160)
-    ring = site.sun + site.sun_r * np.stack([np.cos(a), np.sin(a)], -1)
-    s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(ring, axis=0).T))])
-    out.append(("sun_circle", ring[::-1], s, 0.0, np.zeros(len(ring), bool), (1,)))
+def deadwood(site):
+    """Where the stump (with its branch pile) and the log in the bog lie: their first places, moved to the nearest spot
+    at least a metre clear of every path and the deck if a path now runs there."""
+    first = {"stump": site.piers["P3"] + np.array([-1.0, 0.85]),
+             "log": site.bog + site.bog_axis * 0.3 + np.array([-site.bog_axis[1], site.bog_axis[0]]) * 1.6}
+    out = {}
+    for name, p in first.items():
+        rings = [(0.0, 0.0)] + [(r, a) for r in np.arange(0.4, 4.01, 0.4) for a in np.arange(0, 360, 20)]
+        q = np.array([p + r * np.array([math.cos(math.radians(a)), math.sin(math.radians(a))]) for r, a in rings])
+        f = site.fields(q[:, 0], q[:, 1])
+        ok = (f["d_path"] - land.PATH_W / 2 > 1.4) & np.where(np.isfinite(f["deck_out"]), f["deck_out"] > 1.2, True) & (f["h"] > land.WL + 0.1)
+        out[name] = q[int(np.argmax(ok))] if ok.any() else p
     return out
 
 
-def _edge_strips(site, zname, zid, rng):
-    """Low plants along the gravel edges, in strips 2.5 to 5 m long, alternating species and sides."""
-    strips = []
-    species = ZONES[zname]["edge"]
-    if not species:
-        return strips
-    k = 0
-    for pname, pts, s, half, wet, sides in _edges(site):
-        f = fields_at(site, pts[:, 0], pts[:, 1])
-        inz = zone_of(site, f) == zid
-        for side in sides:
-            pos = rng.uniform(0, 2.0)
-            while pos < s[-1] - 2.0:
-                L = rng.uniform(2.2, 4.2)
-                sel = (s >= pos) & (s <= pos + L)
-                if sel.sum() > 4 and inz[sel].mean() > 0.95 and not wet[sel].any():
-                    sid = species[k % len(species)]
-                    width = 0.3 if SPECIES[sid]["height_m"][1] < 0.1 else rng.uniform(0.45, 0.7)
-                    q = pts[sel]
-                    d = np.gradient(q, axis=0)
-                    d /= np.linalg.norm(d, axis=1)[:, None]
-                    nrm = np.stack([d[:, 1], -d[:, 0]], -1) * side
-                    e0 = half + 0.03
-                    taper = np.sin(np.linspace(0, np.pi, len(q))) ** 0.35
-                    inner = q + nrm * e0
-                    outer = q + nrm * (e0 + width * taper[:, None])
-                    poly = np.vstack([inner, outer[::-1]])
-                    ff = fields_at(site, poly[:, 0], poly[:, 1])
-                    if habitat(site, ff, sid).mean() > 0.85 and (ff["d_pier"] > 0.65).all() and (ff["d_path"] > land.PATH_W / 2 - 0.05).all():
-                        strips.append({"species": sid, "plants_per_m2": per_m2(sid), "outline": np.round(poly, 3).tolist(),
-                                       "area_m2": round(polygon_area(poly), 2), "length_m": round(L, 2), "edge_of": pname})
-                        k += 1
-                pos += L + rng.uniform(0.6, 1.8)
-    return strips
+def works(site):
+    """Discs kept free of plants: the seep's face and lip, the sitting boulder, the stepping stones, the dead wood.
+    The positions are the site's own (hollow.py places the things there)."""
+    out = []
+    out.append((site.seat, 0.65))
+    out.append((site.basin - site.to_c * 0.42, 0.4))
+    for q, size, _ in site.stones:
+        out.append((q, size * 0.5 + 0.12))
+    pc = site.pc
+    bank_end, water_end = pc + np.array([-2.4, -0.4]), pc + np.array([-0.7, -0.05])
+    dd = water_end - bank_end
+    out += [(bank_end, 0.5), ((bank_end + water_end) / 2, 0.45), (bank_end - dd / np.linalg.norm(dd) * 0.35, 0.7)]
+    dw = deadwood(site)
+    sp = dw["stump"]
+    out += [(sp, 0.5), (sp + np.array([0.75, -0.45]), 0.65)]
+    out.append((dw["log"], 1.0))
+    return out
+
+
+def zone_weights(site, f):
+    """Each zone's weight at each point, cross-faded over BLEND either side of every boundary; they sum to 1 in the garden."""
+    b = np.degrees(f["bearing"])
+    r = np.maximum(f["r"], 0.5)
+    w = {}
+    for zn in ("south", "east", "north", "west"):
+        b0, b1 = ZONES[zn]["bearings"]
+        mid, half = (b0 + b1) / 2, (b1 - b0) / 2
+        off = (b - mid + 180) % 360 - 180
+        inside_m = np.radians(half - np.abs(off)) * r
+        w[zn] = smooth(-BLEND, BLEND, inside_m)
+    hol = 1 - smooth(-BLEND, BLEND, r - zone_start(b))
+    bog = 1 - smooth(0.85, 1.25, f["bog_q"])
+    for zn in ("south", "east", "north", "west"):
+        w[zn] = w[zn] * (1 - hol) * (1 - bog)
+    w["hollow"] = hol * (1 - bog)
+    w["bog"] = bog
+    return w
+
+
+def flow_dir(site, p):
+    """The flow a group is stretched along: round the Bower in the garden, round the pool in the hollow."""
+    centre = site.pc if np.hypot(*(p - site.c)) < 6.5 else site.c
+    rad = (p - centre) / max(np.linalg.norm(p - centre), 1e-6)
+    return np.array([-rad[1], rad[0]])
+
+
+def _kernel(x, y, g):
+    t = np.array([math.cos(math.radians(g["direction_deg"])), math.sin(math.radians(g["direction_deg"]))])
+    vx, vy = x - g["centre"][0], y - g["centre"][1]
+    a = (vx * t[0] + vy * t[1]) / g["radius_along_m"]
+    c = (-vx * t[1] + vy * t[0]) / g["radius_across_m"]
+    return np.exp(-0.9 * (a * a + c * c))
+
+
+def _groups(site, rng, pts, fz, wz, zn, sid, run=None):
+    """Clump centres for one species in one zone, and their strays."""
+    soc = SOCIABILITY[sid]
+    ra, rc, (n0, n1) = SOC_GROUPS[soc]
+    ok = allowed(site, fz, sid) & (wz > 0.6)
+    if SPECIES[sid]["height_m"][1] > 1.0:  # taller kinds lean away from the paths, loosely
+        ok &= (fz["d_path"] - land.PATH_W / 2) > rng.uniform(0.4, 1.4)
+    cand = pts[ok]
+    out = []
+    if not len(cand):
+        return out
+    n = int(rng.integers(n0, n1 + 1))
+    centres = []
+    if run is not None:
+        centres = list(run)
+    for _ in range(300):
+        if len(centres) >= n:
+            break
+        q = cand[rng.integers(len(cand))]
+        if all(np.hypot(*(q - c0)) > 2.2 * ra + 1.2 for c0 in centres):
+            centres.append(q)
+    for q in centres:
+        t = flow_dir(site, q)
+        ang = math.degrees(math.atan2(t[1], t[0])) + rng.normal(0, 18)
+        s = rng.uniform(0.8, 1.25)
+        g = {"zone": zn, "kind": "group", "centre": np.round(q, 3).tolist(), "radius_along_m": round(ra * s, 2), "radius_across_m": round(rc * s, 2), "direction_deg": round(ang, 1)}
+        out.append(g)
+        for _ in range(int(rng.integers(1, 3))):  # strays: self-sown, up to three group radii out
+            a = rng.uniform(0, 2 * np.pi)
+            dist = rng.uniform(1.2, 3.0) * ra * s
+            p = np.asarray(q) + dist * np.array([math.cos(a), math.sin(a)])
+            out.append({"zone": zn, "kind": "stray", "centre": np.round(p, 3).tolist(), "radius_along_m": 0.3, "radius_across_m": 0.3, "direction_deg": 0.0})
+    return out
+
+
+def _candidates(site, rng):
+    c = site.c
+    R = land.GARDEN_R
+    xs = np.arange(c[0] - R, c[0] + R, SPACING)
+    ys = np.arange(c[1] - R, c[1] + R, SPACING)
+    X, Y = np.meshgrid(xs, ys)
+    x = X.ravel() + rng.uniform(-0.42, 0.42, X.size) * SPACING
+    y = Y.ravel() + rng.uniform(-0.42, 0.42, Y.size) * SPACING
+    keep = np.hypot(x - c[0], y - c[1]) <= R
+    return x[keep], y[keep]
+
+
+def _woodland_run(site):
+    """Ferns and masterwort in from the woodland edge under the lattice toward the seep, as one run of groups."""
+    line = np.array([polar(site.c, 100, 14.0), polar(site.c, 108, 10.5), polar(site.c, 116, 7.5), site.hummock + site.lat * 1.6 + site.to_c * 0.6])
+    return [land.along(line, t)[0] for t in np.linspace(0, 1, 7)]
+
+
+def plant_all(site, rng, specimens):
+    """Every plant: x, y, species, size factor, turn, layer. Also the groups and zone mixes behind them."""
+    x, y = _candidates(site, rng)
+    f = fields_at(site, x, y)
+    pts = np.stack([x, y], -1)
+    # ground no plant takes: the seep face, works, trunks and shrub stems
+    free = ~((f["d_basin"] < 0.5) | ((f["d_hum"] < 1.9) & (f["front"] > 0.3)))
+    for centre, rad in works(site):
+        free &= np.hypot(x - centre[0], y - centre[1]) > rad
+    for t in specimens[0]:
+        free &= np.hypot(x - t["position_m"][0], y - t["position_m"][1]) > 0.55
+    for t in specimens[1]:
+        free &= np.hypot(x - t["position_m"][0], y - t["position_m"][1]) > 0.45 * SPECIES[t["species"]]["spread_m"]
+    x, y, pts = x[free], y[free], pts[free]
+    f = {k: (v[free] if isinstance(v, np.ndarray) and v.shape == free.shape else v) for k, v in f.items()}
+    wz = zone_weights(site, f)
+    zone_ids = zone_of(site, f)
+    names = sorted({s for z in ZONES.values() for s in list(z["matrix"]) + z["structure"] + z["edge"]} | set(SCATTER))
+    index = {s: i for i, s in enumerate(names)}
+    ok = {s: allowed(site, f, s) for s in names}
+    for s in SCATTER:  # an occasional tall see-through plant may stand right at a path's edge
+        ok[s] = habitat(site, f, s) & (f["d_path"] > land.PATH_W / 2 + 0.12) & np.where(np.isfinite(f["deck_out"]), f["deck_out"] > 0.15, True) & (f["d_pier"] > 0.15 + CLEAR_PIER)
+        for centre, rad in _seats(site):
+            ok[s] &= np.hypot(x - centre[0], y - centre[1]) > rad
+    # matrix shares, drifting on a slow noise, blended across zones
+    M = np.zeros((len(x), len(names)))
+    for zn, z in ZONES.items():
+        for k, (s, share) in enumerate(z["matrix"].items()):
+            drift = np.exp(0.9 * land.ripple(x, y, 5.5, 3.1 * index[s] + k))
+            M[:, index[s]] += wz[zn] * share * drift
+    edge_d = f["d_path"] - land.PATH_W / 2
+    edge = 1 - smooth(0.6, 2.0, edge_d)
+    E = np.zeros_like(M)
+    for zn, z in ZONES.items():
+        for s in z["edge"]:
+            E[:, index[s]] += 1.6 * edge * wz[zn] / max(len(z["edge"]), 1)
+    # structure fields
+    groups = {}
+    run = _woodland_run(site)
+    for zn, z in ZONES.items():
+        for s in z["structure"]:
+            r_here = None
+            if s in ("dryopteris_filix_mas", "astrantia_major", "matteuccia_struthiopteris") and zn in ("north", "hollow"):
+                r_here = [p for p in run if zone_weights(site, fields_at(site, np.array([p[0]]), np.array([p[1]])))[zn][0] > 0.5][::2]
+            groups.setdefault(s, []).extend(_groups(site, rng, pts, f, wz[zn], zn, s, r_here))
+    for s, zn, band in (("echinacea_pallida", "east", (-48, -30)), ("sanguisorba_red_thunder", "south", (-52, -36)), ("astrantia_major", "west", (148, 160))):
+        sel = (np.degrees(f["bearing"]) > band[0]) & (np.degrees(f["bearing"]) < band[1])
+        groups.setdefault(s, []).extend(_groups(site, rng, pts, f, sel.astype(float), zn, s))
+    S = np.zeros_like(M)
+    ST = np.zeros_like(M)
+    for s, gs in groups.items():
+        j = index[s]
+        for g in gs:
+            k = _kernel(x, y, g)
+            if g["kind"] == "stray":
+                ST[:, j] += 0.7 * k
+            else:
+                S[:, j] += k
+        if SPECIES[s]["height_m"][1] > 1.0:  # lower toward the paths and seats, not strictly
+            S[:, j] *= 0.35 + 0.65 * smooth(0.0, 1.6, edge_d)
+    C = np.zeros_like(M)
+    f["wet_hint"] = np.clip(wz["west"] + wz["bog"] + 0.5 * wz["hollow"], 0, 1)
+    for s in SCATTER:
+        wet = s == "thalictrum_elin"
+        C[:, index[s]] = (0.4 + 1.6 * f["wet_hint"]) if wet else 1.0
+    okm = np.stack([ok[s] for s in names], -1)
+    M, E, S, ST, C = M * okm, E * okm, S * okm, ST * okm, C * okm
+    T = (S + ST).sum(1)
+    lo, hi = 0.0, 50.0
+    for _ in range(40):  # scale the structure fields so that about a third of the plants are structure
+        k = (lo + hi) / 2
+        if np.clip(k * T, 0, 0.62).mean() < P_STRUCTURE:
+            lo = k
+        else:
+            hi = k
+    p_struct = np.clip(k * T, 0, 0.62)
+    p_scat = np.where(C.sum(1) > 0, P_SCATTER, 0.0)
+    u = rng.uniform(0, 1, len(x))
+    layer = np.where(u < p_scat, 2, np.where(u < p_scat + p_struct * (1 - p_scat), 1, 0))
+    choice = np.full(len(x), -1)
+    code = np.full(len(x), -1)
+
+    def pick(rows, W):
+        tot = W.sum(1)
+        good = tot > 0
+        cum = np.cumsum(W[good], 1) / tot[good, None]
+        r = rng.uniform(0, 1, good.sum())[:, None]
+        out = np.full(len(rows), -1)
+        out[good] = (cum < r).sum(1)
+        return out
+    for lay in (2, 1, 0):
+        rows = np.where((layer == lay) & (choice < 0))[0]
+        if not len(rows):
+            continue
+        if lay == 2:
+            W = C[rows]
+        elif lay == 1:
+            W = S[rows] + ST[rows]
+        else:
+            W = M[rows] + E[rows]
+        got = pick(rows, W)
+        choice[rows] = got
+        if lay == 1:
+            stray = ST[rows, np.maximum(got, 0)] > S[rows, np.maximum(got, 0)]
+            code[rows] = np.where(stray, LAYER_CODES["stray"], LAYER_CODES["structure"])
+        elif lay == 0:
+            is_edge = E[rows, np.maximum(got, 0)] > M[rows, np.maximum(got, 0)]
+            code[rows] = np.where(is_edge, LAYER_CODES["edge band"], LAYER_CODES["matrix"])
+        else:
+            code[rows] = LAYER_CODES["scatter"]
+        # where the drawn layer had nothing that grows here, fall back to any that does
+        miss = rows[got < 0]
+        if len(miss):
+            W2 = (M + E + S + ST + 0.2 * C)[miss]
+            g2 = pick(miss, W2)
+            choice[miss] = g2
+            code[miss] = LAYER_CODES["matrix"]
+    keep = choice >= 0
+    x, y, choice, code, zone_ids = x[keep], y[keep], choice[keep], code[keep], zone_ids[keep]
+    # big plants push smaller neighbours away
+    spread = np.array([SPECIES[names[i]]["spread_m"] for i in choice])
+    alive = np.ones(len(x), bool)
+    cell = 0.5
+    grid = {}
+    for i, (a, b) in enumerate(zip(x, y)):
+        grid.setdefault((int(a // cell), int(b // cell)), []).append(i)
+    for i in np.argsort(-spread):
+        if not alive[i] or spread[i] < 0.6:
+            continue
+        reach = 0.38 * spread[i]
+        ci, cj = int(x[i] // cell), int(y[i] // cell)
+        nr = int(math.ceil(reach / cell))
+        for di in range(-nr, nr + 1):
+            for dj in range(-nr, nr + 1):
+                for j in grid.get((ci + di, cj + dj), ()):
+                    if j != i and alive[j] and spread[j] < spread[i] and (x[j] - x[i]) ** 2 + (y[j] - y[i]) ** 2 < reach * reach:
+                        alive[j] = False
+    x, y, choice, code, zone_ids = x[alive], y[alive], choice[alive], code[alive], zone_ids[alive]
+    size = rng.uniform(0.75, 1.3, len(x))
+    turn = rng.uniform(0, 360, len(x))
+    return {"names": names, "x": x, "y": y, "species": choice, "size": size, "turn": turn, "layer": code, "zone": zone_ids, "groups": groups}
 
 
 def _bog_outline(site, n=64):
@@ -499,6 +580,9 @@ def _specimens(site, rng):
             return p
         return None
 
+    for p in site.serpentine_curve(0.1)["trees"]:  # the stems the serpentine bench winds between
+        taken.append((p, 2.0))
+        trees.append({"species": "betula_pendula", "position_m": np.round(p, 3).tolist(), "height_m": round(rng.uniform(6.0, 7.5), 2), "stems": 3, "facing_deg": round(rng.uniform(0, 360), 1)})
     for sid, n in plan:
         for _ in range(n):
             b_range = (128, 152) if sid == "alnus_glutinosa" else (44, 146)
@@ -518,79 +602,102 @@ def _specimens(site, rng):
 
 
 def plan(site, seed=SEED):
-    """planting.json: species, zones with matrix and drifts, specimens, climbers."""
+    """planting.json: species, zones with their mixes and groups, every plant, specimens, climbers."""
     rng = np.random.default_rng(seed)
     c = site.c
-    g = 0.5
-    xs = np.arange(c[0] - 23, c[0] + 23 + 1e-6, g)
-    X, Y = np.meshgrid(xs, xs + (c[1] - c[0]))
-    gf = fields_at(site, X, Y)
-    gz = zone_of(site, gf)
-    grid = np.stack([X, Y], -1)
+    trees, shrubs = _specimens(site, rng)
+    P = plant_all(site, rng, (trees, shrubs))
+    names = P["names"]
     zones = {}
-    for zname, spec in ZONES.items():
-        zid = ZONE_IDS[zname]
-        if zname == "bog":
+    for zn, spec in ZONES.items():
+        if zn == "bog":
             outline = _bog_outline(site)
-        elif zname == "hollow":
+        elif zn == "hollow":
             bs = np.arange(-180, 180, 4.0)
             outline = np.array([polar(c, b, float(zone_start(np.array([b]))[0])) for b in bs])
         else:
             b0, b1 = spec["bearings"]
-            r1 = spec["r"][1]
             outline = _sector(c, b0, b1, float(zone_start(np.array([(b0 + b1) / 2]))[0]), land.GARDEN_R)
-        drifts = _zone_drifts(site, zname, zid, rng, grid, gf, gz)
-        drifts += _edge_strips(site, zname, zid, rng)
-        zones[zname] = {
+        zid = ZONE_IDS[zn]
+        here = P["zone"] == zid
+        counts = np.bincount(P["species"][here], minlength=len(names))
+        total = int(here.sum())
+        zones[zn] = {
             "id": zid, "name": spec["name"], "outline": np.round(outline, 3).tolist(),
             "bearings_deg": list(spec["bearings"]) if "bearings" in spec else None,
-            "r_m": list(spec["r"]) if "r" in spec else None,
-            "matrix": [{"species": sid, "plants_per_m2": d} for sid, d in spec["matrix"].items()],
-            "edge_rule": f"nothing taller than {EDGE_TALL} m within {EDGE_CLEAR} m of a path edge; "
-                         + (f"along the edges: {', '.join(spec['edge'])}" if spec["edge"] else "the matrix runs to the edge only where it is low"),
-            "drifts": drifts,
+            "mix_intended": {"matrix": spec["matrix"], "structure": spec["structure"], "edge_band": spec["edge"], "scatter": SCATTER,
+                             "layers": {"matrix": "about 55-60% of plants", "structure": "about 30-35%", "scatter": "about 7%", "strays": "about 10% of each structure species"}},
+            "mix": {names[i]: round(int(n) / max(total, 1), 4) for i, n in sorted(enumerate(counts), key=lambda t: -t[1]) if n},
+            "plants": total,
+            "groups": {s: [g for g in gs if g["zone"] == zn] for s, gs in P["groups"].items() if any(g["zone"] == zn for g in gs)},
         }
-    trees, shrubs = _specimens(site, rng)
     zones["north"]["specimens"] = {"trees": trees, "shrubs": shrubs}
-    # the woodland's shade plants run in under the lattice toward the seep: two hollow drifts of fern and Luzula on the north side
     climbers = [{"pier": pid, "position_m": np.round(site.piers[pid], 3).tolist(), "species_id": CLIMBERS[pid],
                  "library": "Horti-code-ture/species/" + CLIMBERS[pid]} for pid in sorted(site.piers)]
-    used = sorted({d["species"] for z in zones.values() for d in z["drifts"]} | {m["species"] for z in zones.values() for m in z["matrix"]}
-                  | {t["species"] for t in trees + shrubs})
+    used = sorted(set(names) | {t["species"] for t in trees + shrubs})
+    species = {}
+    for sid in used:
+        d = dict(SPECIES[sid])
+        d["layer"] = LAYER.get(sid, "structure")
+        d["also"] = ["scatter"] if (sid in SCATTER and d["layer"] != "scatter") else []
+        d["sociability"] = SOCIABILITY.get(sid, 1)
+        species[sid] = d
+    per = np.bincount(P["species"], minlength=len(names))
+    per_layer = {k: int((P["layer"] == v).sum()) for k, v in LAYER_CODES.items()}
+    plants = {
+        "about": {"count": int(len(P["x"])), "per_species": {names[i]: int(n) for i, n in sorted(enumerate(per), key=lambda t: -t[1])},
+                  "per_layer": per_layer,
+                  "format": "parallel arrays, one entry per plant: x_m, y_m (plan coordinates), species (index into species_order), "
+                            "size (factor 0.75-1.3 on the species' height and spread), turn_deg (about z), layer (index into layers), zone (zone id). "
+                            "Ground level is not given: read it from layout.json's height grid.",
+                  "how": "candidate sites on a jittered grid at about 7.7 per m², each given a layer and then a species by weighted chance "
+                         "from the matrix shares, structure fields, edge band and scatter rate there; big plants then clear smaller neighbours "
+                         "within 0.38 of their spread."},
+        "species_order": names, "layers": list(LAYER_CODES),
+        "x_m": np.round(P["x"], 2).tolist(), "y_m": np.round(P["y"], 2).tolist(), "species": P["species"].astype(int).tolist(),
+        "size": np.round(P["size"], 2).tolist(), "turn_deg": np.round(P["turn"]).astype(int).tolist(),
+        "layer": P["layer"].astype(int).tolist(), "zone": P["zone"].astype(int).tolist(),
+    }
     return {
-        "about": "The planting of the garden around the Bower's hollow, as data for growing the plants elsewhere (three.js). "
-                 "Drift outlines are polygons in metres, in the building's plan coordinates; densities are plants per square metre. "
-                 "Every species number is " + BASIS + ".",
-        "seed": seed,
-        "c": np.round(c, 3).tolist(),
+        "about": "The planting of the garden around the Bower's hollow, every plant listed, for drawing in Blender and growing in three.js. "
+                 "Plan coordinates in metres. Every species number is " + BASIS + ".",
+        "seed": seed, "c": np.round(c, 3).tolist(),
         "rules": {"pier_clear_m": CLEAR_PIER, "path_edge_clear_m": EDGE_CLEAR, "path_edge_tall_m": EDGE_TALL,
-                  "matrix": "fills each zone's outline outside its drifts, paths, water and seats",
-                  "positions": "not listed plant by plant: scatter within each outline at its density"},
-        "species": {sid: SPECIES[sid] for sid in used},
-        "zones": zones,
-        "climbers": climbers,
+                  "exception": "scatter plants (tall, see-through) may stand at a path's edge", "zone_blend_m": 2 * BLEND},
+        "species": species, "zones": zones, "plants": plants, "climbers": climbers,
     }
 
 
 def check(planting):
-    """Each species in at least two drifts; drift lengths; counts."""
-    count, lengths = {}, []
-    for z in planting["zones"].values():
-        for d in z["drifts"]:
-            count[d["species"]] = count.get(d["species"], 0) + 1
-            lengths.append(d["length_m"])
-    lonely = {k: v for k, v in count.items() if v < 2}
-    want = {sid for z in ZONES.values() for sid in z["drifts"] + z["edge"]}
-    missing = sorted(want - set(count))
-    return count, lonely, missing, (min(lengths), max(lengths))
+    p = planting["plants"]["about"]
+    return {"plants": p["count"], "per_layer": p["per_layer"], "top": list(p["per_species"].items())[:10]}
+
+
+def densest(planting, sid, top=2):
+    """The centres of a species' densest groups, by the plants that grew there: (centre, radius) pairs."""
+    P = planting["plants"]
+    names = P["species_order"]
+    if sid not in names:
+        return []
+    j = names.index(sid)
+    sel = np.array(P["species"]) == j
+    x, y = np.array(P["x_m"])[sel], np.array(P["y_m"])[sel]
+    if not len(x):
+        return []
+    gs = [g for z in planting["zones"].values() for g in z["groups"].get(sid, []) if g["kind"] == "group"]
+    if not gs:
+        return [(np.array([x.mean(), y.mean()]), 3.0)]
+    scored = []
+    for g in gs:
+        R = max(g["radius_along_m"], 0.6) * 1.6
+        near = np.hypot(x - g["centre"][0], y - g["centre"][1]) < R
+        if near.sum():
+            scored.append((int(near.sum()), np.array([x[near].mean(), y[near].mean()]), round(max(2.0, R + 1.0), 1)))
+    scored.sort(key=lambda t: -t[0])
+    return [(c0, r0) for _, c0, r0 in scored[:top]]
 
 
 # --- senses ----------------------------------------------------------------------------------------------------------------
-
-def _centroid(poly):
-    p = np.asarray(poly)
-    return p.mean(axis=0)
-
 
 def senses(site, planting):
     out = []
@@ -611,10 +718,9 @@ def senses(site, planting):
     east = planting["zones"]["east"]
     for k, b in enumerate((-28, -6, 16, 32)):
         add("sound", "wind_in_tall_grass", polar(site.c, b, 15.0), 6.0, [7, 8, 9, 10, 11, 12, 1, 2], "when windy", "Molinia, Panicum and Calamagrostis", "a long hiss that moves across the zone; strongest from late summer through winter")
-    for z in planting["zones"].values():
-        for d in z["drifts"]:
-            if d["species"] in ("calamintha_nepeta", "agastache_blue_fortune", "monarda_scorpion"):
-                add("sound", "bees", _centroid(d["outline"]), 2.5, SPECIES[d["species"]]["flowering_months"], "sunny days, midday", f"bees on {SPECIES[d['species']]['common']}", "a steady hum close to the flowers")
+    for sid in ("calamintha_nepeta", "agastache_blue_fortune", "monarda_scorpion"):  # at the centroids of each species' densest groups
+        for centre, rad in densest(planting, sid):
+            add("sound", "bees", centre, rad, SPECIES[sid]["flowering_months"], "sunny days, midday", f"bees on {SPECIES[sid]['common']}", "a steady hum close to the flowers")
     north = planting["zones"]["north"]["specimens"]
     for t in north["shrubs"][:3]:
         add("sound", "birds", t["position_m"], 8.0, allyear, "dawn and evening", f"wrens, robins, blackbirds in the {SPECIES[t['species']]['common']}", "song in spring, alarm calls when walked past")
@@ -630,17 +736,17 @@ def senses(site, planting):
     p, n, hi, ho, z = site.deck_frame(site.s_swell)
     add("sound", "boardwalk_knock", p, 1.0, allyear, "when walked", "the deck by the pool", "property of the deck surface: hollow knock of boards over water")
     # scents
-    for z in planting["zones"].values():
-        for d in z["drifts"]:
-            sc = SPECIES[d["species"]]["scent"]
-            if sc and d["species"] != "moss_mix":
-                tod = "dusk" if "dusk" in sc else ("when brushed or trodden" if ("brushed" in sc or "trodden" in sc or "stepped" in sc or "crushed" in sc) else "warm days")
-                add("scent", d["species"], _centroid(d["outline"]), 3.0, SPECIES[d["species"]]["flowering_months"] or allyear, tod, SPECIES[d["species"]]["common"], sc)
-        for m in z["matrix"]:
-            sc = SPECIES[m["species"]]["scent"]
-            if sc and m["species"] == "sporobolus_heterolepis":
-                for b in (-130, -95, -60):
-                    add("scent", m["species"], polar(site.c, b, 13.0), 6.0, SPECIES[m["species"]]["flowering_months"], "warm afternoons", SPECIES[m["species"]]["common"], sc)
+    for sid in planting["plants"]["species_order"]:
+        sc = SPECIES[sid]["scent"]
+        if not sc or sid == "moss_mix":
+            continue
+        tod = "dusk" if "dusk" in sc else ("when brushed or trodden" if ("brushed" in sc or "trodden" in sc or "stepped" in sc or "crushed" in sc) else "warm days")
+        if sid == "sporobolus_heterolepis":  # a matrix grass: its scent hangs over the whole south meadow
+            for b in (-130, -95, -60):
+                add("scent", sid, polar(site.c, b, 13.0), 6.0, SPECIES[sid]["flowering_months"], "warm afternoons", SPECIES[sid]["common"], sc)
+            continue
+        for centre, rad in densest(planting, sid):
+            add("scent", sid, centre, rad, SPECIES[sid]["flowering_months"] or allyear, tod, SPECIES[sid]["common"], sc)
     for t in north["shrubs"]:
         if SPECIES[t["species"]]["scent"]:
             add("scent", t["species"], t["position_m"], 6.0, SPECIES[t["species"]]["flowering_months"], "mild winter days", SPECIES[t["species"]]["common"], SPECIES[t["species"]]["scent"])

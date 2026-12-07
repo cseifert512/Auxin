@@ -6,26 +6,36 @@
 
 Inside the piers the ground falls to a pool with no edge. Water seeps from a ledge of mossy rocks on a hummock to the
 north-west, falls thinly from a lip into a small basin, runs down a stepped runnel lying in its own shallow valley, and
-leaves by an overflow through bay B8 into a shallow bog that is drawn out to the south-west as a wet swale. A timber
-deck, one ribbon, crosses from bay B1 to bay B5 and swells beside the pool's east side, with a bench on its outer edge.
+leaves by an overflow through bay B8 into a shallow bog that is drawn out to the south-west as a wet swale.
 
-About it lies a garden of radius 22 m: a step-free loop path of bound gravel that turns to a low boardwalk over the bog,
-an arrival path, a spur to a sun circle, a hide on the bog and a bench under the trees; and four planted zones (a scented
-low meadow to the south, tall grasses to the east, a woodland edge to the north, a wet meadow to the west).
+All the timber is strakes, 90 x 35 mm with 8 mm gaps, laid along the way people move (timber.py). The deck crosses from
+bay B1 to bay B5 as curved strakes that swell beside the pool, with a tongue reaching out over the water and dipping at
+its tip; along the swell's outer edge its outer strakes rise as one wave into a bench, with a back over the middle and a
+low, deep lounging end. Its outer strakes run on as the timber edging of every gravel path.
+
+About it lies a garden of radius 22 m, threaded by braided strands of bound gravel that breathe in width and merge like
+river confluences, leaving pointed islands of planting: the arrival; a walk north and west that turns to a boardwalk over
+the bog, with a leaf-shaped hide growing off it whose edge rises into a hooded seat; an east strand to a sun eddy, a
+teardrop of gravel whose outer edge coils up into a seat with a back and a curled tip; two narrow strands back from the
+eddy; stepping stones over the ridge; and on the north walk a serpentine bench, the path's edge lifted into an S between
+tree stems. The planting is communities, not blocks: a matrix, structure plants in sociable groups, tall see-through
+plants scattered across zone edges, and strays (garden.py).
 
 This study is mostly a source of data. The plants are meant to be grown elsewhere (three.js) from the files it writes:
 
-    planting.json   species (all numbers provisional), zones with matrix densities, drift outlines, specimen trees and
-                    shrubs, the climber on each pier                                                         (garden.py)
+    planting.json   species (all numbers provisional) with layer and sociability, zones with outline, mix and groups,
+                    every plant as compact arrays (x, y, species, size, turn), specimen trees and shrubs, the climber
+                    on each pier                                                                             (garden.py)
     senses.json     what can be heard and smelt, where, when                                                 (garden.py)
     layout.json     c and the piers, a height grid and ground masks (layout_heights.bin, layout_masks.bin),
-                    water bodies, path and deck centrelines, seats, stones, people
-    hollow.glb      the land and the made things: terrain (with its zone colours), water, deck, paths, benches,
+                    water bodies, paths with width profiles and surfaces, every timber element as strake curves
+                    with its makeability, seats with their height profiles, stones, people
+    hollow.glb      the land and the made things: terrain (with its zone colours), water, the timber, gravel,
                     rocks and logs; no plants, no Bower, no people (git-ignored, remade by this script)
 
-The plants drawn in Blender are stand-ins that show the layout: one merged mesh of tufts per drift and per zone's matrix,
-tinted with the species' summer colour. Ferns, shrubs, trees, rocks and logs are borrowed Poly Haven models; the three
-people are Microsoft Rocketbox avatars.
+The plants drawn in Blender are stand-ins that show the layout: every plant in planting.json, one merged mesh per
+species, each plant a tuft of blades with heads drawn by kind. Ferns, shrubs, trees, rocks and logs are borrowed Poly
+Haven models; the three people are Microsoft Rocketbox avatars, lowered onto their seats until they touch.
 
 Everything is set out from design.json's crown centre c and its piers: nothing of the building is hard-coded. The land
 is one height function h(x, y) in land.py, written with numpy so that it can be checked outside Blender.
@@ -49,6 +59,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import garden  # noqa: E402
 import land  # noqa: E402
+import timber  # noqa: E402
 from land import WL, BASIN_WL, PATH_W, polar, smooth, along, to_polyline, inside_polygon  # noqa: E402,F401
 
 try:
@@ -63,8 +74,8 @@ ASSETS = HERE.parent / "inhabited-room" / "assets"
 MODELS = ASSETS / "polyhaven" / "models"
 TEXTURES = ASSETS / "polyhaven" / "textures"
 ROCKETBOX = ASSETS / "rocketbox"
-SCRATCH_VIEWS = ["arrive", "under", "landing", "seep", "frog", "plan", "section",
-                 "garden_plan", "aerial", "approach", "sun_circle", "hide", "north_bench"]
+SCRATCH_VIEWS = ["garden_plan", "plan", "aerial", "under", "approach", "in_the_planting", "sun_circle", "hide",
+                 "deck_bench", "tongue", "eddy", "hide_form", "serpentine"]
 
 
 COUNTS = {}  # objects made, by kind, for the report
@@ -638,6 +649,12 @@ def terrain(site, col, mat):
     X, Y = np.concatenate([[site.c[0]], X]), np.concatenate([[site.c[1]], Y])
     f = site.fields(X, Y)
     z = site.zones(f)
+    # under the planting, the ground is mostly the plants' own lower leaves: drawn as a broken green (the moss layer at
+    # half strength) so that gaps between the stand-ins read as leaf and shade, not bare litter. Not in the data's masks.
+    gz0 = garden.zone_of(site, f)
+    planted = ((gz0 >= 1) & (gz0 <= 5) & (f["d_path"] - PATH_W / 2 > 0.12) & np.where(np.isfinite(f["deck_out"]), f["deck_out"] > 0.1, True)
+               & (np.hypot(X - site.eddy_c[0], Y - site.eddy_c[1]) > 2.9))
+    z["moss"] = np.maximum(z["moss"], 0.55 * planted * smooth(0.12, 0.6, f["d_path"] - PATH_W / 2))
     verts = np.stack([X, Y, f["h"]], -1)
     faces = [(0, 1 + j, 1 + (j + 1) % N) for j in range(N)]
     for i in range(len(radii) - 1):
@@ -808,7 +825,26 @@ def moss(site, col, m, keep, rng):
     return made, sheets
 
 
-# --- made things: the deck, the paths, the boardwalk, the seats ------------------------------
+# --- made things: strakes of timber, gravel strands, stepping stones ---------------------------------------------
+#
+# All the timber comes from timber.py as strakes: long ribbons of constant section, 90 x 35 mm with 8 mm gaps, laid
+# along the way people move. The deck's outer strakes rise into its bench, the paths' edging ribs run on from them, and
+# the eddy, the hide and the north walk lift their edges into seats the same way. Here each element becomes one mesh
+# with every strake a separate solid in it, so the lines of the timber read.
+
+
+def strake_mesh(name, strakes, col, mat, kind):
+    verts, faces = [], []
+    for st in strakes:
+        V, Fs = timber.box(st)
+        b = len(verts)
+        verts.extend(V.tolist())
+        faces.extend([tuple(i + b for i in f) for f in Fs])
+    if not verts:
+        return None
+    o = mesh_object(name, verts, faces, col, mat, kind=kind)
+    o["strakes"] = len(strakes)
+    return o
 
 
 def boxes(name, quads, thick, col, mat, kind):
@@ -825,235 +861,124 @@ def boxes(name, quads, thick, col, mat, kind):
     return mesh_object(name, verts, faces, col, mat, kind=kind)
 
 
-def strip(name, pts, levels, profile, col, mat, kind):
-    """A profile [(offset across, dz)] swept along points whose level varies."""
-    verts, faces, k = [], [], len(profile)
-    for i, (p, z) in enumerate(zip(pts, levels)):
-        d = pts[min(i + 1, len(pts) - 1)] - pts[max(i - 1, 0)]
-        d = d / max(np.linalg.norm(d), 1e-9)
-        nrm = np.array([-d[1], d[0]])
-        for off, dz in profile:
-            verts.append((p[0] + nrm[0] * off, p[1] + nrm[1] * off, z + dz))
-        if i:
-            b = k * (i - 1)
-            faces += [(b + j, b + k + j, b + k + j + 1, b + j + 1) for j in range(k - 1)]
-    return mesh_object(name, verts, faces, col, mat, kind=kind)
-
 
 POST = None
 
 
-def post(site, col, m, q, top, kind="post"):
+def post(site, col, m, q, top, kind="post", size=0.09):
     global POST
     if POST is None:
-        POST = box_mesh("HOL_post_mesh", 0.09, 0.09, 1.0)
+        POST = box_mesh("HOL_post_mesh", 1.0, 1.0, 1.0)
     g = min(site.h1(*q), top - 0.05)
-    o = linked(f"HOL_{kind}_{COUNTS.get(kind, 0):03d}", POST, col, (q[0], q[1], g - 0.2), 0.0, m["post"], kind)
-    o.scale = (1.0, 1.0, max(top - g + 0.2, 0.05))
+    o = linked(f"HOL_{kind}_{COUNTS.get(kind, 0):03d}", POST, col, (q[0], q[1], g - 0.25), 0.0, m["post"], kind)
+    o.scale = (size, size, max(top - g + 0.25, 0.05))
     return o
 
 
-def bench_along(name, pts, inward, z, col, m, back=True, depth=0.48):
-    """A bench along a line of points, its seat 0.45 m up and `depth` deep, measured inward; a low back on the line."""
-    path = [(p[0], p[1], n[0], n[1]) for p, n in zip(pts, inward)]
-    sweep(f"{name}_seat", path, [(0.06, z + 0.45), (0.06 + depth, z + 0.45), (0.06 + depth, z + 0.41), (0.06, z + 0.41)], bench_col(col), m["timber"], "bench")
-    if back:
-        sweep(f"{name}_back", path, [(0.02, z + 0.78), (0.08, z + 0.78), (0.08, z + 0.58), (0.02, z + 0.58)], bench_col(col), m["timber"], "bench")
-    leg = box_mesh(f"{name}_leg_mesh", 0.08, depth, 0.41)
-    L = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(np.asarray(pts), axis=0).T))])
-    for i, s in enumerate(np.linspace(0.1, L[-1] - 0.1, max(2, int(L[-1] / 0.9) + 1))):
-        k = int(np.searchsorted(L, s).clip(0, len(pts) - 1))
-        q = np.asarray(pts[k]) + np.asarray(inward[k]) * (0.06 + depth / 2)
-        linked(f"{name}_leg_{i:02d}", leg, bench_col(col), (q[0], q[1], z), math.atan2(inward[k][1], inward[k][0]) + math.pi / 2, m["post"], "bench")
-        if back:
-            q = np.asarray(pts[k]) + np.asarray(inward[k]) * 0.05
-            o = linked(f"{name}_upright_{i:02d}", POST, bench_col(col), (q[0], q[1], z), 0.0, m["post"], "bench")
-            o.scale = (0.6, 0.6, 0.78)
-    mid = len(pts) // 2
-    seat_line = [np.asarray(p) + np.asarray(n) * 0.06 for p, n in zip(pts, inward)] + [np.asarray(p) + np.asarray(n) * (0.06 + depth) for p, n in zip(pts, inward)][::-1]
-    RECORD["seats"].append({"name": name, "outline": np.round(np.array(seat_line)[::2], 3).tolist(), "height_m": round(float(z + 0.45), 3),
-                            "facing": np.round(np.asarray(inward[mid]), 3).tolist(), "back": back})
-    return np.asarray(pts[mid]) + np.asarray(inward[mid]) * (0.06 + depth * 0.45), np.asarray(inward[mid])
-
-
-def bench_col(col):
-    return col
-
-
-def deck(site, col, m):
-    """One ribbon of boards, each square to the centreline (so the boards fan a little on the curves and never overlap);
-    three stringers on posts; the bench along the outer edge of the swell, with a gap where the spur leaves."""
-    global POST
-    if POST is None:
-        POST = box_mesh("HOL_post_mesh", 0.09, 0.09, 1.0)
-    thick, pitch, board = 0.035, 0.15, 0.135
-    L = site.walk_s[-1]
+def bearers(site, name, frames, col, m, kind, every=1.2, inset=0.35):
+    """Under a floor of strakes: a bearer across it every `every` metres (set back from both edges) on two slim posts
+    each, also set back, so that from outside the floor seems to float. frames(s) gives (point, left normal, left
+    half width, right half width, level) at s; frames.length is the run's length."""
     quads = []
-    for s0 in np.arange(0.02, L - board, pitch):
-        a, b = site.deck_frame(s0), site.deck_frame(s0 + board)
-        q = []
-        for (p, n, hi, ho, z), sides in ((a, (1, -1)), (b, (-1, 1))):
-            for sd in sides:
-                e = p + n * (hi if sd > 0 else -ho)
-                q.append((e[0], e[1], z))
-        quads.append(q)
-    boxes("HOL_deck_boards", quads, thick, col, m["timber"], "deck")
-    for name, off in (("in", lambda hi, ho: hi - 0.1), ("mid", lambda hi, ho: 0.0), ("out", lambda hi, ho: -ho + 0.1)):
-        pts, lev = [], []
-        for s in np.arange(0.0, L, 0.1):
-            p, n, hi, ho, z = site.deck_frame(s)
-            pts.append(p + n * off(hi, ho))
-            lev.append(z - thick)
-        pts = np.array(pts)
-        strip(f"HOL_deck_stringer_{name}", pts, np.array(lev), [(-0.035, -0.15), (-0.035, 0.0), (0.035, 0.0), (0.035, -0.15)], col, m["timber"], "deck")
-        for i in range(0, len(pts), 12):
-            post(site, col, m, pts[i], lev[i] - 0.15, "deck_post")
-    # the bench: where the deck is widest, along its outer edge, facing the pool
-    w = site.hw_in + site.hw_out
-    sel = (w > 2.75) & (np.abs(site.walk_s - site.spur_s) > 1.0)
-    runs, cur = [], []
-    for i in range(len(sel)):
-        if sel[i]:
-            cur.append(i)
-        elif cur:
-            runs.append(cur)
-            cur = []
-    if cur:
-        runs.append(cur)
-    sits = []
-    for k, run in enumerate(runs):
-        if len(run) < 10:
+    for s in np.arange(every / 2, frames.length, every):
+        p, n, hl, hr, z = frames(s)
+        a, b = p + n * (hl - inset), p - n * (hr - inset)
+        if np.linalg.norm(a - b) < 0.3:
             continue
-        pts, inward = [], []
-        for i in run[::2]:
-            p, n, hi, ho, z = site.deck_frame(site.walk_s[i])
-            pts.append(p - n * (ho - 0.02))
-            inward.append(n)
-        sits.append(bench_along(f"HOL_deck_bench_{k}", pts, inward, float(site.deck_level[run[0]]), col, m))
-    site.deck_bench = sits
+        t = np.array([n[1], -n[0]]) * 0.04
+        top = z - timber.STRAKE_T
+        quads.append([(*(a - t), top), (*(b - t), top), (*(b + t), top), (*(a + t), top)])
+        for q in (p + n * (hl - inset - 0.25), p - n * (hr - inset - 0.25)):
+            post(site, col, m, q, top - 0.14, f"{kind}_post", 0.08)
+    if quads:
+        boxes(f"{name}_bearers", quads, 0.14, col, m["post"], kind)
 
 
-def paths(site, col, m):
-    """Bound gravel ribbons 2.5 cm proud of the graded ground; a low timber boardwalk where the path crosses the wet."""
+class _Frames:
+    def __init__(self, fn, length):
+        self.fn, self.length = fn, length
+
+    def __call__(self, s):
+        return self.fn(s)
+
+
+def gravel(name, pts, lev, hw, col, mat):
+    """A strand of bound gravel with its breathing width, 2.5 cm proud of the graded ground, its edge dropping just
+    outside the edging ribs."""
+    verts, faces = [], []
+    t = np.gradient(pts, axis=0)
+    t /= np.maximum(np.linalg.norm(t, axis=1), 1e-9)[:, None]
+    nrm = np.stack([-t[:, 1], t[:, 0]], -1)
+    prof = [(-1.0, 0.03, -0.06), (-1.0, 0.0, 0.0), (0.0, 0.0, 0.004), (1.0, 0.0, 0.0), (1.0, 0.03, -0.06)]
+    k = len(prof)
+    for i in range(len(pts)):
+        for side, extra, dz in prof:
+            off = side * (hw[i] + extra)
+            verts.append((pts[i, 0] + nrm[i, 0] * off, pts[i, 1] + nrm[i, 1] * off, lev[i] + dz))
+        if i:
+            b = k * (i - 1)
+            faces += [(b + j, b + k + j, b + k + j + 1, b + j + 1) for j in range(k - 1)]
+    return mesh_object(name, verts, faces, col, mat, kind="path")
+
+
+def made_things(site, col, m):
+    """The timber (deck, bench wave, tongue, boardwalk, hide, eddy coil, serpentine seat, edging), the gravel strands and
+    the eddy's gravel, with bearers and posts under the floors."""
+    t0 = time.time()
+    els = timber.all_elements(site)
+    site.timber = {e["name"]: e for e in els}
     made = {}
+    for e in els:
+        kind = {"edging": "edging", "seat": "seat", "upstand": "deck", "tongue": "deck", "platform": "hide"}.get(e["kind"], e["kind"])
+        o = strake_mesh(f"HOL_{e['name']}", e["strakes"], col, m["timber"], kind)
+        made[e["name"]] = len(e["strakes"])
+        if o is not None:
+            o["element"] = e["name"]
+    # gravel: every strand where it is not boardwalk, and the eddy
     for name, path in site.paths.items():
-        pts, lev, bw = path["points"], path["level"], path["boardwalk"]
-        timber = bw > 0.01
-        runs, cur, state = [], [0], timber[0]
-        for i in range(1, len(pts)):
-            if timber[i] != state:
-                runs.append((state, cur + [i]))
-                cur, state = [i], timber[i]
-            else:
-                cur.append(i)
-        runs.append((state, cur))
-        for k, (is_timber, idx) in enumerate(runs):
-            if len(idx) < 2:
-                continue
-            q, z = pts[idx], lev[idx]
-            if not is_timber:
-                strip(f"HOL_path_{name}_{k}", q, z, [(-PATH_W / 2 - 0.04, -0.05), (-PATH_W / 2, 0.0), (0.0, 0.004), (PATH_W / 2, 0.0), (PATH_W / 2 + 0.04, -0.05)], col, m["gravel"], "path")
-            else:
-                boardwalk_run(site, f"HOL_boardwalk_{name}_{k}", q, z, col, m)
-        made[name] = round(float(path["s"][-1]), 1)
+        ground = path["boardwalk"] <= 0.01
+        for r in timber.runs(ground):
+            gravel(f"HOL_gravel_{name}_{r[0]}", path["points"][r], path["level"][r], path["width"][r] / 2, col, m["gravel"])
+    ring = site.eddy_outline
+    z = site.sun_level
+    verts = [(site.eddy_c[0], site.eddy_c[1], z + 0.004)] + [(p[0], p[1], z) for p in ring]
+    out = site.eddy_c + (ring - site.eddy_c) * 1.03
+    verts += [(p[0], p[1], z - 0.06) for p in out]
+    n = len(ring)
+    faces = [(0, 1 + i, 1 + (i + 1) % n) for i in range(n)] + [(1 + i, 1 + n + i, 1 + n + (i + 1) % n, 1 + (i + 1) % n) for i in range(n)]
+    mesh_object("HOL_gravel_eddy", verts, faces, col, m["gravel"], kind="path")
+    # bearers and posts: the deck, the boardwalk, the hide
+    bearers(site, "HOL_deck", _Frames(lambda s: site.deck_frame(s), float(site.walk_s[-1])), col, m, "deck")
+    for name, path in site.paths.items():
+        for r in timber.runs(path["boardwalk"] > 0.01):
+            s0, s1 = float(path["s"][r[0]]), float(path["s"][r[-1]])
+
+            def fr(s, name=name, s0=s0):
+                p, d, nl, hw, lev = site.path_frame(name, s0 + s)
+                return p, nl, hw, hw, lev
+            bearers(site, f"HOL_boardwalk_{name}", _Frames(fr, s1 - s0), col, m, "boardwalk")
+    hd = site.hide
+    leaf = site.hide_outline()
+    for a in (0.3, 0.6):
+        q = hd["base"] + (hd["tip"] - hd["base"]) * a
+        post(site, col, m, q, hd["level"] - timber.STRAKE_T - 0.02, "hide_post", 0.08)
+    print(f"made things: {time.time() - t0:.1f} s")
     return made
 
 
-def boardwalk_run(site, name, pts, lev, col, m):
-    thick = 0.035
-    s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(pts, axis=0).T))])
-    quads = []
-    half = PATH_W / 2
-
-    def frame(si):
-        i = int(np.clip(np.searchsorted(s, si), 1, len(s) - 1))
-        f = (si - s[i - 1]) / max(s[i] - s[i - 1], 1e-9)
-        p = pts[i - 1] + f * (pts[i] - pts[i - 1])
-        d = (pts[i] - pts[i - 1]) / max(np.linalg.norm(pts[i] - pts[i - 1]), 1e-9)
-        return p, np.array([-d[1], d[0]]), lev[i - 1] + f * (lev[i] - lev[i - 1])
-    for s0 in np.arange(0.0, s[-1] - 0.13, 0.15):
-        a, b = frame(s0), frame(s0 + 0.13)
-        q = []
-        for (p, n, z), sides in ((a, (1, -1)), (b, (-1, 1))):
-            for sd in sides:
-                e = p + n * half * sd
-                q.append((e[0], e[1], z))
-        quads.append(q)
-    boxes(f"{name}_boards", quads, thick, col, m["timber"], "boardwalk")
-    for off in (-half + 0.1, half - 0.1):
-        strip(f"{name}_stringer_{'LR'[off > 0]}", pts + np.stack([-np.gradient(pts[:, 1]), np.gradient(pts[:, 0])], -1) / np.hypot(*np.gradient(pts, axis=0).T)[:, None] * off,
-              lev - thick, [(-0.035, -0.14), (-0.035, 0.0), (0.035, 0.0), (0.035, -0.14)], col, m["timber"], "boardwalk")
-        for si in np.arange(0.3, s[-1], 1.5):
-            p, n, z = frame(si)
-            post(site, col, m, p + n * off, z - thick - 0.14, "boardwalk_post")
-
-
-def hide(site, col, m):
-    """A 2.0 x 1.6 m timber platform off the bog boardwalk, its bench on the boardwalk side facing the open water and the Bower."""
-    h = site.hide
-    c, along_, toward = h["centre"], h["along"], h["toward"]
-    L, W = h["size"]
-    z = h["level"]
-    corners = [c + along_ * L / 2 * a + toward * W / 2 * b for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
-    quads = []
-    for k in range(int(L / 0.15)):
-        a0, a1 = -L / 2 + k * 0.15, -L / 2 + k * 0.15 + 0.13
-        q = [c + along_ * a0 - toward * W / 2, c + along_ * a0 + toward * W / 2, c + along_ * a1 + toward * W / 2, c + along_ * a1 - toward * W / 2]
-        quads.append([(p[0], p[1], z) for p in q])
-    boxes("HOL_hide_boards", quads, 0.035, col, m["timber"], "hide")
-    for p in corners:
-        post(site, col, m, c + (p - c) * 0.9, z - 0.035, "hide_post")
-    pts = [c - toward * (W / 2 - 0.02) + along_ * a for a in np.linspace(-0.8, 0.8, 9)]
-    return bench_along("HOL_hide_bench", pts, [toward] * len(pts), z, col, m)
-
-
-def sun_circle(site, col, m):
-    """A gravel circle 4.8 m across, and a curved bench along about 140 degrees of its north-east edge, facing in."""
-    c, r, z = site.sun, site.sun_r, site.sun_level
-    n = 96
-    ring = [c + r * np.array([math.cos(a), math.sin(a)]) for a in np.linspace(0, 2 * np.pi, n, endpoint=False)]
-    verts = [(c[0], c[1], z + 0.004)] + [(p[0], p[1], z) for p in ring] + [(c[0] + (p[0] - c[0]) * (r + 0.05) / r, c[1] + (p[1] - c[1]) * (r + 0.05) / r, z - 0.05) for p in ring]
-    faces = [(0, 1 + i, 1 + (i + 1) % n) for i in range(n)] + [(1 + i, 1 + n + i, 1 + n + (i + 1) % n, 1 + (i + 1) % n) for i in range(n)]
-    mesh_object("HOL_sun_circle", verts, faces, col, m["gravel"], kind="path")
-    mid = 20.0
-    pts, inward = [], []
-    for a in np.radians(np.linspace(mid - 70, mid + 70, 41)):
-        e = np.array([math.cos(a), math.sin(a)])
-        pts.append(c + e * (r - 0.05))
-        inward.append(-e)
-    return bench_along("HOL_sun_bench", pts, inward, z, col, m)
-
-
-def north_bench(site, col, m):
-    b = site.north_bench
-    f = b["facing"]
-    t = np.array([-f[1], f[0]])
-    pts = [b["centre"] - f * 0.27 + t * a for a in np.linspace(-b["length"] / 2, b["length"] / 2, 7)]
-    return bench_along("HOL_north_bench", pts, [f] * len(pts), b["level"] - 0.025, col, m)
-
-
 def stepping_stones(site, col, keep):
-    """Five flat stones from the deck's north leg westward through the ferns to the sitting boulder."""
+    """Flat stones at a stride apart from the deck to the sitting boulder, then over the ridge through bay B6 to the north walk."""
     rocks = variants("rock_moss_set_02")
     flat = sorted(rocks, key=lambda v: v["dims"][2] / max(v["dims"][:2]))[:3]
-    d = np.hypot(*(site.walk - site.seat).T)
-    i = int(np.argmin(d + 100 * (site.walk_s < site.walk_s[-1] * 0.6)))
-    p, n, hi, ho, z = site.deck_frame(site.walk_s[i])
-    start = p + n * (hi + 0.4) if np.dot(n, site.seat - p) > 0 else p - n * (ho + 0.4)
-    end = site.seat + (start - site.seat) / np.linalg.norm(start - site.seat) * 0.8
-    across = np.array([-(end - start)[1], (end - start)[0]]) / np.linalg.norm(end - start)
-    rng = random.Random(12)
-    k = max(3, int(np.linalg.norm(end - start) / 0.55))
-    for j in range(k):
-        t = j / max(k - 1, 1)
-        q = start + (end - start) * t + across * 0.15 * math.sin(t * 5.0)
+    for j, (q, size, yaw) in enumerate(site.stones):
         var = flat[j % len(flat)]
-        size = rng.uniform(0.45, 0.6)
         s = size / max(var["dims"][:2])
-        sc = (s, s, s * 0.35)
-        place("stepping_stone", var, col, (q[0], q[1], site.h1(*q) + 0.05 - var["hi"][2] * sc[2]), rng.uniform(0, 6.28), sc)
+        sc = (s * random.Random(j).uniform(0.85, 1.15), s, s * 0.35)
+        top = site.h1(*q) + 0.04
+        place("stepping_stone", var, col, (q[0], q[1], top - var["hi"][2] * sc[2]), yaw, sc)
         keep.add(q[0], q[1], size * 0.55)
-        RECORD["stones"].append({"kind": "stepping stone", "position_m": [round(float(q[0]), 3), round(float(q[1]), 3), round(site.h1(*q) + 0.05, 3)], "size_m": round(size, 2)})
+        RECORD["stones"].append({"kind": "stepping stone", "position_m": [round(float(q[0]), 3), round(float(q[1]), 3), round(top, 3)], "size_m": round(size, 2)})
+    return len(site.stones)
 
 
 def stones_and_wood(site, col, m, keep, rng):
@@ -1076,14 +1001,15 @@ def stones_and_wood(site, col, m, keep, rng):
     rp = bank_end - d / L * 0.35
     place_on_ground(site, "root_plate", roots, col, rp[0], rp[1], math.atan2(d[1], d[0]) + math.pi / 2, 0.28, sink=0.1)
     keep.add(rp[0], rp[1], 0.7)
-    sp = site.piers["P3"] + np.array([-1.0, 0.85])
+    dw = garden.deadwood(site)
+    sp = dw["stump"]
     place_on_ground(site, "stump", variants("tree_stump_01")[0], col, sp[0], sp[1], 0.7, 0.55, sink=0.06)
     keep.add(sp[0], sp[1], 0.5)
     for i, var in enumerate(variants("dry_branches_medium_01")):
         bp = sp + np.array([0.75 + 0.08 * i, -0.45 - 0.06 * i])
         place_on_ground(site, "branch_pile", var, col, bp[0], bp[1], 0.4 + 0.5 * i, 1.15, sink=-0.05 * i)
     keep.add(sp[0] + 0.75, sp[1] - 0.45, 0.6)
-    lp = site.bog + site.bog_axis * 0.3 + np.array([-site.bog_axis[1], site.bog_axis[0]]) * 1.6
+    lp = dw["log"]
     place_on_ground(site, "dead_trunk", variants("dead_tree_trunk_02")[0], col, lp[0], lp[1], math.atan2(site.bog_axis[1], site.bog_axis[0]), 0.55, sink=0.12)
     keep.add(lp[0], lp[1], 1.0)
     for name, p in (("dead trunk into the pool", mid), ("root plate", rp), ("stump", sp), ("branch pile", sp + np.array([0.75, -0.45])), ("log in the bog", lp)):
@@ -1116,193 +1042,280 @@ def stones_and_wood(site, col, m, keep, rng):
         RECORD["stones"].append({"kind": kind, "position_m": [round(float(p[0]), 3), round(float(p[1]), 3), round(site.h1(*p), 3)], "size_m": round(float(size), 2)})
 
 
-# --- stand-in plants, from planting.json ---------------------------------------------------
+# --- stand-in plants, one mesh per species, from planting.json's list of every plant -----------------------------
+#
+# Each plant is a tuft of thin arching blades in its foliage colour; flowering species carry heads drawn by their
+# kind: spires as slim tapered spikes, buttons as small spheres, umbels as flat-topped clusters of florets, plumes as
+# soft elongated tufts, screens as fine tall stems with tiny heads, daisies as flat discs. Nothing lies under a plant.
 
-FLOWERING = {"spire", "button", "umbel", "plume", "daisy"}
-HEADS_TOO = {"caltha_palustris", "mentha_aquatica", "iris_pseudacorus", "calamintha_nepeta", "thymus_serpyllum", "geranium_rozanne", "epimedium_rubrum", "iris_sibirica"}
 LEAF = np.array([0.20, 0.30, 0.10])
+HEAD = {  # species whose heads are not their form's
+    "iris_sibirica": "button", "iris_pseudacorus": "button", "caltha_palustris": "button", "mentha_aquatica": "button",
+    "calamintha_nepeta": "dots", "thymus_serpyllum": "dots", "geranium_rozanne": "dots", "epimedium_rubrum": "dots",
+    "molinia_transparent": "screen", "molinia_caerulea": "screen", "panicum_shenandoah": "screen", "calamagrostis_karl_foerster": "plume",
+    "sesleria_autumnalis": None, "sporobolus_heterolepis": "screen", "hakonechloa_macra": None, "luzula_sylvatica": None, "carex_elata": None,
+    "juncus_effusus": None, "darmera_peltata": None, "rodgersia_podophylla": None,
+}
+FORM_HEAD = {"spire": "spire", "button": "button", "umbel": "umbel", "plume": "plume", "daisy": "daisy", "screen": "screen"}
 
 
 def _rgb(hexs):
     return np.array([int(hexs[i:i + 2], 16) / 255.0 for i in (1, 3, 5)]) ** 2.2
 
 
-def scatter_in(poly, density, rng):
-    """Points in a polygon at about `density` per m², on a jittered grid."""
-    poly = np.asarray(poly)
-    lo, hi = poly.min(0), poly.max(0)
-    step = 1.0 / math.sqrt(max(density, 1e-6))
-    xs, ys = np.meshgrid(np.arange(lo[0], hi[0], step), np.arange(lo[1], hi[1], step))
-    x = xs.ravel() + rng.uniform(-0.45, 0.45, xs.size) * step
-    y = ys.ravel() + rng.uniform(-0.45, 0.45, ys.size) * step
-    keep = inside_polygon(x, y, poly)
-    return x[keep], y[keep]
+def _sphere(seg=6, rings=4):
+    v = [(0.0, 0.0, -1.0)]
+    for r in range(1, rings):
+        ph = -math.pi / 2 + math.pi * r / rings
+        for s in range(seg):
+            th = 2 * math.pi * s / seg
+            v.append((math.cos(ph) * math.cos(th), math.cos(ph) * math.sin(th), math.sin(ph)))
+    v.append((0.0, 0.0, 1.0))
+    f = [(0, 1 + (s + 1) % seg, 1 + s) for s in range(seg)]
+    for r in range(rings - 2):
+        b = 1 + r * seg
+        f += [(b + s, b + (s + 1) % seg, b + seg + (s + 1) % seg, b + seg + s) for s in range(seg)]
+    top, b = len(v) - 1, 1 + (rings - 2) * seg
+    f += [(b + s, b + (s + 1) % seg, top) for s in range(seg)]
+    return np.array(v), f
 
 
-def rosettes(x, y, z, sid, rng, density):
-    """A low domed disc under each plant, in the species' summer colour, so that drifts read as patches from above."""
-    sp = garden.SPECIES[sid]
-    N = len(x)
-    rad = min(sp["spread_m"] / 2, 0.55 / math.sqrt(max(density, 0.1))) * rng.uniform(0.8, 1.1, N)
-    top = min(0.12 * sp["height_m"][1], 0.1)
-    a = np.linspace(0, 2 * np.pi, 7)[:-1]
-    ring = np.stack([x[:, None] + rad[:, None] * np.cos(a), y[:, None] + rad[:, None] * np.sin(a), np.repeat(z[:, None], 6, 1) + 0.01], -1)
-    centre = np.stack([x, y, z + top], -1)[:, None, :]
-    V = np.concatenate([centre, ring], 1).reshape(-1, 3)
-    b0 = (np.arange(N) * 7)[:, None]
-    tri = np.array([[0, 1 + i, 1 + (i + 1) % 6] for i in range(6)])
-    F = (b0[:, None, :] + tri[None]).reshape(-1, 3)
-    col = _rgb(sp["colours"]["summer"]) * 0.8
-    C = np.tile(col, (N * 7, 1)) * np.repeat(rng.uniform(0.8, 1.15, N), 7)[:, None]
-    return V, F, C
+def _cone(seg=6):
+    v = [(math.cos(2 * math.pi * s / seg), math.sin(2 * math.pi * s / seg), 0.0) for s in range(seg)] + [(0.0, 0.0, 1.0)]
+    return np.array(v), [(s, (s + 1) % seg, seg) for s in range(seg)]
 
 
-def tufts(x, y, z, sid, rng):
-    """Vertices, faces and colours of a tuft of arching blades per point, with small coloured heads for flowering species."""
+SPHERE, CONE = _sphere(7, 4), _cone(7)
+
+
+class _Parts:
+    """Vertices, faces and colours gathered for one mesh."""
+
+    def __init__(self):
+        self.V, self.F, self.C, self.n = [], [], [], 0
+
+    def add(self, V, F, C):
+        """V: (k, m, 3) instances of an m-vertex template; F: the template's faces; C: (k, 3) or (k, m, 3) colours."""
+        k, m = V.shape[:2]
+        if k == 0:
+            return
+        self.V.append(V.reshape(-1, 3))
+        C = np.broadcast_to(C[:, None, :] if C.ndim == 2 else C, (k, m, 3))
+        self.C.append(C.reshape(-1, 3))
+        base = self.n + (np.arange(k) * m)[:, None]
+        for f in F:
+            self.F.append(base + np.array(f)[None, :])
+        self.n += k * m
+
+    def faces(self):
+        out = []
+        for a in self.F:
+            out.extend(map(tuple, a.tolist()))
+        return out
+
+
+def _instances(template, centre, scale):
+    return centre[:, None, :] + template[0][None] * scale[:, None, :]
+
+
+def _stems(parts, base, top, colour, width=0.006):
+    """Thin flat stems from base points to top points (k, 3), facing a random way."""
+    k = len(base)
+    if not k:
+        return
+    a = np.random.default_rng(len(base)).uniform(0, np.pi, k)
+    side = np.stack([np.cos(a), np.sin(a), np.zeros(k)], -1) * width / 2
+    V = np.stack([base - side, base + side, top + side * 0.5, top - side * 0.5], 1)
+    parts.add(V, [(0, 1, 2, 3)], np.tile(colour, (k, 1)))
+
+
+def tufts(x, y, z, size, turn, sid, rng):
+    """One species' plants: blades, and heads if it flowers."""
     sp = garden.SPECIES[sid]
     form = sp["form"]
     N = len(x)
+    parts = _Parts()
     if N == 0:
-        return None
+        return parts
     hmin, hmax = sp["height_m"]
-    H = rng.uniform(hmin, hmax, N)
-    heads = form in FLOWERING or sid in HEADS_TOO
-    B = {"grass": 9, "fern": 6, "bold_leaf": 4, "groundcover": 7, "marginal": 7}.get(form, 6)
-    width = {"grass": 0.022, "fern": 0.11, "bold_leaf": 0.16, "groundcover": 0.07, "marginal": 0.03}.get(form, 0.045)
-    leaf_h = 1.0 if not heads or form == "marginal" else 0.55
-    spread = sp["spread_m"]
+    H = rng.uniform(hmin, hmax, N) * size
+    head = HEAD.get(sid, FORM_HEAD.get(form))
+    spread = sp["spread_m"] * size
+    B = {"grass": 11, "fern": 6, "bold_leaf": 5, "groundcover": 9, "marginal": 9, "screen": 7}.get(form, 8)
+    width = {"grass": 0.016, "fern": 0.11, "bold_leaf": 0.2, "groundcover": 0.05, "marginal": 0.022, "screen": 0.02}.get(form, 0.04)
+    leaf_h = {"grass": 0.85 if head else 1.0, "groundcover": 1.0, "marginal": 1.0 if sid == "juncus_effusus" else 0.75,
+              "screen": 0.3, "bold_leaf": 1.0}.get(form, 0.5)
+    upright = sid in ("juncus_effusus", "iris_pseudacorus", "iris_sibirica", "calamagrostis_karl_foerster")
     rows = 4
     t = np.linspace(0, 1, rows)
-    a = rng.uniform(0, 2 * np.pi, (N, B))
-    Hb = H[:, None] * leaf_h * rng.uniform(0.55, 1.0, (N, B))
-    lean = Hb * rng.uniform(0.15, 0.55, (N, B)) * (1.6 if form in ("fern", "bold_leaf", "groundcover") else 1.0)
-    lean = np.minimum(lean, spread * 0.7)
-    r0 = spread * 0.12 * np.sqrt(rng.uniform(0, 1, (N, B)))
+    a = rng.uniform(0, 2 * np.pi, (N, B)) + np.radians(turn)[:, None]
+    Hb = H[:, None] * leaf_h * rng.uniform(0.5, 1.0, (N, B))
+    lean = Hb * rng.uniform(0.2, 0.6, (N, B)) * (1.7 if form in ("fern", "bold_leaf", "groundcover") else 1.0) * (0.25 if upright else 1.0)
+    lean = np.minimum(lean, spread[:, None] * 0.75)
+    r0 = spread[:, None] * 0.1 * np.sqrt(rng.uniform(0, 1, (N, B)))
     a0 = rng.uniform(0, 2 * np.pi, (N, B))
-    bx = x[:, None] + r0 * np.cos(a0)
-    by = y[:, None] + r0 * np.sin(a0)
+    bx, by = x[:, None] + r0 * np.cos(a0), y[:, None] + r0 * np.sin(a0)
     dx, dy = np.cos(a), np.sin(a)
     T = t[None, None, :]
-    cx = bx[..., None] + dx[..., None] * lean[..., None] * T ** 2
-    cy = by[..., None] + dy[..., None] * lean[..., None] * T ** 2
-    cz = z[:, None, None] + Hb[..., None] * T - 0.25 * lean[..., None] * T ** 3 - 0.02
-    hw = width * (1 - T) ** 0.8 / 2 + 0.002
+    cx = bx[..., None] + dx[..., None] * lean[..., None] * T ** 1.6
+    cy = by[..., None] + dy[..., None] * lean[..., None] * T ** 1.6
+    cz = z[:, None, None] + Hb[..., None] * np.sin(T * np.pi / 2 * (0.75 if not upright else 1.0)) / np.sin(np.pi / 2 * (0.75 if not upright else 1.0)) - 0.3 * lean[..., None] * T ** 3 - 0.02
+    hw = width * (1 - T) ** 0.7 / 2 + 0.0015
     hw = np.broadcast_to(hw, cx.shape)
     sx, sy = -dy[..., None], dx[..., None]
     V = np.stack([np.stack([cx + sx * hw, cy + sy * hw, cz], -1), np.stack([cx - sx * hw, cy - sy * hw, cz], -1)], -2)  # N,B,rows,2,3
-    V = V.reshape(-1, 3)
-    base = (np.arange(N * B) * rows * 2)[:, None]
-    k = np.arange(rows - 1)[None, :] * 2
-    F = np.stack([base + k, base + k + 1, base + k + 3, base + k + 2], -1).reshape(-1, 4)
-    leaf = LEAF if heads else _rgb(sp["colours"]["summer"])
-    shade = (0.45 + 0.55 * np.broadcast_to(T, cx.shape))[..., None, None] * np.ones((1, 1, 1, 2, 1))
-    C = (shade * leaf).reshape(-1, 3) * rng.uniform(0.85, 1.15)
-    if heads:
-        col = _rgb(sp["colours"]["summer"])
-        nh = 3 if form in ("spire", "daisy", "button") else 2
-        hx = x[:, None] + rng.uniform(-0.12, 0.12, (N, nh)) * spread
-        hy = y[:, None] + rng.uniform(-0.12, 0.12, (N, nh)) * spread
-        hz = z[:, None] + H[:, None] * rng.uniform(0.85, 1.0, (N, nh))
-        rw, rh = {"spire": (0.025, 0.16), "button": (0.035, 0.035), "umbel": (0.07, 0.025), "plume": (0.05, 0.14), "daisy": (0.045, 0.02)}.get(form, (0.03, 0.03))
-        rh = min(rh, max(hmax * 0.3, 0.01))
-        o = np.array([[rw, 0, 0], [-rw, 0, 0], [0, rw, 0], [0, -rw, 0], [0, 0, rh], [0, 0, -rh]])
-        P = np.stack([hx, hy, hz], -1)[:, :, None, :] + o[None, None]
-        b0 = len(V) + (np.arange(N * nh) * 6)[:, None]
-        tri = np.array([[0, 2, 4], [2, 1, 4], [1, 3, 4], [3, 0, 4], [2, 0, 5], [1, 2, 5], [3, 1, 5], [0, 3, 5]])
-        Fh = (b0[:, None, :] + tri[None]).reshape(-1, 3)
-        # stems up to the heads
-        V = np.vstack([V, P.reshape(-1, 3)])
-        C = np.vstack([C, np.tile(col, (N * nh * 6, 1))])
-        Fq = [tuple(f) for f in F] + [tuple(f) for f in Fh]
-        return V, Fq, C
-    return V, [tuple(f) for f in F], C
+    foliage = (LEAF * rng.uniform(0.85, 1.15)) if head and form not in ("grass",) else _rgb(sp["colours"]["summer"])
+    shade = 0.4 + 0.6 * np.broadcast_to(T, cx.shape)
+    C = shade[..., None, None] * foliage * rng.uniform(0.85, 1.15, (N, 1, 1, 1, 1))
+    Ft = [(2 * r, 2 * r + 1, 2 * r + 3, 2 * r + 2) for r in range(rows - 1)]
+    parts.add(V.reshape(N * B, rows * 2, 3), Ft, np.broadcast_to(C, V.shape).reshape(N * B, rows * 2, 3))
+    if form not in ("grass", "marginal", "screen") or sid in ("hakonechloa_macra", "luzula_sylvatica", "carex_elata", "sesleria_autumnalis"):
+        # a low skirt of short, broad, splayed leaves: the plant's leaf mass, which is what covers the ground between plants
+        K = 7
+        la = rng.uniform(0, 2 * np.pi, (N, K))
+        ln = (spread[:, None] * rng.uniform(0.35, 0.55, (N, K)))
+        t3 = np.linspace(0, 1, 3)[None, None, :]
+        lx = x[:, None, None] + np.cos(la)[..., None] * ln[..., None] * t3
+        ly = y[:, None, None] + np.sin(la)[..., None] * ln[..., None] * t3
+        lz = z[:, None, None] + np.minimum(H, 0.35)[:, None, None] * (0.28 * np.sin(np.pi * t3 * 0.8)) + 0.01
+        lw = (0.05 if form not in ("bold_leaf",) else 0.18) * size[:, None, None] * np.sin(np.pi * (0.15 + 0.85 * t3)) + 0.004
+        sx2, sy2 = -np.sin(la)[..., None], np.cos(la)[..., None]
+        lz, lw = np.broadcast_to(lz, lx.shape), np.broadcast_to(lw, lx.shape)
+        V2 = np.stack([np.stack([lx + sx2 * lw, ly + sy2 * lw, lz], -1), np.stack([lx - sx2 * lw, ly - sy2 * lw, lz], -1)], -2)
+        base_leaf = (LEAF if head and form != "grass" else _rgb(sp["colours"]["summer"])) * 0.8
+        C2 = np.broadcast_to(base_leaf * rng.uniform(0.8, 1.1, (N, K, 1, 1, 1)), V2.shape)
+        parts.add(V2.reshape(N * K, 6, 3), [(0, 1, 3, 2), (2, 3, 5, 4)], C2.reshape(N * K, 6, 3))
+    if not head:
+        return parts
+    col = _rgb(sp["colours"]["summer"])
+    stem_col = LEAF * 0.8
+
+    def heads_at(n_per, jitter):
+        k = N * n_per
+        hx = np.repeat(x, n_per) + rng.normal(0, jitter, k) * np.repeat(spread, n_per)
+        hy = np.repeat(y, n_per) + rng.normal(0, jitter, k) * np.repeat(spread, n_per)
+        hz = np.repeat(z + H, n_per) * 1.0 - np.repeat(H, n_per) * rng.uniform(0.0, 0.15, k)
+        base = np.stack([np.repeat(x, n_per), np.repeat(y, n_per), np.repeat(z + H * leaf_h * 0.5, n_per)], -1)
+        return np.stack([hx, hy, hz], -1), base, np.repeat(size, n_per)
+    if head == "spire":
+        n_per = 5
+        P, base, s = heads_at(n_per, 0.13)
+        L = np.repeat(H, n_per) * rng.uniform(0.2, 0.3, len(P))
+        r = (0.016 if sid == "digitalis_ferruginea" else 0.011) * s
+        foot = P - np.stack([np.zeros(len(P)), np.zeros(len(P)), L], -1)
+        _stems(parts, base, foot, stem_col)
+        parts.add(_instances(CONE, foot, np.stack([r, r, L], -1)), CONE[1], col * rng.uniform(0.85, 1.1, (len(P), 1)))
+    elif head in ("button", "dots"):
+        n_per = {"dots": 8, "button": 6}[head]
+        P, base, s = heads_at(n_per, 0.18 if head == "dots" else 0.12)
+        r = {"eryngium_yuccifolium": 0.03, "allium_summer_beauty": 0.045, "sanguisorba_red_thunder": 0.016, "sanguisorba_officinalis": 0.014,
+             "iris_pseudacorus": 0.028, "iris_sibirica": 0.025, "caltha_palustris": 0.014, "mentha_aquatica": 0.014}.get(sid, 0.016 if head == "dots" else 0.025) * s
+        tall = 1.8 if sid.startswith("sanguisorba") else 1.0
+        if head == "dots":
+            P[:, 2] = np.repeat(z, n_per) + np.repeat(H, n_per) * rng.uniform(0.7, 1.0, len(P))
+        else:
+            _stems(parts, base, P, stem_col)
+        parts.add(_instances(SPHERE, P, np.stack([r, r, r * tall], -1)), SPHERE[1], col * rng.uniform(0.85, 1.1, (len(P), 1)))
+    elif head == "umbel":
+        P, base, s = heads_at(4, 0.14)
+        R = {"eutrochium_maculatum": 0.11, "phlox_paniculata": 0.07, "astrantia_major": 0.035}.get(sid, 0.06) * s
+        _stems(parts, base, P, stem_col)
+        k = 5
+        ang = rng.uniform(0, 2 * np.pi, (len(P), 1)) + np.linspace(0, 2 * np.pi, k, endpoint=False)[None]
+        rr = R[:, None] * np.sqrt(rng.uniform(0.15, 1.0, (len(P), k)))
+        Q = P[:, None, :] + np.stack([rr * np.cos(ang), rr * np.sin(ang), rng.uniform(-0.008, 0.008, (len(P), k))], -1)
+        Q = np.concatenate([Q, P[:, None, :] + np.array([0, 0, 0.008])], 1).reshape(-1, 3)
+        fr = np.repeat(R, k + 1) * 0.42
+        parts.add(_instances(SPHERE, Q, np.stack([fr, fr, fr * 0.5], -1)), SPHERE[1], np.repeat(col * rng.uniform(0.85, 1.1, (len(P), 1)), k + 1, 0))
+    elif head == "plume":
+        n_per = 3 if form != "grass" else 6
+        P, base, s = heads_at(n_per, 0.1)
+        L = np.repeat(H, n_per) * (0.14 if form != "grass" else 0.12)
+        _stems(parts, base if form != "grass" else np.stack([np.repeat(x, n_per), np.repeat(y, n_per), np.repeat(z, n_per)], -1), P - np.stack([0 * L, 0 * L, L], -1), stem_col, 0.004)
+        k = 7 if form != "grass" else 4  # florets up the plume, widest a third of the way up
+        u = rng.uniform(0, 1, (len(P), k))
+        rad = (0.035 if form != "grass" else 0.006) * np.repeat(s, 1)[:, None] * np.sin(np.pi * (0.25 + 0.75 * u))
+        ang = rng.uniform(0, 2 * np.pi, (len(P), k))
+        Q = P[:, None, :] - np.stack([0 * u, 0 * u, (1 - u) * L[:, None]], -1) + np.stack([rad * np.cos(ang), rad * np.sin(ang), 0 * u], -1)
+        fr = ((0.018 if form != "grass" else 0.005) * np.repeat(s, k)) * rng.uniform(0.8, 1.2, len(P) * k)
+        parts.add(_instances(SPHERE, Q.reshape(-1, 3), np.stack([fr, fr, fr * (1.0 if form != "grass" else 3.0)], -1)), SPHERE[1],
+                  np.repeat(col * rng.uniform(0.9, 1.1, (len(P), 1)), k, 0))
+    elif head == "daisy":
+        P, base, s = heads_at(7, 0.15)
+        r = 0.045 * s
+        _stems(parts, base, P, stem_col)
+        parts.add(_instances(SPHERE, P, np.stack([r, r, r * 0.22], -1)), SPHERE[1], col * rng.uniform(0.9, 1.1, (len(P), 1)))
+        parts.add(_instances(SPHERE, P + np.array([0, 0, 0.008]), np.stack([r * 0.35, r * 0.35, r * 0.3], -1)), SPHERE[1], np.tile(_rgb("#5a3a1a"), (len(P), 1)))
+    elif head == "screen":
+        n_per = {"thalictrum_elin": 8, "verbena_bonariensis": 6}.get(sid, 9)
+        P, base, s = heads_at(n_per, 0.16)
+        base = np.stack([np.repeat(x, n_per), np.repeat(y, n_per), np.repeat(z, n_per)], -1)
+        _stems(parts, base, P, stem_col * (1.3 if form == "grass" else 1.0), 0.004)
+        r = {"thalictrum_elin": 0.045, "verbena_bonariensis": 0.02}.get(sid, 0.0055) * s
+        tall = {"thalictrum_elin": 0.8, "verbena_bonariensis": 0.6}.get(sid, 4.0)
+        if form == "grass":  # seed heads paler than the leaf, as they are in summer
+            col = col * 1.25 + 0.04
+        parts.add(_instances(SPHERE, P, np.stack([r, r, r * tall], -1)), SPHERE[1], col * rng.uniform(0.85, 1.15, (len(P), 1)))
+    return parts
 
 
-def standin_object(name, x, y, sid, site, col, m, rng, density=2.0):
-    z = site.heights(x, y)
-    got = tufts(x, y, z, sid, rng)
-    if got is None:
-        return 0
-    V, Fs, C = got
-    Vr, Fr, Cr = rosettes(x, y, z, sid, rng, density)
-    Fs = list(Fs) + [tuple(f + len(V)) for f in Fr]
-    V, C = np.vstack([V, Vr]), np.vstack([C, Cr])
+def standin_object(name, parts, col, m, sid):
+    if parts.n == 0:
+        return None
     mesh = bpy.data.meshes.new(name)
-    mesh.from_pydata(V.tolist(), [], Fs)
+    V = np.vstack(parts.V)
+    mesh.from_pydata(V.tolist(), [], parts.faces())
+    mesh.shade_smooth()
     obj = bpy.data.objects.new(name, mesh)
     col.objects.link(obj)
     mesh.materials.append(m["standin"])
+    C = np.vstack(parts.C)
     att = mesh.color_attributes.new("standin_colour", "FLOAT_COLOR", "POINT")
     att.data.foreach_set("color", np.hstack([np.clip(C, 0, 1), np.ones((len(C), 1))]).astype(np.float32).ravel())
     obj["hollow_kind"] = "plant_standin"
     obj["species"] = sid
     count("plant_standin")
-    return len(x)
-
-
-def ferns_in(site, poly, density, col, keep, rng):
-    ferns = variants("fern_02")
-    x, y = scatter_in(poly, min(density, 1.3), rng)
-    f = site.fields(x, y)
-    f["x"], f["y"] = x, y
-    ok = garden.allowed(site, f, "dryopteris_filix_mas") & keep.clear(x, y, 0.05)
-    n = 0
-    for xi, yi in zip(x[ok], y[ok]):
-        var = ferns[rng.integers(len(ferns))]
-        s = rng.uniform(0.7, 1.05) / max(var["dims"][2], 0.02)
-        s = min(s, 0.95 * rng.uniform(0.75, 1.0) / max(var["dims"][:2]))
-        place_on_ground(site, "fern", var, col, xi, yi, rng.uniform(0, 2 * np.pi), s)
-        n += 1
-    return n
+    return obj
 
 
 def standins(site, planting, col, m, keep, rng):
-    """One merged mesh of tufts per drift and per zone's matrix. Display densities are capped; the data keeps the real ones."""
-    report = {"drift_meshes": 0, "matrix_meshes": 0, "tufts": 0, "ferns": 0, "lily_pads": 0}
-    all_drifts = [(zn, d) for zn, z in planting["zones"].items() for d in z["drifts"]]
-    pad = lily_mesh(m["lily"])
-    for i, (zn, d) in enumerate(all_drifts):
-        sid = d["species"]
+    """Every plant in planting.json: one merged mesh per species; ferns as borrowed fern models, water lilies as pads."""
+    P = planting["plants"]
+    names = P["species_order"]
+    xs, ys = np.array(P["x_m"]), np.array(P["y_m"])
+    sp_i, size, turn = np.array(P["species"]), np.array(P["size"]), np.array(P["turn_deg"], float)
+    report = {"species_meshes": 0, "plants_drawn": 0, "ferns": 0, "lily_pads": 0, "vertices": 0}
+    ferns = None
+    pad = None
+    for j, sid in enumerate(names):
+        sel = sp_i == j
+        if not sel.any() or sid == "moss_mix":
+            continue
+        x, y, s, tr = xs[sel], ys[sel], size[sel], turn[sel]
         form = garden.SPECIES[sid]["form"]
         if form == "fern":
-            report["ferns"] += ferns_in(site, d["outline"], d["plants_per_m2"], col, keep, rng)
+            ferns = ferns or variants("fern_02")
+            for xi, yi, si, ti in zip(x, y, s, tr):
+                var = ferns[rng.integers(len(ferns))]
+                h = rng.uniform(*garden.SPECIES[sid]["height_m"]) * si
+                sc = min(h / max(var["dims"][2], 0.02), garden.SPECIES[sid]["spread_m"] * si / max(var["dims"][:2]))
+                place_on_ground(site, "fern", var, col, xi, yi, math.radians(ti), sc)
+                report["ferns"] += 1
             continue
         if form == "floating":
-            x, y = scatter_in(d["outline"], 6.0, rng)
-            hh = site.heights(x, y)
-            ok = (hh < WL - 0.12) & (site.fields(x, y)["deck_out"] > 0.2)
-            for xi, yi in zip(x[ok], y[ok]):
-                place("lily_pad", pad, col, (xi, yi, WL + 0.004), rng.uniform(0, 6.28), rng.uniform(0.12, 0.25))
-                report["lily_pads"] += 1
+            pad = pad or lily_mesh(m["lily"])
+            for xi, yi, si in zip(x, y, s):
+                for _ in range(4):
+                    q = np.array([xi, yi]) + rng.normal(0, 0.22, 2) * si
+                    place("lily_pad", pad, col, (q[0], q[1], WL + 0.004), rng.uniform(0, 6.28), rng.uniform(0.12, 0.22) * si)
+                    report["lily_pads"] += 1
             continue
-        if sid == "moss_mix":
-            continue
-        x, y = scatter_in(d["outline"], min(d["plants_per_m2"], 6.0), rng)
-        f = site.fields(x, y)
-        f["x"], f["y"] = x, y
-        ok = garden.allowed(site, f, sid) & keep.clear(x, y, 0.03)
-        n = standin_object(f"HOL_plant_{zn}_{i:03d}_{sid}", x[ok], y[ok], sid, site, col, m, rng, min(d["plants_per_m2"], 6.0))
-        report["tufts"] += n
-        report["drift_meshes"] += 1
-    polys = [np.array(d["outline"]) for _, d in all_drifts]
-    for zn, z in planting["zones"].items():
-        mats = [mm for mm in z["matrix"] if mm["species"] != "moss_mix"]
-        if not mats:
-            continue
-        total = sum(mm["plants_per_m2"] for mm in mats)
-        x, y = scatter_in(z["outline"], min(total, 6.0), rng)
-        f = site.fields(x, y)
-        f["x"], f["y"] = x, y
-        inz = garden.zone_of(site, f) == z["id"]
-        free = np.ones(len(x), bool)
-        for p in polys:
-            free &= ~inside_polygon(x, y, p)
-        pick = rng.choice(len(mats), size=len(x), p=np.array([mm["plants_per_m2"] for mm in mats]) / total)
-        for j, mm in enumerate(mats):
-            sid = mm["species"]
-            ok = inz & free & (pick == j) & garden.allowed(site, f, sid) & keep.clear(x, y, 0.03)
-            report["tufts"] += standin_object(f"HOL_plant_{zn}_matrix_{sid}", x[ok], y[ok], sid, site, col, m, rng, min(total, 6.0))
-            report["matrix_meshes"] += 1
+        z = site.heights(x, y)
+        parts = tufts(x, y, z, s, tr, sid, rng)
+        if standin_object(f"HOL_plants_{sid}", parts, col, m, sid) is not None:
+            report["species_meshes"] += 1
+            report["plants_drawn"] += int(sel.sum())
+            report["vertices"] += parts.n
     return report
 
 
@@ -1337,9 +1350,12 @@ if bpy is not None:
     # forward for a negative angle. The seated pose is this study's own.
     POSES = {
         "stand": ARMS + [("L Thigh", AX, -5), ("Head", AX, 10), ("Head", AZ, 14)],
-        "sit": [("L Thigh", AX, -86), ("R Thigh", AX, -84), ("L Calf", AX, 82), ("R Calf", AX, 86),
+        "sit": [("L Thigh", AX, -86), ("R Thigh", AX, -84), ("L Calf", AX, 52), ("R Calf", AX, 56),
                 ("L UpperArm", AY, 62), ("R UpperArm", AY, -62), ("L UpperArm", AX, -28), ("R UpperArm", AX, -24),
                 ("L Forearm", AX, -48), ("R Forearm", AX, -44), ("Head", AX, 6)],
+        "lounge": [("L Thigh", AX, -78), ("R Thigh", AX, -74), ("L Calf", AX, 22), ("R Calf", AX, 30),
+                   ("L UpperArm", AY, 62), ("R UpperArm", AY, -62), ("L UpperArm", AX, -18), ("R UpperArm", AX, -14),
+                   ("L Forearm", AX, -38), ("R Forearm", AX, -34), ("Head", AX, -4)],
     }
 
 
@@ -1406,26 +1422,65 @@ def figure(col, avatar, pose, at, facing_deg, name, does):
     return root
 
 
+def seat_person(col, avatar, el, i, name, does, u=0.3, pose="sit"):
+    """A seated figure on a seat of strakes: placed with its hips over the seat point, then lowered or raised until the
+    underside of its thighs and seat just touches the strakes' top face. Returns the figure and how far it was moved to
+    touch, and how far its feet are above (+) or below (-) the floor."""
+    q, n = timber.seat_point(el, i, u)
+    floor = float(np.asarray(el["base_z"])[i])
+    root = figure(col, avatar, pose, (q[0], q[1], floor), math.degrees(math.atan2(n[1], n[0])), name, does)
+    bpy.context.view_layer.update()
+    rig = next(o for o in root.children if o.type == "ARMATURE")
+    pelvis = next((b for b in rig.pose.bones if b.name.endswith("Pelvis")), None)
+    pw = rig.matrix_world @ pelvis.head if pelvis else Vector((q[0], q[1], q[2] + 0.1))
+    shift = Vector((q[0] - pw.x, q[1] - pw.y, 0.0))
+    root.location = root.location + shift
+    bpy.context.view_layer.update()
+    pw = pw + shift
+    dg = bpy.context.evaluated_depsgraph_get()
+    under, low = [], 1e9
+    bodies = [o for o in bpy.data.objects if o.name.startswith(name + "_body")]
+    for o in bodies:
+        oe = o.evaluated_get(dg)
+        mw = oe.matrix_world
+        for v in oe.data.vertices:
+            w = mw @ v.co
+            if (w.x - pw.x) ** 2 + (w.y - pw.y) ** 2 > 0.3 ** 2:
+                low = min(low, w.z)  # the feet: the lowest point well away from the hips
+            if (w.x - pw.x) ** 2 + (w.y - pw.y) ** 2 < 0.16 ** 2 and w.z < pw.z + 0.05:
+                under.append(w.z)
+    bottom = min(under) if under else pw.z - 0.1
+    move = q[2] + 0.005 - bottom
+    root.location.z += move
+    feet = low + move - floor
+    rec = RECORD["people"][-1]
+    rec["position_m"] = [round(float(v), 3) for v in root.location]
+    rec["seat"] = {"element": el["name"], "sample": int(i), "seat_point_m": [round(float(v), 3) for v in q],
+                   "moved_to_touch_m": round(move, 3), "feet_above_floor_m": round(feet, 3)}
+    return root, move, feet
+
+
 def people(site, col):
-    """One seated on the deck bench, one standing on the bog boardwalk, one seated at the sun circle."""
-    made = []
+    """One seated on the deck bench under its back, one at the bench's low lounging end, one in the eddy's coil."""
+    made = {}
     try:
-        if site.deck_bench:
-            p, inward = site.deck_bench[0]
-            back = p - inward * 0.12
-            made.append(figure(col, "Female_Adult_01", "sit", (back[0], back[1], land.DECK_Z), math.degrees(math.atan2(inward[1], inward[0])), "HOL_person_deck", "sits on the deck bench looking over the pool"))
-        lp = site.paths["loop"]
-        wet = np.where(lp["boardwalk"] > 0.99)[0]
-        k = int(wet[len(wet) // 4]) if len(wet) else len(lp["points"]) // 3
-        q = lp["points"][k]
-        to_c = site.c - q
-        made.append(figure(col, "Male_Adult_04", "stand", (q[0], q[1], float(lp["level"][k])), math.degrees(math.atan2(to_c[1], to_c[0])), "HOL_person_boardwalk", "stands on the bog boardwalk looking to the Bower"))
-        p, inward = site.sun_bench
-        back = p - inward * 0.12
-        made.append(figure(col, "Female_Adult_08", "sit", (back[0], back[1], site.sun_level - 0.025), math.degrees(math.atan2(inward[1], inward[0])), "HOL_person_sun", "sits on the sun circle's bench"))
+        tb = site.timber
+        db = tb["deck_bench"]
+        ss = np.asarray(db["s"])
+        mid = (ss[0] + ss[-1]) / 2
+        i = int(np.argmin(np.abs(ss - (mid + 0.6))))
+        made["deck_bench"] = seat_person(col, "Female_Adult_01", db, i, "HOL_person_deck", "sits on the deck bench, under its back, looking over the pool")[1:]
+        lounge = [k for k, p in enumerate(db["params"]) if p["lift"] > 0.98 and p["depth"] > 0.68]
+        i = lounge[len(lounge) // 2] if lounge else int(len(ss) * 0.2)
+        made["lounge"] = seat_person(col, "Male_Adult_04", db, i, "HOL_person_lounge", "sits back at the bench's low lounging end", u=0.45, pose="lounge")[1:]
+        ec = tb["eddy_coil"]
+        i = int(np.argmin(np.abs(np.asarray(ec["u_deg"]) - 55.0)))
+        made["eddy"] = seat_person(col, "Female_Adult_08", ec, i, "HOL_person_eddy", "sits in the eddy's coil, in the sun, facing the Bower")[1:]
     except Exception as e:  # noqa: BLE001  a fair try; say so if it fails
+        import traceback
+        traceback.print_exc()
         print(f"PEOPLE FAILED: {e!r}")
-    return len(made)
+    return {k: {"moved_to_touch_m": round(a, 3), "feet_above_floor_m": round(b, 3)} for k, (a, b) in made.items()}
 
 
 # --- data: senses, layout, glb ---------------------------------------------------------------
@@ -1445,6 +1500,13 @@ def sense_empties(site, senses, col):
         o.hide_render = True
         col.objects.link(o)
         count("sense")
+
+
+def compact_json(obj):
+    """JSON with an indent for its structure but every list of plain numbers on one line."""
+    import re
+    text = json.dumps(obj, indent=1)
+    return re.sub(r"\[(?:\s*-?[\d.eE+-]+,)*\s*-?[\d.eE+-]+\s*\]", lambda mm: re.sub(r"\s+", "", mm.group(0)), text)
 
 
 def write_layout(site, path):
@@ -1474,13 +1536,32 @@ def write_layout(site, path):
                {"name": "overflow", "centreline": rnd([along(site.overflow, t)[0] for t in over_t]), "level_m": rnd(site.overflow_bed(over_t) + 0.025), "width_m": 0.4}]
     paths = []
     for name, p in site.paths.items():
-        paths.append({"name": name, "centreline": rnd(p["points"]), "level_m": rnd(p["level"]), "width_m": p["width"],
+        paths.append({"name": name, "centreline": rnd(p["points"]), "level_m": rnd(p["level"]), "width_m": rnd(p["width"]),
                       "surface": ["timber boardwalk" if b > 0.01 else "bound gravel" for b in p["boardwalk"]]})
     paths.append({"name": "deck", "centreline": rnd(site.walk[::4]), "level_m": rnd(site.deck_level[::4]),
                   "half_width_pool_side_m": rnd(site.hw_in[::4]), "half_width_outer_m": rnd(site.hw_out[::4]), "surface": "timber deck",
                   "note": "the pool side is to the left going along the centreline"})
-    places = {"sun_circle": {"centre": rnd(site.sun), "radius_m": site.sun_r, "level_m": round(site.sun_level, 3), "surface": "bound gravel"},
-              "hide": {"centre": rnd(site.hide["centre"]), "size_m": list(site.hide["size"]), "along": rnd(site.hide["along"]), "toward": rnd(site.hide["toward"]), "level_m": round(site.hide["level"], 3), "surface": "timber"}}
+    places = {"eddy": {"outline": rnd(site.eddy_outline), "centre": rnd(site.eddy_c), "level_m": round(site.sun_level, 3), "surface": "bound gravel",
+                       "note": "the sun place: a teardrop of gravel open to the south-west, its outer edge coiling up into a seat"},
+              "hide": {"outline": rnd(site.hide_outline()), "tip": rnd(site.hide["tip"]), "level_m": round(site.hide["level"], 3), "surface": "timber"}}
+    elements, seats = [], []
+    for name, e in site.timber.items():
+        el = {"name": name, "kind": e["kind"], "strake_count": len(e["strakes"]), "makeability": timber.radii(e),
+              "section_mm": [timber.RIB_W * 1000, timber.RIB_H * 1000] if e["kind"] == "edging" else [timber.STRAKE_W * 1000, timber.STRAKE_T * 1000],
+              "gap_mm": timber.GAP * 1000,
+              "strakes": [{"centre_top_m": rnd(st["P"][::max(1, len(st["P"]) // max(2, int(np.linalg.norm(np.diff(st["P"], axis=0), axis=1).sum() / 0.25)))]),
+                           "width_m": round(float(np.max(st["width"])), 3)} for st in e["strakes"]]}
+        if "sections" in e:
+            sec_curl = [timber._circum(np.asarray(sc["section"])[::3]).min() for sc in e["sections"] if sc["lift"] > 0.95 and len(sc["section"]) > 9]
+            el["section_tightest_turn_m"] = round(float(min(sec_curl)), 3) if sec_curl else None
+            el["seat_height_m"] = e["seat_height"][::4]
+            el["edge"] = rnd(np.asarray(e["edge"])[::4])
+            el["facing"] = rnd(np.asarray(e["inward"])[::4])
+            seats.append({"name": name, "edge": el["edge"], "facing": el["facing"], "seat_height_m": el["seat_height_m"],
+                          "back": [round(float(p.get("back", 0.0)), 2) for p in e["params"][::4]], "level_m": rnd(np.asarray(e["base_z"])[::4])})
+        if e["kind"] == "tongue":
+            el["tip"], el["tip_level_m"] = rnd(e["tip"]), round(e["tip_z"], 3)
+        elements.append(el)
     data = {
         "about": "The hollow and its garden as data: plan coordinates in metres (design.json's frame), z up. Heights and masks "
                  "are row-major grids, rows along +y, columns along +x, starting at origin. Written by hollow.py.",
@@ -1490,13 +1571,17 @@ def write_layout(site, path):
                  "masks": {"file": "layout_masks.bin", "type": "uint8", "channels": ["moss", "pebble", "mud", "mown_meadow", "wet", "garden_zone"],
                            "scale": "0..255 for 0..1, except garden_zone: 1 south, 2 east, 3 north, 4 west, 5 bog, 6 hollow, 0 outside"}},
         "waters": waters, "streams": streams, "paths": paths, "places": places,
-        "seats": RECORD["seats"], "stones": RECORD["stones"], "people": RECORD["people"],
+        "timber": {"about": "Every timber element as strakes: each strake's centre line on its top face, sampled about every 0.25 m. "
+                            "Deck, tongue, boardwalk and hide strakes lie flat; seats are the same strakes risen; edging ribs stand on edge "
+                            "(45 x 90 mm, 10 mm proud of the gravel). Makeability: edgewise is a bend in the plane of the strake's face "
+                            "(for a flat strake, its bend in plan), flatwise a bend through its thickness.", "elements": elements},
+        "seats": seats, "stones": RECORD["stones"], "people": RECORD["people"],
     }
-    path.write_text(json.dumps(data, indent=1), encoding="utf-8")
+    path.write_text(compact_json(data), encoding="utf-8")
     return n
 
 
-EXPORT_KINDS = {"terrain", "water", "deck", "deck_post", "post", "path", "boardwalk", "boardwalk_post", "hide", "hide_post", "bench",
+EXPORT_KINDS = {"terrain", "water", "deck", "deck_post", "post", "path", "boardwalk", "boardwalk_post", "hide", "hide_post", "seat", "edging",
                 "seep_rock", "stone", "stepping_stone", "sitting_boulder", "dead_trunk", "root_plate", "stump", "branch_pile", "seep_water"}
 
 
@@ -1539,46 +1624,69 @@ def read_glb(path):
 def cameras(site):
     c = site.c
     cams = {}
+    tb = site.timber
+    cam = lambda key, eye, tgt, lens: cams.__setitem__(key, F.camera(f"HOL_cam_{key}", tuple(map(float, eye)), tuple(map(float, tgt)), lens))  # noqa: E731
     ap = site.paths["arrival"]
     r_along = np.hypot(*(ap["points"] - c).T)
-    k = int(np.argmin(np.abs(r_along - 10.5)))
-    eye = ap["points"][k]
-    cams["arrive"] = F.camera("HOL_cam_arrive", (eye[0], eye[1], ap["level"][k] + 1.6), (c[0] + 0.6, c[1] + 0.5, 0.6), 24)
-    cams["under"] = F.camera("HOL_cam_under", (c[0] + 2.6, c[1] - 4.4, 1.55), (c[0] - 0.2, c[1] + 0.6, 0.6), 18)
-    p, n, hi, ho, z = site.deck_frame(site.s_swell)
-    stand = p - n * 0.2
-    look = (site.basin + along(site.runnel, 0.5 * site.runnel_main)[0]) / 2
-    cams["landing"] = F.camera("HOL_cam_landing", (stand[0], stand[1], z + 1.5), (look[0], look[1], 0.0), 22)
-    eye = site.seep_eye
-    face = site.hummock + site.to_c * 0.7
-    cams["seep"] = F.camera("HOL_cam_seep", (eye[0], eye[1], site.h1(*eye) + 0.7), (face[0], face[1], 0.15), 22)
-    eye = polar(site.pc, -97, site.waterline_r(math.radians(-97)) - 0.35)
-    tgt = polar(site.pc, 140, 1.6)
-    cams["frog"] = F.camera("HOL_cam_frog", (eye[0], eye[1], WL + 0.15), (tgt[0], tgt[1], WL + 1.1), 14)
+    cam("under", (c[0] + 2.6, c[1] - 4.4, 1.55), (c[0] - 0.2, c[1] + 0.6, 0.6), 18)
     for key, scale, clip in (("plan", 26.0, 1.6), ("garden_plan", 48.0, 1.8)):
-        cam = F.camera(f"HOL_cam_{key}", (c[0], c[1], 40.0), (c[0], c[1] + 1.0, 0.0), 50)
-        cam.rotation_euler = (0.0, 0.0, 0.0)
-        cam.data.type, cam.data.ortho_scale = "ORTHO", scale
-        cam.data.clip_start, cam.data.clip_end = 40.0 - clip, 80.0
-        cams[key] = cam
-    view = np.array([math.cos(math.radians(45)), math.sin(math.radians(45))])
-    back = 16.0
-    eye = site.pc - view * back
-    sec = F.camera("HOL_cam_section", (eye[0], eye[1], 2.3), (site.pc[0], site.pc[1], 2.3), 50)
-    sec.data.type, sec.data.ortho_scale = "ORTHO", 22.0
-    sec.data.clip_start, sec.data.clip_end = back, back + 40.0
-    cams["section"] = sec
+        cm = F.camera(f"HOL_cam_{key}", (c[0], c[1], 40.0), (c[0], c[1] + 1.0, 0.0), 50)
+        cm.rotation_euler = (0.0, 0.0, 0.0)
+        cm.data.type, cm.data.ortho_scale = "ORTHO", scale
+        cm.data.clip_start, cm.data.clip_end = 40.0 - clip, 80.0
+        cams[key] = cm
     eye = polar(c, 225, 24.0)
-    cams["aerial"] = F.camera("HOL_cam_aerial", (eye[0], eye[1], 20.0), (c[0] + 1.0, c[1] + 1.0, 0.0), 26)
+    cam("aerial", (eye[0], eye[1], 20.0), (c[0] + 1.0, c[1] + 1.0, 0.0), 26)
     k = int(np.argmin(np.abs(r_along - 19.0)))
-    eye = ap["points"][k]
-    cams["approach"] = F.camera("HOL_cam_approach", (eye[0], eye[1], ap["level"][k] + 1.6), (c[0], c[1], 2.2), 30)
-    for key, (p, inward), lev in (("sun_circle", site.sun_bench, site.sun_level), ("hide", site.hide_bench, site.hide["level"]),
-                                  ("north_bench", site.north_seat, site.north_bench["level"])):
-        eye = p - inward * 0.1 + (np.array([-inward[1], inward[0]]) * 0.75 if key == "sun_circle" else 0.0)  # beside the person sitting there
-        cams[key] = F.camera(f"HOL_cam_{key}", (eye[0], eye[1], lev + 1.2), (c[0], c[1], 2.0), 24)
-    for cam in cams.values():
-        cam["hollow_kind"] = "camera"
+    cam("approach", (*ap["points"][k], ap["level"][k] + 1.6), (c[0], c[1], 2.2), 30)
+    k = int(np.argmin(np.abs(r_along - 13.0)))
+    eye = ap["points"][k] + np.array([0.5, 0.2])
+    cam("in_the_planting", (*eye, ap["level"][k] + 1.5), (c[0] + 1.5, c[1] + 0.5, 1.6), 28)
+    # the eddy's seat (the old sun circle's view): beside the sitter, looking to the Bower
+    ec = tb["eddy_coil"]
+    i = int(np.argmin(np.abs(np.asarray(ec["u_deg"]) - 20.0)))
+    q, n = timber.seat_point(ec, i, 0.4)
+    q = q + np.array([n[0], n[1], 0.0]) * 0.9  # a step in front of the seat, clear of the sitter
+    cam("sun_circle", (q[0], q[1], q[2] + 0.9), (c[0], c[1], 2.0), 24)
+    hh = tb["hide_hood"]
+    i = len(hh["edge"]) // 2
+    q, n = timber.seat_point(hh, i, 0.4)
+    q = q + np.array([n[0], n[1], 0.0]) * 1.0  # out from under the hood, on the leaf
+    cam("hide", (q[0], q[1], q[2] + 0.75), (c[0], c[1], 2.0), 24)
+    # the timber forms
+    db = tb["deck_bench"]
+    j = len(db["edge"]) // 2
+    tg = tb["tongue"]
+    tip = tg["tip"]
+    bench_mid = np.asarray(db["edge"][j]) + np.asarray(db["inward"][j]) * 0.4
+    nin = np.asarray(db["inward"][j])
+    alo = np.asarray(db["edge"][min(j + 5, len(db["edge"]) - 1)]) - np.asarray(db["edge"][max(j - 5, 0)])
+    alo /= np.linalg.norm(alo)
+    eye = bench_mid + nin * 6.2 - alo * 2.4  # out over the water on the pool side, a little along
+    cam("deck_bench", (eye[0], eye[1], db["base_z"][j] + 1.4), (bench_mid[0] + alo[0] * 0.6, bench_mid[1] + alo[1] * 0.6, db["base_z"][j] + 0.4), 24)
+    p, nn, hi, ho, z = site.deck_frame(min(site.s_swell + 4.6, site.walk_s[-1] - 0.5))
+    eye = p + nn * (hi - 0.3)
+    mid_t = site.deck_frame(site.s_swell)[0] + site.deck_frame(site.s_swell)[1] * (site.deck_frame(site.s_swell)[2] + 1.1)
+    cam("tongue", (eye[0], eye[1], z + 1.5), (mid_t[0], mid_t[1], tg["level"] - 0.15), 26)
+    ep = site.paths["east"]
+    k = int(len(ep["points"]) * 0.35)
+    cam("eddy", (*ep["points"][k], ep["level"][k] + 1.6), (site.eddy_c[0], site.eddy_c[1], site.sun_level + 0.35), 26)
+    hd = site.hide
+    lp = site.paths["north_west"]
+    k = int(np.argmin(np.abs(lp["s"] - (hd["s"] - 5.0))))
+    eye = lp["points"][k]
+    cen = site.hide_outline().mean(0)
+    cam("hide_form", (eye[0], eye[1], lp["level"][k] + 1.6), (cen[0], cen[1], hd["level"] + 0.5), 26)
+    sb = tb["serpentine_bench"]
+    j = len(sb["edge"]) // 2
+    p, d, nl, hw, lev = site.path_frame("north_west", site.serpentine["s0"] - 2.0)
+    out = np.asarray(sb["edge"][j]) - p
+    side = nl if np.dot(nl, out) < 0 else -nl  # the path's far side from the bench
+    eye = p + side * (hw - 0.2)
+    tgt = np.asarray(sb["edge"][j])
+    cam("serpentine", (eye[0], eye[1], lev + 1.5), (tgt[0], tgt[1], lev + 0.4), 24)
+    for cm in cams.values():
+        cm["hollow_kind"] = "camera"
     return cams
 
 
@@ -1603,12 +1711,9 @@ def build(detail="draft", export=True):
         p = o.matrix_world.translation
         RECORD["stones"].append({"kind": "seep rock" if "seep" in o.name else "sitting boulder", "position_m": [round(p[0], 3), round(p[1], 3), round(p[2], 3)],
                                  "size_m": round(max(o.dimensions[0], o.dimensions[1]), 2)})
-    deck(site, cols["deck"], m)
-    report = {"paths_m": paths(site, cols["paths"], m)}
-    site.hide_bench = hide(site, cols["paths"], m)
-    site.sun_bench = sun_circle(site, cols["paths"], m)
-    site.north_seat = north_bench(site, cols["paths"], m)
-    stepping_stones(site, cols["seep"], keep)
+    report = {"timber_elements": made_things(site, cols["deck"], m)}
+    report["paths_m"] = {k: round(float(p["s"][-1]), 1) for k, p in site.paths.items()}
+    report["stepping_stones"] = stepping_stones(site, cols["seep"], keep)
     stones_and_wood(site, cols["seep"], m, keep, rng)
     seep_water(site, cols["seep"], m)
     report["moss_cushions"], report["moss_sheets"] = moss(site, cols["seep"], m, keep, rng)
@@ -1624,7 +1729,7 @@ def build(detail="draft", export=True):
     bpy.context.scene.camera = cams["under"]
     F.light_the_scene(bpy.context.scene)
     if export:
-        (HERE / "planting.json").write_text(json.dumps(planting, indent=1), encoding="utf-8")
+        (HERE / "planting.json").write_text(compact_json(planting), encoding="utf-8")
         (HERE / "senses.json").write_text(json.dumps(senses, indent=1), encoding="utf-8")
         report["grid"] = write_layout(site, HERE / "layout.json")
         report["glb_objects"] = export_glb(HERE / "hollow.glb")
