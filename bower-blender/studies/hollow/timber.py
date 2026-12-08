@@ -514,13 +514,59 @@ def hide(site):
     return els
 
 
+EDGING_DEPTH = 0.18  # the edging stones go this far below the pavement
+SETT_T = 0.08
+
+
+def edge_stone(site):
+    """The plot's made edge in stone: the edging (one long block per run, EDGING_W wide, its top EDGING_UP above the
+    pavement and EDGING_DEPTH below it), and a flush band of setts across each gate's mouth."""
+    ed = getattr(site, "edging", None)
+    if not ed:
+        return []
+    blocks = []
+    for r in ed["runs"]:
+        P2, top = r["line"], r["top"]
+        P = np.column_stack([P2, top])
+        T = _unit(np.gradient(P, axis=0))
+        Wv = _unit(np.cross(UP[None, :], T))
+        Wv[:, 2] = 0.0
+        Wv = _unit(Wv)
+        N = np.tile(UP, (len(P), 1))
+        blocks.append({"P": P, "W": Wv, "N": N, "width": np.full(len(P), land.EDGING_W), "thick": land.EDGING_UP + EDGING_DEPTH, "line": P,
+                       "edge_a": np.full(len(P), land.EDGING_W / 2), "edge_b": np.full(len(P), -land.EDGING_W / 2)})
+    setts = []
+    for name, m in ed["mouths"].items():
+        poly = np.asarray(m["polygon"], float)
+        # anticlockwise in plan by its area (the first corner alone can be a reflex one), so the top faces up, the
+        # bottom down and every side out
+        area = 0.5 * float(np.sum(poly[:, 0] * np.roll(poly[:, 1], -1) - np.roll(poly[:, 0], -1) * poly[:, 1]))
+        if area < 0:
+            poly = poly[::-1].copy()
+        z1, z0 = m["level"] + 0.004, m["level"] - SETT_T
+        n = len(poly)
+        V = np.vstack([np.column_stack([poly, np.full(n, z1)]), np.column_stack([poly, np.full(n, z0)])])
+        F = [tuple(range(n)), tuple(n + i for i in range(n))[::-1]]
+        F += [(i, n + i, n + (i + 1) % n, (i + 1) % n) for i in range(n)]
+        setts.append((V, F))
+    return [{"name": "edging", "kind": "stone_edging", "strakes": blocks, "why": {}},
+            {"name": "gate_setts", "kind": "setts", "strakes": [], "solids": setts, "why": {}}]
+
+
 def all_elements(site):
     els = deck(site) + path_timber(site) + hide(site)
     els += seat_elements(site, "eddy", site.seat_specs["eddy"], ground=site.heights)
     els += seat_elements(site, "serpentine", site.seat_specs["serpentine"], ground=site.heights)
+    for name in [n for n in site.seat_specs if n.startswith("edge_seat")]:  # riding the plot's edging
+        els += seat_elements(site, name, site.seat_specs[name], ground=None)
+    els += edge_stone(site)
     for e in els:
         e["makeability"] = makeability(e)
     return els
+
+
+def _cross2(a, b):
+    return float(a[0] * b[1] - a[1] * b[0])
 
 
 def seat_point(el, i, u=0.5):
@@ -646,6 +692,7 @@ def _r(v):
 
 def table(els):
     rows = [("element", "pieces", "edge min m", "flat min m", "twist deg/m", "longest", "joints", "<3.0", "<1.5")]
+    els = [e for e in els if e["kind"] not in ("stone_edging", "setts")]  # stone, not timber
     for e in els:
         m = e["makeability"]
         rows.append((e["name"], str(len(e["strakes"])), _r(m['edgewise_min_radius_m']), _r(m['flatwise_min_radius_m']),

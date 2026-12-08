@@ -129,7 +129,112 @@
    {
     "path": "Adults/Female_Adult_08",
     "use": "someone seated at the sun circle, looking back to the Bower"
+   },
+   {
+    "path": "Adults/Female_Adult_17",
+    "use": "stands at the tongue's tip, looking down at the lilies"
+   },
+   {
+    "path": "Adults/Male_Adult_14",
+    "use": "reads on the deck's bench"
+   },
+   {
+    "path": "Adults/Female_Adult_09",
+    "use": "leans back on the deck's bench"
+   },
+   {
+    "path": "Children/Male_Child_02",
+    "use": "steps across the stepping stones"
+   },
+   {
+    "path": "Adults/Female_Adult_06",
+    "use": "watches from the bank by the stepping stones"
+   },
+   {
+    "path": "Children/Female_Child_01",
+    "use": "crouches at the pool's edge"
+   },
+   {
+    "path": "Adults/Male_Adult_03",
+    "use": "talks in the sun eddy"
+   },
+   {
+    "path": "Adults/Female_Adult_02",
+    "use": "talks in the sun eddy"
+   },
+   {
+    "path": "Adults/Male_Adult_16",
+    "use": "lounges in the sun eddy"
+   },
+   {
+    "path": "Adults/Female_Adult_14",
+    "use": "sits on the serpentine"
+   },
+   {
+    "path": "Adults/Male_Adult_12",
+    "use": "sits on the serpentine"
+   },
+   {
+    "path": "Adults/Female_Adult_13",
+    "use": "sits on the serpentine with a child"
+   },
+   {
+    "path": "Children/Female_Child_02",
+    "use": "stands beside a parent at the serpentine"
+   },
+   {
+    "path": "Adults/Male_Adult_05",
+    "use": "sits low in the hide"
+   },
+   {
+    "path": "Adults/Female_Adult_07",
+    "use": "stands at the hide's mouth"
+   },
+   {
+    "path": "Adults/Male_Adult_09",
+    "use": "strolls the west channel"
+   },
+   {
+    "path": "Adults/Female_Adult_12",
+    "use": "strolls the west channel"
+   },
+   {
+    "path": "Adults/Male_Adult_17",
+    "use": "walks the east channel"
+   },
+   {
+    "path": "Adults/Male_Adult_18",
+    "use": "arrives from the street"
+   },
+   {
+    "path": "Adults/Male_Adult_15",
+    "use": "leaves to the north"
+   },
+   {
+    "path": "Adults/Female_Adult_04",
+    "use": "walks the link"
    }
-  ]
+  ],
+  "animations": {
+   "note": "Motion-captured takes released with the library (Assets/Animations). Still figures take one frame of a take, adjusted by hand where needed; walkers loop a walk take in place.",
+   "takes": [
+    "all_animations_max_motextr_static/m_idle_neutral_01",
+    "all_animations_max_motextr_static/f_idle_neutral_01",
+    "all_animations_max_motextr_static/f_idle_look_around_01",
+    "all_animations_max_motextr_static/m_idle_look_around_01",
+    "all_animations_max_motextr_static/f_sit_chair_idle_relaxed_01",
+    "all_animations_max_motextr_static/m_sit_chair_idle_relaxed_01",
+    "all_animations_max_motextr_static/m_sit_chair_idle_neutral_01",
+    "all_animations_max_motextr_static/f_sit_chair_idle_neutral_01",
+    "all_animations_max_motextr_static/m_newspaper_hand_idle",
+    "all_animations_max_motextr_static/f_crouch_idle",
+    "all_animations_max_motextr_static/f_sit_chair_gestic_thoughtful",
+    "all_animations_max_motextr_static/m_sit_chair_gestic_thoughtful",
+    "all_animations_max_motextr_xy/m_walk_neutral_01",
+    "all_animations_max_motextr_xy/f_walk_neutral_01",
+    "all_animations_max_motextr_xy/f_walk_stroll_01",
+    "all_animations_max_motextr_xy/m_walk_stroll_01"
+   ]
+  }
  }
 }

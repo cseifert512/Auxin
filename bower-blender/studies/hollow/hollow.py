@@ -75,7 +75,7 @@ from land import WL, BASIN_WL, PATH_W, polar, smooth, along, to_polyline, inside
 
 try:
     import bpy
-    from mathutils import Matrix, Vector
+    from mathutils import Matrix, Quaternion, Vector
 except ImportError:  # the land and the garden can be checked without Blender
     bpy = None
 
@@ -88,7 +88,8 @@ TEXTURES = ASSETS / "polyhaven" / "textures"
 ROCKETBOX = ASSETS / "rocketbox"
 POCKET_VIEWS = ["garden_plan", "plan_bare", "aerial", "approach", "under", "deck_bench", "eddy", "hide_form", "serpentine"]
 SCRATCH_VIEWS = ["garden_plan", "plan_bare", "aerial", "approach", "parting", "west_wide", "confluence", "deck_bench", "tongue", "eddy",
-                 "hide_form", "serpentine", "seat_ramp", "back_foot", "in_the_planting", "under"]
+                 "hide_form", "serpentine", "seat_ramp", "back_foot", "in_the_planting", "under", "opening", "threshold",
+                 "gate_main", "gate_north", "gate_east", "gate_west", "edge_seat"]
 
 
 COUNTS = {}  # objects made, by kind, for the report
@@ -645,6 +646,8 @@ def materials():
         "lily": F._principled("HOL_lily_pad", (0.03, 0.07, 0.018), roughness=0.5, bump=0.1, bump_scale=25.0),
         "moss": F._principled("HOL_moss", (0.07, 0.17, 0.02), roughness=1.0, bump=1.0, bump_scale=90.0),
         "standin": standin_material(),
+        "edge_stone": F._principled("HOL_edge_stone", (0.24, 0.225, 0.2), roughness=0.85, bump=0.25, bump_scale=18.0),
+        "setts": F._principled("HOL_setts", (0.16, 0.15, 0.135), roughness=0.9, bump=0.6, bump_scale=9.0),
     }
 
 
@@ -782,6 +785,11 @@ def terrain(site, col, mat):
     for i in range(len(radii) - 1):
         b0, b1 = 1 + i * N, 1 + (i + 1) * N
         faces += [(b0 + j, b1 + j, b1 + (j + 1) % N, b0 + (j + 1) % N) for j in range(N)]
+    if getattr(site, "plot", None):  # in the city block the ground stops at the park edge: the pavement and roads beyond are drawn as built
+        out = f["d_bound"] < -0.2
+        faces = [fc for fc in faces if not all(out[i] for i in fc)]
+        beyond = f["d_bound"] < 0.0  # the ground's last sliver past the edge tucked under the pavement, not fighting it
+        verts[beyond, 2] = np.minimum(verts[beyond, 2], site.edge_level(X[beyond], Y[beyond]) - 0.04)
     obj = mesh_object("HOL_terrain", verts, faces, col, mat, smooth_shade=True, kind="terrain")
     zones = obj.data.color_attributes.new("zones", "FLOAT_COLOR", "POINT")
     zones.data.foreach_set("color", np.stack([z["moss"], z["pebble"], z["mud"], z["grass"]], -1).astype(np.float32).ravel())
@@ -806,26 +814,98 @@ def terrain(site, col, mat):
 
 
 def pocket_edge(site, col):
-    """The city pocket's edge, for the renders only (not exported): pale paving from the boundary outward at the
-    pavement's level, and a dark kerb line along the boundary itself, so that the plans show the polygon."""
-    ring, _ = land.resample(np.vstack([site.boundary, site.boundary[:1]]), 0.5)
-    ring = ring[:-1]
-    outer = site.c + (ring - site.c) / np.linalg.norm(ring - site.c, axis=1)[:, None] * 70.0
-    n = len(ring)
-    z = land.EDGE_LEVEL + 0.006
-    verts = [(p[0], p[1], z) for p in ring] + [(p[0], p[1], z) for p in outer]
-    faces = [(i, (i + 1) % n, n + (i + 1) % n, n + i) for i in range(n)]
-    pave = F._principled("HOL_paving", (0.13, 0.125, 0.12), roughness=0.85, bump=0.05, bump_scale=6.0)
-    mesh_object("HOL_pavement", verts, faces, col, pave, kind="context")
-    tg = np.gradient(ring, axis=0)
-    tg /= np.linalg.norm(tg, axis=1)[:, None]
-    nl = np.stack([-tg[:, 1], tg[:, 0]], -1)
-    a, b = ring + nl * 0.09, ring - nl * 0.09
-    zk = land.EDGE_LEVEL + 0.03
-    verts = [(p[0], p[1], zk) for p in a] + [(p[0], p[1], zk) for p in b]
-    faces = [(i, (i + 1) % n, n + (i + 1) % n, n + i) for i in range(n)]
-    kerb = F._principled("HOL_kerb", (0.06, 0.06, 0.06), roughness=0.7)
-    mesh_object("HOL_kerb", verts, faces, col, kerb, kind="context")
+    """The city round the plot, for the renders only (not exported): with a plot file, the pavement as the website builds
+    it, the kerbs, the roads, the promenade, the crossing, the lamps and the two buildings' walls, and (for the plans
+    only) their lines in outline; without one, pale paving outward from the boundary and a dark kerb along it."""
+    pave = F._principled("HOL_paving", (0.2, 0.19, 0.175), roughness=0.85, bump=0.05, bump_scale=6.0)
+    if not getattr(site, "plot", None):
+        ring, _ = land.resample(np.vstack([site.boundary, site.boundary[:1]]), 0.5)
+        ring = ring[:-1]
+        outer = site.c + (ring - site.c) / np.linalg.norm(ring - site.c, axis=1)[:, None] * 70.0
+        n = len(ring)
+        z = land.EDGE_LEVEL + 0.006
+        verts = [(p[0], p[1], z) for p in ring] + [(p[0], p[1], z) for p in outer]
+        faces = [(i, (i + 1) % n, n + (i + 1) % n, n + i) for i in range(n)]
+        mesh_object("HOL_pavement", verts, faces, col, pave, kind="context")
+        return
+    pl = site.plot
+    road = F._principled("HOL_asphalt", (0.045, 0.045, 0.047), roughness=0.8, bump=0.08, bump_scale=30.0)
+    kerb = F._principled("HOL_kerb", (0.32, 0.31, 0.29), roughness=0.7)
+    prom = F._principled("HOL_promenade", (0.30, 0.285, 0.26), roughness=0.85, bump=0.05, bump_scale=6.0)
+    white = F._principled("HOL_road_white", (0.75, 0.75, 0.72), roughness=0.6)
+    wall = F._principled("HOL_city_wall", (0.42, 0.40, 0.37), roughness=0.9)
+    dark = F._principled("HOL_plan_line", (0.0, 0.0, 0.0), roughness=1.0)
+    # the city floor (roads) everywhere under the rest
+    # (0.5 m cells, those wholly inside the park left out: the hollow dips below the city floor; the ground stands flat at
+    # the pavement's level for the edge's last metre, so the cells that reach in a little are hidden under it)
+    R, st = 90.0, 0.5
+    xs = np.arange(-R, R + 1e-9, st)
+    GX, GY = np.meshgrid(xs, xs)
+    lo, hi = site.boundary.min(0) - 2.0, site.boundary.max(0) + 2.0
+    near = (GX >= lo[0]) & (GX <= hi[0]) & (GY >= lo[1]) & (GY <= hi[1])
+    sd = np.full(GX.shape, -9.0)
+    sd[near] = site.garden_edge(GX[near], GY[near])
+    n = len(xs)
+    keep = np.minimum(np.minimum(sd[:-1, :-1], sd[1:, :-1]), np.minimum(sd[:-1, 1:], sd[1:, 1:])) < 0.3
+    vid = np.arange(n * n).reshape(n, n)
+    faces = [(int(vid[i, j]), int(vid[i, j + 1]), int(vid[i + 1, j + 1]), int(vid[i + 1, j])) for i, j in zip(*np.nonzero(keep))]
+    mesh_object("HOL_city_floor", [(float(x), float(y), -0.002) for x, y in zip(GX.ravel(), GY.ravel())], faces, col, road, kind="context")
+    V = np.asarray(pl["pavement"]["vertices"], float)
+    T = pl["pavement"]["triangles"]
+    mesh_object("HOL_pavement", [tuple(v) for v in V], [tuple(t) for t in T], col, pave, kind="context")
+    po = np.asarray(pl["promenade"]["outline"], float)
+    mesh_object("HOL_promenade", [(p[0], p[1], 0.003) for p in po], [tuple(range(len(po)))], col, prom, kind="context")
+    # the kerbs: a 0.15 m strip on the road side of each back-of-kerb line, its top level with the pavement
+    L = pl["lines"]
+    kh = pl["kerb_height_m"]
+    for k, key in enumerate(("sw_back_of_kerb", "se_back_of_kerb", "turn_back_of_kerb", "east_road_back_of_kerb")):
+        a = np.asarray(L[key], float)
+        d = (a[1] - a[0]) / np.linalg.norm(a[1] - a[0])
+        n = np.array([-d[1], d[0]])
+        mid = (a[0] + a[1]) / 2
+        if land.inside_polygon(np.array([mid[0] + n[0] * 2]), np.array([mid[1] + n[1] * 2]), site.boundary)[0] or site.garden_edge(np.array([mid[0] + n[0]]), np.array([mid[1] + n[1]]))[0] > site.garden_edge(np.array([mid[0] - n[0]]), np.array([mid[1] - n[1]]))[0]:
+            n = -n  # toward the road
+        q = [a[0], a[1], a[1] + n * 0.15, a[0] + n * 0.15]
+        verts = [(p[0], p[1], kh) for p in q] + [(p[0], p[1], 0.0) for p in q]
+        faces = [(0, 1, 2, 3), (2, 6, 7, 3), (1, 5, 6, 2), (0, 3, 7, 4)]
+        mesh_object(f"HOL_kerb_{k}", verts, faces, col, kerb, kind="context")
+    for k, bar in enumerate(pl["crossing"]["bars"]):
+        mesh_object(f"HOL_crossing_{k}", [(p[0], p[1], 0.02) for p in bar], [(0, 1, 2, 3)], col, white, kind="context")
+    # the two buildings: the 27 m building's west wall (its depth guessed, 14 m), the 10 m building's footprint
+    w = np.asarray(L["wall_27m_west"], float)
+    d = (w[1] - w[0]) / np.linalg.norm(w[1] - w[0])
+    n = np.array([d[1], -d[0]])
+    foot = [w[0], w[1], w[1] + n * 14.0, w[0] + n * 14.0]
+    for name, fp, hgt in (("HOL_building_27m", foot, 27.0), ("HOL_building_10m", [np.asarray(q, float) for q in L["building_10m_footprint"]], 10.0)):
+        m = len(fp)
+        verts = [(p[0], p[1], 0.0) for p in fp] + [(p[0], p[1], hgt) for p in fp]
+        faces = [tuple(range(m, 2 * m))] + [(i, (i + 1) % m, m + (i + 1) % m, m + i) for i in range(m)]
+        mesh_object(name, verts, faces, col, wall, kind="context")
+    # the lamps: a slim pole and a head
+    lampm = F._principled("HOL_lamp", (0.08, 0.085, 0.09), roughness=0.5)
+    for k, lp in enumerate(pl["lamps"]):
+        x, y = lp["at"]
+        h = lp["height_m"]
+        z0 = float(site.edge_level(np.array([x]), np.array([y]))[0]) if lp["row"] == "street" else 0.0
+        linked(f"HOL_lamp_{k}", box_mesh(f"HOL_lamp_mesh_{k}", 0.1, 0.1, h), col, (x, y, z0), 0.0, lampm, "context")
+        linked(f"HOL_lamp_head_{k}", box_mesh(f"HOL_lamp_head_mesh_{k}", 0.5, 0.22, 0.12), col, (x, y, z0 + h - 0.12), 0.0, lampm, "context")
+    # the lines in outline, for the plans
+    segs = [L[k] for k in ("sw_back_of_kerb", "se_back_of_kerb", "turn_back_of_kerb", "east_road_back_of_kerb", "se_road_centre", "wall_27m_west")]
+    segs.append(L["building_10m_footprint"] + L["building_10m_footprint"][:1])
+    segs.append([[-50.0, pl["promenade"]["south_edge_y"]], [30.0, pl["promenade"]["south_edge_y"]]])
+    segs.append(pl["crossing"]["corners"] + pl["crossing"]["corners"][:1])
+    for k, sg in enumerate(segs):
+        a = np.asarray(sg, float)
+        a, _ = land.resample(a, 0.5)
+        tg = np.gradient(a, axis=0)
+        tg /= np.maximum(np.linalg.norm(tg, axis=1)[:, None], 1e-9)
+        nl = np.stack([-tg[:, 1], tg[:, 0]], -1)
+        A, B = a + nl * 0.07, a - nl * 0.07
+        n = len(a)
+        verts = [(p[0], p[1], 0.5) for p in A] + [(p[0], p[1], 0.5) for p in B]
+        faces = [(i, i + 1, n + i + 1, n + i) for i in range(n - 1)]
+        o = mesh_object(f"HOL_plan_line_{k}", verts, faces, col, dark, kind="plan_line")
+        o.hide_render = True
 
 
 def fan(name, outline, z, col, mat, kind="water"):
@@ -1056,7 +1136,7 @@ class _Frames:
         return self.fn(s)
 
 
-KIND_OF = {"edging": "edging", "seat": "seat", "back": "seat", "kick": "seat", "upstand": "deck", "tongue": "deck", "platform": "hide", "hood": "hide"}
+KIND_OF = {"stone_edging": "edging", "setts": "edging", "edging": "edging", "seat": "seat", "back": "seat", "kick": "seat", "upstand": "deck", "tongue": "deck", "platform": "hide", "hood": "hide"}
 
 
 def made_things(site, col, m):
@@ -1068,7 +1148,8 @@ def made_things(site, col, m):
     made = {}
     for e in els:
         kind = KIND_OF.get(e["kind"], e["kind"])
-        mat = m["kick"] if e["kind"] == "kick" else (m["post"] if e["kind"] == "edging" else m["timber"])
+        mat = m["kick"] if e["kind"] == "kick" else (m["post"] if e["kind"] == "edging" else (m["edge_stone"] if e["kind"] == "stone_edging" else
+                                                                                               (m["setts"] if e["kind"] == "setts" else m["timber"])))
         o = strake_mesh(f"HOL_{e['name']}", e["strakes"], col, mat, kind, e.get("solids", ()))
         made[e["name"]] = len(e["strakes"])
         if o is not None:
@@ -1633,50 +1714,67 @@ SITTERS = []
 
 
 def people(site, col):
-    """Sitters on every seat (one on each crest of the deck's bench, one in the eddy, one in each bay of the
-    serpentine, one in the hide), each on the ribbon's centreline facing away from the back; a walker on each channel,
-    and one standing at the tongue's tip."""
-    made = {}
-    av = ["Female_Adult_01", "Male_Adult_04", "Female_Adult_08"]
+    """The cast (cast.py): about twenty people plainly using the place, posed from the Rocketbox takes and baked to still
+    meshes (people.py). In a pocket the five walkers are also made again as skinned figures looping a walk take, for
+    garden-walkers.glb. Returns a short report; the records go to RECORD["people"]."""
+    import people as P
+    P.ROCKETBOX = ROCKETBOX
     try:
-        tb = site.timber
-        # (seat, where along it in metres or None for its middle, how far across from the back edge, what they do)
-        wv = site.seat_specs["deck_wave"]
-        dip = wv["dip"] or (0.6 * float(wv["s"][-1]), 0.25 * float(wv["s"][-1]))  # one hump: two sitters along it
-        sits = [("deck_wave", 0.5 * dip[0], SIT_U, "sits on the first crest of the deck's bench, its back to the ribs, looking over the pool"),
-                ("deck_wave", 0.5 * (dip[1] + float(wv["s"][-1])), SIT_U, "sits on the second crest of the deck's bench"),
-                ("eddy", 4.4, SIT_U, "sits in the eddy's tall bay, its back to the ribs, facing into the pocket and the Bower beyond"),
-                ("serpentine", 2.9, SIT_U, "sits in the serpentine's west bay, facing the Bower"),
-                ("serpentine", float(site.seat_specs["serpentine"]["s"][-1]) - 2.9, SIT_U, "sits in the serpentine's east bay, facing out to the north"),
-                ("hide", None, SIT_U, "sits in the hide under the low arches, looking over the bog")]
-        for k, (el_name, s_at, u, does) in enumerate(sits):
-            el = tb[el_name]
-            sv = np.asarray(el["spec"]["s"])
-            z = np.asarray(el["spec"]["z"])
-            s_at = 0.5 * float(sv[-1]) if s_at is None else s_at
-            ok = np.where(z > land.SEAT_H - 0.01)[0]
-            i = int(ok[np.argmin(np.abs(sv[ok] - s_at))]) if len(ok) else int(np.argmin(np.abs(sv - s_at)))
-            made[f"{el_name}_{k}"] = seat_person(col, av[k % 3], el, i, f"HOL_person_sit_{k}", does, u=u)[1:]
-            SITTERS.append({"name": f"HOL_person_sit_{k}", "seat": el_name, "sample": i})
-        for k, (name, f) in enumerate((("centre", 0.35), ("west", 0.62), ("east", 0.3), ("north", 0.55), ("link", 0.5))):
-            hp = site.paths[name]
-            j = int(f * (len(hp["s"]) - 1))
-            p, d, nl, hw, lev = site.path_frame(name, float(hp["s"][j]))
-            q = p + nl * (0.25 if k % 2 else -0.25)
-            z = lev + (0.0 if hp["boardwalk"][j] > 0.5 else 0.014)
-            heading = math.degrees(math.atan2(d[1], d[0])) + (180.0 if k % 2 else 0.0)
-            stand_person(col, av[(k + 1) % 3], (q[0], q[1], z), heading, f"HOL_person_walk_{k}", f"walks the {name} channel")
-        tg = tb["tongue"]
-        base = site.deck_frame(site.s_swell)
-        q = tg["tip"] - (tg["tip"] - base[0]) / np.linalg.norm(tg["tip"] - base[0]) * 0.55
-        zq = tg["level"] - float(land.two_arc(np.array([2.2 - 0.55 - 0.4]), 1.8, 0.25)[0])
-        d = tg["tip"] - base[0]
-        stand_person(col, av[2], (q[0], q[1], zq), math.degrees(math.atan2(d[1], d[0])), "HOL_person_tongue", "stands near the tongue's tip, over the water")
+        recs, objs, _ = P.build(site, col, RECORD["people"])
     except Exception as e:  # noqa: BLE001  a fair try; say so if it fails
         import traceback
         traceback.print_exc()
         print(f"PEOPLE FAILED: {e!r}")
-    return {k: {"moved_to_touch_m": round(a, 3), "feet_above_floor_m": round(b, 3)} for k, (a, b) in made.items()}
+        return {"failed": repr(e)}
+    PEOPLE["objects"] = objs
+    PEOPLE["records"] = recs
+    for r in recs:
+        if "seat" in r:
+            SITTERS.append({"name": r["name"], "seat": r["seat"], "sample": r["sample"]})
+    count("person", len(objs))
+    if site.boundary is not None:
+        import cast as CAST
+        walkers = []
+        for r in recs:
+            role = r["name"].split("_", 1)[1]
+            if role not in CAST.WALKERS:
+                continue
+            rec = next(c for c in CAST.cast(site) if c["name"] == r["name"])
+            wrec = dict(rec, name=rec["name"] + "_walker", xy=[0.0, 0.0], z=0.0, facing_deg=0.0)
+            arm, body = P._avatar(col, wrec["avatar"], wrec["name"])
+            P._decimate(body, wrec["child"])
+            arm.rotation_euler = (0.0, 0.0, 0.0)
+            arm.location = (0.0, 0.0, 0.0)
+            sex = "f" if wrec["avatar"].startswith("Female") else "m"
+            P.transfer(arm, P.WALK_TAKES[sex][0], 1, ref=Quaternion())
+            measured = P._hips_forward(arm)
+            arm.rotation_euler[2] += math.radians(0.0 - measured)
+            bpy.context.view_layer.update()
+            loop = P.walk_cycle(arm, P.WALK_TAKES[sex][0])
+            low = float(P._lowest(body)[:, 2].min())
+            arm.location.z -= low
+            for o in [arm] + body:
+                o.hide_render = True
+            walkers.append((arm, body))
+            r["walker"] = {"object": arm.name, "loop": loop, "note": "loops in place at the origin facing plan +x; carry it along its route at the route's speed_mps, "
+                                                                     "playing the loop at time_scale (the route's speed over the take's own)"}
+            r.setdefault("route", {})["speed_mps"] = loop["speed_mps"]
+            o_still = objs.get(r["name"])
+            if o_still is not None:
+                o_still["web"] = "walker"
+        pair = [r for r in recs if r["name"] in ("person_loop_pair_a", "person_loop_pair_b") and r.get("walker")]
+        if len(pair) == 2:  # the pair walk together: both at the slower one's pace
+            v = min(r["walker"]["loop"]["speed_mps"] for r in pair)
+            for r in pair:
+                r["route"]["speed_mps"] = v
+        for r in recs:
+            if r.get("walker"):
+                r["walker"]["time_scale"] = round(r["route"]["speed_mps"] / max(r["walker"]["loop"]["speed_mps"], 1e-6), 3)
+        PEOPLE["walkers"] = walkers
+    return {"people": len(recs), "baked": len(objs), "walkers": len(PEOPLE.get("walkers", []))}
+
+
+PEOPLE = {}
 
 
 # --- data: senses, layout, glb ---------------------------------------------------------------
@@ -1802,8 +1900,9 @@ def write_layout(site, path, planting=None):
     }
     if site.boundary is not None:  # the city pocket: its boundary, the trees and the setting
         data["setting"] = site.S["name"]
-        data["boundary"] = {"polygon": rnd(site.boundary), "level_m": land.EDGE_LEVEL,
-                            "note": "the park's edge (the website's, y = -z); the ground meets it at level_m, flat for the last metre, and holds that level outside it"}
+        lev_b = rnd(site.edge_lev) if getattr(site, "edge_lev", None) is not None else land.EDGE_LEVEL
+        data["boundary"] = {"polygon": rnd(site.boundary), "level_m": lev_b,
+                            "note": "the park's edge (the website's, y = -z); the ground meets it at level_m (per point where it is a list: the pavement's level there), flat for the last metre"}
         data["trees"] = [{"species": t["species"], "position_m": t["position_m"], "height_m": t["height_m"], "crown_width_m": t["crown_width_m"],
                           "stems": t.get("stems", 3), "edge": bool(t.get("edge"))} for t in planting["zones"]["north"]["specimens"]["trees"]]
         data["fitted"] = site.moved
@@ -1949,6 +2048,36 @@ def cameras(site):
     k = int(np.argmin(np.abs(ep["s"] - (ed["peel"][0] - 14.0))))
     eye = ep["points"][k]
     cam("in_the_planting", (eye[0], eye[1], ep["level"][k] + 1.5), (c[0] + 1.5, c[1] + 0.5, 1.6), 28)
+    if site.boundary is not None:  # the website's opening frame (on the deck, over the pool) and its threshold view north
+        import cast as CAST
+        st = CAST.camera_walk(site)[0]
+        zd = site.deck_frame(site.s_swell)[4]
+        tip = site.timber["tongue"]["tip"]
+        cam("opening", (st[0], st[1], zd + 1.55), (tip[0] - 1.5, tip[1], zd + 0.2), 24)
+        te = np.asarray(site.S.get("threshold_eye", st), float)
+        cam("threshold", (te[0], te[1], site.h1(*te) + 1.6), (c[0], c[1], 1.8), 28)
+        for name, g in (getattr(site, "gates", None) or {}).items():  # each gate from the pavement outside, at eye level, looking in
+            gc, go = np.asarray(g["centre"], float), np.asarray(g["out"], float)
+            eye = gc + go * 4.5
+            lev = site.gate_level(name)
+            tgt = gc - go * 8.0
+            cam(f"gate_{name}", (eye[0], eye[1], lev + 1.6), (tgt[0], tgt[1], lev + 0.9), 26)
+        es = tb.get("edge_seat_promenade")
+        if es is not None:  # the promenade's edge seat and its sitters, from the promenade a little to one side
+            sp = es["spec"]
+            j = len(sp["line"]) // 2
+            mid, acr = np.asarray(sp["line"][j]), np.asarray(sp["across"][j])
+            alo = np.asarray(sp["line"][min(j + 8, len(sp["line"]) - 1)]) - np.asarray(sp["line"][max(j - 8, 0)])
+            alo /= np.linalg.norm(alo)
+            ppl = [np.asarray(r["xy"], float) for r in CAST.cast(site) if r.get("seat") == "edge_seat_promenade"]
+            aim = np.mean(ppl, axis=0) if ppl else mid
+            eye = aim - acr * 2.4 + alo * 4.6  # along the promenade, the sitters in three-quarter profile, the garden behind them
+            z0 = float(sp["base_z"][j])
+            cam("edge_seat", (eye[0], eye[1], z0 + 1.5), (aim[0] + acr[0] * 0.6, aim[1] + acr[1] * 0.6, z0 + 0.55), 30)
+        if getattr(site, "gates", None):
+            gm = site.gates["main"]
+            e = np.asarray(gm["centre"], float) + np.asarray(gm["out"], float) * 1.0
+            cam("approach", (e[0], e[1], site.gate_level("main") + 1.65), (c[0], c[1], 2.4), 30)
     if site.boundary is not None:  # in a pocket: at eye level on the west channel, looking along it between its planting
         s0 = float(wp["s"][-1]) * 0.3
         e, d = on("west", s0, up=1.6)
@@ -2019,10 +2148,41 @@ def build(detail="draft", export=True):
         else:  # for the website: the garden's timber and stones, lean, and a small summary of the layout
             import web
             report["garden_timber_glb"] = web.write_timber_glb(site, OUT / "garden-timber.glb", RECORD["stones"])
-            report["garden_json"] = web.write_garden_json(site, OUT / "garden.json", planting, RECORD["stones"])
+            report.update(export_people(OUT))
+            report["garden_json"] = web.write_garden_json(site, OUT / "garden.json", planting, RECORD["stones"], people=PEOPLE.get("records"))
         print(f"data written: {time.time() - t0:.1f} s")
     report["planting_check"] = garden.check(planting)
     return site, cams, report
+
+
+def export_people(out):
+    """garden-people.glb (the still figures, the walkers left out: the web walks them), garden-walkers.glb, and the
+    licence notice beside them."""
+    import people as P
+    rep = {}
+    objs = PEOPLE.get("objects") or {}
+    still = [o for o in objs.values() if o.get("web") != "walker"]
+    if still:
+        rep["garden_people_glb"] = P.export_people(out / "garden-people.glb", still)
+    if PEOPLE.get("walkers"):
+        rep["garden_walkers_glb"] = P.export_walkers(out / "garden-walkers.glb", PEOPLE["walkers"])
+    lic = ROCKETBOX / "LICENSE.md"
+    if lic.exists():
+        (out / "garden-people.LICENSE.txt").write_text(PEOPLE_NOTICE + lic.read_text(encoding="utf-8"), encoding="utf-8")
+    return rep
+
+
+PEOPLE_NOTICE = ("garden-people.glb and garden-walkers.glb contain figures derived from the Microsoft Rocketbox avatar library\n"
+                 "(https://github.com/microsoft/Microsoft-Rocketbox): its avatars, posed from or animated with its motion-captured\n"
+                 "takes, decimated, and with their colour textures reduced. They are distributed under the library's licence,\n"
+                 "reproduced in full below, as that licence requires.\n"
+                 "\n"
+                 "Gonzalez-Franco M. et al., 'The Rocketbox library and the utility of freely available rigged avatars',\n"
+                 "Frontiers in Virtual Reality (2020), doi:10.3389/frvir.2020.561558\n"
+                 "\n"
+                 "----------------------------------------------------------------------------------------------------\n"
+                 "\n"
+                 "\n")
 
 
 VIEWS = SCRATCH_VIEWS
@@ -2031,6 +2191,9 @@ VIEWS = SCRATCH_VIEWS
 def plan_mode(key):
     """For the plans: the specimen trees left out and the stand-in planting drawn see-through (garden_plan), or all
     the planting left out (plan_bare), so that paths, timber, water and seats read; every other view as built."""
+    for o in bpy.data.objects:
+        if o.name.startswith("HOL_plan_line_"):
+            o.hide_render = key not in ("garden_plan", "plan_bare")
     planting = bpy.data.collections.get("HOL_planting")
     if planting is None:
         return
@@ -2127,9 +2290,94 @@ def set_paths(args):
         OUT = Path(o) if Path(o).is_absolute() else (REPO / o).resolve()
 
 
+def people_only(args):
+    """--people-only: the site, its land, water, stones and timber and the city round it, the people on it, the audit
+    of where they stand and walk, their files (and their records in garden.json and layout.json) and a contact sheet;
+    no Bower, plants or other files."""
+    t0 = time.time()
+    for o in list(bpy.data.objects):  # the factory scene's cube, camera and light (build_bower clears them in a full run)
+        bpy.data.objects.remove(o)
+    site = land.Site(land.load_design(DESIGN))
+    root = collection("HOL_hollow")
+    cols = {k: collection(f"HOL_{k}", root) for k in ("land", "water", "seep", "deck", "people")}
+    gravel_image(site)
+    m = materials()
+    terrain(site, cols["land"], m["ground"])
+    if site.boundary is not None:
+        pocket_edge(site, cols["land"])
+    waters(site, cols["water"], m)
+    rng = np.random.default_rng(7)
+    keep = Keep()
+    seep(site, cols["seep"], m, keep)
+    lip_stone(site, cols["seep"], keep)
+    made_things(site, cols["deck"], m)
+    stepping_stones(site, cols["seep"], keep)
+    stones_and_wood(site, cols["seep"], m, keep, rng)
+    F.light_the_scene(bpy.context.scene)
+    print(f"ground and timber: {time.time() - t0:.1f} s")
+    report = {"people": people(site, cols["people"])}
+    print(f"people made: {time.time() - t0:.1f} s")
+    import people as P
+    trees = []
+    if site.boundary is not None:
+        planting = garden.plan(site)
+        trees = [("tree trunk", t["position_m"][0], t["position_m"][1], 0.25) for t in planting["zones"]["north"]["specimens"]["trees"]]
+    recs = PEOPLE.get("records") or []
+    rows, nfail = P.audit(site, recs, {r["name"] for r in recs}, extra_obstacles=trees)
+    report["audit"] = {"people": len(rows), "failing": nfail}
+    au = next((a.split("=", 1)[1] for a in args if a.startswith("--audit=")), None)
+    if au:
+        Path(au).write_text(json.dumps(rows, indent=1, default=str), encoding="utf-8")
+    if "--drop-failing" in args and nfail:
+        # whoever the audit still fails leaves the cast: a smaller cast all on real ground rather than a full one not
+        gone = {rw["name"] for rw in rows if rw["fails"]}
+        report["dropped"] = {rw["name"]: rw["fails"] for rw in rows if rw["fails"]}
+        print(f"DROPPED from the cast: {sorted(gone)}")
+        for lst in (recs, RECORD["people"]):
+            lst[:] = [r for r in lst if r["name"] not in gone]
+            for r in lst:
+                for key in ("with", "watches"):
+                    v = r.get(key)
+                    if isinstance(v, list):
+                        r[key] = [n for n in v if n not in gone] or None
+                    elif isinstance(v, str) and v in gone:
+                        r[key] = None
+        objs = PEOPLE.get("objects") or {}
+        for nm in list(objs):
+            if nm in gone:
+                objs.pop(nm)
+        PEOPLE["walkers"] = [(arm, body) for arm, body in PEOPLE.get("walkers", [])
+                             if not any(arm.name.startswith(g) for g in gone)]
+    if "--no-export" not in args:
+        OUT.mkdir(parents=True, exist_ok=True)
+        report.update(export_people(OUT))
+        gj = OUT / "garden.json"
+        if gj.exists():  # the rest of garden.json as the last full run wrote it; only its people are replaced
+            data = json.loads(gj.read_text(encoding="utf-8"))
+            data["people"] = recs
+            data.setdefault("files", {}).update({"people": "garden-people.glb (still figures, one named mesh each, origin at its position_m)",
+                                                 "walkers": f"garden-walkers.glb ({len(PEOPLE.get('walkers', []))} skinned walkers, each looping its walk in place at the origin, facing plan +x; "
+                                                            "each walker's record carries its closed route)",
+                                                 "people_licence": "garden-people.LICENSE.txt"})
+            gj.write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
+        lj = OUT / "layout.json"
+        if lj.exists():  # likewise layout.json: only its people
+            data = json.loads(lj.read_text(encoding="utf-8"))
+            data["people"] = RECORD["people"]
+            lj.write_text(compact_json(data), encoding="utf-8")
+    sheet = next((a.split("=", 1)[1] for a in args if a.startswith("--sheet=")), None)
+    if sheet:
+        report["sheet"] = len(P.contact_sheet(sheet, PEOPLE.get("objects") or {}, recs))
+    print(json.dumps({"seconds": round(time.time() - t0, 1), "report": report}, default=str))
+    if nfail:
+        print(f"PEOPLE AUDIT NOT CLEAN: {nfail} of {len(rows)} fail")
+
+
 def main():
     args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     set_paths(args)
+    if "--people-only" in args:
+        return people_only(args)
     t0 = time.time()
     site, cams, report = build("full" if "--full" in args else "draft", export="--no-export" not in args)
     print(f"built in {time.time() - t0:.1f} s")

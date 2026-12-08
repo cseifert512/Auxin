@@ -137,7 +137,7 @@ def solid(mesh, V, F):
     V = np.asarray(V, float)
     for f in F:
         q = V[list(f)]
-        nrm = _unit(np.cross(q[1] - q[0], q[2] - q[0]))
+        nrm = _unit(np.cross(q, np.roll(q, -1, axis=0)).sum(0))  # Newell's: the face's own way round, whatever its first corner
         if not np.isfinite(nrm).all() or np.linalg.norm(nrm) < 0.5:
             continue
         ax = _unit(q[1] - q[0])
@@ -308,10 +308,10 @@ def write_timber_glb(site, path, stones=None, elements=None):
     meshes = {k: Mesh() for k in MATERIALS}
     per = {}
     for e in els:
-        m = meshes["garden_timber_dark" if e["kind"] == "kick" else "garden_timber"]
+        m = meshes["garden_timber_dark" if e["kind"] == "kick" else ("garden_stone" if e["kind"] in ("stone_edging", "setts") else "garden_timber")]
         before = m.tris_count()
         for st in e["strakes"]:  # floors lie on bearers: their undersides are never seen
-            strake(m, st, underside=e["kind"] not in ("deck", "tongue", "boardwalk", "platform"))
+            strake(m, st, underside=e["kind"] not in ("deck", "tongue", "boardwalk", "platform", "stone_edging"))
         for V, F in e.get("solids", ()):
             solid(m, V, F)
         per[e["name"]] = m.tris_count() - before
@@ -341,7 +341,7 @@ def viewpoints(site, n=6):
     return out
 
 
-def write_garden_json(site, path, planting, stones=None):
+def write_garden_json(site, path, planting, stones=None, people=None):
     trees = planting["zones"]["north"]["specimens"]["trees"]
     paths = []
     for name, p in site.paths.items():
@@ -365,7 +365,10 @@ def write_garden_json(site, path, planting, stones=None):
                  "use (x, z, -y): plan +x is three +x, plan +y (north) is three -z, up is three +y. The way in from the street is from "
                  "the south (plan -y, three +z).",
         "setting": site.S["name"], "crown_z_m": site.crown_z, "piers": {k: _r(v) for k, v in site.piers.items()},
-        "boundary": {"polygon": _r(site.boundary) if site.boundary is not None else None, "level_m": land.EDGE_LEVEL},
+        "boundary": {"polygon": _r(site.boundary) if site.boundary is not None else None,
+                     "level_m": _r(site.plot["edge"]["level_m"], 3) if getattr(site, "plot", None) else land.EDGE_LEVEL,
+                     "note": "the park edge (plot-six.json, from the website's setting-out); level_m: the pavement's level at each point, "
+                             "where the ground inside meets it" if getattr(site, "plot", None) else "the boundary polygon"},
         "paths": paths,
         "deck": {"outline": _r(site.deck_outline()), "level_m": [round(float(site.deck_level.min()), 3), round(float(site.deck_level.max()), 3)]},
         "places": places, "waters": waters,
@@ -378,6 +381,23 @@ def write_garden_json(site, path, planting, stones=None):
         "files": {"timber": "garden-timber.glb", "heights_and_masks": "layout.json (grid), layout_heights.bin, layout_masks.bin",
                   "planting": "planting.json", "senses": "senses.json"},
     }
+    ed = getattr(site, "edging", None)
+    if ed:  # the made edge: edging, gates, the seats on it (their ribbons are among "seats", "on": "edge")
+        data["edge"] = {
+            "note": "A stone edging along the park edge, inside it: width_m wide, its top up_m above the pavement (top_m per point, "
+                    "every 0.5 m along each run's centreline), continuous but for the four gates. At each gate the edging turns out in "
+                    "a cheek to the plot's flare end, and a flush band of stone setts (setts_polygon, at level_m) fills the mouth. The "
+                    "edge seats ride the edging's centreline. All of it is in garden-timber.glb (garden_stone: edging and setts).",
+            "width_m": ed["width_m"], "up_m": ed["up_m"], "material": "garden stone",
+            "runs": [{"from_gate": r["from_gate"], "to_gate": r["to_gate"], "centreline": _r(r["line"][::5]), "top_m": _r(r["top"][::5])} for r in ed["runs"]],
+            "gates": [{"name": n, "centre": _r(m["centre"]), "travel_out": _r(m["out"]), "clear_m": m["clear_m"], "level_m": round(m["level"], 3),
+                       "setts_polygon": _r(m["polygon"])} for n, m in ed["mouths"].items()],
+            "seats": [n for n in site.seat_specs if n.startswith("edge_seat")]}
+    if people:
+        data["people"] = people
+        data["files"].update({"people": "garden-people.glb (still figures, one named mesh each, origin at its position_m)",
+                              "walkers": "garden-walkers.glb (skinned walkers, each looping its walk in place at the origin, facing plan +x)",
+                              "people_licence": "garden-people.LICENSE.txt"})
     text = json.dumps(data, separators=(",", ":"))
     Path(path).write_text(text, encoding="utf-8")
     return len(text)

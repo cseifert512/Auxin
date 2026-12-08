@@ -441,6 +441,8 @@ BAND_SCATTER = 0.06
 ANKLE, KNEE = 0.7, 1.45  # height classes by the species' top height: ankle to knee, knee to chest, emergent
 ISLAND_TOP = 0.7  # nothing taller on an island between braids
 SIGHT_TOP = 1.0  # nothing taller within a sight line
+HEM_W, HEM_TOP = 1.0, 0.45  # along a plot's edge: the first metre inside the edging no taller than this
+ROAD_TALL = (1.0, 4.5, 1.2)  # along the two roads, from 1 to 4.5 m inside the edge, the structure plants taller than 1.2 m are favoured
 STRETCH = (4.0, 8.0)  # tall on one side, low on the other, for this long
 PLANT_CAP = 16000  # the whole garden; over it, the far planting without a path is thinned
 # each zone's community for the band; the class each species falls in follows from its height
@@ -473,6 +475,8 @@ def height_class(sid):
 def _free(site, f, x, y, specimens):
     """Ground no plant takes: the seep face, works, trunks and shrub stems."""
     free = ~((f["d_basin"] < 0.5) | ((f["d_hum"] < 1.9) & (f["front"] > 0.3)))
+    if getattr(site, "plot", None):  # not on the stone edging
+        free &= f["d_bound"] > land.EDGING_W + 0.06
     for centre, rad in works(site):
         free &= np.hypot(x - centre[0], y - centre[1]) > rad
     for t in specimens[0]:
@@ -598,6 +602,8 @@ def caps(site, f, x, y, lines=None):
     """The tallest a plant may grow at each point: ISLAND_TOP on an island between braids, SIGHT_TOP in a sight line."""
     cap = np.full(np.shape(x), np.inf)
     cap = np.where(island(f), ISLAND_TOP, cap)
+    if getattr(site, "plot", None):  # inside the edging, a hem of low spilling plants for the first metre
+        cap = np.where(f["d_bound"] < HEM_W, np.minimum(cap, HEM_TOP), cap)
     for poly in (lines if lines is not None else sight_lines(site)).values():
         cap = np.where(inside_polygon(x, y, poly), np.minimum(cap, SIGHT_TOP), cap)
     return cap
@@ -807,6 +813,14 @@ def plant_all(site, rng, specimens):
                 S[:, j] += k
         if SPECIES[s]["height_m"][1] > 1.0:  # lower toward the paths and seats, not strictly
             S[:, j] *= 0.35 + 0.65 * smooth(0.0, 1.6, edge_d)
+    if getattr(site, "plot", None):  # tallest along the two roads: the tall structure plants of each zone drawn to them
+        kinds = site.edge_kind_at(x, y)
+        road = np.isin(kinds, [site.EDGE_KINDS.index(k) for k in ("road_sw", "road_se", "road_e")])
+        band = road * smooth(ROAD_TALL[0] - 0.3, ROAD_TALL[0] + 0.3, f["d_bound"]) * (1 - smooth(ROAD_TALL[1] - 1.0, ROAD_TALL[1], f["d_bound"]))
+        for zn, z in ZONES.items():
+            tall_ones = [s for s in z["structure"] if SPECIES[s]["height_m"][1] > ROAD_TALL[2]]
+            for s in tall_ones:
+                S[:, index[s]] += 1.2 * band * wz[zn] / max(len(tall_ones), 1)
     C = np.zeros_like(M)
     f["wet_hint"] = np.clip(wz["west"] + wz["bog"] + 0.5 * wz["hollow"], 0, 1)
     for s in SCATTER:
@@ -936,7 +950,9 @@ def _specimens(site, rng):
             b, r = rng.uniform(*b_range), rng.uniform(*r_range)
             p = polar(c, b, r)
             f = fields_at(site, np.array([p[0]]), np.array([p[1]]))
-            if f["d_path"][0] < land.PATH_W / 2 + 1.6 or f["d_pier"][0] < 2.0 or f["d_bound"][0] < 1.0:
+            if f["d_path"][0] < land.PATH_W / 2 + 1.6 or f["d_pier"][0] < 2.0 or f["d_bound"][0] < (2.0 if getattr(site, "plot", None) else 1.0):
+                continue
+            if getattr(site, "plot", None) and min(np.hypot(*(np.asarray(l["at"]) - p)) for l in site.plot["lamps"]) < LAMP_CLEAR:
                 continue
             if any(np.hypot(*(p - q)) < rq + 1.2 for q, rq in seats):
                 continue
@@ -981,7 +997,76 @@ EDGE_PATH_CLEAR = 3.0  # and at least this far from a path's edge
 EDGE_TREES = (("betula_pendula", 0.45), ("amelanchier_lamarckii", 0.3), ("alnus_glutinosa", 0.25))
 
 
+# trees along a plot's edge, by what lies beyond it: (trunk's distance inside the edge, spacing within a group, gap
+# between groups, group size); None leaves that side open
+EDGE_BY_KIND = {"road_sw": ((1.5, 3.2), (3.5, 5.0), (5.0, 9.0), (2, 4)),      # crowns over the pavement, trunks 1.5 m in
+                "road_se": None, "road_e": None,                               # the street side kept open: the Bower seen from it
+                "wall": ((0.8, 2.4), (3.0, 4.5), (3.5, 6.0), (2, 4)),         # close along the 27 m building's wall
+                "lane": ((1.2, 3.0), (3.5, 5.0), (4.0, 7.0), (2, 3)),
+                "promenade": ((1.0, 1.8), (4.0, 5.5), (1.0, 3.0), (4, 7))}    # a loose row just inside, shading the promenade
+LAMP_CLEAR = 2.0  # no trunk nearer a lamp than this
+
+
+def _plot_edge_trees(site, rng, taken):
+    """Multi-stem trees along the plot's edge, side by side as EDGE_BY_KIND says: a loose row inside the promenade,
+    close along the wall, 1.5 m in along the south-west road, none along the street to the south-east. None within
+    EDGE_PATH_CLEAR of a path's edge (2 m by the promenade row), on a place, seat or the bog, within LAMP_CLEAR of a lamp,
+    or south-west of the sun eddy, where it would shade it."""
+    ring = np.vstack([site.boundary, site.boundary[:1]])
+    line, s = land.resample(ring, 0.1)
+    tg = np.gradient(line, axis=0)
+    tg /= np.linalg.norm(tg, axis=1)[:, None]
+    inward = np.stack([-tg[:, 1], tg[:, 0]], -1)
+    probe = line + inward * 0.5
+    if land.inside_polygon(probe[:, 0], probe[:, 1], site.boundary).mean() < 0.5:
+        inward = -inward
+    kind = site.edge_kind_at(line[:, 0], line[:, 1])
+    lamps = np.array([l["at"] for l in site.plot["lamps"]], float)
+    seats = _seats(site)
+    eddy = site.places["eddy"]["outline"].mean(0)
+    names = [n for n, _ in EDGE_TREES]
+    probs = np.array([p for _, p in EDGE_TREES])
+    out = []
+    pos, left, cur = 0.5, 0, None
+    while pos < s[-1] - 0.5:
+        i = int(np.searchsorted(s, pos))
+        k = site.EDGE_KINDS[kind[min(i, len(kind) - 1)]]
+        rule = EDGE_BY_KIND.get(k)
+        if rule is None:
+            pos += 0.7
+            cur = None
+            continue
+        (d0, d1), within, gap, size = rule
+        if k != cur:
+            cur, left = k, int(rng.integers(size[0], size[1] + 1))
+        q = line[i] + inward[i] * rng.uniform(d0, d1) + tg[i] * rng.uniform(-0.4, 0.4)
+        f = fields_at(site, np.array([q[0]]), np.array([q[1]]))
+        rel = q - eddy
+        b = math.degrees(math.atan2(rel[1], rel[0]))
+        clear_path = 2.0 if k == "promenade" else EDGE_PATH_CLEAR
+        ok = (f["d_edge"][0] > clear_path and f["bog_q"][0] > 1.2 and d0 - 0.05 <= f["d_bound"][0] <= d1 + 0.3
+              and float(np.min(np.hypot(*(lamps - q).T))) > LAMP_CLEAR
+              and not (-180 <= b <= -90 and np.hypot(*rel) < 16.0)
+              and all(np.hypot(*(q - c0)) > r0 + 1.0 for c0, r0 in seats)
+              and all(np.hypot(*(q - np.asarray(t["position_m"]))) > 3.0 for t in taken + out))
+        if ok:
+            sid = names[int(rng.choice(len(names), p=probs))]
+            out.append({"species": sid, "position_m": np.round(q, 3).tolist(), "height_m": round(float(rng.uniform(5.5, 8.0) if sid != "amelanchier_lamarckii" else rng.uniform(4.5, 6.5)), 2),
+                        "stems": int(rng.integers(3, 6)), "facing_deg": round(float(rng.uniform(0, 360)), 1), "edge": True, "edge_side": k})
+            left -= 1
+            if left <= 0:
+                pos += float(rng.uniform(*gap)) + float(rng.uniform(*within))
+                left = int(rng.integers(size[0], size[1] + 1))
+            else:
+                pos += float(rng.uniform(*within))
+        else:
+            pos += 0.7
+    return out
+
+
 def _edge_trees(site, rng, taken):
+    if getattr(site, "plot", None):
+        return _plot_edge_trees(site, rng, taken)
     """Multi-stem trees 2 to 4 m inside the boundary along its west, north and east sides: loose groups of two to four,
     3.5 to 5 m apart within a group, gaps of 6 to 11 m between groups. None within EDGE_PATH_CLEAR of a path's edge or on a
     place, seat or the bog; none to the south-west of the sun eddy, where it would shade it; the south side left open, so

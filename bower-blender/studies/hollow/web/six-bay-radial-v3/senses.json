@@ -195,7 +195,7 @@
    "position_m": [
     13.244,
     -7.042,
-    0.364
+    0.44
    ],
    "radius_m": 6.0,
    "months": [
@@ -219,7 +219,7 @@
    "position_m": [
     14.918,
     -1.568,
-    0.35
+    0.355
    ],
    "radius_m": 6.0,
    "months": [
@@ -243,7 +243,7 @@
    "position_m": [
     14.419,
     4.135,
-    0.354
+    0.702
    ],
    "radius_m": 6.0,
    "months": [
@@ -289,9 +289,9 @@
    "kind": "sound",
    "what": "bees",
    "position_m": [
-    1.622,
-    -11.957,
-    0.265
+    4.06,
+    -7.502,
+    0.31
    ],
    "radius_m": 3.0,
    "months": [
@@ -309,11 +309,11 @@
    "kind": "sound",
    "what": "bees",
    "position_m": [
-    -12.893,
-    -15.839,
-    0.111
+    -10.485,
+    -16.966,
+    0.196
    ],
-   "radius_m": 2.0,
+   "radius_m": 2.2,
    "months": [
     7,
     8,
@@ -328,9 +328,9 @@
    "kind": "sound",
    "what": "bees",
    "position_m": [
-    11.867,
-    -18.194,
-    0.4
+    4.579,
+    -13.017,
+    0.404
    ],
    "radius_m": 2.0,
    "months": [
@@ -347,11 +347,11 @@
    "kind": "sound",
    "what": "bees",
    "position_m": [
-    17.564,
-    13.69,
-    0.564
+    15.943,
+    11.97,
+    0.517
    ],
-   "radius_m": 3.1,
+   "radius_m": 3.4,
    "months": [
     7,
     8
@@ -365,11 +365,11 @@
    "kind": "sound",
    "what": "bees",
    "position_m": [
-    16.654,
-    9.2,
-    0.466
+    23.535,
+    8.79,
+    0.44
    ],
-   "radius_m": 2.8,
+   "radius_m": 3.1,
    "months": [
     7,
     8
@@ -383,9 +383,9 @@
    "kind": "sound",
    "what": "birds",
    "position_m": [
-    6.246,
-    12.08,
-    0.651
+    4.96,
+    15.973,
+    0.447
    ],
    "radius_m": 8.0,
    "months": [
@@ -409,11 +409,39 @@
   },
   {
    "kind": "sound",
+   "what": "birds",
+   "position_m": [
+    -4.775,
+    15.972,
+    0.443
+   ],
+   "radius_m": 8.0,
+   "months": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12
+   ],
+   "time_of_day": "dawn and evening",
+   "source": "wrens, robins, blackbirds in the hazel",
+   "note": "song in spring, alarm calls when walked past",
+   "name": "SENSE_sound_birds_02"
+  },
+  {
+   "kind": "sound",
    "what": "quaking_birch_leaves",
    "position_m": [
-    1.07,
-    21.114,
-    0.465
+    2.314,
+    16.386,
+    0.383
    ],
    "radius_m": 5.0,
    "months": [
@@ -433,9 +461,9 @@
    "kind": "sound",
    "what": "quaking_birch_leaves",
    "position_m": [
-    4.503,
-    14.669,
-    0.758
+    7.278,
+    11.029,
+    0.658
    ],
    "radius_m": 5.0,
    "months": [
@@ -499,9 +527,9 @@
    "kind": "sound",
    "what": "quaking_birch_leaves",
    "position_m": [
-    11.905,
-    16.977,
-    0.693
+    -12.186,
+    9.059,
+    0.457
    ],
    "radius_m": 5.0,
    "months": [
@@ -521,9 +549,9 @@
    "kind": "sound",
    "what": "quaking_birch_leaves",
    "position_m": [
-    -9.91,
-    9.837,
-    0.596
+    -7.574,
+    9.677,
+    0.53
    ],
    "radius_m": 5.0,
    "months": [
@@ -543,9 +571,9 @@
    "kind": "sound",
    "what": "quaking_birch_leaves",
    "position_m": [
-    8.883,
-    14.407,
-    0.655
+    -10.701,
+    13.266,
+    0.651
    ],
    "radius_m": 5.0,
    "months": [
@@ -565,9 +593,9 @@
    "kind": "sound",
    "what": "quaking_birch_leaves",
    "position_m": [
-    -25.463,
-    -4.243,
-    0.252
+    22.794,
+    3.552,
+    0.441
    ],
    "radius_m": 5.0,
    "months": [
@@ -587,9 +615,9 @@
    "kind": "sound",
    "what": "quaking_birch_leaves",
    "position_m": [
-    -25.735,
-    7.129,
-    0.233
+    23.5,
+    6.931,
+    0.438
    ],
    "radius_m": 5.0,
    "months": [
@@ -609,9 +637,9 @@
    "kind": "sound",
    "what": "quaking_birch_leaves",
    "position_m": [
-    -23.23,
-    12.005,
-    0.343
+    -5.46,
+    16.626,
+    0.36
    ],
    "radius_m": 5.0,
    "months": [
@@ -631,9 +659,9 @@
    "kind": "sound",
    "what": "quaking_birch_leaves",
    "position_m": [
-    -13.65,
-    19.879,
-    0.444
+    -10.001,
+    16.452,
+    0.362
    ],
    "radius_m": 5.0,
    "months": [
@@ -653,9 +681,9 @@
    "kind": "sound",
    "what": "quaking_birch_leaves",
    "position_m": [
-    -9.111,
-    19.189,
-    0.627
+    -24.25,
+    15.01,
+    0.434
    ],
    "radius_m": 5.0,
    "months": [
@@ -675,9 +703,9 @@
    "kind": "sound",
    "what": "quaking_birch_leaves",
    "position_m": [
-    8.184,
-    20.759,
-    0.602
+    -23.415,
+    10.415,
+    0.435
    ],
    "radius_m": 5.0,
    "months": [
@@ -697,9 +725,9 @@
    "kind": "sound",
    "what": "quaking_birch_leaves",
    "position_m": [
-    16.775,
-    16.204,
-    0.485
+    -26.316,
+    1.813,
+    0.409
    ],
    "radius_m": 5.0,
    "months": [
@@ -717,11 +745,77 @@
   },
   {
    "kind": "sound",
+   "what": "quaking_birch_leaves",
+   "position_m": [
+    -25.324,
+    -3.292,
+    0.409
+   ],
+   "radius_m": 5.0,
+   "months": [
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+   ],
+   "time_of_day": "when breezy",
+   "source": "silver birch leaves",
+   "note": "a soft patter even in light wind",
+   "name": "SENSE_sound_quaking_birch_leaves_15"
+  },
+  {
+   "kind": "sound",
+   "what": "quaking_birch_leaves",
+   "position_m": [
+    -22.117,
+    -5.497,
+    0.277
+   ],
+   "radius_m": 5.0,
+   "months": [
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+   ],
+   "time_of_day": "when breezy",
+   "source": "silver birch leaves",
+   "note": "a soft patter even in light wind",
+   "name": "SENSE_sound_quaking_birch_leaves_16"
+  },
+  {
+   "kind": "sound",
+   "what": "quaking_birch_leaves",
+   "position_m": [
+    -12.228,
+    -17.974,
+    0.387
+   ],
+   "radius_m": 5.0,
+   "months": [
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+   ],
+   "time_of_day": "when breezy",
+   "source": "silver birch leaves",
+   "note": "a soft patter even in light wind",
+   "name": "SENSE_sound_quaking_birch_leaves_17"
+  },
+  {
+   "kind": "sound",
    "what": "gravel_underfoot",
    "position_m": [
-    -1.146,
-    -16.194,
-    0.242
+    -0.737,
+    -13.189,
+    0.284
    ],
    "radius_m": 1.0,
    "months": [
@@ -747,9 +841,9 @@
    "kind": "sound",
    "what": "gravel_underfoot",
    "position_m": [
-    -1.198,
-    14.852,
-    0.65
+    -1.159,
+    12.415,
+    0.559
    ],
    "radius_m": 1.0,
    "months": [
@@ -775,9 +869,9 @@
    "kind": "sound",
    "what": "gravel_underfoot",
    "position_m": [
-    -13.466,
-    -0.488,
-    0.409
+    -13.444,
+    0.072,
+    0.421
    ],
    "radius_m": 1.0,
    "months": [
@@ -803,9 +897,9 @@
    "kind": "sound",
    "what": "boardwalk_knock",
    "position_m": [
-    -10.414,
-    -5.956,
-    0.091
+    -9.728,
+    -5.568,
+    -0.007
    ],
    "radius_m": 1.0,
    "months": [
@@ -831,9 +925,9 @@
    "kind": "sound",
    "what": "gravel_underfoot",
    "position_m": [
-    10.012,
-    -0.823,
-    0.344
+    10.013,
+    1.26,
+    0.379
    ],
    "radius_m": 1.0,
    "months": [
@@ -859,9 +953,9 @@
    "kind": "sound",
    "what": "gravel_underfoot",
    "position_m": [
-    9.248,
-    0.942,
-    0.382
+    9.294,
+    1.108,
+    0.377
    ],
    "radius_m": 1.0,
    "months": [
@@ -882,6 +976,90 @@
    "source": "bound gravel on the link path",
    "note": "property of the path surface: crunch under each step",
    "name": "SENSE_sound_gravel_underfoot_05"
+  },
+  {
+   "kind": "sound",
+   "what": "gravel_underfoot",
+   "position_m": [
+    -10.555,
+    -9.596,
+    0.137
+   ],
+   "radius_m": 1.0,
+   "months": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12
+   ],
+   "time_of_day": "when walked",
+   "source": "bound gravel on the west_gate path",
+   "note": "property of the path surface: crunch under each step",
+   "name": "SENSE_sound_gravel_underfoot_06"
+  },
+  {
+   "kind": "sound",
+   "what": "boardwalk_knock",
+   "position_m": [
+    -9.612,
+    -9.254,
+    0.208
+   ],
+   "radius_m": 1.0,
+   "months": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12
+   ],
+   "time_of_day": "when walked",
+   "source": "timber boardwalk on the west_gate path",
+   "note": "property of the path surface: hollow knock of boards over wet ground",
+   "name": "SENSE_sound_boardwalk_knock_02"
+  },
+  {
+   "kind": "sound",
+   "what": "gravel_underfoot",
+   "position_m": [
+    12.273,
+    -4.359,
+    0.401
+   ],
+   "radius_m": 1.0,
+   "months": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12
+   ],
+   "time_of_day": "when walked",
+   "source": "bound gravel on the east_gate path",
+   "note": "property of the path surface: crunch under each step",
+   "name": "SENSE_sound_gravel_underfoot_07"
   },
   {
    "kind": "sound",
@@ -909,15 +1087,15 @@
    "time_of_day": "when walked",
    "source": "the deck by the pool",
    "note": "property of the deck surface: hollow knock of boards over water",
-   "name": "SENSE_sound_boardwalk_knock_02"
+   "name": "SENSE_sound_boardwalk_knock_03"
   },
   {
    "kind": "scent",
    "what": "actaea_simplex",
    "position_m": [
-    18.168,
-    16.447,
-    0.424
+    -8.13,
+    15.141,
+    0.549
    ],
    "radius_m": 2.0,
    "months": [
@@ -933,11 +1111,11 @@
    "kind": "scent",
    "what": "actaea_simplex",
    "position_m": [
-    -9.815,
-    17.461,
-    0.553
+    -18.063,
+    16.24,
+    0.361
    ],
-   "radius_m": 2.0,
+   "radius_m": 2.1,
    "months": [
     9,
     10
@@ -951,11 +1129,11 @@
    "kind": "scent",
    "what": "agastache_blue_fortune",
    "position_m": [
-    -12.893,
-    -15.839,
-    0.111
+    -10.485,
+    -16.966,
+    0.196
    ],
-   "radius_m": 2.0,
+   "radius_m": 2.2,
    "months": [
     7,
     8,
@@ -970,9 +1148,9 @@
    "kind": "scent",
    "what": "agastache_blue_fortune",
    "position_m": [
-    11.867,
-    -18.194,
-    0.4
+    4.579,
+    -13.017,
+    0.404
    ],
    "radius_m": 2.0,
    "months": [
@@ -989,11 +1167,11 @@
    "kind": "scent",
    "what": "allium_summer_beauty",
    "position_m": [
-    7.225,
-    -23.166,
-    0.4
+    -6.827,
+    -19.902,
+    0.181
    ],
-   "radius_m": 2.1,
+   "radius_m": 2.0,
    "months": [
     6,
     7,
@@ -1008,11 +1186,11 @@
    "kind": "scent",
    "what": "allium_summer_beauty",
    "position_m": [
-    6.125,
-    -18.507,
-    0.252
+    -7.803,
+    -22.537,
+    0.434
    ],
-   "radius_m": 2.1,
+   "radius_m": 2.0,
    "months": [
     6,
     7,
@@ -1027,9 +1205,9 @@
    "kind": "scent",
    "what": "calamintha_nepeta",
    "position_m": [
-    1.622,
-    -11.957,
-    0.265
+    4.06,
+    -7.502,
+    0.31
    ],
    "radius_m": 3.0,
    "months": [
@@ -1047,9 +1225,9 @@
    "kind": "scent",
    "what": "eutrochium_maculatum",
    "position_m": [
-    -25.75,
-    -6.609,
-    0.395
+    -20.064,
+    -5.264,
+    0.19
    ],
    "radius_m": 2.0,
    "months": [
@@ -1066,9 +1244,9 @@
    "kind": "scent",
    "what": "eutrochium_maculatum",
    "position_m": [
-    -18.504,
-    -4.389,
-    0.177
+    -20.216,
+    11.018,
+    0.301
    ],
    "radius_m": 2.0,
    "months": [
@@ -1085,11 +1263,11 @@
    "kind": "scent",
    "what": "filipendula_ulmaria",
    "position_m": [
-    -21.155,
-    -9.109,
-    0.229
+    -19.465,
+    -1.917,
+    0.17
    ],
-   "radius_m": 2.9,
+   "radius_m": 3.0,
    "months": [
     6,
     7,
@@ -1104,11 +1282,11 @@
    "kind": "scent",
    "what": "filipendula_ulmaria",
    "position_m": [
-    -28.195,
-    2.004,
-    0.389
+    -24.681,
+    1.809,
+    0.221
    ],
-   "radius_m": 2.8,
+   "radius_m": 2.9,
    "months": [
     6,
     7,
@@ -1123,9 +1301,9 @@
    "kind": "scent",
    "what": "mentha_aquatica",
    "position_m": [
-    -16.044,
-    -0.686,
-    0.214
+    -14.186,
+    -1.278,
+    0.292
    ],
    "radius_m": 3.0,
    "months": [
@@ -1142,11 +1320,11 @@
    "kind": "scent",
    "what": "monarda_scorpion",
    "position_m": [
-    17.564,
-    13.69,
-    0.564
+    15.943,
+    11.97,
+    0.517
    ],
-   "radius_m": 3.1,
+   "radius_m": 3.4,
    "months": [
     7,
     8
@@ -1160,11 +1338,11 @@
    "kind": "scent",
    "what": "monarda_scorpion",
    "position_m": [
-    16.654,
-    9.2,
-    0.466
+    23.535,
+    8.79,
+    0.44
    ],
-   "radius_m": 2.8,
+   "radius_m": 3.1,
    "months": [
     7,
     8
@@ -1178,9 +1356,9 @@
    "kind": "scent",
    "what": "nymphaea_alba",
    "position_m": [
-    0.545,
-    -0.327,
-    -0.654
+    0.562,
+    -0.38,
+    -0.586
    ],
    "radius_m": 3.0,
    "months": [
@@ -1198,9 +1376,9 @@
    "kind": "scent",
    "what": "phlox_paniculata",
    "position_m": [
-    16.229,
-    -8.334,
-    0.366
+    16.312,
+    9.017,
+    0.464
    ],
    "radius_m": 2.0,
    "months": [
@@ -1217,9 +1395,9 @@
    "kind": "scent",
    "what": "phlox_paniculata",
    "position_m": [
-    21.664,
-    6.04,
-    0.4
+    21.672,
+    4.862,
+    0.398
    ],
    "radius_m": 2.0,
    "months": [
@@ -1236,11 +1414,11 @@
    "kind": "scent",
    "what": "salvia_caradonna",
    "position_m": [
-    9.523,
-    -17.297,
-    0.307
+    -9.506,
+    -20.952,
+    0.367
    ],
-   "radius_m": 3.4,
+   "radius_m": 2.7,
    "months": [
     5,
     6,
@@ -1257,11 +1435,11 @@
    "kind": "scent",
    "what": "salvia_caradonna",
    "position_m": [
-    -15.057,
-    -14.877,
-    0.187
+    -8.764,
+    -16.63,
+    0.242
    ],
-   "radius_m": 2.9,
+   "radius_m": 3.1,
    "months": [
     5,
     6,
@@ -1298,7 +1476,7 @@
    "position_m": [
     -1.133,
     -12.951,
-    0.273
+    0.283
    ],
    "radius_m": 6.0,
    "months": [
@@ -1316,7 +1494,7 @@
    "position_m": [
     6.5,
     -11.258,
-    0.284
+    0.415
    ],
    "radius_m": 6.0,
    "months": [
@@ -1332,9 +1510,9 @@
    "kind": "scent",
    "what": "thymus_serpyllum",
    "position_m": [
-    -0.795,
-    -13.892,
-    0.268
+    -2.991,
+    -11.66,
+    0.403
    ],
    "radius_m": 3.0,
    "months": [
@@ -1350,9 +1528,9 @@
    "kind": "scent",
    "what": "verbena_bonariensis",
    "position_m": [
-    -2.63,
-    -9.371,
-    0.291
+    -7.767,
+    -7.578,
+    0.216
    ],
    "radius_m": 3.0,
    "months": [
@@ -1447,9 +1625,9 @@
    "kind": "scent",
    "what": "lonicera_periclymenum_graham_thomas",
    "position_m": [
-    -9.592,
-    -8.958,
-    0.209
+    -11.321,
+    -4.885,
+    0.264
    ],
    "radius_m": 4.0,
    "months": [

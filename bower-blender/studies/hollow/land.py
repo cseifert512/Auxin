@@ -61,7 +61,18 @@ RUN_ON = 1.5  # metres a channel runs straight on past its lead before turning i
 LEAD_PAST = 0.3  # the lead runs on this far past where the two channels' gravel parts
 DECK_IN_TURN = 30.0
 LINK_TURN = 25.0  # degrees the cross link leaves the deck turned from B3's radial, toward the north  # degrees the deck's first metre is turned from B1's radial, toward the south-east  # the deck bench along the deck's centreline, metres
-EDGE_LEVEL = 0.10  # where the garden meets a boundary (the pavement), the ground stands this high, flat for the last metre
+EDGE_LEVEL = 0.10  # where the garden meets a boundary with no plot file, the ground stands this high, flat for the last metre
+EDGING_W, EDGING_UP = 0.30, 0.12  # the stone edging on a plot's edge: its width, and its top above the pavement
+GATE_IN = 0.8  # metres a path runs straight in from its gate, square to nothing but its own heading, before it turns
+
+
+def _plot(name):
+    """A setting's plot in its city block (plot-<name>.json beside this file), or None."""
+    p = HERE / f"plot-{name}.json"
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
+
+
+PLOT_SIX = _plot("six")
 
 # --- the two settings ------------------------------------------------------------------------------------------------
 # Everything about the garden that is not read from the design: which bay is the way in, out, the link and the overflow;
@@ -87,20 +98,25 @@ SETTINGS = {
     },
     "six": {
         "name": "six-bay radial in its city pocket", "bays": {"in": "B1", "out": "B4", "link": "B2", "overflow": "B6", "stones": "B5"},
-        "threshold_eye": (-0.55, -22.8),  # the website's threshold camera, in plan: the view to the front bay is kept open from here
-        # the website's park boundary, converted from its x, z by y = -z
-        "boundary": [(-29, 9), (-20, 22), (14, 24), (23, 14), (21, -6), (12, -19), (5, -27), (-14, -23), (-26, -9), (-30, -1)],
-        "hummock_b": 140.0, "ridge_b": 146.0, "bog_b": 212.0, "bog_r": 10.8, "swale": [(212, 13.0), (215, 15.8), (220, 18.4)],
+        "threshold_eye": (-0.78, -19.8),  # the website's camera at the main gate: the view to the front bay is kept open from here
+        # the plot in its city block (plot-six.json, copied from the website's setting-out): the park edge, its gates
+        "boundary": PLOT_SIX["edge"]["polyline"] if PLOT_SIX else [(-29, 9), (-20, 22), (14, 24), (23, 14), (21, -6), (12, -19), (5, -27), (-14, -23), (-26, -9), (-30, -1)],
+        "plot": PLOT_SIX,
+        "hummock_b": 140.0, "ridge_b": 146.0, "bog_b": 212.0, "bog_r": 10.8, "swale": [(212, 13.0), (215, 15.4)],
         "fall": 0.006, "wood": 0.30, "deck_in_turn": 0.0, "link_turn": 55.0, "deck_wave": (6.7, 12.1), "swell_out": 1.0, "wave_a0": (0.5, 1.21),
-        "centre": [G(0.0, -25.95), G(-0.4, -23.6), G(-1.0, -20.6), G(-1.25, -17.5), G(-1.0, -14.0), G(-0.5, -10.8)], "centre_sigma": 1.1,
-        "stem_near": G(-0.3, -24.4),
-        "north": [G(0.8, 10.0), G(0.0, 12.6), G(-1.3, 15.0), G(-2.4, 17.3), G(-3.3, 19.8), G(-4.0, 22.94)], "K": G(-2.4, 17.3),
-        "west_near": G(-0.3, -24.4), "west": [G(-3.6, -19.6), G(-6.3, -14.6), G(-7.8, -10.4), G(-9.8, -7.0), G(-11.8, -3.6), G(-13.7, -0.2), G(-14.4, 2.6),
-                                             G(-12.6, 5.6), G(-9.4, 6.8), G(-6.4, 7.4), G(-4.4, 9.0)],
-        "east_near": G(-1.0, -20.6), "east": [G(5.6, -12.4), G(7.4, -8.8), G(8.6, -5.4), G(9.7, -2.2), G(10.4, 0.8), G(10.3, 3.8), G(9.4, 6.6), G(7.6, 8.8), G(5.0, 10.2)],
-        "east_into": -0.5, "link": [G(7.0, -1.0)], "link_into": G(10.3, 6.0), "link_lead": 6.0,
-        "eddy_peel": G(10.0, -1.2), "serp_chord": (0.93, -0.37), "serp_from_K": 2.6, "serp_lobe": 3.0,
-        "hide_near": G(-9.0, -8.6), "hide_to": G(-14.8, -8.2), "stones_target": G(2.0, 2.6), "stones_join": G(-5.8, 8.4),
+        # the stem comes in through the main gate and runs straight up the website camera's walk (x -0.8) to the deck at B1
+        "centre": [G(-0.78, -19.8), G(-0.84, -17.8), G(-0.88, -15.0), G(-0.62, -12.0)], "centre_sigma": 0.9,
+        "stem_near": G(-0.84, -17.9),
+        "north": [G(-0.45, 9.6), G(-1.3, 13.0), G(-2.15, 16.2)], "K": G(-0.95, 11.4),
+        "west_near": G(-0.84, -17.9), "west": [G(-4.4, -10.5), G(-6.6, -8.4), G(-9.0, -6.5), G(-11.0, -4.0), G(-13.5, -0.2), G(-14.4, 2.6),
+                                             G(-12.6, 5.6), G(-9.4, 6.6), G(-6.6, 7.4), G(-4.0, 9.0)], "west_lead": 4.6,
+        "east_near": G(-0.88, -15.7), "east": [G(3.8, -7.0), G(6.5, -5.1), G(8.4, -3.0), G(9.6, -0.4), G(10.3, 2.2), G(10.1, 4.6), G(9.0, 6.9), G(7.2, 8.0), G(5.0, 8.7)],
+        "east_into": 4.6, "lead_give": True, "link": [G(7.4, -0.6)], "link_into": G(9.7, 6.4), "link_lead": 8.0,
+        "eddy_peel": G(10.0, 0.3), "serp_chord": (0.99, -0.12), "serp_from_K": 2.8, "serp_lobe": 2.2, "serp_l": 11.5,
+        # the two spurs to the side gates, each leaving its channel downstream like a side stream
+        "spurs": {"west_gate": {"gate": "west", "host": "west", "near": G(-3.9, -11.4), "guides": [G(-10.6, -9.6), G(-13.2, -11.7)], "approach": (-0.88, -0.47), "lead": 5.0},
+                  "east_gate": {"gate": "east", "host": "east", "near": G(3.6, -7.4), "guides": [G(12.6, -4.5), G(16.6, -4.5), G(19.4, -3.9)], "approach": (0.985, -0.17)}},
+        "hide_near": G(-10.8, -4.4), "hide_to": G(-16.3, -4.3), "stones_target": G(2.0, 2.6), "stones_join": G(-5.8, 8.4),
         "bog_pools": ((-1.8, 0.4, 0.9), (0.7, -0.8, 0.7), (2.2, -0.3, 0.55)),
     },
 }
@@ -346,6 +362,15 @@ class Site:
         self.setting = setting or setting_for(design)
         self.S = S = SETTINGS[self.setting]
         self.boundary = None if S["boundary"] is None else np.array(S["boundary"], float)
+        self.plot = S.get("plot")
+        self.gates = {}
+        if self.plot:  # the park edge every 0.5 m with the pavement's level along it, and the gates through it
+            self.edge_lev = np.array(self.plot["edge"]["level_m"], float)
+            self._edge_ring = np.vstack([self.boundary, self.boundary[:1]])
+            self._edge_s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(self._edge_ring, axis=0).T))])
+            for g in self.plot["gates"]:
+                self.gates[g["name"]] = dict(g, centre=np.array(g["centre"], float), out=_unit(np.array(g["travel_out"], float)))
+            self.edge_kind = self._edge_kinds()
         self.deck_wave_s = S["deck_wave"]
         self.c = c = np.array(room["crown"]["centre_m"][:2], float)
         self.crown_z = room["crown"]["height_m"]
@@ -546,26 +571,33 @@ class Site:
         def cen_w(s, L):
             return 1.8 + (CEN_W - 1.8) * smooth(s_w + 4.0, s_w + 7.0, s)
         gate = EDGE_LEVEL if self.boundary is not None else None  # in a pocket the stem and the way out start and end at the pavement's level
-        self._path("centre", cen, start_level=gate, end_level=float(self.deck_level[0]), width=cen_w)
+        gate_in = self.gate_level("main") if "main" in self.gates else gate
+        gate_out = self.gate_level("north") if "north" in self.gates else gate
+        self._path("centre", cen, start_level=gate_in, end_level=float(self.deck_level[0]), width=cen_w)
         self.edging_spots.append(("centre", "end", "deck"))
         # the north channel: from the deck's end at B5 in one soft S north; the east channel runs into it first, the
         # west at the confluence K, and one path (1.8 m) leaves to the north
-        nor = self._line([wN, wN + d1 * 0.9, wN + d1 * 2.6] + list(S["north"]), sigma=1.2)
+        north_g = list(S["north"])
+        if "north" in self.gates:  # the way out ends square through the north gate
+            gn = self.gates["north"]
+            north_g += [gn["centre"] - gn["out"] * GATE_IN, gn["centre"]]
+        nor = self._line([wN, wN + d1 * 0.9, wN + d1 * 2.6] + north_g, sigma=1.2)
         self.K = np.array(S["K"], float)
         sk = float(np.argmin(np.hypot(*(nor - self.K).T))) * STEP
         self.s_K = sk
 
         def nor_w(s, L):
             return CEN_W + (1.8 - CEN_W) * smooth(sk + 4.0, sk + 7.0, s)
-        self._path("north", nor, start_level=float(self.deck_level[-1]), end_level=gate, width=nor_w)
+        self._path("north", nor, start_level=float(self.deck_level[-1]), end_level=gate_out, width=nor_w)
         self.edging_spots.append(("north", "start", "deck"))
         # the west channel: peels off the stem, runs along the bog's edge on a boardwalk, swings wide to the west for the
         # long view back over the wet ground, comes in close at the seep ridge and meets the north channel at K
+        wl = S.get("west_lead")  # a shorter lead into the north channel where the way out is short
         self._branch("west", "centre", S["west_near"], list(S["west"]),
-                     "north", None, width=SIDE_W, into_s=sk + LEAD_K * (CEN_W / 2 + SIDE_W / 2 + LEAD_PAST))
+                     "north", None, width=SIDE_W, into_s=sk + (wl or LEAD_K * (CEN_W / 2 + SIDE_W / 2 + LEAD_PAST)), lead=(None, wl))
         # the east channel: parts from the centre, passes close by the Bower's south-east side, swings out through the
         # tall grasses past the sun eddy, comes back in and runs into the north channel before K
-        self._branch("east", "centre", S["east_near"], list(S["east"]), "north", None, width=SIDE_W, into_s=sk + S["east_into"])
+        self._branch("east", "centre", S["east_near"], list(S["east"]), "north", None, width=SIDE_W, into_s=sk + S["east_into"])  # 4.6: with the west
         # the cross link: from the deck out through the link bay (B3 of eight, B2 of six), curving north into the east
         # channel like a tributary
         b3 = self.bay["link"]
@@ -575,11 +607,16 @@ class Site:
         head = np.array([self.spur_at - out_dir * 0.25, self.spur_at + out_dir * 0.6])
         self._branch("link", None, head, list(S["link"]), "east", S["link_into"], width=LINK_W, start_level=float(DECK_Z), lead=(None, S["link_lead"]), run=(0.5, 0.5))
         self.edging_spots.append(("link", "start", "deck"))
+        for name, sp in S.get("spurs", {}).items():  # to the side gates
+            if sp["gate"] in self.gates:
+                self._spur(name, sp["host"], sp["near"], sp["guides"], sp["gate"], approach=sp.get("approach"), lead_len=sp.get("lead", 5.0))
         self._eddy()
         self._confluence()
         self._hide()
         self._deck_wave()
         self._stones()
+        if self.plot:
+            self._edge_works()
         tip = lambda ch, at: next((j["tip"] for j in self.joins if j["channel"] == ch and j["at"] == at), None)  # noqa: E731
         self.moved = self._fitted(tip) if self.setting != "eight" else self._moved_eight(tip)
         for name, p in self.paths.items():  # timber edging rises out of the ground before every boardwalk
@@ -670,10 +707,13 @@ class Site:
         idx = np.arange(n)
         ramp = max(int(0.5 * run / STEP), 2)
         keep = np.ones(n)  # 1 where the line may move: 0 on the head and tail, rising over `ramp` samples into the free part
+        more = self.S.get("lead_give", False)  # a lead's last metres may give a little (more of them in the city pocket)
+        give_h = (min(10, nh // 3) if nh > 12 else 0) if more else (4 if nh > 32 else 0)
+        give_t = (min(10, nt // 3) if nt > 12 else 0) if more else (4 if nt > 32 else 0)
         if nh:
-            keep *= smooth(nh - (4 if nh > 32 else 0), nh + ramp, idx)  # a lead's last metre may give a little
+            keep *= smooth(nh - give_h, nh + ramp, idx)
         if nt:
-            keep *= smooth(n - 1 - nt + (4 if nt > 32 else 0), n - 1 - nt - ramp, idx)
+            keep *= smooth(n - 1 - nt + give_t, n - 1 - nt - ramp, idx)
         out = full
         k = 0.75 / STEP
         ker = np.exp(-0.5 * (np.arange(-int(3 * k), int(3 * k) + 1) / k) ** 2)
@@ -734,6 +774,28 @@ class Site:
         for end, other in (("start", host), ("end", into)):
             if other is not None:
                 self.joins.append(self._island(name, other, end))
+
+    def _spur(self, name, host, near, guides, gate, width=LINK_W, approach=None, lead_len=5.0):
+        """A narrow path from a channel to a side gate: it leaves its host downstream at about 35 degrees over a lead,
+        like a stream's side arm, and comes to the gate running straight out through it for GATE_IN metres."""
+        g = self.gates[gate]
+        s0 = self._s_near(host, near)
+        hp = self.paths[host]
+        head = hp["points"][(hp["s"] >= s0 - 1.5) & (hp["s"] <= s0)]
+        p, d, nl, hw, lev = self.path_frame(host, s0)
+        side = 1.0 if np.dot(nl, np.asarray(guides[0]) - p) > 0 else -1.0
+        y_end = hw + width / 2 + LEAD_PAST
+        L = max(LEAD_K * y_end, lead_len)  # a long lead: the host may itself be bending here
+        lead = []
+        for f in np.linspace(STEP / L, 1.0, max(int(L / STEP), 2)):
+            q, dq, nq, hq, _ = self.path_frame(host, s0 + f * L)
+            lead.append(q + nq * side * y_end * f * f)
+        head = np.vstack([head, np.array(lead)])
+        a = g["out"] if approach is None else _unit(np.asarray(approach, float))  # how it crosses the gate's line
+        tail = np.array([g["centre"] - a * GATE_IN, g["centre"]])
+        pts = self._line(list(guides), sigma=1.0, head=head, tail=tail, run=RUN_ON)
+        self._path(name, pts, start_level=self.level_at(host, head[-1]), end_level=self.gate_level(gate), width=width)
+        self.joins.append(self._island(name, host, "start"))
 
     def _island(self, name, other, end):
         """Where a channel's gravel parts from (or meets) another's: the island's tip, the angle between the two
@@ -882,6 +944,117 @@ class Site:
         self.eddy_c = kick.mean(0)
         self.edging_spots.append(("east", float(sp), "seat", "right"))
 
+    def _edge_works(self):
+        """The plot's made edge: a stone edging EDGING_W wide on the inside of the park edge, its top EDGING_UP above the
+        pavement, continuous but for the gates; at each gate a cheek turning from the edge out to the plot's flare end,
+        and a flush band of setts across the mouth between them. Along the promenade, and either side of the main gate,
+        the garden's seat ribbon rides the edging at sitting height, ramping up off it and down again."""
+        ring = np.vstack([self.boundary, self.boundary[:1]])
+        sr = self._edge_s
+        gaps = []
+        for g in self.gates.values():
+            ends = []
+            for q in g["edge_points"]:
+                _, t, _ = to_polyline(np.array([q[0]]), np.array([q[1]]), ring)
+                ends.append(float(t[0]) * sr[-1])
+            gaps.append((g["name"], ends))
+        # the runs between gates, walked round the ring from the first gate's far side
+        cuts = sorted([(min(e), max(e), n) for n, e in gaps])
+        L = sr[-1]
+        runs = []
+        for k, (a0, a1, n) in enumerate(cuts):
+            b0 = cuts[(k + 1) % len(cuts)][0] + (L if k == len(cuts) - 1 else 0.0)
+            ss = np.arange(a1, b0, 0.25)
+            ss = np.append(ss, b0)
+            P = np.column_stack([np.interp(ss % L, sr, ring[:, 0]), np.interp(ss % L, sr, ring[:, 1])])
+            runs.append({"from_gate": n, "to_gate": cuts[(k + 1) % len(cuts)][2], "s": ss, "edge": P})
+        out_runs = []
+        for r in runs:
+            P = r["edge"]
+            tg = np.gradient(P, axis=0)
+            tg /= np.linalg.norm(tg, axis=1)[:, None]
+            nl = np.stack([-tg[:, 1], tg[:, 0]], -1)
+            probe = P + nl * 0.5
+            if inside_polygon(probe[:, 0], probe[:, 1], self.boundary).mean() < 0.5:
+                nl = -nl
+            line = P + nl * (EDGING_W / 2)
+            # the cheeks: from the gate's edge point (as a cubic) out to its flare end, turning away from the mouth
+            def cheek(gname, end_pt, toward_run):
+                g = self.gates[gname]
+                k = int(np.argmin([np.hypot(*(np.asarray(q) - end_pt)) for q in g["edge_points"]]))
+                ep, fe = np.asarray(g["edge_points"][k], float), np.asarray(g["flare_ends"][k], float)
+                u = np.linspace(0, 1, 9)[:, None]
+                c1 = ep + g["out"] * 0.35
+                c2 = fe - _unit(fe - ep) * 0.2
+                return (1 - u) ** 3 * (ep + toward_run * 0.0) + 3 * u * (1 - u) ** 2 * c1 + 3 * u ** 2 * (1 - u) * c2 + u ** 3 * fe
+            c0 = cheek(r["from_gate"], P[0], nl[0])[::-1]
+            c1 = cheek(r["to_gate"], P[-1], nl[-1])
+            full = np.vstack([c0[:-1], line, c1[1:]])
+            full, _ = resample(full, 0.1)
+            lev = self.edge_level(full[:, 0], full[:, 1])
+            out_runs.append({"from_gate": r["from_gate"], "to_gate": r["to_gate"], "line": full, "pavement": lev, "top": lev + EDGING_UP})
+        mouths = {}
+        for g in self.gates.values():
+            ep, fe = np.asarray(g["edge_points"], float), np.asarray(g["flare_ends"], float)
+            inner = ep - g["out"] * EDGING_W  # across the edging's own width too, so the setts meet the gravel
+            poly = np.array([inner[0], ep[0], fe[0], fe[1], ep[1], inner[1]])
+            mouths[g["name"]] = {"polygon": poly, "level": float(self.edge_level(g["centre"][0:1], g["centre"][1:2])[0]),
+                                 "clear_m": g["clear_m"], "centre": g["centre"], "out": g["out"]}
+        self.edging = {"runs": out_runs, "mouths": mouths, "width_m": EDGING_W, "up_m": EDGING_UP}
+        # the edge seats
+        prom = self.plot["promenade"]["south_edge_y"]
+        self._edge_seat("edge_seat_promenade", lambda P: (P[:, 1] > prom - 1.0) & (P[:, 0] > 1.8) & (P[:, 0] < 15.8))
+        g = self.gates["main"]
+        for side, sg in (("west", -1.0), ("east", 1.0)):
+            self._edge_seat(f"edge_seat_gate_{side}", None, gate="main", sense=sg, length=5.0)
+
+    EDGE_RAMP = 2.2  # the edge seats rise 0.315 m off the edging over two arcs this long: radius 3.92 m
+
+    def _edge_seat(self, name, select, gate=None, sense=1.0, length=5.0):
+        """A backless seat ribbon riding the edging's centreline: chosen by `select` on the centreline's points, or
+        `length` metres along the edge from a gate's mouth, `sense` saying which way round."""
+        runs = self.edging["runs"]
+        if select is not None:
+            best = None
+            for r in runs:
+                m = select(r["line"])
+                if m.any() and (best is None or m.sum() > best[1].sum()):
+                    best = (r, m)
+            r, m = best
+            idx = np.where(m)[0]
+            line, top = r["line"][idx], r["top"][idx]
+        else:
+            g = self.gates[gate]
+            gc = g["centre"]
+            r = min(runs, key=lambda rr: min(np.hypot(*(rr["line"][[0, -1]] - gc).T)))
+            cands = []
+            for rr in runs:
+                for end in (0, -1):
+                    cands.append((float(np.hypot(*(rr["line"][end] - gc))), rr, end))
+            cands.sort(key=lambda t: t[0])
+            # the two run ends at this gate: pick the one on the `sense` side (east: larger x along the edge)
+            pair = cands[:2]
+            rr, end = max(pair, key=lambda t: sense * t[1]["line"][t[2]][0])[1:]
+            ln = rr["line"] if end == 0 else rr["line"][::-1]
+            tp = rr["top"] if end == 0 else rr["top"][::-1]
+            # skip the cheek and half a metre of edging, then `length` metres
+            dist = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(ln, axis=0).T))])
+            on_edge = np.hypot(*(ln - gc).T) > np.hypot(*(np.asarray(g["edge_points"]) - gc).T).max() + 0.6
+            k0 = int(np.argmax(on_edge & (np.arange(len(ln)) > 9)))
+            sel = (dist >= dist[k0]) & (dist <= dist[k0] + length)
+            line, top = ln[sel], tp[sel]
+        line, sl = resample(line, 0.04)
+        top = np.interp(sl, np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(line, axis=0).T))]), np.interp(np.linspace(0, 1, len(line)), np.linspace(0, 1, len(top)), top))
+        tg = np.gradient(line, axis=0)
+        tg /= np.linalg.norm(tg, axis=1)[:, None]
+        across = np.stack([-tg[:, 1], tg[:, 0]], -1)
+        probe = line + across * 0.5
+        if inside_polygon(probe[:, 0], probe[:, 1], self.boundary).mean() < 0.5:
+            across = -across  # toward the garden
+        H = SEAT_H - EDGING_UP
+        z = seat_profile(sl, 0.0, float(sl[-1]), H=H, L=self.EDGE_RAMP)
+        self._ribbon(name, line, across, top, z, np.zeros(len(sl)), np.zeros(len(sl)), front=np.zeros(len(sl)), on="edge")
+
     def _gravel_edge(self, p, dirn, clear=0.15):
         """From p, step along dirn until clear of every channel's gravel by `clear`: the point just outside the edge."""
         dirn = _unit(dirn)
@@ -898,7 +1071,7 @@ class Site:
         Its west bay, back to the north, faces south-south-west to the Bower over a teardrop of gravel swelling off the
         stream; its east bay, back to the south, faces out to the north-north-east over a leaf of its own. The middle is
         flat and backless, and is where one steps from one to the other."""
-        L = SERP_L
+        L = self.S.get("serp_l", SERP_L)
         kap0 = 1.0 / SERP_R
         chord = _unit(np.array(self.S["serp_chord"], float))
         thc = math.atan2(chord[1], chord[0])
@@ -1112,7 +1285,8 @@ class Site:
         # at a boundary the ground comes to the pavement's level, flat for the last metre
         d_bound = self.garden_edge(x, y)
         if self.boundary is not None:
-            h = EDGE_LEVEL + (h - EDGE_LEVEL) * smooth(1.0, 4.0, d_bound)
+            e_lev = self.edge_level(x, y)
+            h = e_lev + (h - e_lev) * smooth(1.0, 4.0, d_bound)
         # the seep hummock, cut away on its pool side where the rock face stands, and its ridge running out
         hx, hy = x - self.hummock[0], y - self.hummock[1]
         dh = np.hypot(hx, hy)
@@ -1219,7 +1393,7 @@ class Site:
         # the planting. Along the deck's bench only the part outside the deck's edge.
         berm = np.zeros(x.shape)
         for name, sp in getattr(self, "seat_specs", {}).items():
-            if sp.get("on") == "platform":
+            if sp.get("on") in ("platform", "edge"):
                 continue
             line = sp["line"][::6]
             db, tb, side = to_polyline(x, y, line, reach=2.2)
@@ -1255,7 +1429,7 @@ class Site:
             berm = np.maximum(berm, np.where(near, lift, 0.0))
         out["berm"] = berm
         if self.boundary is not None:  # nothing of the garden spills past the boundary: the pavement's level there
-            h = np.where(d_bound < 0.0, EDGE_LEVEL, h)
+            h = np.where(d_bound < 0.0, e_lev, h)
             out["d_gravel"] = np.where(d_bound < 0.0, np.maximum(out["d_gravel"], -d_bound), out["d_gravel"])
         out.update(d_path=near_edge + PATH_W / 2, d_edge=near_edge, d_edge2=second)
         out["h"] = h * pier
@@ -1280,12 +1454,84 @@ class Site:
                 g = np.where(np.isfinite(de), smin(g, de, GRAVEL_FILLET), g)
         return g
 
+    EDGE_KINDS = ("road_sw", "road_se", "road_e", "wall", "lane", "promenade")
+
+    def _edge_kinds(self):
+        """What lies beyond each point of the park edge: which road's pavement, the 27 m building's wall, the lane round
+        the 10 m building, or the promenade; by the nearest of the plot's lines."""
+        L = self.plot["lines"]
+        lines = {"road_sw": [L["sw_back_of_kerb"]], "road_se": [L["se_back_of_kerb"]], "road_e": [L["turn_back_of_kerb"], L["east_road_back_of_kerb"]],
+                 "wall": [L["wall_27m_west"]], "lane": [L["building_10m_footprint"]],
+                 "promenade": [[[-60.0, self.plot["promenade"]["south_edge_y"]], [90.0, self.plot["promenade"]["south_edge_y"]]]]}
+        P = self.boundary
+        best, kind = np.full(len(P), np.inf), np.zeros(len(P), int)
+        for k, name in enumerate(self.EDGE_KINDS):
+            for ln in lines[name]:
+                d, _, _ = to_polyline(P[:, 0], P[:, 1], np.asarray(ln, float))
+                m = d < best
+                best[m], kind[m] = d[m], k
+        return kind
+
+    def edge_kind_at(self, x, y):
+        """The kind (index into EDGE_KINDS) of the park edge nearest each point."""
+        x, y = np.asarray(x, float), np.asarray(y, float)
+        _, t, _ = to_polyline(x, y, self._edge_ring)
+        i = np.clip(np.round(t * self._edge_s[-1] / (self._edge_s[-1] / len(self.boundary))).astype(int), 0, len(self.boundary) - 1)
+        return self.edge_kind[i]
+
+    def _edge_exact(self, x, y):
+        """Signed distance to the boundary (positive inside) and the pavement's level at the nearest point of the edge."""
+        d, t, _ = to_polyline(x, y, self._edge_ring)
+        sd = np.where(inside_polygon(x, y, self.boundary), d, -d)
+        if self.plot:
+            lev = np.interp(t * self._edge_s[-1], self._edge_s, np.append(self.edge_lev, self.edge_lev[:1]))
+        else:
+            lev = np.full(np.shape(x), EDGE_LEVEL)
+        return sd, lev
+
+    def _edge_fields(self, x, y):
+        """The boundary's signed distance and edge level, from a 0.1 m raster over the plot (made once) where it reaches,
+        exactly elsewhere: the plot's edge has hundreds of segments, and the height function is asked millions of times."""
+        x, y = np.asarray(x, float), np.asarray(y, float)
+        if not hasattr(self, "_edge_grid"):
+            self._edge_ring = np.vstack([self.boundary, self.boundary[:1]])
+            if not hasattr(self, "_edge_s"):
+                self._edge_s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(self._edge_ring, axis=0).T))])
+            lo, hi = self.boundary.min(0) - 8.0, self.boundary.max(0) + 8.0
+            gx, gy = np.arange(lo[0], hi[0] + 0.1, 0.1), np.arange(lo[1], hi[1] + 0.1, 0.1)
+            X, Y = np.meshgrid(gx, gy)
+            sd, lev = self._edge_exact(X.ravel(), Y.ravel())
+            self._edge_grid = (lo, 0.1, sd.reshape(X.shape), lev.reshape(X.shape))
+        lo, st, SD, LV = self._edge_grid
+        fx, fy = (x - lo[0]) / st, (y - lo[1]) / st
+        ok = (fx >= 0) & (fy >= 0) & (fx < SD.shape[1] - 1) & (fy < SD.shape[0] - 1)
+        sd, lev = np.zeros(x.shape), np.zeros(x.shape)
+        if ok.any():
+            i, j = np.floor(fy[ok]).astype(int), np.floor(fx[ok]).astype(int)
+            u, v = fx[ok] - j, fy[ok] - i
+            for A, out in ((SD, sd), (LV, lev)):
+                out[ok] = (A[i, j] * (1 - u) * (1 - v) + A[i, j + 1] * u * (1 - v) + A[i + 1, j] * (1 - u) * v + A[i + 1, j + 1] * u * v)
+        if (~ok).any():
+            sd[~ok], lev[~ok] = self._edge_exact(x[~ok], y[~ok])
+        return sd, lev
+
+    def edge_level(self, x, y):
+        """The pavement's level where it meets the park edge nearest (x, y): what the ground comes to at the edge."""
+        x, y = np.asarray(x, float), np.asarray(y, float)
+        if self.boundary is None:
+            return np.zeros(x.shape)
+        return self._edge_fields(x, y)[1]
+
+    def gate_level(self, name):
+        g = self.gates[name]["centre"]
+        return float(self.edge_level(g[0:1], g[1:2])[0])
+
     def garden_edge(self, x, y):
         """Signed distance to the garden's edge, positive inside: the boundary polygon, or the circle GARDEN_R about c."""
         x, y = np.asarray(x, float), np.asarray(y, float)
         if self.boundary is None:
             return GARDEN_R - np.hypot(x - self.c[0], y - self.c[1])
-        return polygon_sdf(x, y, self.boundary)
+        return self._edge_fields(x, y)[0]
 
     def edge_r(self, bearing_deg):
         """How far from c the garden's edge lies along a bearing."""
