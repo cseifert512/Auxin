@@ -14,14 +14,16 @@ import { designReport, formatDesignReport } from '../src/sim/report.ts';
 import type { GardenerEvent, Scenario } from '../src/sim/types.ts';
 
 // docs/LIVING_STRUCTURE_JOINS.md, build order step 2, "The join as a thing": the bind act, the join object, its states
-// by day from provisional timings, the tie; nothing conducts yet. Added 8 December 2026.
+// by day from provisional timings, the tie. Added 8 December 2026. From step 3 a join conducts from merged wood
+// (network.test.ts): what is tested here is the join before then, and the example's binds without its cut.
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 const json = (p: string): unknown => JSON.parse(readFileSync(here(p), 'utf8'));
 const library = loadGrowable(here('../../../species'));
 const taxa = new Map([['salix-alba', library.get('salix-alba')!]]);
 const frame = readBower(json('../../../examples/crossed-rods.bower.json'), 'crossed-rods.bower.json');
-const examplePlan = parsePlantingPlan(json('../../../examples/crossed-rods.planting.json'), 'crossed-rods.planting.json');
+// the example's binds, without the cut it plans below the join once it conducts (network.test.ts)
+const { cuts: _cuts, ...examplePlan } = parsePlantingPlan(json('../../../examples/crossed-rods.planting.json'), 'crossed-rods.planting.json');
 const YEARS = 8;
 const END = `${2027 + YEARS - 1}-12-31`;
 
@@ -184,7 +186,7 @@ describe('a join passes through its states in order, on the timings drawn for it
   });
 });
 
-describe('a run with no binds is exactly today\'s run, and adding a join moves no other figure', () => {
+describe('a run with no binds is exactly today\'s run, and adding a join moves no other figure until it conducts', () => {
   it('a run with no binds has no joins, and no joins in its render data or its report', () => {
     const sim = run(withBinds(undefined));
     expect(sim.joins.size).toBe(0);
@@ -194,9 +196,10 @@ describe('a run with no binds is exactly today\'s run, and adding a join moves n
     expect(formatDesignReport(r)).not.toContain('JOINS');
   });
 
-  it('adding a join moves no other figure: stems, leaves, flowers, thickness, the yearly account and the log are the same', () => {
-    const none = run(withBinds(undefined));
-    const bound = run(examplePlan);
+  it('adding a join moves no other figure until it conducts: stems, leaves, flowers, thickness, the yearly account and the log are the same', () => {
+    // it conducts from merged wood, 2030-09-15: from then the pipes above it go down two ways (network.test.ts)
+    const none = run(withBinds(undefined), '2030-09-14');
+    const bound = run(examplePlan, '2030-09-14');
     expect(bound.joins.joins).toHaveLength(1);
     expect(figures(bound)).toEqual(figures(none));
   });
@@ -209,20 +212,20 @@ describe('a run with no binds is exactly today\'s run, and adding a join moves n
   });
 });
 
-describe('nothing conducts yet: a cut below a join still removes what is above it (CLAUDE.md, "Pruning removes lineage")', () => {
-  // cut rod.a's leader low down in the winter after the join has reached merged wood: in step 3 a join conducts from
-  // there, but not in step 2
+describe('before a join conducts, a cut below it removes what is above it (docs/LIVING_STRUCTURE_JOINS.md, "Cutting across a join")', () => {
+  // cut rod.a's leader low down in the winter after the join has grown over, before it reaches merged wood, from which
+  // it conducts (step 3)
   const first = run(examplePlan);
   const join0 = first.joins.joins[0]!;
   const leaderA = join0.ends[0].axisId;
-  const cut: GardenerEvent = { id: 'cut-below', date: '2031-02-15', type: 'hard_prune', plantId: 'rod.a', target: { axisId: leaderA }, keepM: 0.5 };
+  const cut: GardenerEvent = { id: 'cut-below', date: '2030-02-15', type: 'hard_prune', plantId: 'rod.a', target: { axisId: leaderA }, keepM: 0.5 };
 
   it('takes every point of the stem above the cut, the join\'s with them, and parts the join that day', () => {
-    const sim = run(examplePlan, '2031-02-15', [cut]);
+    const sim = run(examplePlan, '2030-02-15', [cut]);
     const j: Join = sim.joins.joins[0]!;
-    expect(stateOn(j, sim.calendar.dayOf('2031-02-14'))).toBe('merged_wood');
+    expect(stateOn(j, sim.calendar.dayOf('2030-02-14'))).toBe('grown_over');
     const a = sim.axes.get(leaderA)!;
-    const day = sim.calendar.dayOf('2031-02-15');
+    const day = sim.calendar.dayOf('2030-02-15');
     expect(a.lengthAt[a.alive - 1]!).toBeLessThanOrEqual(0.5 + 1e-9);
     for (let i = a.alive; i < a.contact.length; i++) expect(a.removedDayAt[i], `point ${i}`).toBe(day);
     expect(a.removedDayAt[j.ends[0].pointIndex]).toBe(day);
@@ -246,7 +249,7 @@ describe('nothing conducts yet: a cut below a join still removes what is above i
     expect(rj.states.at(-1)!.state).toBe('parted');
     // and the stem it stands on went that day
     const piece = d.stems.find((s) => s.id === rj.ends[0].stemId)!;
-    expect(piece.removedDay[rj.ends[0].stemPoint]).toBe(sim.calendar.dayOf('2031-02-15'));
+    expect(piece.removedDay[rj.ends[0].stemPoint]).toBe(sim.calendar.dayOf('2030-02-15'));
   });
 });
 

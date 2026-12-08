@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "plant-addition",
+  "name": "the plant-addition frame",
+  "frame": "x east, y north, z up, metres",
+  "members": [
+    { "id": "post.w", "tier": "primary", "role": "post", "section": { "shape": "rect", "widthMm": 150, "depthMm": 150 }, "material": "glulam", "contact": "prohibited", "points": [[-0.12, 0, 0], [-0.12, 0, 2.6]] },
+    { "id": "post.e", "tier": "primary", "role": "post", "section": { "shape": "rect", "widthMm": 150, "depthMm": 150 }, "material": "glulam", "contact": "prohibited", "points": [[1.72, 0, 0], [1.72, 0, 2.6]] },
+    { "id": "head", "tier": "primary", "role": "beam", "section": { "shape": "rect", "widthMm": 150, "depthMm": 150 }, "material": "glulam", "contact": "prohibited", "points": [[-0.12, 0, 2.6], [1.72, 0, 2.6]] },
+    { "id": "upright.b", "tier": "sub_lattice", "role": "lath", "section": { "shape": "rect", "widthMm": 40, "depthMm": 40 }, "material": "softwood", "points": [[0.8, 0, 0.05], [0.8, 0, 2.45]] },
+    { "id": "diagonal.a", "tier": "sub_lattice", "role": "lath", "section": { "shape": "rect", "widthMm": 40, "depthMm": 40 }, "material": "softwood", "points": [[0.095, 0, 0.05], [1.505, 0, 1.45]] },
+    { "id": "diagonal.c", "tier": "sub_lattice", "role": "lath", "section": { "shape": "rect", "widthMm": 40, "depthMm": 40 }, "material": "softwood", "points": [[1.505, 0, 0.05], [0.095, 0, 2.45]] }
+  ],
+  "stations": [
+    { "id": "foot.a", "position": [0.2, -0.25, 0], "note": "at the foot of diagonal a: a rod in a container, to be taken away once it is joined" },
+    { "id": "foot.b", "position": [0.8, -0.25, 0], "note": "at the foot of the upright: the rod that is kept on its roots" },
+    { "id": "foot.c", "position": [1.4, -0.25, 0], "note": "at the foot of diagonal c: a rod in a container, to be taken away once it is joined" }
+  ],
+  "viewpoints": [
+    { "id": "front", "label": "From the south, square on", "eye": [0.8, -5.2, 1.3], "target": [0.8, 0, 1.2], "fovDeg": 40 }
+  ]
+}

@@ -224,6 +224,45 @@ describe('a tube is shut at both ends, and a cut shows a cut face', () => {
     g.dispose();
   });
 
+  // docs/LIVING_STRUCTURE_JOINS.md, "Cutting across a join": a cut removes whatever is left with no way down to roots; a
+  // way down may pass through a join once it conducts. What is above such a cut lives on, as a stem of its own whose
+  // base is the cut (`baseCutDay`), and both sides of the cut show a face from the day of the cut.
+  it('draws the part above a cut that lives on through a join running on from the stub, and with a cut face at its base from the day of the cut', () => {
+    // the stub keeps points 0 to 3; point 4 went with the cut on day 300, and what was above lives on from it
+    const stub: RenderStem = { ...leader(), contact: leader().contact.slice(0, 15), away: leader().away.slice(0, 15), bornDay: [0, 10, 20, 30, 40], removedDay: [-1, -1, -1, -1, 300], radiusMm: [30, 28, 26, 24, 22] };
+    const upper: RenderStem = { ...leader(), id: 'L~upper', parentId: 'L', contact: leader().contact.slice(12), away: leader().away.slice(12), bornDay: [40, 50], removedDay: [-1, -1], radiusMm: [22, 20], baseCutDay: 300 };
+    const g = buildWoodGeometry([stub, upper]).geometry;
+    const [low, high] = ringsOf(g);
+    const w = (r: { first: number }) => g.getAttribute('aSup').getW(r.first);
+    // no collar and no shut end at its foot: a face, a rim, then its own points
+    expect(high!.map(w)).toEqual([ring.cutFace, ring.cutRim, 1, 1, 0]);
+    // the stub ends in its own cut face at its last kept point
+    const rim = low!.findIndex((r) => w(r) === ring.cutRim);
+    expect(w(low![rim + 1]!)).toBe(ring.cutFace);
+    const [face, edge, first] = high!;
+    const count = first!.count;
+    for (const day of [299, 300, 729]) {
+      const at = (r: { first: number }, j: number) => drawn(g, r.first + j, day, c);
+      for (let j = 0; j < count; j++) {
+        expect(at(edge!, j).p.distanceTo(at(first!, j).p)).toBeLessThan(1e-9);
+        if (day < 300) {
+          // before the cut the face stands open with the rim, and nothing shows: the stem runs on from the stub
+          expect(at(face!, j).p.distanceTo(at(first!, j).p)).toBeLessThan(1e-9);
+          expect(ringCut(w(face!), at(face!, j).alive)).toBe(0);
+        } else {
+          // from the cut it closes on to the centre of its first point: a flat disc, drawn as a cut face
+          expect(at(face!, j).p.distanceTo(at(first!, j).centre)).toBeLessThan(1e-9);
+          expect(ringCut(w(face!), at(face!, j).alive)).toBe(1);
+        }
+      }
+    }
+    // before the cut, the stub's tube runs to the very point the part above starts from: one piece of wood, no gap
+    const pos = g.getAttribute('position');
+    const p = (v: number) => new THREE.Vector3(pos.getX(v), pos.getY(v), pos.getZ(v));
+    expect(p(low!.at(-1)!.first).distanceTo(p(first!.first))).toBeLessThan(1e-9);
+    g.dispose();
+  });
+
   it('leaves a piece a cut took off drawn as it was: its own points and a shut end, from the cut end', () => {
     const piece: RenderStem = { ...leader(), id: 'L~cut0', parentId: 'L', removedDay: [300, 300, 300, 300, 300, 300] };
     const g = buildWoodGeometry([leader(), piece]).geometry;

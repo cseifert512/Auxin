@@ -16,7 +16,9 @@
 // Where a stem joins the one that bears it, the two are drawn as one piece of
 // wood: the stem starts inside its bearer, and swells into a collar where it
 // leaves the bearer's surface (BRANCH_COLLAR). A tube is shut at both ends, and
-// where a cut took the rest of a stem away its end shows a flat cut face.
+// where a cut took the rest of a stem away its end shows a flat cut face. A stem
+// that lived on through a join after a cut below it (`baseCutDay`) runs on from
+// its parent's end until that day, and from it shows a cut face at its base.
 import * as THREE from 'three';
 import { type RenderStem, type Sourced, provisional } from '@horti/core';
 import { hash2 } from '../util.ts';
@@ -154,7 +156,7 @@ export interface WoodGeometry {
 }
 
 /** One ring of a tube: where its stem touches its support, the way away from it, its days, radius at the end of the run in m, and how it is drawn (`ring`). */
-interface Ring {
+export interface Ring {
   c: THREE.Vector3;
   a: THREE.Vector3;
   born: number;
@@ -269,6 +271,16 @@ function withCollar(own: Ring[], bearer: Ring[]): Ring[] {
   return out;
 }
 
+/**
+ * Before the first point of a stem whose base a cut went through (`RenderStem.baseCutDay`), the face and rim of its cut
+ * face: the face stands open, with the rim, while the stem below runs on into it, and closes on to the centre on the
+ * day of the cut, as the face of the stub below does (`withCutFaces`).
+ */
+export function withBaseCutFace(own: readonly Ring[], day: number): Ring[] {
+  const first = own[0]!;
+  return [copy(first, ring.cutFace, day), copy(first, ring.cutRim), ...own];
+}
+
 /** After each point that outlives the next (a cut was made there), the rim and face of its cut face. */
 function withCutFaces(rings: Ring[]): Ring[] {
   const out: Ring[] = [];
@@ -326,9 +338,11 @@ export function buildWoodGeometry(stems: readonly RenderStem[], indexOf: (at: nu
     }
     // A piece a cut took off is drawn as it was, from the cut end, until the day it went. Any other stem starts shut:
     // inside its bearer, with a collar where it leaves it, or shut at its foot where nothing bears it.
+    // A stem that lived on through a join after a cut went through the stem below it starts with that cut's face.
     const piece = stem.id.includes('~cut');
-    const bearer = !piece && stem.parentId !== null ? byId.get(stem.parentId) : undefined;
-    let rings = piece ? own : bearer && bearer.bornDay.length > 0 ? withCollar(own, ringsOfBearer(bearer)) : [copy(own[0]!, 0), ...own];
+    const freed = stem.baseCutDay !== undefined;
+    const bearer = !piece && !freed && stem.parentId !== null ? byId.get(stem.parentId) : undefined;
+    let rings = piece ? own : freed ? withBaseCutFace(own, stem.baseCutDay!) : bearer && bearer.bornDay.length > 0 ? withCollar(own, ringsOfBearer(bearer)) : [copy(own[0]!, 0), ...own];
     if (!piece) rings = withCutFaces(rings);
     // near a join between stems, close-set rings and more sides
     const zones = joins?.get(stem.id) ?? [];

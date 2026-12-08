@@ -3,6 +3,7 @@ import type { Vec3 } from '../math/vec3.ts';
 import { summariseProvenance } from '../provenance.ts';
 import { RENDER_CONTRACT, type RenderAppendage, type RenderData, type RenderFlower, type RenderFruit, type RenderJoin, type RenderLeaf, type RenderSeason, type RenderStem, type Triple } from '../render/contract.ts';
 import type { Simulation } from './engine.ts';
+import { conductsFromState } from './join-model.ts';
 import { joinProvenance, statesOf } from './joins.ts';
 import type { OnCutPiece } from './types.ts';
 import { modelProvenance, param } from './model.ts';
@@ -105,6 +106,8 @@ export function toRenderData(sim: Simulation): RenderData {
       if (a.contact.length < 2) continue;
       // the contract has no word for a flowering side shoot yet: it is short flowering wood, which is what it calls a spur
       const stem: RenderStem = { id: a.id, plantId: plant.id, parentId: a.parent?.axisId ?? null, role: a.role, order: a.order, contact: [], away: [], bornDay: [], removedDay: [], radiusMm: [] };
+      // a part a cut left living through a join: its base is a cut face from the day of the cut
+      if (a.cutFrom) stem.baseCutDay = a.cutFrom.day;
       const away = drawnAway(sim, a.contact, a.away, a.radiusMm);
       for (let i = 0; i < a.contact.length; i++) {
         const c = a.contact[i]!;
@@ -197,7 +200,7 @@ export function toRenderData(sim: Simulation): RenderData {
       if (parted) out.partedBy = parted.day === j.partedDay ? 'cut' : 'did_not_take';
       return out;
     });
-    provenance.push(...joinProvenance(sim.joins.joins));
+    provenance.push(...joinProvenance(sim.joins.joins, { lastDay, from: conductsFromState(sim.scenario) }));
   }
 
   data.assumptions = summariseProvenance(provenance);

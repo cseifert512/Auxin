@@ -39,7 +39,7 @@ The prototype's dev server is pinned to port 5173, which another session may hol
 - **Visuals are proof.** The owners are architects and ecologists who sell buildings: every modelling step must end in something that can be rendered and shown.
 - **Height is not route length.** Reach is computed on the support graph.
 - **Nor is a height a stem length.** A main stem stops at a length only where a length of stem is published for the plant (`architecture.maxStemLengthM`, with its source). How far a plant is taken is the gardener's training plan (`TrainingPlan`: to the top of the support, or held below a height), a decision about the building and never a plant constant. How soon it gets there is a range: report what hangs on it as a band (`npm run sensitivity -- band`), not as one date.
-- **Pruning removes lineage**, not mesh: descendants, buds, organs and contacts go with the cut stem.
+- **Pruning removes lineage**, not mesh: descendants, buds, organs and contacts go with the cut stem, unless a join that conducts gives the part above another way down to roots. A cut removes whatever is left with no way down (`sim/network.ts`); a join conducts from `merged_wood`, a provisional assumption (`sim/join-model.ts`, docs/LIVING_STRUCTURE_JOINS.md).
 - **A flowering month is an envelope, not a trigger.** Never show flowers because the calendar says so.
 - **Light is not warmth.** The light model shades and nothing else. A profile's "south or west facing, sheltered" is mostly about warmth and wind, which are not modelled: report it, do not fold it into light.
 - **Mechanism traits do not transfer.** Spurs, handedness and old-wood flowering are wisteria's; each mechanism and flowering class is implemented separately.

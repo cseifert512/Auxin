@@ -5,9 +5,10 @@
  * the plants and never inside them. The plant's own graph is not touched: every stem keeps exactly one parent, and
  * a join is a second relation, "what it is joined to", that names a point on each of two stems.
  *
- * **Nothing conducts yet.** A join changes no growth, no thickening and no lineage: a cut below a join still kills
- * what is above it on that stem, as CLAUDE.md's "Pruning removes lineage" says, and the join is parted that day.
- * Step 3 of the note makes a join conduct from `merged_wood`; until then it is drawn and reported, nothing more.
+ * **It conducts from `merged_wood`** (step 3, "The network": `JOIN_CONDUCTS_FROM` in join-model.ts, provisional).
+ * Before then a join changes no growth, no thickening and no lineage: a cut below it kills what is above it on that
+ * stem, and the join is parted that day. From then on it is a way down to roots for a cut (`network.ts`), and the
+ * pipes above it go down two ways. It never changes what a stem grew from.
  *
  * What happens to a join is fixed on the day it is made, from the place it stands (`placeRng`), as fruit is: whether
  * it takes, and how many growing seasons it takes to each state, from the provisional figures for its method
@@ -18,7 +19,7 @@ import type { Calendar } from '../calendar.ts';
 import { type Vec3, addScaled, distance, lerp } from '../math/vec3.ts';
 import { type ProvenanceEntry, collectProvenance } from '../provenance.ts';
 import type { JoinState, TieRelease } from '../vocab.ts';
-import { JOIN_STATES_AHEAD, type JoinStateAhead, type JoinWay, joinTiming, joinWayKey } from './join-model.ts';
+import { JOIN_CONDUCTS_FROM, JOIN_STATES_AHEAD, PIPE_SPLIT_POWER, type JoinStateAhead, type JoinWay, joinTiming, joinWayKey } from './join-model.ts';
 import type { GrowthModel } from './model.ts';
 import { param } from './model.ts';
 import { placeRng } from './rng.ts';
@@ -76,6 +77,8 @@ export interface Join {
   bindMm: [number, number];
   /** Diameter of each stem at the join at each year's end while it stands, mm: what the tie and the report read. */
   girth: { year: number; mm: [number, number] }[];
+  /** Diameter of each stem one point below the join on its own stem, at the same year ends, mm; null where there is none. */
+  below: { year: number; mm: [number | null, number | null] }[];
 }
 
 /** A planned bind not made yet: when it was first tried, and how near each stem came on the last visit. */
@@ -109,7 +112,7 @@ const FRAMEWORK = new Set(['leader', 'lateral']);
 const centreOf = (axis: Axis, i: number): Vec3 => addScaled(axis.contact[i]!, axis.away[i]!, axis.radiusMm[i]! / 1000);
 
 /** The nearest standing point of a stem to a place. */
-function nearestPoint(axis: Axis, at: Vec3): { i: number; m: number } {
+export function nearestPoint(axis: Axis, at: Vec3): { i: number; m: number } {
   let best = { i: -1, m: Infinity };
   for (let i = 0; i < axis.alive; i++) {
     const m = distance(centreOf(axis, i), at);
@@ -234,6 +237,7 @@ export class JoinBook {
       tie,
       bindMm: [diameterAt(a), diameterAt(b)],
       girth: [],
+      below: [],
     };
     this.joins.push(join);
     for (const end of join.ends) {
@@ -245,8 +249,8 @@ export class JoinBook {
   }
 
   /**
-   * A cut kept the first `keep` points of an axis (0: the whole axis went). A join with an end at a point that went
-   * is parted that day: nothing conducts yet, so the wood above it goes as any cut wood goes, and the join with it.
+   * A cut kept the first `keep` points of an axis (0: the whole axis went), and what it took had no other way down to
+   * roots. A join with an end at a point that went is parted that day, and the tie goes with the wood.
    */
   part(axisId: string, keep: number, day: number, causeId: string): void {
     for (const end of this.endsByAxis.get(axisId) ?? []) {
@@ -258,6 +262,31 @@ export class JoinBook {
       // the tie goes with the wood: there is nothing left to hold together
       if (join.tie && join.tie.offDay === null) join.tie.offDay = day;
     }
+  }
+
+  /**
+   * A cut split an axis and what was above it lives on as an axis of its own (`network.ts`): the ends of joins on it
+   * at `keep` or beyond now stand on `toAxisId`, `keep` points lower.
+   */
+  moveEnds(fromAxisId: string, toAxisId: string, keep: number): void {
+    const stay: JoinEnd[] = [];
+    const moved: JoinEnd[] = [];
+    for (const end of this.endsByAxis.get(fromAxisId) ?? []) {
+      if (end.pointIndex < keep) {
+        stay.push(end);
+        continue;
+      }
+      end.axisId = toAxisId;
+      end.pointIndex -= keep;
+      moved.push(end);
+    }
+    this.endsByAxis.set(fromAxisId, stay);
+    if (moved.length) this.endsByAxis.set(toAxisId, [...(this.endsByAxis.get(toAxisId) ?? []), ...moved]);
+  }
+
+  /** The joins that conduct on a day, from the state `from` on. */
+  conducting(day: number, from: JoinStateAhead): Join[] {
+    return this.joins.filter((j) => conductsOn(j, day, from));
   }
 
   /** Loosen or take off the tie of a join. Returns what the log says of it. */
@@ -285,7 +314,13 @@ export class JoinBook {
     for (const join of this.joins) {
       if (join.partedDay !== null) continue;
       const mm = this.diameters(world, join);
-      if (mm) join.girth.push({ year, mm });
+      if (!mm) continue;
+      join.girth.push({ year, mm });
+      const under = (end: JoinEnd) => {
+        const axis = world.axes.get(end.axisId)!;
+        return end.pointIndex > 0 && end.pointIndex - 1 < axis.alive ? 2 * axis.radiusMm[end.pointIndex - 1]! : null;
+      };
+      join.below.push({ year, mm: [under(join.ends[0]), under(join.ends[1])] });
     }
   }
 
@@ -316,6 +351,17 @@ export function statesOf(join: Join, lastDay = Infinity): StateFrom[] {
     if (!kept.some((s) => s.state === 'parted')) kept.push({ state: 'parted', day: join.partedDay });
   }
   return kept.filter((s) => s.day <= lastDay);
+}
+
+/** The day a join begins to conduct, from the state `from` on; null where it never does (it does not take). */
+export function conductsFromDay(join: Join, from: JoinStateAhead): number | null {
+  return join.takes ? join.stateDays[from] : null;
+}
+
+/** Whether a join conducts on a day: it took, has reached the state `from`, and has not parted. */
+export function conductsOn(join: Join, day: number, from: JoinStateAhead): boolean {
+  const d = conductsFromDay(join, from);
+  return d !== null && day >= d && (join.partedDay === null || day < join.partedDay);
 }
 
 /** The state of a join on a day; null before it was made. */
@@ -366,9 +412,14 @@ export function tieBites(join: Join, cal: Calendar): { year: number; stemMm: num
   return out.map(({ year, stemMm, holdsMm }) => ({ year, stemMm, holdsMm }));
 }
 
-/** The provisional figures the joins of a run rest on: each method's row once, for each taxon it was used on. */
-export function joinProvenance(joins: readonly Join[]): ProvenanceEntry[] {
+/**
+ * The provisional figures the joins of a run rest on: each method's row once, for each taxon it was used on; and,
+ * where a join conducted by `lastDay`, the state it conducts from and how the pipes split at it.
+ */
+export function joinProvenance(joins: readonly Join[], conducted: { lastDay: number; from: JoinStateAhead } | null = null): ProvenanceEntry[] {
   const seen = new Map<string, Join>();
   for (const j of joins) seen.set(`${j.taxonId} ${joinWayKey(j.way)}`, j);
-  return [...seen].flatMap(([key, j]) => collectProvenance(`joins ${key}`, joinTiming(j.way, j.taxonId)));
+  const out = [...seen].flatMap(([key, j]) => collectProvenance(`joins ${key}`, joinTiming(j.way, j.taxonId)));
+  if (conducted && joins.some((j) => conductsOn(j, Math.min(conducted.lastDay, conductsFromDay(j, conducted.from) ?? -1), conducted.from))) out.push(...collectProvenance('joins conducting', { from: JOIN_CONDUCTS_FROM, split: PIPE_SPLIT_POWER }));
+  return out;
 }

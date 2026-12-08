@@ -332,6 +332,15 @@ export const GARDENER_EVENT = [
    * `TIE_RELEASE`.
    */
   'loosen_tie',
+  /**
+   * One stem of one plant cut through at a named place: a point, or a height above the plant's foot, on the stem the
+   * plan names (the plant's first main stem, or its stem at a join). Maps docs/LIVING_STRUCTURE_JOINS.md, "The
+   * gardener's acts", **cut at a place**: "Plant addition needs a cut at a named place below a named join". Not
+   * `hard_prune`, which takes whole axes or every stem back to a height. What the cut removes is what is left with no
+   * way down to roots; a way down may pass through a join once it conducts (`JOIN_CONDUCTS_FROM`, sim/join-model.ts).
+   * What becomes of the stub below the cut: `CUT_STUB`.
+   */
+  'cut_at',
   'thin_canopy',
   'deadhead_or_select_flowers',
   'water',
@@ -421,6 +430,18 @@ export type JoinState = (typeof JOIN_STATE)[number];
  */
 export const TIE_RELEASE = ['loosen', 'remove'] as const;
 export type TieRelease = (typeof TIE_RELEASE)[number];
+
+/**
+ * What becomes of the stub below a cut at a place (`cut_at`).
+ *   left       it stays on its roots and shoots again from below the cut, as a stub left by any hard cut does
+ *   kept_bare  it stays on its roots, and the gardener rubs off every shoot it makes, so that it carries nothing and
+ *              what it would have fed goes to the stems that are kept. How long a stub kept bare of leaves lives is
+ *              not modelled: it stands as cut
+ *   taken_out  it is dug out with its roots: in plant addition (Baubotanik) the lower stems and their containers are
+ *              taken away once what is above is joined (docs/LIVING_STRUCTURE_JOINS.md, "The techniques")
+ */
+export const CUT_STUB = ['left', 'kept_bare', 'taken_out'] as const;
+export type CutStub = (typeof CUT_STUB)[number];
 
 /**
  * What a stem that goes on thickening where it lies against the structure does to it, as the design report names it

@@ -75,6 +75,12 @@ export interface RenderStem {
   removedDay: number[];
   /** Radius of each point at the end of the run, in millimetres. */
   radiusMm: number[];
+  /**
+   * Set where a cut went through the stem below this one (its `parentId`, which it grew on from) and this part lived on
+   * through a join that conducts: the day of the cut. Before it, the stem runs on from its parent's last point, as one
+   * piece of wood (draw no collar and no shut end there); from it, its base is a cut face, as the parent's cut end is.
+   */
+  baseCutDay?: number;
 }
 
 export interface RenderLeaf {
@@ -247,8 +253,9 @@ export interface RenderJoinEnd {
 }
 
 /**
- * Two stems a gardener bound together so that they may grow into one piece of wood. Nothing conducts through it yet
- * (docs/LIVING_STRUCTURE_JOINS.md, step 2): it changes no stem, and a cut below it still takes what is above.
+ * Two stems a gardener bound together so that they may grow into one piece of wood. From merged wood (provisional) it
+ * conducts (docs/LIVING_STRUCTURE_JOINS.md, step 3): a cut below it then leaves what is above alive, drawn as a stem of
+ * its own with `baseCutDay`, and an end of the join may stand on that stem.
  *
  * What to draw, by the day `t` of the viewer's clock, from `states`, each state lasting until the next begins:
  *   held         the stems pressed together where they cross or lie side by side, and the tie (or screw) holding them

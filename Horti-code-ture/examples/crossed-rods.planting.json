@@ -17,5 +17,8 @@
       "reachM": 0.12,
       "tie": { "holdsMm": 22, "loosen": { "afterSeasons": 2, "release": "remove" } }
     }
+  ],
+  "cuts": [
+    { "id": "free-b", "plant": "rod.b", "stemAt": "crossing", "heightM": 0.5, "year": 2031, "date": "01-20", "stub": "kept_bare" }
   ]
 }

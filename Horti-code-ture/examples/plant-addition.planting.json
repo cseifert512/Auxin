@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "name": "Plant addition: three white willow rods joined, two then taken off their roots",
+  "plants": [
+    { "plantId": "rod.a", "taxonId": "salix-alba", "stationId": "foot.a" },
+    { "plantId": "rod.b", "taxonId": "salix-alba", "stationId": "foot.b" },
+    { "plantId": "rod.c", "taxonId": "salix-alba", "stationId": "foot.c" }
+  ],
+  "binds": [
+    { "id": "low", "plants": ["rod.a", "rod.b"], "at": [0.8, 0, 0.75], "year": 2028, "reachM": 0.12, "tie": { "holdsMm": 32, "loosen": { "afterSeasons": 2, "release": "remove" } } },
+    { "id": "high", "plants": ["rod.c", "rod.b"], "at": [0.8, 0, 1.25], "year": 2028, "reachM": 0.12, "tie": { "holdsMm": 22, "loosen": { "afterSeasons": 2, "release": "remove" } } }
+  ],
+  "cuts": [
+    { "id": "lift-a", "plant": "rod.a", "heightM": 0, "year": 2032, "date": "01-20", "stub": "taken_out" },
+    { "id": "lift-c", "plant": "rod.c", "heightM": 0, "year": 2032, "date": "01-20", "stub": "taken_out" }
+  ]
+}

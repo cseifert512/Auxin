@@ -65,7 +65,7 @@ Whether a join takes, and how many seasons each state takes, is drawn from the p
 
 A stem whose own base is gone but which lives on through a join keeps its own taxon's growth rules. How much the other plant's roots speed it up or hold it back is unknown, and is provisional where used.
 
-When the rule is built, `CLAUDE.md` should change with it ("Pruning removes lineage, unless a conducting join gives what is above another way down"), and the tests should name that clause.
+When the rule is built, `CLAUDE.md` should change with it ("Pruning removes lineage, unless a conducting join gives what is above another way down"), and the tests should name that clause. Built on 8 December 2026 (step 3): `CLAUDE.md` carries the rule, `sim/network.ts` applies it, and `packages/core/test/network.test.ts` names it.
 
 ## Thickening across a join
 
@@ -122,9 +122,9 @@ None of this works before a tree can be grown. A tree in living structure is led
 
 Each step ends in something that can be shown, and leaves every run without joins as it was.
 
-1. **A trained rod.** White willow first, because its evidence is best; then black willow and American sycamore, labelled provisional throughout. Led and tied on the existing engine; no joins. Ends in portraits (`npm run portrait`) of each.
-2. **The join as a thing.** The bind act, the join object, states by day from provisional timings, drawn ties and grown-over bark. Nothing conducts yet: a cut below a join still kills what is above. Ends in the first film, up to the cut.
-3. **The network.** Conducting from `merged_wood`, cuts across a join, the pipes split between two ways down. `CLAUDE.md`'s pruning rule changes with it. Ends in the first film with the cut, and the plant-addition film.
+1. **A trained rod.** *(Built 7 December 2026.)* White willow first, because its evidence is best; then black willow and American sycamore, labelled provisional throughout. Led and tied on the existing engine; no joins. Ends in portraits (`npm run portrait`) of each.
+2. **The join as a thing.** *(Built 8 December 2026, as stills of `examples/crossed-rods` in place of a film.)* The bind act, the join object, states by day from provisional timings, drawn ties and grown-over bark. Nothing conducts yet: a cut below a join still kills what is above. Ends in the first film, up to the cut.
+3. **The network.** *(Built 8 December 2026: the cut at a place, conducting from `merged_wood`, pipes split by cross-section; `examples/crossed-rods` and `examples/plant-addition`. Stills, not yet a film.)* Conducting from `merged_wood`, cuts across a join, the pipes split between two ways down. `CLAUDE.md`'s pruning rule changes with it. Ends in the first film with the cut, and the plant-addition film.
 4. **The design's bonds.** Read the bonds from the building's snapshot (through `drawings-in-code`, which joins the two), grow them, and report each bond's predicted state as a band against its plan. Ends in a report line per bond and a drawing of where the plan and the prediction part.
 5. **Later.** Scion grafts; joins between taxa; stems grown over timber; pollard, pleach, coppice; strength, which needs the join's state and size from steps 2 and 3, and figures nobody has yet (`LIVING_STRUCTURE_GAPS.md`, section 3).
 

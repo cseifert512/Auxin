@@ -90,3 +90,30 @@ export const JOIN_TIMINGS: ReadonlyMap<string, JoinTiming> = new Map(
 export function joinTiming(way: JoinWay, _taxonId: string): JoinTiming {
   return JOIN_TIMINGS.get(joinWayKey(way))!;
 }
+
+/**
+ * The state from which a join conducts: carries water up and sugars down, so that a stem cut below it lives on through
+ * its partner, and the pipes above it go down two ways (docs/LIVING_STRUCTURE_JOINS.md, "Cutting across a join", and
+ * the table "The assumptions this rests on", "State from which a join conducts"). A sensitivity run moves it a state
+ * earlier or later (its range) through `Scenario.joinConductsFrom`.
+ */
+export const JOIN_CONDUCTS_FROM: Sourced<JoinStateAhead> = provisional<JoinStateAhead>(
+  'merged_wood',
+  'When a join conducts is unknown: nothing read for the shortlist says. Merged wood is the first state in which the two stems share tissue (in a cut section the wood of the two runs together), so a join is taken to conduct from there; grown over is only bark closed outside, and a shared ring comes later still (docs/LIVING_STRUCTURE_JOINS.md, "Cutting across a join"). A choice',
+  { range: ['grown_over', 'shared_ring'] },
+);
+
+/**
+ * How the pipes coming down to a place where the wood goes down more than one way are shared between those ways: in
+ * proportion to the cross-section of each way just below the place, so that the thicker way takes more and two similar
+ * stems share about evenly. Held as the power the cross-section is raised to (1: in proportion to it). Docs
+ * docs/LIVING_STRUCTURE_JOINS.md, "Thickening across a join", and the table, "How the pipes split at a join".
+ */
+export const PIPE_SPLIT_POWER: Sourced<number> = provisional(
+  1,
+  'How the pipes split at a join is unknown. In proportion to the cross-section of each way just below it, as proposed in the note: the thicker way takes more, and two similar stems share about evenly. The one traced field figure is not against it: white willow pairs on the Munich test field have medians of 98 and 92 mm at the foot (Mylo and others 2023, in species/salix-alba/observations.json). A choice',
+  { range: [0, 2] },
+);
+
+/** The state a join conducts from, in a run: the scenario's, for a sensitivity run, or `JOIN_CONDUCTS_FROM`. */
+export const conductsFromState = (scenario: { readonly joinConductsFrom?: JoinStateAhead | undefined }): JoinStateAhead => scenario.joinConductsFrom ?? JOIN_CONDUCTS_FROM.value!;

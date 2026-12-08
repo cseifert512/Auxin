@@ -146,7 +146,9 @@ describe('the reference palette on the 15 m hemisphere, twelve years on', () => 
     // and it is in leaf in January, as the honeysuckle it replaces is
     expect(withIvy.months[0]!.leaves['north-evergreen']!).toBeGreaterThan(500);
     expect(palette.months[0]!.leaves['north-evergreen']!).toBeGreaterThan(500);
-  });
+    // it grows a twelve-year palette with ivy of its own, about a minute alone on the 16 GB laptop, so the suite's two
+    // minutes were not enough whenever anything else was running
+  }, 300_000);
 
   it('keeps five plants in leaf through January and has the rest bare', () => {
     const jan = palette.months[0]!;

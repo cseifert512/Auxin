@@ -1,15 +1,17 @@
 /**
- * The design report's account of joins between stems (docs/LIVING_STRUCTURE_JOINS.md, step 2): a line per join with
- * its method, the day it was made and its state at the end of each year; where a tie that is not loosened in time is
- * narrower than a stem it holds; and each planned bind the gardener never made, with how near the stems came.
+ * The design report's account of joins between stems (docs/LIVING_STRUCTURE_JOINS.md, steps 2 and 3): a line per join
+ * with its method, the day it was made and its state at the end of each year; where a tie that is not loosened in time
+ * is narrower than a stem it holds; each planned bind the gardener never made, with how near the stems came; each cut
+ * across a join that conducts, with what lives on through it and how the stems at the join thicken before and after;
+ * and each cut that came before its join conducts, with the day it could safely have come.
  *
  * Every state given rests on provisional figures for the method (`join-model.ts`), and the report says so with each.
  */
 import type { Calendar } from '../calendar.ts';
 import type { JoinState } from '../vocab.ts';
 import type { Simulation } from './engine.ts';
-import { JOIN_STATES_AHEAD, joinTiming } from './join-model.ts';
-import { type Join, liesOnMember, stateOn, statesOf, tieBites } from './joins.ts';
+import { JOIN_STATES_AHEAD, conductsFromState, joinTiming } from './join-model.ts';
+import { type Join, conductsFromDay, liesOnMember, stateOn, statesOf, tieBites } from './joins.ts';
 import type { Alert } from './report.ts';
 
 export interface JoinAccount {
@@ -36,6 +38,22 @@ export interface JoinAccount {
   bites: { year: number; stemMm: number; holdsMm: number }[];
   /** Always: the states rest on chosen figures, not on observation. */
   timings: 'provisional';
+  /** ISO date it conducts from (merged wood, provisional), where it takes; absent where it never does. */
+  conducts?: string;
+  /** Cuts below it whose upper part lived on through it: the stem cut, what lives on, and the stems at the join by year. */
+  cutsAcross?: CutAcross[];
+}
+
+export interface CutAcross {
+  /** The gardener's event. */
+  eventId: string;
+  date: string;
+  /** The stub that was cut, and the stem that lives on above it, which carries this join's end from then. */
+  stub: string;
+  livesOn: string;
+  lengthM: number;
+  /** Diameters of the two stems at the join, and one point below it on each, at the last year's end before the cut and each after, mm. */
+  byYear: { year: number; atMm: [number, number]; belowMm: [number | null, number | null]; after: boolean }[];
 }
 
 export interface UnmadeBind {
@@ -73,7 +91,20 @@ function accountOf(sim: Simulation, j: Join): JoinAccount {
   const tie = j.tie
     ? { holdsMm: j.tie.holds[0]!.holdsMm, framed: liesOnMember(sim, j), on: iso(cal, j.tie.onDay), loosened: j.tie.holds.slice(1).filter((w) => w.day <= lastDay).map((w) => ({ date: iso(cal, w.day), holdsMm: w.holdsMm })), off: j.tie.offDay !== null && j.tie.offDay <= lastDay ? iso(cal, j.tie.offDay) : null }
     : null;
+  const from = conductsFromState(sim.scenario);
+  const conducts = conductsFromDay(j, from);
+  const cutsAcross: CutAcross[] = sim.livedOn
+    .filter((l) => l.through.includes(j.id))
+    .map((l) => {
+      const cutYear = cal.dateOf(l.day).year;
+      const byYear = j.girth
+        .filter((g) => g.year >= cutYear - 1)
+        .map((g) => ({ year: g.year, atMm: g.mm, belowMm: j.below.find((b) => b.year === g.year)?.mm ?? ([null, null] as [null, null]), after: g.year >= cutYear }));
+      return { eventId: l.eventId, date: iso(cal, l.day), stub: l.stubId, livesOn: l.upperId, lengthM: l.lengthM, byYear };
+    });
   return {
+    ...(conducts !== null ? { conducts: iso(cal, conducts) } : {}),
+    ...(cutsAcross.length ? { cutsAcross } : {}),
     id: j.id,
     label: profile.names.label,
     stems: [j.ends[0].axisId, j.ends[1].axisId],
@@ -111,6 +142,19 @@ export function joinReport(sim: Simulation): { joins: JoinAccount[]; unmade: Unm
       });
     }
   }
+  // a cut that took a join before it conducts: what was above would have lived on through it later
+  const from = conductsFromState(sim.scenario);
+  for (const j of sim.joins.joins) {
+    if (j.partedDay === null || !j.partedBy) continue;
+    const ev = sim.events.find((e) => e.eventId === j.partedBy);
+    if (!ev) continue;
+    const when = conductsFromDay(j, from);
+    if (when !== null && when <= j.partedDay) continue;
+    const state = stateOn(j, j.partedDay - 1) ?? 'held';
+    const y = when === null ? 0 : cal.dateOf(when).year;
+    const safe = when === null ? `on its draw this join did not take (it parted on ${iso(cal, j.stateDays.grown_over)}, when it would have grown over), so it never conducts, and no cut below it leaves what is above alive. Bind again, or keep this stem on its roots` : `it is ${WORDS[state]} that day and conducts only from ${iso(cal, when)} (when it is expected to reach merged wood, on provisional figures). Cut no sooner than that, in the dormant season of ${y} to ${y + 1}, and what is above lives on through the join`;
+    alerts.push({ kind: 'cut_before_join_conducts', plantId: ev.plantId, count: 1, text: `the cut "${ev.eventId}" on ${ev.date} took join "${j.id}" with what was above it, which had no way down: ${safe}` });
+  }
   for (const u of unmade) {
     const near = (id: string, m: number | null) => (m === null ? `${id} had no stem standing` : `${id}'s nearest stem was ${m.toFixed(2)} m from the place`);
     alerts.push({ kind: 'bind_not_made', plantId: u.plants[0], count: 1, text: `the planned bind "${u.id}" was never made: on ${u.visits} visit${u.visits === 1 ? '' : 's'} from ${u.first} to ${u.last} the stems did not both reach it. On the last, ${near(u.plants[0], u.nearestM[0])} and ${near(u.plants[1], u.nearestM[1])}, and the reach is ${u.reachM.toFixed(2)} m` });
@@ -121,7 +165,7 @@ export function joinReport(sim: Simulation): { joins: JoinAccount[]; unmade: Unm
 /** The joins as lines of the plain-text report. */
 export function formatJoins(r: { joins: JoinAccount[]; unmade: UnmadeBind[] }): string[] {
   const out: string[] = [];
-  out.push('JOINS between stems: every state below rests on figures chosen for the method, not on observation. Nobody has counted how many seasons a join takes, or how many take. Nothing conducts through a join yet: a cut below one still takes what is above it');
+  out.push('JOINS between stems: every state below rests on figures chosen for the method, not on observation. Nobody has counted how many seasons a join takes, or how many take. A join is taken to conduct from merged wood, also a choice: from then a cut below it leaves what is above alive, fed through it, and before then the cut takes what is above');
   for (const a of r.joins) {
     out.push(`  ${a.id}: ${a.stems[0]} to ${a.stems[1]} (${a.label}), ${a.how.replace('_', ' ')}, ${a.heldBy}, bark ${a.bark}; bound on ${a.made}`);
     out.push(`    at the end of each year: ${a.byYear.map((y) => `${y.year} ${WORDS[y.state]}`).join(', ')}`);
@@ -132,9 +176,16 @@ export function formatJoins(r: { joins: JoinAccount[]; unmade: UnmadeBind[] }): 
       const framed = a.tie.framed ? `, round the stems and the member they lie on (it also holds the ${a.how === 'crossed' ? 'crossing' : 'pair'} to the frame)` : '';
       out.push(`    tie holding stems up to ${a.tie.holdsMm.toFixed(0)} mm${framed}, put on ${a.tie.on}${loosened.length ? `, ${loosened.join(', ')}` : ''}${a.tie.off ? `, taken off ${a.tie.off}` : ', still on at the end of the run'}${a.bites.length ? `; tighter than the stem by the end of ${a.bites[0]!.year}` : ''}`);
     }
+    if (a.conducts) out.push(`    conducts from ${a.conducts}`);
     if (a.girth.length) {
       const g = a.girth[a.girth.length - 1]!;
       out.push(`    stems at the join at the end of ${g.year}: ${g.mm.map((d) => `${d.toFixed(0)} mm`).join(' and ')}`);
+    }
+    const mm = (d: number | null) => (d === null ? 'none' : d.toFixed(0));
+    for (const c of a.cutsAcross ?? []) {
+      out.push(`    cut ${c.date} through ${c.stub} below the join (${c.eventId}): what was above, ${c.lengthM.toFixed(2)} m of stem, lives on as ${c.livesOn}, fed through this join`);
+      out.push(`      stems at the join, mm, ${a.stems.join(' and ')}: ${c.byYear.map((y) => `${y.year} ${mm(y.atMm[0])} and ${mm(y.atMm[1])}${y.after ? '' : ' (before the cut)'}`).join('; ')}`);
+      out.push(`      one point below the join on each: ${c.byYear.map((y) => `${y.year} ${mm(y.belowMm[0])} and ${mm(y.belowMm[1])}${y.after ? '' : ' (before the cut)'}`).join('; ')}`);
     }
   }
   for (const u of r.unmade) out.push(`  ${u.id}: planned between ${u.plants[0]} and ${u.plants[1]}, never made (under TO KEEP IN VIEW)`);

@@ -15,6 +15,7 @@ import { WINTER_EVERGREEN_COVER, WINTER_MONTH } from '../targets.ts';
 import type { EvidenceStatus, GardenerEventType } from '../vocab.ts';
 import type { Simulation } from './engine.ts';
 import { type JoinAccount, type UnmadeBind, formatJoins, joinReport } from './join-report.ts';
+import { conductsFromState } from './join-model.ts';
 import { joinProvenance } from './joins.ts';
 import { type LightReport, formatLight, lightReport } from './light-report.ts';
 import { modelProvenance } from './model.ts';
@@ -86,6 +87,8 @@ export type AlertKind =
   | 'tie_girdles'
   // a bind the planting plan names was never made: the stems did not both reach its place
   | 'bind_not_made'
+  // a cut took a join with what it took, before the join conducts: what is above would have lived on through it later (join-report.ts)
+  | 'cut_before_join_conducts'
   | 'crown_not_reached'
   | 'not_modelled'
   | 'part_not_modelled'
@@ -456,7 +459,7 @@ export function designReport(sim: Simulation, options: ReportOptions = {}): Desi
     for (const e of entries) if (e.basis?.startsWith('Varied for this scenario')) variations.push({ taxonId, parameter: e.path, value: e.value, basis: e.basis });
   }
   assumptions['light model'] = lit.light.assumptions;
-  if (sim.joins.joins.length) assumptions['joins between stems'] = summariseProvenance(joinProvenance(sim.joins.joins));
+  if (sim.joins.joins.length) assumptions['joins between stems'] = summariseProvenance(joinProvenance(sim.joins.joins, { lastDay: Math.max(0, sim.day), from: conductsFromState(sim.scenario) }));
 
   return {
     scenario: sim.scenario.name,
