@@ -5,7 +5,8 @@ import { describe, expect, it } from 'vitest';
 import { EVIDENCE_STATUS, RENDER_CONTRACT, type RenderData, type RenderLeaf, type RenderStem, Timber, parseMorphology, readBower, toRenderData } from '@horti/core';
 import { growPlanting } from '../src/plant/grow.ts';
 import { LEAF_CLEARANCE, STALK_CLEAR, leafVariation } from '../src/plant/leaf-pose.ts';
-import { DEFAULT_LEAF_POSE, type LeafPose, leafPoseFrom } from '../src/plant/look.ts';
+import { DEFAULT_LEAF_POSE, type LeafAsset, type LeafPose, leafPoseFrom } from '../src/plant/look.ts';
+import type { LodRecord } from '../src/plant/lod.ts';
 import { TAXON_IDS, loadLooks, lookFault, lookFor } from '../src/plant/registry.ts';
 import { growable } from '../src/plant/scenario.ts';
 import { PlantView } from '../src/plant/view.ts';
@@ -320,6 +321,87 @@ describe('a leaf of a grown plant drawn on the timber', () => {
       expect(inside, `${taxonId}: leaves drawn inside a member`).toEqual([]);
       // and hiding is the exception: nearly every leaf is swung clear rather than left out
       expect(view.leavesHidden).toBeLessThan(drawn.length / 50);
+      view.dispose();
+    });
+  }
+});
+
+// The same clause, where the timber is close set, as on the six-bay radial Bower in drawings-in-code: two deep ribs
+// 170 mm apart, a cable down the slot between them and laths across their tops every 300 mm. A thick stem lies along
+// the inner face of one rib, and a leaf stands at each of its points every way round, of three climbers whose leaves
+// are long (wisteria), broad (vine) and small (ivy). Every level of detail of every drawn blade is checked, at the
+// stem's girth on the day shown: whichever level the camera draws, none of it is in a member or the cable.
+describe('a leaf in close-set timber', () => {
+  const rect = (widthMm: number, depthMm: number) => ({ shape: 'rect', widthMm, depthMm });
+  const laths = [0.3, 0.6, 0.9, 1.2].map((x, i) => ({ id: `lath.${i}`, tier: 'sub_lattice', role: 'lath', section: rect(80, 80), material: 'glulam', points: [[x, -0.15, 1.15], [x, 0.4, 1.15]] }));
+  const described = {
+    schemaVersion: 1,
+    id: 'close-set',
+    name: 'close-set ribs',
+    frame: 'x east, y north, z up, metres',
+    members: [
+      { id: 'post', tier: 'primary', role: 'post', section: rect(150, 150), material: 'glulam', points: [[0, 0.125, 0], [0, 0.125, 0.89]] },
+      { id: 'end.0', tier: 'primary', role: 'rail', section: rect(80, 220), material: 'glulam', points: [[0, -0.04, 1], [0, 0.29, 1]] },
+      { id: 'end.1', tier: 'primary', role: 'rail', section: rect(80, 220), material: 'glulam', points: [[1.5, -0.04, 1], [1.5, 0.29, 1]] },
+      { id: 'rib.0', tier: 'primary', role: 'rib', section: rect(80, 220), material: 'glulam', points: [[0, 0, 1], [1.5, 0, 1]] },
+      { id: 'rib.1', tier: 'primary', role: 'rib', section: rect(80, 220), material: 'glulam', points: [[0, 0.25, 1], [1.5, 0.25, 1]] },
+      ...laths,
+    ],
+    cables: [{ id: 'slot', diameterMm: 4, points: [[0, 0.125, 1], [1.5, 0.125, 1]] }],
+    stations: [{ id: 'foot', position: [0.1, 0.125, 0], note: 'at the foot of the post' }],
+    viewpoints: [{ id: 'front', label: 'from the south', eye: [0.75, -3, 1.2], target: [0.75, 0.125, 1], fovDeg: 40 }],
+  };
+  const read = readBower(described, 'close-set');
+  const timber = new Timber(read.bower);
+  /** The stem: on the inner face of the first rib (y = 40 mm), half way up it, from one end to the other, 18 mm thick at its base. */
+  const points = 13;
+  const contact: number[] = [];
+  const away: number[] = [];
+  for (let i = 0; i < points; i++) {
+    contact.push(0.15 + 0.1 * i, 0.04, 1);
+    away.push(0, 1, 0);
+  }
+  const radiusMm = Array.from({ length: points }, (_, i) => 18 - i);
+  const s: RenderStem = { id: 'p/s', plantId: 'p', parentId: null, role: 'leader', order: 0, contact, away, bornDay: Array.from({ length: points }, (_, i) => 2 * i), removedDay: Array<number>(points).fill(-1), radiusMm };
+
+  for (const [taxonId, lengthM] of [['wisteria-sinensis', 0.24], ['vitis-coignetiae', 0.2], ['hedera-helix', 0.08]] as const) {
+    it(`keeps every level of detail of every blade out of the ribs, laths and cable: ${taxonId}, ${lengthM * 1000} mm leaves every way round`, () => {
+      const leaves = Array.from({ length: points }, (_, i) => DIRECTIONS.map((direction) => ({ stemId: s.id, position: [contact[3 * i]!, contact[3 * i + 1]!, contact[3 * i + 2]!] as [number, number, number], direction, lengthM, stemPoint: i }))).flat();
+      const view = new PlantView(run(taxonId, [s], leaves), materials(), { timber });
+      view.update(camera, SUMMER, 1);
+      const pools = (view as unknown as { leafPools: { asset: LeafAsset; pool: { records: (LodRecord & { a: Float32Array; leaf: RenderLeaf })[] } }[] }).leafPools;
+      const inside: string[] = [];
+      let drawn = 0;
+      const models = new Map<string, THREE.BufferGeometry>();
+      const model = (asset: LeafAsset, variant: number, lod: number) => {
+        const key = `${asset.key}/${variant}/${lod}`;
+        let g = models.get(key);
+        if (!g) models.set(key, (g = asset.make(variant, lod)));
+        return g;
+      };
+      for (const { asset, pool } of pools) {
+        for (const r of pool.records) {
+          if (!view.timeline.leafDraw(r.leaf, SUMMER).visible) continue;
+          drawn++;
+          const m = new THREE.Matrix4().fromArray(r.m);
+          const d: Drawn = { m, blade: new THREE.Quaternion(r.a[16], r.a[17], r.a[18], r.a[19]), breadth: 1 + r.a[3]!, seat: new V3(r.a[12], r.a[13], r.a[14]), geometry: model(asset, r.variant, 0) };
+          for (let lod = 0; lod < asset.lods; lod++) {
+            d.geometry = model(asset, r.variant, lod);
+            const part = d.geometry.getAttribute('aPart');
+            for (let k = 0; k < part.count; k++) {
+              if (part.getW(k) < 0) continue;
+              const v = vertex(d, k);
+              const at = timber.distance({ x: v.x, y: -v.z, z: v.y });
+              if (at < 0) inside.push(`point ${r.leaf.stemPoint} level ${lod}: ${(at * 1000).toFixed(1)} mm in`);
+            }
+          }
+        }
+      }
+      expect(drawn + view.leavesHidden).toBe(leaves.length);
+      expect(inside, `${taxonId}: blades inside the timber`).toEqual([]);
+      // nearly every leaf is turned clear rather than left out, even given every way round, into the rib, in a slot
+      // narrower than a vine leaf is long: the few left out are wedged there, with no way out that clears them
+      expect(view.leavesHidden, `${taxonId}: ${view.leavesHidden} of ${leaves.length} not drawn`).toBeLessThan(leaves.length / 25);
       view.dispose();
     });
   }

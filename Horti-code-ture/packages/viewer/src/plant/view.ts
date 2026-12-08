@@ -10,13 +10,13 @@
 // its own wood. A plant whose taxon has no models gets the stand-in, and what
 // could not be drawn is listed here so that the caption can say so.
 import * as THREE from 'three';
-import type { AppendageKind, Block, RenderAppendage, RenderData, RenderFlower, RenderFruit, RenderLeaf, RenderStem } from '@horti/core';
+import { type AppendageKind, type Block, type RenderAppendage, type RenderData, type RenderFlower, type RenderFruit, type RenderLeaf, type RenderStem, type Timber, stemRadiusM } from '@horti/core';
 import type { TexturePair } from '../textures.ts';
 import { clamp, hash2, lerp } from '../util.ts';
 import { RenderTimeline, agedShare } from './adapter.ts';
 import { LodPool, type LodRecord } from './lod.ts';
 import { bladeFrame, bladeTurn } from './hold.ts';
-import { type Keep, LEAF_CLEARANCE, type LeafSolids, type ReachPoint, checkPoints, clearStalk, droop, insert, isClear, leafVariation, reachPoints, seatOffset, swingClear } from './leaf-pose.ts';
+import { type Keep, LEAF_CLEARANCE, type ReachPoint, checkPoints, clearStalk, droop, insert, isClear, leafVariation, reachPoints, seatOffset, solidsNear, swingClear } from './leaf-pose.ts';
 import { type AppendageAsset, DEFAULT_LEAF_POSE, type FlowerAsset, type FruitAsset, type LeafAsset, type LeafTexture, type OrganModel, type Poise, type TaxonLook, type WoodLook, formOf } from './look.ts';
 import { lookFor } from './registry.ts';
 import { depthMaterial, patch } from './shaders.ts';
@@ -143,11 +143,11 @@ function geometriesOf(asset: OrganModel): THREE.BufferGeometry[][] {
 }
 /** The points of each variant of a leaf model that bound where it reaches (leaf-pose.ts), at every level of detail: kept as the geometry is. */
 const REACH = new Map<string, ReachPoint[][]>();
-/** The points of each variant of a leaf model checked against the timber (leaf-pose.ts), from its finest level, and how far it reaches. */
+/** The points of each variant of a leaf model checked against the timber (leaf-pose.ts), from every level, and how far it reaches. */
 const CHECK = new Map<string, { points: ReachPoint[]; reach: number }[]>();
 function checkOf(asset: LeafAsset): { points: ReachPoint[]; reach: number }[] {
   let c = CHECK.get(asset.key);
-  if (!c) CHECK.set(asset.key, (c = geometriesOf(asset).map((lods) => checkPoints(lods[0]!, lods[lods.length - 1]!))));
+  if (!c) CHECK.set(asset.key, (c = geometriesOf(asset).map((lods) => checkPoints(lods[0]!, lods.slice(1)))));
   return c;
 }
 function reachOf(asset: LeafAsset): ReachPoint[][] {
@@ -214,8 +214,9 @@ export class PlantView {
   /** Forms the data names that a plant's look does not have, drawn in its ordinary form: "label: leaf form "adult"". */
   readonly unknownForms: string[];
   /**
-   * Leaves the data has that are not drawn, because no swing of up to a right angle about the foot of the stalk keeps
-   * them clear of the timber and cables (leaf-pose.ts). Only where the view was given the timber.
+   * Leaves the data has that are not drawn, because no way of turning them about the foot of the stalk keeps them clear
+   * of the timber and cables (leaf-pose.ts, `swingClear`): their foot is in the timber, or wedged in an angle of it.
+   * Only where the view was given the timber.
    */
   readonly leavesHidden: number;
   private readonly wood: { geometry: THREE.BufferGeometry; triangles: number }[] = [];
@@ -235,7 +236,7 @@ export class PlantView {
    * `LEAF_CLEARANCE` of a member or cable; left out, a leaf is kept only out of the face of the support its own stem
    * lies on.
    */
-  constructor(data: RenderData, mats: PlantMaterials, { timber }: { timber?: LeafSolids } = {}) {
+  constructor(data: RenderData, mats: PlantMaterials, { timber }: { timber?: Timber } = {}) {
     this.timeline = new RenderTimeline(data);
     this.group.name = `plants:${data.scenario}`;
     this.stemSpans = data.stems.filter((s) => s.bornDay.length >= 2).map((s) => [s.bornDay[0]!, s.removedDay[0]!]);
@@ -373,9 +374,11 @@ export class PlantView {
 
     // ---- leaves ----------------------------------------------------------------
     // Each leaf stands on a point of its stem (`stemPoint`, or the nearest point to where the data puts it) and is
-    // posed there (leaf-pose.ts): turned by its own insertion, droop and twist, drawn from the place it stands; on a
-    // stretch the stem holds, turned out of the support where any of it would go behind its face; and seated with the
-    // foot of its stalk on the stem's surface, square to the stem, on the side the stalk points to.
+    // posed there (leaf-pose.ts): turned by its own insertion, droop and twist, drawn from the place it stands; turned
+    // clear of the timber and cables near it where they are given (a leaf nothing clears is not drawn, and counted in
+    // `leavesHidden`), and otherwise, on a stretch the stem holds, out of the support where any of it would go behind
+    // its face; and seated with the foot of its stalk on the stem's surface, square to the stem, on the side the stalk
+    // points to.
     const leafRecords = new Map<LeafAsset, LeafRecord[]>();
     const lookOfLeaf = new Map<LeafAsset, TaxonLook>();
     /** How many leaves have been posed at each point of each stem: the second of a pair is not the first. */
@@ -391,6 +394,19 @@ export class PlantView {
     const tipRadiusM = data.thickening.tipRadiusMm / 1000;
     const clearance = LEAF_CLEARANCE.value!;
     const lift = new V3();
+    /**
+     * The radii of the stem a leaf is checked at, from the thinnest to the thickest it is while the leaf is on it. The
+     * seat moves out by less than twice the change in radius (seatOffset), so at steps of no more than the clearance
+     * the seat moves no more than twice it between one radius checked and the next, and a leaf at least the clearance
+     * clear at each is clear all the way between. The ends first.
+     */
+    const girths = (thinnest: number, thickest: number, step: number): number[] => {
+      const n = Math.ceil((thickest - thinnest) / step);
+      if (n <= 0) return [thickest];
+      return [thinnest, thickest, ...Array.from({ length: n - 1 }, (_, k) => thinnest + ((k + 1) * (thickest - thinnest)) / n)];
+    };
+    /** The last day a leaf is on its stem point: when it falls or is cut, or that point is, or the run ends. */
+    const lastOn = (leaf: RenderLeaf, s: RenderStem, i: number) => Math.min(leaf.removedDay >= 0 ? leaf.removedDay : data.lastDay, s.removedDay[i]! >= 0 ? s.removedDay[i]! : data.lastDay);
     let hidden = 0;
     data.leaves.forEach((leaf, n) => {
       const look = looks.get(leaf.plantId);
@@ -430,8 +446,15 @@ export class PlantView {
       const variant = asset.pick(leaf.lengthM, rPick);
       const reach = reachOf(asset)[variant]!;
       const check = checkOf(asset)[variant]!;
-      const keep: Keep = timber
-        ? { away: awayUnit, reach, slack: tipRadiusM, solids: timber, check: check.points, clearance, lift: (st) => seatOffset(st, T, awayAt, lift).multiplyScalar(tipRadiusM) }
+      // the stem's radius where the leaf stands on the last day it is on: its seat moves out with it (seatOn)
+      const thickest = s ? stemRadiusM(data, s, pointIndex, lastOn(leaf, s, pointIndex)) : tipRadiusM;
+      // how far from its foot any of the leaf can be, seated on the stem at its thickest, and the timber and cables
+      // within that: where there are none, there is nothing to keep it clear of
+      const within = check.reach * leaf.lengthM * Math.max(1, v.breadth) + 2 * thickest + clearance;
+      const footAt = { x: p.x, y: -p.z, z: p.y };
+      const near = timber && timber.nearest(footAt, within).d < within ? solidsNear(timber, footAt, within) : undefined;
+      const keep: Keep = near
+        ? { away: awayUnit, reach, slack: tipRadiusM, solids: near, check: check.points, clearance, lift: (st) => seatOffset(st, T, awayAt, lift), radii: girths(tipRadiusM, thickest, clearance) }
         : { away: awayUnit, reach, slack: tipRadiusM };
       if (asset.hold) {
         const f = bladeFrame(Z, awayUnit, asset.hold, rRise, rTurn, rBearing);
@@ -441,17 +464,15 @@ export class PlantView {
         f.y.applyAxisAngle(f.z, v.twist);
         bladeTurn(m4, f, blade);
         // but a blade lying against its support is not twisted into it: it lies as its hold has it
-        if ((held || timber) && !isClear(m4, blade, v.breadth, keep)) bladeTurn(m4, plain, blade);
+        if (((held && !timber) || near) && !isClear(m4, blade, v.breadth, keep)) bladeTurn(m4, plain, blade);
       } else blade.set(0, 0, 0, 1);
-      if (timber) {
-        // nothing to keep clear of where no member or cable is within the leaf's reach of its foot
-        const within = check.reach * leaf.lengthM * v.breadth + clearance;
-        const footAt = { x: p.x, y: -p.z, z: p.y };
-        if (timber.nearest(footAt, within).d < within && swingClear(m4, blade, v.breadth, keep) === null) {
+      if (near) {
+        // a leaf that no turn takes clear of them is not drawn, and is counted
+        if (swingClear(m4, blade, v.breadth, keep) === null) {
           hidden++;
           return;
         }
-      } else if (held) swingClear(m4, blade, v.breadth, keep);
+      } else if (held && !timber) swingClear(m4, blade, v.breadth, keep);
       const a = new Float32Array(20);
       // aState.w: the blade's width, as a share of the model's, less one (zero draws it as authored)
       a[3] = v.breadth - 1;

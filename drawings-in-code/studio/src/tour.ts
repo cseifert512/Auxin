@@ -919,6 +919,7 @@ export async function startTour(o: {
         planting.set(mine === p.at ? now : tour.stand(mine, under));
         o.paper.scene.remove(plants.group);
         plants.dispose();
+        // no timber given: the timber here is moved state by state and has no core description to keep leaves out of
         plants = new PlantView(o.growth, o.materials);
         o.paper.scene.add(plants.group);
         drawnAt = p.at;

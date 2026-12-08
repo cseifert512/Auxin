@@ -301,6 +301,10 @@ port 5313.
   climbs and takes no account of the members crossing that one, so a tenth of the stem as recorded stands inside
   wood. Each such stretch is taken out by one face of the member it is in, and rests on that face from then on.
   `pipeline/solids.mjs` is the timber as solids, which this and the lines both ask.
+- the studio keeps every leaf out of the timber and cables as the simulator's viewer does: it gives the plants'
+  view the core's `Timber`, read from the same `bower.json` the run was grown on, and a leaf is swung clear about
+  its foot or turned to another way off its stem, and not drawn only if no way clears it. A tour's carried plantings have no such
+  description, and there a leaf is kept only out of the support its own stem lies on.
 - `pipeline/compare.mjs` sets the runs of a scene side by side: timber held, how, and what a visitor sees.
 - `pipeline/film.mjs` makes the films.
 - `pipeline/tour.mjs` grows a planting on each form of a tour and makes the film of it. `studio/src/tour.ts`

@@ -5,7 +5,7 @@
 // together in, and a run of the plant simulator on it (scenes/<snapshot>/). The plants are drawn by the
 // simulator's own viewer code, read in place; nothing here decides when a leaf opens or a flower falls.
 import * as THREE from 'three';
-import type { RenderData } from '@horti/core';
+import { type RenderData, Timber, readBower } from '@horti/core';
 import { clock } from '@horti/viewer/plant/adapter.ts';
 import { loadLooks } from '@horti/viewer/plant/registry.ts';
 import { shared } from '@horti/viewer/plant/shaders.ts';
@@ -120,7 +120,8 @@ const packed = LIVE && !url.has('growth');
 const grownWhole = (packed ? JSON.parse(await new Response(fetched.body!.pipeThrough(new DecompressionStream('gzip'))).text()) : await fetched.json()) as RenderData;
 const growth = touring ? touring.inSeason(grownWhole, url.get('days')) : grownWhole;
 // a ring on the ground where each plant of this planting goes in
-const bower = (await (await fetch(bowerUrl)).json()) as { stations: { id: string; position: number[] }[]; cables?: { id: string; points: number[][] }[] };
+const described = await (await fetch(bowerUrl)).json();
+const bower = described as { stations: { id: string; position: number[] }[]; cables?: { id: string; points: number[][] }[] };
 const bedsUsed = new Set(growth.plants.map((p) => p.stationId));
 paper.scene.add(drawBeds(bower.stations.filter((s) => bedsUsed.has(s.id))));
 // and any cables this version of the building has, strung once the timber stands
@@ -130,7 +131,12 @@ const steelM = (bower.cables ?? []).reduce((sum, c) => sum + c.points.slice(1).r
 paper.scene.add(steel);
 await loadLooks([...new Set(growth.plants.map((p) => p.taxonId))]);
 const plantMaterials = makePlantMaterials({ bark: (grain) => makeBarkTextures(grain), leafTex: makeLeafTexture(), ownLeafTex: makeOwnLeafTexture });
-const plants = new PlantView(growth, plantMaterials);
+// Leaves are kept out of the timber and cables, as in the simulator's viewer: no leaf is drawn into a member (the
+// timber is the growing surface, Horti-code-ture CLAUDE.md). The solids are the core's, read from the same converted
+// description the run was grown on and the cables above are drawn from, in its frame (z up, metres); the view turns
+// them into the drawing's (x, z, -y) itself. A turn through the forms draws a planting carried onto timber that moves
+// and was grown on another building, which has no description here: there a leaf is kept only out of its own support.
+const plants = new PlantView(growth, plantMaterials, touring ? {} : { timber: new Timber(readBower(described, builtAs).bower) });
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 if (LIVE && !url.has('portraits')) coarsenLeaves((plants as any).leafPools);
 paper.scene.add(plants.group);

@@ -15,18 +15,24 @@
 //               along `away` (render/contract.ts), and the stalk leaves the
 //               surface one radius further on, square to the stem, on the side
 //               it points to
-//   clearance   where the timber and cables are given (`LeafSolids`, the
-//               core's Timber), no drawn point of a blade or stalk comes
-//               within LEAF_CLEARANCE of a member or cable: a leaf that would
-//               is swung about its foot by the smallest angle that clears it
-//               (in CLEAR_STEP steps), and one that nothing up to CLEAR_MOST
-//               clears is not drawn. Without them, on a stretch the stem holds
-//               (`away` not zero), no part of the leaf goes behind the face of
-//               the support at its foot. Either way the leaf's direction in
-//               the render data is left as it is: the turn is the drawing's
+//   clearance   where the timber and cables are given (the core's Timber,
+//               measured near each leaf by `solidsNear`), no vertex of a blade
+//               at any level of detail, nor the stalk's far half, comes within
+//               LEAF_CLEARANCE of a member or cable, with the leaf seated on
+//               its stem as thin and as thick as it is while the leaf is on
+//               it. A leaf that would is swung about its foot by the smallest
+//               angle that clears it (in CLEAR_STEP steps up to CLEAR_MOST),
+//               and failing that its stalk is turned to the nearest of
+//               CLEAR_WAYS ways round its foot that clears it, rolled about
+//               itself. One that no way clears is not drawn: its foot is in
+//               the timber, or wedged in an angle of it. Without the timber,
+//               on a stretch the stem holds (`away` not zero), no part of the
+//               leaf goes behind the face of the support at its foot. Either
+//               way the leaf's direction in the render data is left as it is:
+//               the turn is the drawing's
 // All in three.js axes (y up).
 import * as THREE from 'three';
-import { type Sourced, provisional } from '@horti/core';
+import { type Sourced, type Timber, blockDistance, provisional } from '@horti/core';
 import { hash2 } from '../util.ts';
 import type { LeafPose } from './look.ts';
 
@@ -196,6 +202,19 @@ export function clearance(points: readonly ReachPoint[], instance: THREE.Matrix4
 /** Steps and limit of the turn that takes a leaf clear of its support: drawing detail. */
 const CLEAR_STEP = 3 * DEG;
 const CLEAR_MOST = 90 * DEG;
+/**
+ * Where those turns do not clear a leaf of the timber, the ways its stalk may be turned to instead: directions spread
+ * evenly over the sphere (a Fibonacci lattice, about 9 degrees apart), each tried with the leaf rolled about its stalk
+ * by each of `CLEAR_ROLLS`. Drawing detail.
+ */
+const CLEAR_WAYS = 480;
+const CLEAR_ROLLS = [0, 45, -45, 90, -90, 135, -135, 180].map((d) => d * DEG);
+const WAYS: THREE.Vector3[] = Array.from({ length: CLEAR_WAYS }, (_, i) => {
+  const y = 1 - (2 * (i + 0.5)) / CLEAR_WAYS;
+  const r = Math.sqrt(1 - y * y);
+  const turn = i * Math.PI * (3 - Math.sqrt(5));
+  return new V3(Math.cos(turn) * r, y, Math.sin(turn) * r);
+});
 
 /**
  * What leaves are kept out of: the timber and cables of the Bower as solids, in the core's frame (z up). The core's
@@ -205,6 +224,45 @@ const CLEAR_MOST = 90 * DEG;
 export interface LeafSolids {
   nearest(p: { x: number; y: number; z: number }, reach?: number): { d: number };
   normal(p: { x: number; y: number; z: number }): { x: number; y: number; z: number };
+}
+
+/**
+ * The pieces of the timber and cables near one leaf, as solids: those within `reach` of its foot (core frame, m), and
+ * as far again as a check looks past the clearance. A leaf posed many ways is measured against these alone, not
+ * looked up in the whole building each time; for every point within `reach` of the foot the answer is the same.
+ */
+export function solidsNear(timber: Timber, at: { x: number; y: number; z: number }, reach: number): LeafSolids {
+  // nearest the foot first, each with the least distance from the foot to anything of it: a piece further from the
+  // foot than the point asked about is, and as far again as the nearest found so far, is not nearer that point
+  const pieces = timber
+    .within(at, reach + LOOK_M)
+    .map(({ block }) => ({ b: block, from: Math.max(0, Math.hypot(at.x - block.mid.x, at.y - block.mid.y, at.z - block.mid.z) - block.ball) }))
+    .sort((a, b) => a.from - b.from);
+  const nearest = (p: { x: number; y: number; z: number }, most = 0.25) => {
+    let d = most;
+    const out = Math.hypot(p.x - at.x, p.y - at.y, p.z - at.z);
+    for (const { b, from } of pieces) {
+      if (from > out + d) break;
+      const dx = p.x - b.mid.x;
+      const dy = p.y - b.mid.y;
+      const dz = p.z - b.mid.z;
+      const lim = d + b.ball;
+      if (lim > 0 && dx * dx + dy * dy + dz * dz >= lim * lim) continue;
+      d = Math.min(d, blockDistance(b, p));
+    }
+    return { d };
+  };
+  return {
+    nearest,
+    // the way the distance grows fastest: out of what is nearest
+    normal(p) {
+      const h = 1e-4;
+      const at = (dx: number, dy: number, dz: number) => nearest({ x: p.x + dx, y: p.y + dy, z: p.z + dz }, 1).d;
+      const n = { x: at(h, 0, 0) - at(-h, 0, 0), y: at(0, h, 0) - at(0, -h, 0), z: at(0, 0, h) - at(0, 0, -h) };
+      const l = Math.hypot(n.x, n.y, n.z);
+      return l > 0 ? { x: n.x / l, y: n.y / l, z: n.z / l } : { x: 0, y: 0, z: 1 };
+    },
+  };
 }
 
 /**
@@ -218,11 +276,13 @@ export const LEAF_CLEARANCE: Sourced<number> = provisional(0.003, 'A drawing ass
  * The points of a leaf model that are checked against the timber. Of each blade (the vertices that share a pivot and
  * come and go together): the two edges furthest across it (x), its tip and its foot (z), its highest and lowest point
  * (y), and the vertex nearest its middle, on the midrib. Of each stalk or rachis: its far end, and the vertex nearest
- * half way to it. Nothing at the foot of the leaf itself (within `FOOT_SHARE` of its reach), which stands on the stem,
- * against what the stem lies on.
+ * half way to it. Then every vertex of every blade of `g` and of each of `lods` (its other levels of detail), each
+ * place once: whichever level is drawn, a face of a member that a blade would cross is met at a vertex of it, and the
+ * coarser levels are not the finest's vertices (their blades are chords of its curl). Nothing at the foot of the leaf
+ * itself (within `FOOT_SHARE` of its reach), which stands on the stem, against what the stem lies on.
  * With the radius of the furthest vertex from the leaf's foot, in model units: how far the leaf can reach.
  */
-export function checkPoints(g: THREE.BufferGeometry, across?: THREE.BufferGeometry): { points: ReachPoint[]; reach: number } {
+export function checkPoints(g: THREE.BufferGeometry, lods: readonly THREE.BufferGeometry[] = []): { points: ReachPoint[]; reach: number } {
   const position = g.getAttribute('position');
   const part = g.getAttribute('aPart');
   const parts = new Map<string, number[]>();
@@ -286,15 +346,19 @@ export function checkPoints(g: THREE.BufferGeometry, across?: THREE.BufferGeomet
     pivot: part ? new V3(part.getX(i), part.getY(i), part.getZ(i)) : new V3(),
     blade: part ? part.getW(i) >= 0 : false,
   }));
-  // and every vertex of the blades of `across` (the coarsest model): spread over each blade, so that a lath or a cable
-  // passing under the middle of a blade, between its edges and its midrib, is met too
-  if (across) {
-    const ap = across.getAttribute('position');
-    const aq = across.getAttribute('aPart');
+  // and every vertex of the blades of every level: spread over each blade, so that a lath or a cable passing under the
+  // middle of a blade, between its edges and its midrib, is met too
+  const seen = new Set(points.map((s) => `${s.p.x},${s.p.y},${s.p.z}`));
+  for (const each of [g, ...lods]) {
+    const ap = each.getAttribute('position');
+    const aq = each.getAttribute('aPart');
     for (let i = 0; i < ap.count; i++) {
       if (aq && aq.getW(i) < 0) continue;
       const p = new V3().fromBufferAttribute(ap, i);
-      if (p.lengthSq() > near) points.push({ p, pivot: aq ? new V3(aq.getX(i), aq.getY(i), aq.getZ(i)) : new V3(), blade: true });
+      const key = `${p.x},${p.y},${p.z}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      points.push({ p, pivot: aq ? new V3(aq.getX(i), aq.getY(i), aq.getZ(i)) : new V3(), blade: true });
     }
   }
   return { points, reach };
@@ -317,8 +381,14 @@ export interface Keep {
   solids?: LeafSolids;
   check?: readonly ReachPoint[];
   clearance?: number;
-  /** Where the foot of the stalk stands off the contact line once seated, for a stalk leaving in a given direction (three.js frame). */
+  /**
+   * Where the foot of the stalk stands off the contact line once seated, per metre of the stem's radius, for a stalk
+   * leaving in a given direction (three.js frame); and the radii of the stem the leaf is checked at. The seat follows
+   * the stem as it thickens (seatOn in view.ts), so a leaf is checked where it stands at each of them, from the stem's
+   * thinnest to its thickest while the leaf is on it, close enough together that it is clear between them too.
+   */
   lift?: (stalk: THREE.Vector3) => THREE.Vector3;
+  radii?: readonly number[];
 }
 
 /** Core frame from three.js: (x, -z, y). */
@@ -339,19 +409,17 @@ function clearOf(instance: THREE.Matrix4, blade: THREE.Quaternion, breadth: numb
   let least = Infinity;
   if (keep.solids && keep.check) {
     const clear = keep.clearance ?? 0;
-    const lift = keep.lift ? keep.lift(new V3(0, 0, 1).transformDirection(instance)) : new V3();
+    const by = keep.lift ? keep.lift(new V3(0, 0, 1).transformDirection(instance)) : new V3();
+    const lift = new V3();
     // The distance to the timber changes no faster than the point moves: a point within the margin of one already
     // found clear of it is clear too, and is not looked up.
-    const anchor = new V3();
-    let margin = -Infinity;
-    for (const s of keep.check) {
+    const anchors: { at: THREE.Vector3; margin: number }[] = [];
+    for (const r of keep.radii ?? [0]) for (const s of keep.check) {
+      lift.copy(by).multiplyScalar(r);
       leafPoint(s, instance, blade, breadth, v).add(lift);
-      if (margin > 0 && v.distanceTo(anchor) <= margin) continue;
+      if (anchors.some(({ at, margin }) => v.distanceToSquared(at) <= margin * margin)) continue;
       const d = keep.solids.nearest(core(v), clear + LOOK_M).d - clear;
-      if (d > margin) {
-        margin = d;
-        anchor.copy(v);
-      }
+      if (d > 0) anchors.push({ at: v.clone(), margin: d });
       if (d < least) {
         least = d;
         worst.copy(v).sub(foot);
@@ -390,8 +458,11 @@ export function isClear(instance: THREE.Matrix4, blade: THREE.Quaternion, breadt
  * stem holds a support, the stalk is never turned to less than `STALK_CLEAR` out from it. All of this is fixed by
  * where the leaf stands: nothing is drawn at random.
  *
- * Returns the angle turned (radians; zero where it was clear as posed), or null where nothing up to a right angle
- * clears it. With solids, such a leaf is not drawn; without, it is left at the turn that brought it nearest.
+ * With solids, where none of those turns clears it, the stalk is turned to each of `CLEAR_WAYS` ways round its foot,
+ * the nearest way first, and the leaf rolled about it by each of `CLEAR_ROLLS`.
+ *
+ * Returns the angle turned (radians; zero where it was clear as posed), or null where nothing clears it. With solids,
+ * such a leaf is not drawn; without, it is left at the turn that brought it nearest.
  */
 export function swingClear(instance: THREE.Matrix4, blade: THREE.Quaternion, breadth: number, keep: Keep): number | null {
   const worst = new V3();
@@ -421,6 +492,28 @@ export function swingClear(instance: THREE.Matrix4, blade: THREE.Quaternion, bre
       const clear = clearOf(instance, blade, breadth, keep, w, o, keep.solids !== undefined);
       if (clear >= 0) return angle;
       if (clear > best.clear) best = { axis, angle, clear };
+    }
+  }
+  // Against the timber, where those do not clear it: the stalk turned to any way round its foot (`WAYS`), the nearest
+  // way to where it was first, by the shortest turn there, and rolled about itself. A leaf on a stem in the angle
+  // between two members, or between a member and a cable, is turned out through the opening there.
+  if (keep.solids) {
+    const ways = WAYS.map((way) => ({ way, angle: Math.acos(Math.max(-1, Math.min(1, way.dot(stalk)))) }))
+      .filter(({ way, angle }) => angle > CLEAR_MOST && (!held || way.dot(keep.away) >= STALK_CLEAR))
+      .sort((a, b) => a.angle - b.angle);
+    const roll = new THREE.Matrix4();
+    const axis = new V3();
+    for (const { way, angle } of ways) {
+      axis.crossVectors(stalk, way);
+      // straight back on itself: about any line square to it
+      if (axis.lengthSq() < 1e-12) axis.set(Math.abs(stalk.x) < 0.9 ? 1 : 0, Math.abs(stalk.x) < 0.9 ? 0 : 1, 0).cross(stalk);
+      axis.normalize();
+      turn.makeRotationAxis(axis, angle);
+      for (const by of CLEAR_ROLLS) {
+        roll.makeRotationAxis(way, by);
+        instance.copy(start).setPosition(0, 0, 0).premultiply(turn).premultiply(roll).setPosition(foot);
+        if (clearOf(instance, blade, breadth, keep, w, o, true) >= 0) return angle;
+      }
     }
   }
   turn.makeRotationAxis(best.axis, best.angle);
