@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Green spread storyboard</title>
+<meta name="claude:search" content="A storyboard for a second version of a scroll-driven intro animation, in which the boxes of a drawn city round a planted park turn into curved timber buildings full of plants: shops under timber vaults, a woven tower of balconies, a terraced hill of hanging gardens, a tree house tower. Eight beats with scroll position, camera, change and sound, a measured plan of the block, ink elevations of three buildings, six proposed building generators and open questions. Looks like an architect's storyboard sheet: white paper, navy ink, sage and honey.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400&display=swap" rel="stylesheet">
+<style>
+/* VOICE work, but this one is meant to be fun: a design storyboard for one reader, plain and exact
+   IDEA an architect's storyboard sheet: ink elevations pinned up first, the plan and frames beside, the kit of generators below
+   PICTURE three ink elevations of the new buildings at one scale, then the measured plan that shows each beat
+   COLOUR white paper, navy ink, sage for what grows, honey for new timber, grey for the drawn city
+   TYPE Instrument Sans for text, Plex Mono only inside the drawings
+   LAYOUT laptop: title, the three drawings in a row, questions, beats beside a sticky plan, kit, table; phone: all stacked */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0c1120);--ink:light-dark(#081126,#e8ebf2);--soft:light-dark(#4a5265,#a9b0c0);--grey:light-dark(#9aa1ad,#5d6577);--rule:light-dark(#dfe2e8,#262e42);--sage:light-dark(#5f8450,#8db27a);--sagefill:light-dark(#e3ecdc,#1b2a1c);--honey:light-dark(#a06a28,#d9a05a);--honeyfill:light-dark(#f3e3cc,#3a2a16);--panel:light-dark(#f5f6f3,#121829)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Instrument Sans",system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(24px,3.5vw,52px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(32px,4.4vw,48px);line-height:1.05;letter-spacing:-.02em;margin:0 0 12px;text-wrap:balance;font-weight:600}
+h2{font-size:28px;line-height:1.1;letter-spacing:-.01em;margin:0 0 14px;font-weight:600;text-wrap:balance}
+h3{font-size:18px;margin:0 0 6px;font-weight:600}
+p{margin:0 0 12px;max-width:68ch}
+.lede{font-size:18px;color:var(--soft);max-width:72ch}
+.note{font-size:14px;color:var(--soft)}
+.trio{display:grid;grid-template-columns:minmax(0,24fr) minmax(0,33fr) minmax(0,17fr);gap:20px;align-items:end;margin-top:24px}
+.trio figure{margin:0;display:flex;flex-direction:column;gap:10px;height:100%;justify-content:flex-end}
+.trio .el{background:var(--panel);border-radius:4px;padding:10px 8px 4px;display:flex;align-items:flex-end;justify-content:center}
+.trio svg{display:block;height:auto;max-width:100%}
+figcaption{font-size:15px}
+figcaption b{display:block;font-size:17px}
+.qs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px}
+.q{border-top:3px solid var(--ink);padding-top:12px}
+.q b{display:block;font-size:17px;margin-bottom:6px;line-height:1.3}
+.q p{font-size:15px;margin:0 0 8px}
+.rec{color:var(--sage);font-weight:500}
+.board{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:32px;align-items:start}
+.plan{position:sticky;top:16px;background:var(--panel);border:1px solid var(--rule);border-radius:4px}
+.fig{position:relative;height:min(78vh,700px);min-height:360px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;padding:10px 14px;border-top:1px solid var(--rule);font-size:13px;color:var(--soft)}
+.legend i{display:inline-block;width:14px;height:10px;margin-right:6px;vertical-align:-1px;border:1.5px solid}
+ol.beats{list-style:none;margin:0;padding:0;display:grid;gap:12px}
+.beat{border:1px solid var(--rule);border-radius:4px;padding:14px 16px;cursor:pointer;outline:none;transition:border-color .15s}
+.beat:hover,.beat:focus-visible{border-color:var(--soft)}
+.beat.on{border-color:var(--ink);box-shadow:inset 4px 0 0 var(--honey)}
+.bhead{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.bn{font-weight:600;font-size:22px;width:1.2em}
+.bhead h3{margin:0}
+.pct{margin-left:auto;font-variant-numeric:tabular-nums;color:var(--soft);font-size:14px;white-space:nowrap}
+.tag{font-size:13px;color:var(--soft);border:1px solid var(--rule);border-radius:3px;padding:0 6px}
+.track{position:relative;height:4px;background:var(--rule);margin:10px 0 12px;border-radius:2px}
+.track i{position:absolute;top:0;bottom:0;background:var(--ink);border-radius:2px}
+dl{margin:0;display:grid;grid-template-columns:7.5em minmax(0,1fr);gap:4px 12px;font-size:15px}
+dt{color:var(--soft)}
+dd{margin:0}
+.kit{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px 22px}
+.gen{border-top:1px solid var(--ink);padding-top:10px;font-size:15px}
+.gen p{margin:0 0 6px}
+.gen .k{color:var(--soft)}
+.tag2{display:inline-block;font-size:13px;padding:1px 8px;border-radius:3px;margin-bottom:6px}
+.today{background:var(--sagefill);color:var(--sage)}
+.newwork{background:var(--honeyfill);color:var(--honey)}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px}
+ul.args{margin:0;padding-left:18px}
+ul.args li{margin-bottom:10px;max-width:68ch}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--rule);vertical-align:top}
+th{font-weight:500;color:var(--soft)}
+td.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+svg text{font:1.05px "IBM Plex Mono",monospace;fill:var(--soft)}
+.old{fill:none;stroke:var(--grey);stroke-width:.09;stroke-dasharray:.5 .35}
+.gl{stroke:var(--ink);stroke-width:.14}
+.tim path,.tim line{fill:none;stroke:var(--honey);stroke-width:.12;stroke-linecap:round}
+.wv path{stroke-width:.1}
+.tree path{stroke-width:.1}
+.bk path{fill:none;stroke:var(--honey);stroke-width:.06;opacity:.3}
+.slab{stroke:var(--ink);stroke-width:.2}
+.frame{stroke:var(--ink);stroke-width:.16}
+.glz{stroke:var(--grey);stroke-width:.05}
+.rim{stroke:var(--honey);stroke-width:.2}
+.pod{fill:var(--bg);fill-opacity:.7;stroke:var(--ink);stroke-width:.08}
+.vine,.vine path{fill:none;stroke:var(--sage);stroke-width:.07}
+.lf{fill:var(--sage);opacity:.85}
+.trunk{fill:none;stroke:var(--ink);stroke-width:.1}
+.crown{fill:var(--sagefill);stroke:var(--sage);stroke-width:.06;opacity:.9}
+.ink circle,.ink path{fill:none;stroke:var(--ink);stroke-width:.07}
+.dim{stroke:var(--soft);stroke-width:.05}
+@media(max-width:900px){.trio{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.trio figure:nth-child(2){grid-column:1/-1;order:-1}.board{grid-template-columns:minmax(0,1fr)}.plan{position:relative;top:0}.fig{height:62vh}.kit{grid-template-columns:repeat(2,minmax(0,1fr))}.two{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.trio,.qs,.kit{grid-template-columns:minmax(0,1fr)}dl{grid-template-columns:minmax(0,1fr)}dt{margin-top:6px}.fig{height:420px;min-height:0}table{font-size:13px}th,td{padding:6px 4px}}
+@media(prefers-reduced-motion:reduce){.beat{transition:none}}
+</style>
+</head>
+<body>
+<section class="band"><div class="wrap">
+<h1>The green spreads: what the boxes become</h1>
+<p class="lede">The boxes round the park turn into Bower buildings. People still live in them and the shops are still at street level, but the shops sit under timber vaults, the flats look out through a woven skin full of climbers, terraces pour gardens down toward the park, and the tallest box becomes a tree. Doing this properly means new building generators in bower-blender; six are below. Three of the buildings are drawn here at their real height, at one scale, with the box each replaces dashed behind. Nothing is built yet.</p>
+<div class="trio">
+ <figure><div class="el" id="skC"></div><figcaption><b>C, the Basket</b>The tall wall on the park's east side, seen from the park. Seven floors of flats inside a woven skin that pinches at the waist and bellies out, so the balconies in the gap get wider as you go up. It flares into a crown over a roof garden at 26.6 m. Shops and a café under the vaults at the bottom.</figcaption></figure>
+ <figure><div class="el" id="skE"></div><figcaption><b>E, the Cascade</b>The long block north of the park, seen from the park. Three terraces step back toward the sun, each with its own run of vaults to sit under, and gardens trailing over every edge onto the windows below. A long room on top. Shops under the vaults along the street.</figcaption></figure>
+ <figure><div class="el" id="skL"></div><figcaption><b>L, the Tree House</b>The tallest box (31.5 m) becomes the tallest tree. Four root bundles gather into a trunk, and five floors of homes branch off it on Y-shaped forks, turning round it. A crown of branches over a roof garden. A shop between the roots.</figcaption></figure>
+</div>
+<p class="note" style="margin-top:14px">My drawings of what the new generators would make, not output from them: I was asked not to run Blender while another session finishes the intro. Every curve stands for a timber member; the real ones keep the rules the room generator already checks.</p>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap">
+<h2>Two things to decide</h2>
+<div class="qs">
+ <div class="q"><b>1. Where does the green stop?</b><p>As drawn, all sixteen buildings round the park turn, with L last, and the city beyond them in the fog stays as an ink drawing, so you can see where the green stops. Or should it keep going into the fog?</p><p class="rec">I'd stop it there. The edge between timber and drawing is a great picture, and it keeps the frame rate.</p></div>
+ <div class="q"><b>2. Where does the sound come from?</b><p>This is a company site, so recordings with a non-commercial clause are out, and most on xeno-canto have one (each recording sets its own). That leaves CC0 or CC BY recordings, a bought library, or recording our own in a real garden. Also: what is <i>audio/Midrib - Canopy Sound.mp3</i> in the website repo, and what is its licence?</p><p class="rec">I'd record our own for the close sounds and fill in with CC0.</p></div>
+</div>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap">
+<h2>Eight beats, top of the scroll to the bottom</h2>
+<p class="note">Pick a beat to see it on the plan: where the camera is and which buildings have turned. Percentages are of the new, longer scroll track. Beats 1 to 3 are the present intro, unchanged.</p>
+<div class="board">
+ <ol class="beats" id="beats"><li class="beat" data-n="1" tabindex="0"><div class="bhead"><span class="bn">1</span><h3>Under the crown</h3><span class="pct">0–9%</span><span class="tag">as now</span></div><div class="track"><i style="left:0%;width:9%"></i></div><dl><dt>Camera</dt><dd>As now: on the deck at the pool's edge, looking over the water to the seep.</dd><dt>What changes</dt><dd>Nothing. A small sound control sits in the lower corner, off.</dd><dt>What we hear</dt><dd>Silence until the control is pressed, then over three seconds: the pool close by, a wren in the crown overhead, leaves.</dd></dl></li>
+<li class="beat" data-n="2" tabindex="0"><div class="bhead"><span class="bn">2</span><h3>Out through the gate</h3><span class="pct">9–20%</span><span class="tag">as now</span></div><div class="track"><i style="left:9%;width:11%"></i></div><dl><dt>Camera</dt><dd>As now: down the channel, out through the main gate, onto the crossing, looking back.</dd><dt>What changes</dt><dd>Nothing.</dd><dt>What we hear</dt><dd>The water falls behind you. A blackbird on the gate arch. The street itself is silent: the paper city makes no sound.</dd></dl></li>
+<li class="beat" data-n="3" tabindex="0"><div class="bhead"><span class="bn">3</span><h3>The rise</h3><span class="pct">20–36%</span><span class="tag">as now</span></div><div class="track"><i style="left:20%;width:16%"></i></div><dl><dt>Camera</dt><dd>As now: backs away south over the crossing and rises to the wide view. The city turns from shaded to ink.</dd><dt>What changes</dt><dd>As now, except the title line waits for the end.</dd><dt>What we hear</dt><dd>The garden thins and gathers below you into one small place in the middle of the sound.</dd></dl></li>
+<li class="beat" data-n="4" tabindex="0"><div class="bhead"><span class="bn">4</span><h3>First stir</h3><span class="pct">36–44%</span></div><div class="track"><i style="left:36%;width:8%"></i></div><dl><dt>Camera</dt><dd>Holds the wide view. Still when the scroll stops: no drift.</dd><dt>What changes</dt><dd>Two birds leave the Bower's crown and land on A, the low building west of the park. A's ink thins from the ground up; at its foot the first rib bundles are drawn in the city's own ink.</dd><dt>What we hear</dt><dd>Two chirps leave the middle and travel left with the birds.</dd></dl></li>
+<li class="beat" data-n="5" tabindex="0"><div class="bhead"><span class="bn">5</span><h3>Street first</h3><span class="pct">44–56%</span></div><div class="track"><i style="left:44%;width:12%"></i></div><dl><dt>Camera</dt><dd>Swings west and comes down to 30 m, so A is seen raking with the park behind it.</dd><dt>What changes</dt><dd>Every building starts at the street. A becomes the market hall: its vaults drawn up their curves, then timber; stalls and a café come out under them and a walk opens along its ridge. Then arcades run along every shopfront round the park, so the pavements are covered and planted before anything rises. People come out under them.</dd><dt>What we hear</dt><dd>A robin on A's ridge, leaves in its climbers. Sound appears where green appears.</dd></dl></li>
+<li class="beat" data-n="6" tabindex="0"><div class="bhead"><span class="bn">6</span><h3>Ring two</h3><span class="pct">56–70%</span></div><div class="track"><i style="left:56%;width:14%"></i></div><dl><dt>Camera</dt><dd>Rises and turns clockwise over the north side to the north-east, looking back south-west across C to the park.</dd><dt>What changes</dt><dd>C weaves itself up from its arcade a band at a time: tight almond holes low, opening as they climb, balconies appearing in the gap between weave and glass, the crown flaring over a roof garden. E steps down toward the park in vaulted terraces with gardens pouring over every edge. D splits into two slim baskets with a bridge between them. B gets a woven skin and two rooms on its roof. Once, a loose flock crosses close to the camera.</dd><dt>What we hear</dt><dd>The chorus thickens source by source, each placed on its building. The flock's wingbeats pass close, once.</dd></dl></li>
+<li class="beat" data-n="7" tabindex="0"><div class="bhead"><span class="bn">7</span><h3>Everyone</h3><span class="pct">70–86%</span></div><div class="track"><i style="left:70%;width:16%"></i></div><dl><dt>Camera</dt><dd>At its highest, from the south-east, wide: the whole neighbourhood.</dd><dt>What changes</dt><dd>F to K and the outer ring turn. H and I become a pair of tree houses with a planted bridge between them. G opens a vaulted street through the middle of its long block. Roof gardens everywhere. Only L, the tallest box, still stands in ink, and beyond the neighbourhood the city in the fog stays drawn.</dd><dt>What we hear</dt><dd>A wide bed of song over the green. The drawn parts stay silent.</dd></dl></li>
+<li class="beat" data-n="8" tabindex="0"><div class="bhead"><span class="bn">8</span><h3>The last tree</h3><span class="pct">86–100%</span></div><div class="track"><i style="left:86%;width:14%"></i></div><dl><dt>Camera</dt><dd>Crosses north to L and comes to rest on one of its balconies, 24 m up, looking south-west over the whole green neighbourhood to the first Bower.</dd><dt>What changes</dt><dd>L turns last: the tallest box becomes the tallest tree, roots gathering into a trunk, homes branching off it floor by floor. A robin lands on the rail. The title line comes up and the scene dissolves into the page, as the present one does.</dd><dt>What we hear</dt><dd>The robin close; leaves; the pool far off in the park. Fades out with the dissolve.</dd></dl></li></ol>
+ <div class="plan"><div class="fig" id="fig"><svg id="plan" aria-label="Plan of the park and the buildings round it"></svg></div>
+ <div class="legend"><span><i style="border-color:var(--sage);background:var(--sagefill)"></i>park</span><span><i style="border-color:var(--honey);background:var(--honeyfill)"></i>turned to timber</span><span><i style="border-color:var(--grey)"></i>still drawn</span><span><i style="border-color:var(--ink);border-style:dashed;background:none"></i>growth rings</span><span id="camnote"></span></div></div>
+</div>
+</div></section>
+
+<section class="band" style="background:var(--panel)"><div class="wrap">
+<h2>Six building generators</h2>
+<p>Each one is a new generator in bower-blender: a recipe with a few controls that draws every member as a named curve, so a building can be shaped by hand or by an agent and still be made. One already exists; the rest are new work.</p>
+<div class="kit"><div class="gen"><span class="tag2 newwork">New</span><h3>Arcade</h3><p>A run of pointed vaults on bundled piers along a street front. Shops behind the glass, the pavement under cover, climbers on the piers.</p><p><span class="k">Controls:</span> bay width, spring and apex, depth, how it turns a corner</p><p><span class="k">Grows from:</span> the room generator's arches and the long hall's spine</p><p><span class="k">Used on:</span> every building</p></div><div class="gen"><span class="tag2 newwork">New</span><h3>Basket</h3><p>A woven skin on a curved outline, standing off the glass. The gap is balconies; the weave carries the climbers. Tight low, open high, flaring into a crown over a roof garden.</p><p><span class="k">Controls:</span> outline (waist, belly, flare), strands each way, turns, how fast it opens, stand-off</p><p><span class="k">Grows from:</span> the spiral lattice, taken off the crown and wrapped round a whole building</p><p><span class="k">Used on:</span> B, C, D (twin towers), K (flat), N, O</p></div><div class="gen"><span class="tag2 newwork">New</span><h3>Cascade</h3><p>Terraces stepping back toward the sun, each with its own run of vaults to sit under, gardens trailing over every edge.</p><p><span class="k">Controls:</span> floors per step, setback, how the terrace ends round off, vault rhythm, planter depth</p><p><span class="k">Grows from:</span> the arcade, repeated up the building</p><p><span class="k">Used on:</span> E, G, J, M</p></div><div class="gen"><span class="tag2 newwork">New</span><h3>Tree house</h3><p>Root bundles that gather into a trunk and branch, floor by floor, into homes on Y-shaped forks turning round it. A crown of branches over a roof garden.</p><p><span class="k">Controls:</span> roots, where they gather, floor levels and turn, cantilever, crown spread</p><p><span class="k">Grows from:</span> the grove study's bundle, fan and branch moves</p><p><span class="k">Used on:</span> H, I, L, P</p></div><div class="gen"><span class="tag2 newwork">New</span><h3>Bridge</h3><p>An arch made by two: branches from neighbouring buildings meet over the street and carry a planted walk.</p><p><span class="k">Controls:</span> the two anchors, rise, deck width, rail</p><p><span class="k">Grows from:</span> the grove study's arch between two trees</p><p><span class="k">Used on:</span> H to I, D's twin towers, B to E across the street</p></div><div class="gen"><span class="tag2 today">Exists today</span><h3>Roof room</h3><p>The room generator as it is, set on a roof or the ground: domes, flared crowns and long halls as roof gardens, cafés and the market hall.</p><p><span class="k">Controls:</span> everything the room generator has now</p><p><span class="k">Grows from:</span> itself</p><p><span class="k">Used on:</span> A (the market hall), B, E, F</p></div></div>
+<p class="note" style="margin-top:18px">They keep the rules the room generator already checks: laps notched flush on one layer, never stacked; no bend tighter than a joiner can make; every member a named curve. The floors are straight timber slabs, which reads as its own layer behind the weave. Timber this tall and this curved needs an engineer, but the generators would never draw something that can't be made. I'd build the arcade and the basket first: between them they make most of what you see in beats 5 and 6.</p>
+</div></section>
+
+<section class="band"><div class="wrap two">
+<div>
+<h2>How it moves</h2>
+<ul class="args">
+<li><b>The street goes first.</b> Every building starts at its shopfronts, so the pavements are covered and planted before anything rises. It reads as people moving in, not as special effects.</li>
+<li><b>The drawing becomes the building.</b> Each member is first drawn in the city's own ink along its real curve, foot first at pen speed, then turns to timber. The box's lines fade from the ground up as the timber passes them. No morphing: a box can't turn into a weave without looking like rubber.</li>
+<li><b>The scroll starts things, the clock finishes them.</b> Birds, wind and people run all the time. Growth only finishes the step the scroll began, over a few seconds. Scrolling back ungrows.</li>
+<li><b>Sound comes only from green.</b> The paper city is silent. Each building brings its own birds and leaves as its plants arrive.</li>
+<li><b>Birds:</b> at most about ten on screen, on ribs, crowns and rails that exist in the model; one close pass by a flock per scroll-through.</li>
+<li><b>The camera never drifts.</b> When the scroll stops, it holds still and only the world moves.</li>
+</ul>
+</div>
+<div>
+<h2>Assumptions and budget</h2>
+<ul class="args">
+<li><b>British garden birds.</b> The hollow is planted like a British garden (Graham Thomas honeysuckle, rose 'The Generous Gardener', Clematis 'Etoile Violette'), so robin, wren, blackbird, blue tit, goldfinch, house sparrow. Say if the city is somewhere else.</li>
+<li><b>Load after the first frame, ring by ring.</b> Far buildings come in as ink lines only, which is cheap and matches the drawn city; members are instanced where they repeat.</li>
+<li><b>Phone tier:</b> the nearer two rings fully built, the rest as lines, four birds, the same sound. New fallback stills at beats 5 to 8.</li>
+<li><b>Measured footing.</b> The people audit extended to balconies, terraces, arcades and kerbside beds; birds checked against the surfaces they land on.</li>
+<li><b>Not done yet:</b> no Blender run and no headless renders, so no real views of the new buildings and no frame-rate numbers.</li>
+</ul>
+</div>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap">
+<h2>What every box becomes</h2>
+<p class="note">Measured from public/world/city.glb: separate buildings in the drawn meshes, height from ground to top, footprint as the smallest rectangle round the base. Plan metres from the Bower's centre, x east, y north. The park plot calls A the 10 m building and C's west face the 27 m wall; the model says 8.4 m and 24.9 m. G is split across two of the model's meshes and counted once.</p>
+<div class="scroll"><table><thead><tr><th></th><th>Centre x, y</th><th>Footprint m</th><th>Height m</th><th>From Bower m</th><th>Becomes</th></tr></thead><tbody><tr><td><b>A</b></td><td class="num">-37, 11</td><td class="num">18.6 × 7.5</td><td class="num">8.4</td><td class="num">38</td><td>Market hall: stalls and a café under a long hall's vaults, a walk along its ridge</td></tr><tr><td><b>B</b></td><td class="num">-20, 37</td><td class="num">30 × 15</td><td class="num">15</td><td class="num">42</td><td>Arcade of shops, three floors of flats in a gentle basket, a domed room and a flared one on the roof</td></tr><tr><td><b>C</b></td><td class="num">40, 14</td><td class="num">28.9 × 24</td><td class="num">24.9</td><td class="num">43</td><td>The Basket: the park's wall woven into a tower of balconies (drawn above)</td></tr><tr><td><b>D</b></td><td class="num">22, -39</td><td class="num">30.1 × 16.9</td><td class="num">28.2</td><td class="num">45</td><td>Two slim baskets on one arcade, a bridge between them at 17 m</td></tr><tr><td><b>E</b></td><td class="num">15, 47</td><td class="num">33.5 × 16.1</td><td class="num">28.2</td><td class="num">50</td><td>The Cascade: vaulted terraces with hanging gardens, facing the park (drawn above)</td></tr><tr><td><b>F</b></td><td class="num">-35, -45</td><td class="num">25.1 × 10.7</td><td class="num">18.3</td><td class="num">57</td><td>Arcade with homes under one long vault above</td></tr><tr><td><b>G</b></td><td class="num">-11, 59</td><td class="num">46.4 × 16</td><td class="num">24.9</td><td class="num">60</td><td>A long cascade with a vaulted street through its middle</td></tr><tr><td><b>H</b></td><td class="num">-1, -60</td><td class="num">12.9 × 9.8</td><td class="num">18.3</td><td class="num">60</td><td>Tree house, bridged to I</td></tr><tr><td><b>I</b></td><td class="num">-23, -58</td><td class="num">10.4 × 8</td><td class="num">18.3</td><td class="num">62</td><td>Tree house, bridged to H</td></tr><tr><td><b>J</b></td><td class="num">-44, 54</td><td class="num">18.3 × 12</td><td class="num">25.5</td><td class="num">69</td><td>Cascade facing the park</td></tr><tr><td><b>K</b></td><td class="num">-56, -51</td><td class="num">25.4 × 6.4</td><td class="num">25.5</td><td class="num">75</td><td>A flat basket: homes one room deep, every one with a balcony in the weave</td></tr><tr><td><b>L</b></td><td class="num">35, 68</td><td class="num">16 × 12.2</td><td class="num">31.5</td><td class="num">77</td><td>The Tree House, the tallest tree, last to turn (drawn above)</td></tr><tr><td><b>M</b></td><td class="num">-48, -61</td><td class="num">33 × 10.1</td><td class="num">22.5</td><td class="num">78</td><td>Cascade over an arcade</td></tr><tr><td><b>N</b></td><td class="num">-64, 47</td><td class="num">16.3 × 14.1</td><td class="num">16.5</td><td class="num">80</td><td>A squat round basket</td></tr><tr><td><b>O</b></td><td class="num">69, 51</td><td class="num">23.9 × 20</td><td class="num">28.2</td><td class="num">86</td><td>A stepped hill with a room on top</td></tr><tr><td><b>P</b></td><td class="num">-73, 47</td><td class="num">14.1 × 13.8</td><td class="num">19.5</td><td class="num">87</td><td>A short, wide tree house</td></tr></tbody></table></div>
+</div></section>
+
+<script>
+{
+const D = {"plot":{"edge":[[-7.5,-23.8],[-6.2,-23.7],[-5.1,-23.2],[-4,-22.5],[-3.1,-21.7],[-2.1,-20.9],[-1.2,-20.1],[-0.2,-19.3],[0.8,-18.5],[1.7,-17.7],[2.7,-16.9],[3.7,-16.1],[4.6,-15.3],[5.6,-14.5],[6.5,-13.7],[7.5,-13],[8.5,-12.2],[9.4,-11.4],[10.3,-10.5],[10.9,-9.4],[11.7,-8.4],[12.6,-7.5],[13.7,-6.9],[14.9,-6.6],[16.1,-6.5],[17.4,-6.3],[18.5,-5.8],[19.5,-5.1],[20.7,-4.7],[21.9,-4.3],[22.9,-3.6],[23.7,-2.6],[24.1,-1.5],[24.3,-0.2],[24.5,1],[24.6,2.3],[24.7,3.5],[24.9,4.7],[25,6],[25.2,7.2],[25.3,8.5],[25.4,9.7],[25.6,11],[25.7,12.2],[25.9,13.4],[25.8,14.7],[25.4,15.9],[24.7,16.9],[23.7,17.6],[22.5,18],[21.2,18],[20,18],[18.7,18],[17.5,18],[16.2,18],[15,18],[13.7,18],[12.5,18],[11.2,18],[10,18],[8.7,18],[7.5,18],[6.2,18],[5,18],[3.7,18],[2.5,18],[1.2,18],[0,18],[-1.3,18],[-2.5,18],[-3.8,18],[-5,18],[-6.3,18],[-7.5,18],[-8.8,18],[-10,18],[-11.3,18],[-12.5,18],[-13.8,18],[-15,18],[-16.3,18],[-17.5,18],[-18.8,18],[-20,18],[-21.3,18],[-22.5,18],[-23.7,17.6],[-24.7,16.9],[-25.4,15.8],[-25.8,14.7],[-25.9,13.4],[-25.5,12.2],[-24.9,11.1],[-24.7,9.9],[-24.9,8.7],[-25.4,7.5],[-25.9,6.4],[-26.5,5.3],[-27,4.1],[-27.6,3],[-28.3,2],[-28.8,0.9],[-28.9,-0.4],[-28.6,-1.6],[-27.9,-2.6],[-27.1,-3.6],[-26.3,-4.5],[-25.5,-5.5],[-24.7,-6.4],[-23.9,-7.4],[-23.1,-8.3],[-22.2,-9.3],[-21.4,-10.2],[-20.6,-11.2],[-19.8,-12.1],[-19,-13.1],[-18.2,-14],[-17.3,-15],[-16.5,-15.9],[-15.7,-16.9],[-14.9,-17.8],[-14.1,-18.8],[-13.3,-19.7],[-12.5,-20.6],[-11.6,-21.6],[-10.8,-22.5],[-9.8,-23.2],[-8.6,-23.7]],"lines":{"sw_back_of_kerb":[[-3.62,-35.52],[-50.18,18.6]],"se_back_of_kerb":[[15.01,-10.63],[-7.06,-28.88]],"turn_back_of_kerb":[[22.37,-8.21],[15.06,-10.6]],"east_road_back_of_kerb":[[80,-8.2],[22.42,-8.2]],"se_road_centre":[[16.9,-14],[-3.9,-31.2]],"se_road_face_near":[[14.67,-11.3],[-6.13,-28.5]],"wall_27m_west":[[24.94,-5.58],[27.65,18.58]],"building_10m_footprint":[[-46.86,11.76],[-34.85,4.32],[-30.04,3.56],[-26.69,10.45],[-43.51,18.65]],"promenade_south_edge_y":18.5},"prom":[[-53.44,30],[-47.03,18.5],[90.32,18.5],[90.32,30]],"gates":[[[-2.12,-20.92],[0.57,-18.69]],[[-1.26,18.02],[-3.76,18.02]],[[21.4,-4.43],[23.42,-3.03]],[[-18.82,-13.26],[-17.19,-15.15]]]},"blds":[{"id":"A","x":-36.8,"y":11.1,"len":18.6,"wid":7.5,"ang":154,"h":8.4,"d":38.4,"ring":1,"hull":[[-46.8,11.8],[-30.4,3.8],[-30.1,3.7],[-26.9,10.1],[-26.8,10.4],[-27.1,10.5],[-43.2,18.4],[-43.5,18.5],[-43.6,18.3],[-46.6,12.1]]},{"id":"B","x":-20.2,"y":36.7,"len":30,"wid":15,"ang":178,"h":15,"d":41.9,"ring":2,"hull":[[-35.6,29.8],[-5.7,28.7],[-5.7,29],[-5.2,43.4],[-5.1,43.7],[-35,44.8],[-35.6,30.1]]},{"id":"C","x":40.2,"y":14.3,"len":28.9,"wid":24,"ang":0,"h":24.9,"d":42.7,"ring":2,"hull":[[25,-5.5],[51.2,-5.5],[53.9,18.2],[53.9,18.5],[27.7,18.5]]},{"id":"D","x":22.1,"y":-39.1,"len":30.1,"wid":16.9,"ang":22,"h":28.2,"d":44.9,"ring":2,"hull":[[11.4,-52.6],[11.8,-52.5],[31.4,-44.4],[31.6,-44.3],[32.8,-25.6],[32.3,-25.8],[12.6,-33.9],[11.4,-52.2]]},{"id":"E","x":14.8,"y":47.2,"len":33.5,"wid":16.1,"ang":176,"h":28.2,"d":49.5,"ring":2,"hull":[[-2.5,40.5],[30.6,38],[30.9,38],[30.9,38.3],[32,53.7],[32.1,54],[-1,56.4],[-1.3,56.4],[-2.5,40.8]]},{"id":"F","x":-35.3,"y":-44.9,"len":25.1,"wid":10.7,"ang":126,"h":18.3,"d":57.1,"ring":3,"hull":[[-47.1,-39.4],[-46.8,-39.7],[-30,-55.5],[-29.9,-55.6],[-29.7,-55.6],[-23.6,-53.2],[-37.5,-34.4],[-37.7,-34.2]]},{"id":"G","x":-10.8,"y":58.9,"len":46.4,"wid":16,"ang":177,"h":24.9,"d":59.8,"ring":3,"hull":[[-34.5,52],[11.8,49.7],[11.8,50],[12.6,65.7],[-33.4,68],[-33.7,68],[-33.8,67.7]]},{"id":"H","x":-1.1,"y":-60,"len":12.9,"wid":9.8,"ang":39,"h":18.3,"d":60,"ring":3,"hull":[[-9,-60.1],[-8.9,-60.6],[-1,-66.2],[-0.9,-66.1],[6.7,-59.9],[7,-59.7],[6.7,-59.4],[-1.2,-53.8]]},{"id":"I","x":-22.5,"y":-57.7,"len":10.4,"wid":8,"ang":32,"h":18.3,"d":62,"ring":3,"hull":[[-29,-57.1],[-23.8,-62.9],[-23.7,-63.1],[-23.4,-63],[-16.3,-58.6],[-16,-58.4],[-16.2,-58.1],[-21.2,-52.6],[-21.3,-52.4],[-21.5,-52.5]]},{"id":"J","x":-43.7,"y":53.5,"len":18.3,"wid":12,"ang":157,"h":25.5,"d":69.1,"ring":4,"hull":[[-54.4,51.5],[-37.8,44.6],[-37.5,44.5],[-33,55.3],[-32.9,55.5],[-49.5,62.4],[-49.8,62.6],[-49.9,62.3],[-54.3,51.8]]},{"id":"K","x":-55.7,"y":-50.8,"len":25.4,"wid":6.4,"ang":14,"h":25.5,"d":75.4,"ring":4,"hull":[[-68.8,-50.7],[-64.5,-56],[-64.4,-56.2],[-64.2,-56.1],[-42.6,-50.8],[-42.9,-50.4],[-47,-45.4],[-68.4,-50.6]]},{"id":"L","x":35.3,"y":67.9,"len":16,"wid":12.2,"ang":69,"h":31.5,"d":76.6,"ring":4,"hull":[[26.7,62.7],[37.8,58.4],[38.1,58.3],[38.2,58.6],[43.8,73.2],[43.5,73.3],[32.8,77.5],[32.5,77.6],[32.4,77.3]]},{"id":"M","x":-48.1,"y":-61,"len":33,"wid":10.1,"ang":0,"h":22.5,"d":77.7,"ring":4,"hull":[[-64.6,-56],[-52.8,-66],[-52.7,-66.1],[-31.6,-66.1],[-32.2,-65.5],[-43.5,-56]]},{"id":"N","x":-63.8,"y":47.3,"len":16.3,"wid":14.1,"ang":170,"h":16.5,"d":79.5,"ring":4,"hull":[[-73,41.8],[-57.3,39.1],[-57,39.1],[-56.9,39.4],[-54.6,52.9],[-70.3,55.6],[-70.6,55.6],[-70.7,55.3],[-72.9,42.1]]},{"id":"O","x":69.2,"y":50.5,"len":23.9,"wid":20,"ang":0,"h":28.2,"d":85.7,"ring":4,"hull":[[57.3,40.5],[81.2,40.5],[81.2,60.5],[57.3,60.5]]},{"id":"P","x":-73.1,"y":47.2,"len":14.1,"wid":13.8,"ang":77,"h":19.5,"d":87,"ring":4,"hull":[[-81.3,41.9],[-81,41.9],[-68,38.8],[-64.9,52.2],[-64.8,52.5],[-77.9,55.5],[-78.2,55.6],[-81.3,42.2]]}],"beats":[{"n":1,"name":"Under the crown","cam":{"p":[3.5,-0.45,1.6],"t":[-3.6,2.2]},"grown":0},{"n":2,"name":"Out through the gate","cam":{"p":[4.3,-25.9,1.7],"t":[-5.1,-2.8]},"grown":0},{"n":3,"name":"The rise","cam":{"p":[-16,-54,60],"t":[-4,-8]},"grown":0},{"n":4,"name":"First stir","cam":{"p":[-16,-54,60],"t":[-4,-8]},"grown":0.4},{"n":5,"name":"Street first","cam":{"p":[-62,-22,30],"t":[-30,14]},"grown":1.15},{"n":6,"name":"Ring two","cam":{"p":[58,52,48],"t":[20,5]},"grown":2.1},{"n":7,"name":"Everyone","cam":{"p":[70,-95,115],"t":[-10,10]},"grown":3.85},{"n":8,"name":"The last tree","cam":{"p":[29,63,25.6],"t":[0,0]},"grown":4}],"piers":[[-3.1,-5.369],[3.1,-5.369],[6.2,0],[3.1,5.369],[-3.1,5.369],[-6.2,0]]};
+const svg = document.getElementById("plan"), fig = document.getElementById("fig");
+const camnote = document.getElementById("camnote");
+let active = 6;
+const frac = (b, g) => b.id === "L" ? (g >= 4 ? 1 : 0) : Math.max(0, Math.min(1, g - (b.ring - 1)));
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+function draw() {
+  const W = fig.clientWidth, H = fig.clientHeight;
+  if (!W || !H) return;
+  const x0 = -90, x1 = 90, y0 = -100, y1 = 82, m = 14;
+  const k = Math.min((W - 2 * m) / (x1 - x0), (H - 2 * m) / (y1 - y0));
+  const ox = (W - k * (x1 - x0)) / 2 - k * x0, oy = (H - k * (y1 - y0)) / 2 + k * y1;
+  const P = (p) => `${(ox + p[0] * k).toFixed(1)},${(oy - p[1] * k).toFixed(1)}`;
+  const poly = (pts) => pts.map(P).join(" ");
+  const beat = D.beats.find((b) => b.n === active);
+  const ink = css("--ink"), grey = css("--grey"), sage = css("--sage"), sagefill = css("--sagefill"), honey = css("--honey"), honeyfill = css("--honeyfill"), soft = css("--soft"), bg = css("--bg");
+  let s = `<style>#plan text{font:${W < 520 ? 11 : 13}px "Instrument Sans",sans-serif;paint-order:stroke;stroke:${bg};stroke-width:4px}</style>`;
+  for (const [name, l] of Object.entries(D.plot.lines)) if (Array.isArray(l) && !/wall|building/.test(name)) s += `<polyline points="${poly(l)}" fill="none" stroke="${grey}" stroke-width="1.2"/>`;
+  s += `<polygon points="${poly(D.plot.prom)}" fill="none" stroke="${grey}" stroke-width="1" stroke-dasharray="3 3"/>`;
+  s += `<polygon points="${poly(D.plot.edge)}" fill="${sagefill}" stroke="${sage}" stroke-width="1.5"/>`;
+  [40, 52, 64].forEach((r, i) => {
+    s += `<circle cx="${ox}" cy="${oy}" r="${r * k}" fill="none" stroke="${ink}" stroke-opacity=".35" stroke-dasharray="2 5"/>`;
+    const a = -Math.PI / 4 - i * .05;
+    if (W >= 420) s += `<text x="${ox + Math.cos(a) * r * k + 4}" y="${oy + Math.sin(a) * r * k}" fill="${soft}">ring ${i + 1}</text>`;
+  });
+  for (const b of D.blds) {
+    const g = frac(b, beat.grown);
+    s += `<polygon points="${poly(b.hull)}" fill="${g > 0 ? honeyfill : "none"}" fill-opacity="${g > 0 ? .35 + .65 * g : 0}" stroke="${g > 0 ? honey : grey}" stroke-width="${g > 0 ? 2 : 1.2}"/>`;
+    s += `<text x="${ox + b.x * k}" y="${oy - b.y * k + 5}" text-anchor="middle" fill="${g > 0 ? honey : soft}" font-weight="600">${b.id}</text>`;
+  }
+  s += `<polygon points="${poly(D.piers)}" fill="${honeyfill}" stroke="${honey}" stroke-width="2"/>`;
+  const c = beat.cam, e = [ox + c.p[0] * k, oy - c.p[1] * k], t = [ox + c.t[0] * k, oy - c.t[1] * k];
+  const a = Math.atan2(t[1] - e[1], t[0] - e[0]), L = Math.max(40, Math.hypot(t[0] - e[0], t[1] - e[1]));
+  const cone = [a - .42, a + .42].map((q) => `${(e[0] + Math.cos(q) * L).toFixed(1)},${(e[1] + Math.sin(q) * L).toFixed(1)}`);
+  s += `<polygon points="${e[0].toFixed(1)},${e[1].toFixed(1)} ${cone.join(" ")}" fill="${ink}" fill-opacity=".07" stroke="${ink}" stroke-opacity=".5" stroke-dasharray="3 3"/>`;
+  s += `<circle cx="${e[0]}" cy="${e[1]}" r="6" fill="${ink}"/><circle cx="${e[0]}" cy="${e[1]}" r="2.4" fill="${bg}"/>`;
+  const right = e[0] > W - 170;
+  s += `<text x="${e[0] + (right ? -10 : 10)}" y="${e[1] + (e[1] > H - 30 ? -10 : 18)}" text-anchor="${right ? "end" : "start"}" fill="${ink}">beat ${beat.n}, eye ${c.p[2]} m up</text>`;
+  const sx = m + 4, sy = H - m - 6;
+  s += `<line x1="${sx}" y1="${sy}" x2="${sx + 50 * k}" y2="${sy}" stroke="${ink}" stroke-width="2"/><text x="${sx}" y="${sy - 8}" fill="${soft}">50 m</text>`;
+  s += `<path d="M${m + 8} ${m + 30} l0 -24 m-6 8 l6 -8 l6 8" fill="none" stroke="${ink}" stroke-width="1.6"/><text x="${m + 3}" y="${m + 46}" fill="${soft}">N</text>`;
+  svg.innerHTML = s;
+  camnote.textContent = `beat ${beat.n}: ${beat.name.toLowerCase()}`;
+}
+const items = [...document.querySelectorAll(".beat")];
+function pick(n) { active = n; items.forEach((li) => li.classList.toggle("on", +li.dataset.n === n)); draw(); }
+items.forEach((li) => {
+  li.addEventListener("click", () => pick(+li.dataset.n));
+  li.addEventListener("focus", () => pick(+li.dataset.n));
+  li.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); pick(+li.dataset.n); } });
+});
+const ro = new ResizeObserver(draw); ro.observe(fig);
+const mo = new MutationObserver(draw); mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw);
+pick(active);
+// Elevation and section sketches for the new building types. Metres, y up, drawn as -y. Returns SVG strings.
+// Runs in the page and in node (look2.cjs). Needs D (the measured buildings).
+function makeSketches(D) {
+const f = (v) => +v.toFixed(2);
+const pd = (pts) => "M" + pts.map((p) => f(p[0]) + " " + f(-p[1])).join(" L");
+const line = (x1, y1, x2, y2, c = "") => `<line${c ? ` class="${c}"` : ""} x1="${f(x1)}" y1="${f(-y1)}" x2="${f(x2)}" y2="${f(-y2)}"/>`;
+let seed = 7;
+const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+// profile: radius at height, through [[y, r]] points, Hermite with averaged tangents
+function prof(pts, y) {
+  if (y <= pts[0][0]) return pts[0][1];
+  if (y >= pts[pts.length - 1][0]) return pts[pts.length - 1][1];
+  let i = 0; while (pts[i + 1][0] < y) i++;
+  const p0 = pts[Math.max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[Math.min(pts.length - 1, i + 2)];
+  const h = p2[0] - p1[0], t = (y - p1[0]) / h;
+  const m1 = (p2[1] - p0[1]) / (p2[0] - p0[0]) * h, m2 = (p3[1] - p1[1]) / (p3[0] - p1[0]) * h;
+  const t2 = t * t, t3 = t2 * t;
+  return (2 * t3 - 3 * t2 + 1) * p1[1] + (t3 - 2 * t2 + t) * m1 + (-2 * t3 + 3 * t2) * p2[1] + (t3 - t2) * m2;
+}
+function arch(x0, x1, spring, apex, y = 0) {
+  const m = (x0 + x1) / 2, w = x1 - x0, rise = apex - spring;
+  return `<path d="M${f(x0)} ${f(-(y + spring))} C${f(x0)} ${f(-(y + spring + rise * 0.55))} ${f(m - w * 0.2)} ${f(-(y + apex - rise * 0.14))} ${f(m)} ${f(-(y + apex))} C${f(m + w * 0.2)} ${f(-(y + apex - rise * 0.14))} ${f(x1)} ${f(-(y + spring + rise * 0.55))} ${f(x1)} ${f(-(y + spring))}"/>`;
+}
+function bundle(x, y0, y1, n = 3, gap = 0.14) { let s = ""; for (let k = 0; k < n; k++) { const o = (k - (n - 1) / 2) * gap; s += line(x + o, y0, x + o, y1); } return s; }
+// arcade: pointed vaults on bundled piers along a street front, shop glass set back behind
+function arcade(x0, x1, bays, spring, apex, y = 0) {
+  let s = "", g = "";
+  const w = (x1 - x0) / bays;
+  for (let i = 0; i <= bays; i++) s += bundle(x0 + i * w, y, y + spring, 3);
+  for (let i = 0; i < bays; i++) {
+    s += arch(x0 + i * w, x0 + (i + 1) * w, spring, apex, y);
+    for (const d of [-1, 1]) s += `<path d="M${f(x0 + i * w + (d > 0 ? 0 : w))} ${f(-(y + spring))} Q${f(x0 + i * w + (d > 0 ? 0.25 : w - 0.25))} ${f(-(y + apex - 0.2))} ${f(x0 + i * w + (d > 0 ? w * 0.3 : w * 0.7))} ${f(-(y + apex + 0.05))}"/>`;
+    for (let k = 1; k < 4; k++) g += line(x0 + i * w + k * w / 4, y, x0 + i * w + k * w / 4, y + spring - 0.2, "glz");
+  }
+  return `<g class="glzg">${g}</g><g class="tim">${s}</g>`;
+}
+function person(x, y = 0, s = 1) { return `<g class="ink"><circle cx="${f(x)}" cy="${f(-(y + 1.58 * s))}" r="${f(0.13 * s)}"/><path d="M${f(x)} ${f(-(y + 1.45 * s))} L${f(x)} ${f(-(y + 0.85 * s))} M${f(x - 0.18 * s)} ${f(-y)} L${f(x)} ${f(-(y + 0.85 * s))} L${f(x + 0.16 * s)} ${f(-y)} M${f(x - 0.25 * s)} ${f(-(y + 1.05 * s))} L${f(x)} ${f(-(y + 1.35 * s))} L${f(x + 0.22 * s)} ${f(-(y + 1.0 * s))}"/></g>`; }
+function sitter(x, y = 0) { return `<g class="ink"><circle cx="${f(x)}" cy="${f(-(y + 1.2))}" r="0.13"/><path d="M${f(x)} ${f(-(y + 1.07))} L${f(x)} ${f(-(y + 0.48))} L${f(x + 0.45)} ${f(-(y + 0.48))} L${f(x + 0.45)} ${f(-y)} M${f(x - 0.3)} ${f(-(y + 0.45))} L${f(x + 0.2)} ${f(-(y + 0.45))}"/></g>`; }
+function table(x, y = 0) { return `<g class="ink"><path d="M${f(x - 0.4)} ${f(-(y + 0.75))} L${f(x + 0.4)} ${f(-(y + 0.75))} M${f(x)} ${f(-(y + 0.75))} L${f(x)} ${f(-y)}"/></g>`; }
+function tuft(x, y, w = 1.2) { let s = ""; for (let a = x - w / 2; a < x + w / 2; a += 0.35) s += `<path d="M${f(a)} ${f(-y)} q${f(0.1 + rnd() * 0.2)} ${f(-(0.5 + rnd() * 0.6))} ${f(0.35)} ${f(-(0.7 + rnd() * 0.5))}"/>`; return `<g class="vine">${s}</g>`; }
+function hang(x, y, len) { let d = `M${f(x)} ${f(-y)}`; for (let t = 0.4; t < len; t += 0.4) d += ` L${f(x + Math.sin(t * 2.3 + x) * 0.12)} ${f(-(y - t))}`; return `<path class="vine" d="${d}"/><ellipse class="lf" cx="${f(x)}" cy="${f(-(y - len))}" rx="0.18" ry="0.1"/>`; }
+function tree(x, y, h) {
+  let s = `<path class="trunk" d="M${f(x)} ${f(-y)} Q${f(x + 0.2)} ${f(-(y + h * 0.35))} ${f(x)} ${f(-(y + h * 0.55))}"/>`;
+  for (let k = 0; k < 7; k++) { const a = k / 7 * Math.PI * 2; s += `<circle class="crown" cx="${f(x + Math.cos(a) * h * 0.2)}" cy="${f(-(y + h * 0.72 + Math.sin(a) * h * 0.12))}" r="${f(h * (0.17 + rnd() * 0.06))}"/>`; }
+  return s;
+}
+function vineUp(pts) { // a climber along a list of points, leaves on alternate sides
+  let d = pd(pts), lv = "";
+  for (let i = 2; i < pts.length; i += 3) lv += `<ellipse class="lf" cx="${f(pts[i][0] + (i % 2 ? 0.3 : -0.3))}" cy="${f(-pts[i][1])}" rx="0.3" ry="0.15"/>`;
+  return `<path class="vine" d="${d}"/>${lv}`;
+}
+// woven skin on a surface of revolution: strands of both hands, tighter low, opening as they climb.
+// Returns back strands, front strands and climbers separately so floors can sit between them.
+function weave(cx, y0, y1, P, { n = 14, turns = 0.95, k = 2, climb = [] } = {}) {
+  let back = "", front = "", vines = "";
+  for (const hand of [1, -1]) for (let i = 0; i < n; i++) {
+    const th0 = 2 * Math.PI * i / n + (hand > 0 ? 0 : Math.PI / n);
+    let seg = [], vis = null, cseg = [];
+    const reach = (climb.find((c) => c[0] === i && c[1] === hand) || [])[2] || 0;
+    const flush = () => { if (seg.length > 1) { if (vis) front += `<path d="${pd(seg)}"/>`; else back += `<path d="${pd(seg)}"/>`; } seg = []; };
+    for (let y = y0; y <= y1 + 1e-6; y += 0.2) {
+      const t = (y - y0) / (y1 - y0), ph = turns * 2 * Math.PI * (0.3 * t + 0.7 * (1 - Math.pow(1 - t, k)));
+      const a = th0 + hand * ph, r = prof(P, y), x = cx + r * Math.sin(a), v = Math.cos(a) > 0;
+      if (vis !== null && v !== vis) { seg.push([x, y]); flush(); }
+      vis = v; seg.push([x, y]);
+      if (v && y < y0 + reach) cseg.push([x, y]); else if (cseg.length) { if (cseg.length > 3) vines += vineUp(cseg); cseg = []; }
+    }
+    flush();
+    if (cseg.length > 3) vines += vineUp(cseg);
+  }
+  return { back: `<g class="bk">${back}</g>`, front: `<g class="tim wv">${front}</g>`, vines };
+}
+function heights(x, list) { return list.map(([h, t]) => `${line(x - 0.6, h, x + 0.6, h, "dim")}<text x="${f(x + 0.9)}" y="${f(-h + 0.45)}">${t}</text>`).join(""); }
+function sheet(w, boxH, body, dimX, dims, x0 = 0) {
+  const W = dimX + 3 + Math.max(...dims.map((d) => d[1].length)) * 0.76 + 1.5, H = Math.max(boxH, ...dims.map((d) => d[0])) + 2.5;
+  return `<svg viewBox="-1.5 ${f(-H + 0.6)} ${f(W)} ${f(H)}" role="img" style="aspect-ratio:${f(W)}/${f(H)};width:min(100%,${Math.round(W * 13)}px)"><rect class="old" x="${x0}" y="${-boxH}" width="${w}" height="${boxH}"/>${line(-1.5, 0, W - 1.5, 0, "gl")}${body}${heights(dimX, dims)}</svg>`;
+}
+
+// ---- C, the Basket: the park's east wall, seen from the park. 24 m face, 24.9 m box.
+const C = (() => {
+  const cx = 12, so = 1.3;
+  const P = [[4.5, 11.3], [8.5, 10.0], [14, 11.3], [18.5, 11.9], [22, 11.1], [23.7, 10.4], [26.6, 11.4]];
+  const wv = weave(cx, 4.5, 26.6, P, { n: 14, turns: 0.9, k: 2.1, climb: [[0, 1, 12], [4, 1, 8], [9, 1, 14], [2, -1, 10], [7, -1, 6], [11, -1, 11]] });
+  const floors = [4.5, 7.7, 10.9, 14.1, 17.3, 20.5, 23.7];
+  let inside = "";
+  floors.forEach((y, i) => {
+    const r = prof(P, y) - so;
+    inside += line(cx - r, y, cx + r, y, "slab");
+    if (i < floors.length - 1) {
+      const r2 = Math.min(r, prof(P, floors[i + 1]) - so) - 0.3;
+      for (let x = cx - r2 + 0.7; x < cx + r2; x += 1.6) inside += line(x, y + 0.1, x, floors[i + 1] - 0.15, "glz");
+      inside += tuft(cx - r - 0.5, y, 0.9) + tuft(cx + r + 0.5, y, 0.9);
+    }
+  });
+  const people = person(cx - (prof(P, 10.9) - so) - 0.55, 10.9) + person(cx + (prof(P, 17.3) - so) + 0.6, 17.3) + person(cx + (prof(P, 14.1) - so) + 0.5, 14.1) + sitter(cx - (prof(P, 20.5) - so) - 0.9, 20.5) + person(9.5, 23.7) + person(16.8, 23.7);
+  const crown = line(cx - prof(P, 26.6), 26.6, cx + prof(P, 26.6), 26.6, "rim") + tree(7.4, 23.7, 4.2) + tree(15.2, 23.7, 3.4) + tuft(12, 23.7, 3);
+  const street = arcade(0.4, 23.6, 6, 2.7, 4.4) + person(2.2) + table(6.4) + sitter(5.6) + person(14.6) + person(18.9) + table(20.6);
+  const hangs = [7.7, 10.9, 14.1, 17.3, 20.5].map((y) => hang(cx - prof(P, y) + so - 0.6, y, 1.4 + rnd()) + hang(cx + prof(P, y) - so + 0.6, y, 1.2 + rnd())).join("");
+  return sheet(24, 24.9, wv.back + inside + street + wv.front + wv.vines + hangs + people + crown, 25.6,
+    [[26.6, "26.6 crown"], [24.9, "24.9 old box"], [23.7, "roof garden"], [4.5, "shops"]]);
+})();
+
+// ---- E, the Cascade: seen from the park, a hill of vaulted terraces with gardens pouring over every edge. 33.5 m long, 28.2 m box.
+const E = (() => {
+  const W = 33.5;
+  let glass = "", wood = "", green = "", life = "";
+  const band = (x0, x1, y0, y1, mid) => { let g = line(x0, y0, x1, y0, "slab"); if (mid) g += line(x0, mid, x1, mid, "slab"); for (let x = x0 + 0.8; x < x1; x += 1.5) g += line(x, y0 + 0.1, x, y1 - 0.1, "glz"); return g; };
+  const curtain = (x0, x1, y) => { let c = ""; for (let x = x0 + 0.2; x < x1; x += 0.36) { const clump = Math.sin(x * 0.9) * 0.5 + Math.sin(x * 2.3) * 0.3; if (clump > -0.15) c += hang(x, y, 0.8 + (clump + 0.2) * 3.2 + rnd() * 0.8); } return c + tuft((x0 + x1) / 2, y, x1 - x0 - 0.4); };
+  const loggias = (x0, x1, bays, y, spring, apex) => { const w = (x1 - x0) / bays; let r = ""; for (let i = 0; i <= bays; i++) r += bundle(x0 + i * w, y, y + spring, 3); for (let i = 0; i < bays; i++) r += arch(x0 + i * w, x0 + (i + 1) * w, spring, apex, y); return r; };
+  // street level: shops under a run of vaults the full length
+  wood += arcade(0.3, W - 0.3, 9, 2.8, 4.4);
+  glass += band(0.8, W - 0.8, 4.5, 10.9, 7.7);
+  // three terraces, each set back and shorter, each with its own run of vaults
+  const rows = [[10.9, 0.8, W - 0.8, 2.6, W - 2.6, 8, 14.1, 17.3], [17.3, 2.6, W - 2.6, 5.0, W - 5.0, 7, 20.5, 23.7]];
+  for (const [y, e0, e1, x0, x1, bays, mid, top] of rows) {
+    green += curtain(e0, e1, y);
+    wood += loggias(x0, x1, bays, y, 1.9, 3.1);
+    glass += band(x0 + 0.4, x1 - 0.4, y + 3.1, top, mid > y + 3.1 ? mid : 0);
+    glass += line(e0, y, e1, y, "slab");
+  }
+  green += curtain(5.0, W - 5.0, 23.7);
+  glass += line(5.0, 23.7, W - 5.0, 23.7, "slab");
+  // the crown: a long room along the top terrace
+  const x0 = 8.6, x1 = W - 8.6, y = 23.7, m = W / 2;
+  wood += loggias(x0, x1, 5, y, 2.0, 3.2);
+  const roof = `M${f(x0)} ${f(-(y + 2))} C${f(x0 + 0.3)} ${f(-(y + 3.9))} ${f(m - 5)} ${f(-(y + 4.2))} ${f(m)} ${f(-(y + 4.2))} C${f(m + 5)} ${f(-(y + 4.2))} ${f(x1 - 0.3)} ${f(-(y + 3.9))} ${f(x1)} ${f(-(y + 2))}`;
+  let lat = ""; for (let x = x0 - 8; x < x1 + 8; x += 1.1) lat += `<path d="M${f(x)} ${f(-(y + 2.6))} Q${f(x + 2.5)} ${f(-(y + 4.4))} ${f(x + 5.5)} ${f(-(y + 4.6))}"/><path d="M${f(x + 5.5)} ${f(-(y + 2.6))} Q${f(x + 3)} ${f(-(y + 4.4))} ${f(x)} ${f(-(y + 4.6))}"/>`;
+  wood += `<path d="${roof}"/><clipPath id="ecl"><path d="${roof} L${f(x1)} ${f(-(y + 3.1))} L${f(x0)} ${f(-(y + 3.1))} Z"/></clipPath><g clip-path="url(#ecl)" class="wv">${lat}</g>`;
+  // trees and people on the terraces, climbers up the street piers
+  life += tree(27.6, 10.9, 3.8) + tree(6.2, 17.3, 3.2) + tree(21.5, 23.7, 2.8) + tree(1.6, 10.9, 2.6);
+  life += person(9.4, 10.9) + sitter(15.2, 10.9) + table(16.1, 10.9) + person(23.8, 17.3) + person(12.3, 17.3) + person(16, 23.7) + sitter(18.4, 23.7);
+  life += person(1.6) + table(5.4) + sitter(4.6) + person(13.2) + person(14.0) + person(24.4) + table(29.8) + sitter(29.0);
+  for (const px of [0.3, 11.43, 22.57]) life += vineUp(Array.from({ length: 13 }, (_, i) => [px + Math.sin(i * 1.1) * 0.25, i * 0.33]));
+  return sheet(W, 28.2, `<g class="glzg">${glass}</g><g class="tim">${wood}</g>${green}${life}`, W + 1.6,
+    [[28.2, "28.2 old box, 27.9 new"], [23.7, "top terrace"], [17.3, "terrace"], [10.9, "terrace"], [4.5, "shops"]]);
+})();
+
+// ---- L, the Tree House: the tallest box becomes the tallest tree. 16 m face, 31.5 m box.
+const L = (() => {
+  const cx = 8;
+  let trunk = "", wood = "", homes = "", life = "";
+  // roots: four bundles that flare at the foot and gather into one trunk at 9 m
+  for (const fx of [1.4, 4.7, 11.3, 14.6]) for (let k = 0; k < 4; k++) {
+    const o = (k - 1.5), foot = fx + o * 0.45, mid = fx * 0.75 + cx * 0.25 + o * 0.12, tr = cx + (fx - cx) * 0.18 + o * 0.1;
+    trunk += `<path d="M${f(foot)} 0 C${f(foot + (cx - fx) * 0.02)} -2.2 ${f(mid)} -3.4 ${f(mid)} -5 S${f(tr)} -8 ${f(tr)} -9.2"/>`;
+  }
+  // the trunk: sixteen members swaying gently from 9 m to the crown
+  for (let k = 0; k < 8; k++) { const o = (k - 3.5) * 0.26, pts = []; for (let y = 9.2; y <= 28.6; y += 0.4) pts.push([cx + o + Math.sin(y * 0.33 + k * 0.4) * 0.22, y]); trunk += `<path d="${pd(pts)}"/>`; }
+  // pods: floors on Y forks, turning round the trunk, cantilevered to alternate sides
+  const pods = [[9.6, -1], [13.2, 1], [16.8, -1], [20.4, 1], [24.0, -1]];
+  for (const [y, side] of pods) {
+    const near = cx - side * 1.6, far = side > 0 ? 15.6 : 0.4, a = Math.min(near, far), b = Math.max(near, far);
+    for (const d of [0, 0.35, 0.7]) wood += `<path d="M${f(cx + side * (0.5 + d * 0.4))} ${f(-(y - 3.0))} C${f(cx + side * (1.2 + d))} ${f(-(y - 1.6))} ${f(cx + side * (3.4 + d * 2))} ${f(-(y - 0.6))} ${f(far - side * (1.6 - d * 1.4))} ${f(-(y - 0.05))}"/>`;
+    homes += line(a, y, b, y, "slab") + `<rect class="pod" x="${f(a + 0.5)}" y="${f(-(y + 2.7))}" width="${f(b - a - 1)}" height="2.7" rx="0.9"/>`;
+    for (let x = a + 1.4; x < b - 1; x += 1.3) homes += line(x, y + 0.2, x, y + 2.5, "glz");
+    const rail = side > 0 ? b : a; for (let k = 0; k < 6; k++) wood += line(rail - side * k * 0.22, y, rail - side * k * 0.22, y + 0.95);
+    wood += line(rail, y + 0.95, rail - side * 1.2, y + 0.95);
+    life += [0, 0.4, 0.8].map((d) => hang(rail - side * d, y, 1.6 + rnd() * 1.8)).join("") + person(rail - side * 0.9, y);
+  }
+  // crown: branches flare into a net over a roof garden
+  const cy = 27.8, net = [];
+  for (let k = -6; k <= 6; k++) wood += `<path d="M${f(cx + k * 0.22)} ${f(-cy)} C${f(cx + k * 0.5)} ${f(-(cy + 1.6))} ${f(cx + k * 1.0)} ${f(-(cy + 2.8))} ${f(cx + k * 1.25)} ${f(-(cy + 3.5))}"/>`;
+  wood += `<path d="M${f(cx - 7.5)} ${f(-(cy + 3.5))} Q${f(cx)} ${f(-(cy + 3.9))} ${f(cx + 7.5)} ${f(-(cy + 3.5))}"/>`;
+  homes += line(cx - 4.5, cy + 1.2, cx + 4.5, cy + 1.2, "slab");
+  life += tree(cx - 2.2, cy + 1.2, 2.6) + person(cx + 2.2, cy + 1.2) + tuft(cx + 0.5, cy + 1.2, 2);
+  // climbers up two root bundles, and the shop between the roots
+  life += vineUp(Array.from({ length: 34 }, (_, i) => [4.7 + Math.sin(i * 0.9) * 0.3 + (i > 14 ? (i - 14) * 0.08 : 0), i * 0.35]));
+  life += vineUp(Array.from({ length: 28 }, (_, i) => [11.3 - Math.sin(i * 0.8) * 0.3 - (i > 12 ? (i - 12) * 0.08 : 0), i * 0.35]));
+  let shop = ""; for (let x = 2.6; x < 13.5; x += 1.1) shop += line(x, 0, x, 3.4, "glz");
+  shop += line(2.4, 3.4, 13.6, 3.4, "slab");
+  life += person(3.4) + table(9.4) + sitter(8.6) + person(12.6) + person(-0.8);
+  return sheet(16, 31.5, `<g class="glzg">${shop}</g><g class="tim tree">${trunk}</g>${homes}<g class="tim tree">${wood}</g>${life}`, 17.4,
+    [[31.7, "31.7 crown, box 31.5"], [9.6, "first homes"], [3.4, "shop"]]);
+})();
+return { C, E, L };
+}
+const S = makeSketches(D);
+for (const k of ["C", "E", "L"]) document.getElementById("sk" + k).innerHTML = S[k];
+}
+</script>
+</body>
+</html>

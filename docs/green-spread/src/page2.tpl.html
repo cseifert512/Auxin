@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Green spread storyboard</title>
+<meta name="claude:search" content="A storyboard for a second version of a scroll-driven intro animation, in which the boxes of a drawn city round a planted park turn into curved timber buildings full of plants: shops under timber vaults, a woven tower of balconies, a terraced hill of hanging gardens, a tree house tower. Eight beats with scroll position, camera, change and sound, a measured plan of the block, ink elevations of three buildings, six proposed building generators and open questions. Looks like an architect's storyboard sheet: white paper, navy ink, sage and honey.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400&display=swap" rel="stylesheet">
+<style>
+/* VOICE work, but this one is meant to be fun: a design storyboard for one reader, plain and exact
+   IDEA an architect's storyboard sheet: ink elevations pinned up first, the plan and frames beside, the kit of generators below
+   PICTURE three ink elevations of the new buildings at one scale, then the measured plan that shows each beat
+   COLOUR white paper, navy ink, sage for what grows, honey for new timber, grey for the drawn city
+   TYPE Instrument Sans for text, Plex Mono only inside the drawings
+   LAYOUT laptop: title, the three drawings in a row, questions, beats beside a sticky plan, kit, table; phone: all stacked */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0c1120);--ink:light-dark(#081126,#e8ebf2);--soft:light-dark(#4a5265,#a9b0c0);--grey:light-dark(#9aa1ad,#5d6577);--rule:light-dark(#dfe2e8,#262e42);--sage:light-dark(#5f8450,#8db27a);--sagefill:light-dark(#e3ecdc,#1b2a1c);--honey:light-dark(#a06a28,#d9a05a);--honeyfill:light-dark(#f3e3cc,#3a2a16);--panel:light-dark(#f5f6f3,#121829)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Instrument Sans",system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(24px,3.5vw,52px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(32px,4.4vw,48px);line-height:1.05;letter-spacing:-.02em;margin:0 0 12px;text-wrap:balance;font-weight:600}
+h2{font-size:28px;line-height:1.1;letter-spacing:-.01em;margin:0 0 14px;font-weight:600;text-wrap:balance}
+h3{font-size:18px;margin:0 0 6px;font-weight:600}
+p{margin:0 0 12px;max-width:68ch}
+.lede{font-size:18px;color:var(--soft);max-width:72ch}
+.note{font-size:14px;color:var(--soft)}
+.trio{display:grid;grid-template-columns:minmax(0,24fr) minmax(0,33fr) minmax(0,17fr);gap:20px;align-items:end;margin-top:24px}
+.trio figure{margin:0;display:flex;flex-direction:column;gap:10px;height:100%;justify-content:flex-end}
+.trio .el{background:var(--panel);border-radius:4px;padding:10px 8px 4px;display:flex;align-items:flex-end;justify-content:center}
+.trio svg{display:block;height:auto;max-width:100%}
+figcaption{font-size:15px}
+figcaption b{display:block;font-size:17px}
+.qs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px}
+.q{border-top:3px solid var(--ink);padding-top:12px}
+.q b{display:block;font-size:17px;margin-bottom:6px;line-height:1.3}
+.q p{font-size:15px;margin:0 0 8px}
+.rec{color:var(--sage);font-weight:500}
+.board{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:32px;align-items:start}
+.plan{position:sticky;top:16px;background:var(--panel);border:1px solid var(--rule);border-radius:4px}
+.fig{position:relative;height:min(78vh,700px);min-height:360px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;padding:10px 14px;border-top:1px solid var(--rule);font-size:13px;color:var(--soft)}
+.legend i{display:inline-block;width:14px;height:10px;margin-right:6px;vertical-align:-1px;border:1.5px solid}
+ol.beats{list-style:none;margin:0;padding:0;display:grid;gap:12px}
+.beat{border:1px solid var(--rule);border-radius:4px;padding:14px 16px;cursor:pointer;outline:none;transition:border-color .15s}
+.beat:hover,.beat:focus-visible{border-color:var(--soft)}
+.beat.on{border-color:var(--ink);box-shadow:inset 4px 0 0 var(--honey)}
+.bhead{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.bn{font-weight:600;font-size:22px;width:1.2em}
+.bhead h3{margin:0}
+.pct{margin-left:auto;font-variant-numeric:tabular-nums;color:var(--soft);font-size:14px;white-space:nowrap}
+.tag{font-size:13px;color:var(--soft);border:1px solid var(--rule);border-radius:3px;padding:0 6px}
+.track{position:relative;height:4px;background:var(--rule);margin:10px 0 12px;border-radius:2px}
+.track i{position:absolute;top:0;bottom:0;background:var(--ink);border-radius:2px}
+dl{margin:0;display:grid;grid-template-columns:7.5em minmax(0,1fr);gap:4px 12px;font-size:15px}
+dt{color:var(--soft)}
+dd{margin:0}
+.kit{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px 22px}
+.gen{border-top:1px solid var(--ink);padding-top:10px;font-size:15px}
+.gen p{margin:0 0 6px}
+.gen .k{color:var(--soft)}
+.tag2{display:inline-block;font-size:13px;padding:1px 8px;border-radius:3px;margin-bottom:6px}
+.today{background:var(--sagefill);color:var(--sage)}
+.newwork{background:var(--honeyfill);color:var(--honey)}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px}
+ul.args{margin:0;padding-left:18px}
+ul.args li{margin-bottom:10px;max-width:68ch}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--rule);vertical-align:top}
+th{font-weight:500;color:var(--soft)}
+td.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+%DRAWCSS%
+@media(max-width:900px){.trio{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.trio figure:nth-child(2){grid-column:1/-1;order:-1}.board{grid-template-columns:minmax(0,1fr)}.plan{position:relative;top:0}.fig{height:62vh}.kit{grid-template-columns:repeat(2,minmax(0,1fr))}.two{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.trio,.qs,.kit{grid-template-columns:minmax(0,1fr)}dl{grid-template-columns:minmax(0,1fr)}dt{margin-top:6px}.fig{height:420px;min-height:0}table{font-size:13px}th,td{padding:6px 4px}}
+@media(prefers-reduced-motion:reduce){.beat{transition:none}}
+</style>
+</head>
+<body>
+<section class="band"><div class="wrap">
+<h1>The green spreads: what the boxes become</h1>
+<p class="lede">The boxes round the park turn into Bower buildings. People still live in them and the shops are still at street level, but the shops sit under timber vaults, the flats look out through a woven skin full of climbers, terraces pour gardens down toward the park, and the tallest box becomes a tree. Doing this properly means new building generators in bower-blender; six are below. Three of the buildings are drawn here at their real height, at one scale, with the box each replaces dashed behind. Nothing is built yet.</p>
+<div class="trio">
+ <figure><div class="el" id="skC"></div><figcaption><b>C, the Basket</b>The tall wall on the park's east side, seen from the park. Seven floors of flats inside a woven skin that pinches at the waist and bellies out, so the balconies in the gap get wider as you go up. It flares into a crown over a roof garden at 26.6 m. Shops and a café under the vaults at the bottom.</figcaption></figure>
+ <figure><div class="el" id="skE"></div><figcaption><b>E, the Cascade</b>The long block north of the park, seen from the park. Three terraces step back toward the sun, each with its own run of vaults to sit under, and gardens trailing over every edge onto the windows below. A long room on top. Shops under the vaults along the street.</figcaption></figure>
+ <figure><div class="el" id="skL"></div><figcaption><b>L, the Tree House</b>The tallest box (31.5 m) becomes the tallest tree. Four root bundles gather into a trunk, and five floors of homes branch off it on Y-shaped forks, turning round it. A crown of branches over a roof garden. A shop between the roots.</figcaption></figure>
+</div>
+<p class="note" style="margin-top:14px">My drawings of what the new generators would make, not output from them: I was asked not to run Blender while another session finishes the intro. Every curve stands for a timber member; the real ones keep the rules the room generator already checks.</p>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap">
+<h2>Two things to decide</h2>
+<div class="qs">
+ <div class="q"><b>1. Where does the green stop?</b><p>As drawn, all sixteen buildings round the park turn, with L last, and the city beyond them in the fog stays as an ink drawing, so you can see where the green stops. Or should it keep going into the fog?</p><p class="rec">I'd stop it there. The edge between timber and drawing is a great picture, and it keeps the frame rate.</p></div>
+ <div class="q"><b>2. Where does the sound come from?</b><p>This is a company site, so recordings with a non-commercial clause are out, and most on xeno-canto have one (each recording sets its own). That leaves CC0 or CC BY recordings, a bought library, or recording our own in a real garden. Also: what is <i>audio/Midrib - Canopy Sound.mp3</i> in the website repo, and what is its licence?</p><p class="rec">I'd record our own for the close sounds and fill in with CC0.</p></div>
+</div>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap">
+<h2>Eight beats, top of the scroll to the bottom</h2>
+<p class="note">Pick a beat to see it on the plan: where the camera is and which buildings have turned. Percentages are of the new, longer scroll track. Beats 1 to 3 are the present intro, unchanged.</p>
+<div class="board">
+ <ol class="beats" id="beats">%BEATS%</ol>
+ <div class="plan"><div class="fig" id="fig"><svg id="plan" aria-label="Plan of the park and the buildings round it"></svg></div>
+ <div class="legend"><span><i style="border-color:var(--sage);background:var(--sagefill)"></i>park</span><span><i style="border-color:var(--honey);background:var(--honeyfill)"></i>turned to timber</span><span><i style="border-color:var(--grey)"></i>still drawn</span><span><i style="border-color:var(--ink);border-style:dashed;background:none"></i>growth rings</span><span id="camnote"></span></div></div>
+</div>
+</div></section>
+
+<section class="band" style="background:var(--panel)"><div class="wrap">
+<h2>Six building generators</h2>
+<p>Each one is a new generator in bower-blender: a recipe with a few controls that draws every member as a named curve, so a building can be shaped by hand or by an agent and still be made. One already exists; the rest are new work.</p>
+<div class="kit">%KIT%</div>
+<p class="note" style="margin-top:18px">They keep the rules the room generator already checks: laps notched flush on one layer, never stacked; no bend tighter than a joiner can make; every member a named curve. The floors are straight timber slabs, which reads as its own layer behind the weave. Timber this tall and this curved needs an engineer, but the generators would never draw something that can't be made. I'd build the arcade and the basket first: between them they make most of what you see in beats 5 and 6.</p>
+</div></section>
+
+<section class="band"><div class="wrap two">
+<div>
+<h2>How it moves</h2>
+<ul class="args">
+<li><b>The street goes first.</b> Every building starts at its shopfronts, so the pavements are covered and planted before anything rises. It reads as people moving in, not as special effects.</li>
+<li><b>The drawing becomes the building.</b> Each member is first drawn in the city's own ink along its real curve, foot first at pen speed, then turns to timber. The box's lines fade from the ground up as the timber passes them. No morphing: a box can't turn into a weave without looking like rubber.</li>
+<li><b>The scroll starts things, the clock finishes them.</b> Birds, wind and people run all the time. Growth only finishes the step the scroll began, over a few seconds. Scrolling back ungrows.</li>
+<li><b>Sound comes only from green.</b> The paper city is silent. Each building brings its own birds and leaves as its plants arrive.</li>
+<li><b>Birds:</b> at most about ten on screen, on ribs, crowns and rails that exist in the model; one close pass by a flock per scroll-through.</li>
+<li><b>The camera never drifts.</b> When the scroll stops, it holds still and only the world moves.</li>
+</ul>
+</div>
+<div>
+<h2>Assumptions and budget</h2>
+<ul class="args">
+<li><b>British garden birds.</b> The hollow is planted like a British garden (Graham Thomas honeysuckle, rose 'The Generous Gardener', Clematis 'Etoile Violette'), so robin, wren, blackbird, blue tit, goldfinch, house sparrow. Say if the city is somewhere else.</li>
+<li><b>Load after the first frame, ring by ring.</b> Far buildings come in as ink lines only, which is cheap and matches the drawn city; members are instanced where they repeat.</li>
+<li><b>Phone tier:</b> the nearer two rings fully built, the rest as lines, four birds, the same sound. New fallback stills at beats 5 to 8.</li>
+<li><b>Measured footing.</b> The people audit extended to balconies, terraces, arcades and kerbside beds; birds checked against the surfaces they land on.</li>
+<li><b>Not done yet:</b> no Blender run and no headless renders, so no real views of the new buildings and no frame-rate numbers.</li>
+</ul>
+</div>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap">
+<h2>What every box becomes</h2>
+<p class="note">Measured from public/world/city.glb: separate buildings in the drawn meshes, height from ground to top, footprint as the smallest rectangle round the base. Plan metres from the Bower's centre, x east, y north. The park plot calls A the 10 m building and C's west face the 27 m wall; the model says 8.4 m and 24.9 m. G is split across two of the model's meshes and counted once.</p>
+<div class="scroll"><table><thead><tr><th></th><th>Centre x, y</th><th>Footprint m</th><th>Height m</th><th>From Bower m</th><th>Becomes</th></tr></thead><tbody>%ROWS%</tbody></table></div>
+</div></section>
+
+<script>
+{
+const D = %D%;
+const svg = document.getElementById("plan"), fig = document.getElementById("fig");
+const camnote = document.getElementById("camnote");
+let active = 6;
+const frac = (b, g) => b.id === "L" ? (g >= 4 ? 1 : 0) : Math.max(0, Math.min(1, g - (b.ring - 1)));
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+function draw() {
+  const W = fig.clientWidth, H = fig.clientHeight;
+  if (!W || !H) return;
+  const x0 = -90, x1 = 90, y0 = -100, y1 = 82, m = 14;
+  const k = Math.min((W - 2 * m) / (x1 - x0), (H - 2 * m) / (y1 - y0));
+  const ox = (W - k * (x1 - x0)) / 2 - k * x0, oy = (H - k * (y1 - y0)) / 2 + k * y1;
+  const P = (p) => `${(ox + p[0] * k).toFixed(1)},${(oy - p[1] * k).toFixed(1)}`;
+  const poly = (pts) => pts.map(P).join(" ");
+  const beat = D.beats.find((b) => b.n === active);
+  const ink = css("--ink"), grey = css("--grey"), sage = css("--sage"), sagefill = css("--sagefill"), honey = css("--honey"), honeyfill = css("--honeyfill"), soft = css("--soft"), bg = css("--bg");
+  let s = `<style>#plan text{font:${W < 520 ? 11 : 13}px "Instrument Sans",sans-serif;paint-order:stroke;stroke:${bg};stroke-width:4px}</style>`;
+  for (const [name, l] of Object.entries(D.plot.lines)) if (Array.isArray(l) && !/wall|building/.test(name)) s += `<polyline points="${poly(l)}" fill="none" stroke="${grey}" stroke-width="1.2"/>`;
+  s += `<polygon points="${poly(D.plot.prom)}" fill="none" stroke="${grey}" stroke-width="1" stroke-dasharray="3 3"/>`;
+  s += `<polygon points="${poly(D.plot.edge)}" fill="${sagefill}" stroke="${sage}" stroke-width="1.5"/>`;
+  [40, 52, 64].forEach((r, i) => {
+    s += `<circle cx="${ox}" cy="${oy}" r="${r * k}" fill="none" stroke="${ink}" stroke-opacity=".35" stroke-dasharray="2 5"/>`;
+    const a = -Math.PI / 4 - i * .05;
+    if (W >= 420) s += `<text x="${ox + Math.cos(a) * r * k + 4}" y="${oy + Math.sin(a) * r * k}" fill="${soft}">ring ${i + 1}</text>`;
+  });
+  for (const b of D.blds) {
+    const g = frac(b, beat.grown);
+    s += `<polygon points="${poly(b.hull)}" fill="${g > 0 ? honeyfill : "none"}" fill-opacity="${g > 0 ? .35 + .65 * g : 0}" stroke="${g > 0 ? honey : grey}" stroke-width="${g > 0 ? 2 : 1.2}"/>`;
+    s += `<text x="${ox + b.x * k}" y="${oy - b.y * k + 5}" text-anchor="middle" fill="${g > 0 ? honey : soft}" font-weight="600">${b.id}</text>`;
+  }
+  s += `<polygon points="${poly(D.piers)}" fill="${honeyfill}" stroke="${honey}" stroke-width="2"/>`;
+  const c = beat.cam, e = [ox + c.p[0] * k, oy - c.p[1] * k], t = [ox + c.t[0] * k, oy - c.t[1] * k];
+  const a = Math.atan2(t[1] - e[1], t[0] - e[0]), L = Math.max(40, Math.hypot(t[0] - e[0], t[1] - e[1]));
+  const cone = [a - .42, a + .42].map((q) => `${(e[0] + Math.cos(q) * L).toFixed(1)},${(e[1] + Math.sin(q) * L).toFixed(1)}`);
+  s += `<polygon points="${e[0].toFixed(1)},${e[1].toFixed(1)} ${cone.join(" ")}" fill="${ink}" fill-opacity=".07" stroke="${ink}" stroke-opacity=".5" stroke-dasharray="3 3"/>`;
+  s += `<circle cx="${e[0]}" cy="${e[1]}" r="6" fill="${ink}"/><circle cx="${e[0]}" cy="${e[1]}" r="2.4" fill="${bg}"/>`;
+  const right = e[0] > W - 170;
+  s += `<text x="${e[0] + (right ? -10 : 10)}" y="${e[1] + (e[1] > H - 30 ? -10 : 18)}" text-anchor="${right ? "end" : "start"}" fill="${ink}">beat ${beat.n}, eye ${c.p[2]} m up</text>`;
+  const sx = m + 4, sy = H - m - 6;
+  s += `<line x1="${sx}" y1="${sy}" x2="${sx + 50 * k}" y2="${sy}" stroke="${ink}" stroke-width="2"/><text x="${sx}" y="${sy - 8}" fill="${soft}">50 m</text>`;
+  s += `<path d="M${m + 8} ${m + 30} l0 -24 m-6 8 l6 -8 l6 8" fill="none" stroke="${ink}" stroke-width="1.6"/><text x="${m + 3}" y="${m + 46}" fill="${soft}">N</text>`;
+  svg.innerHTML = s;
+  camnote.textContent = `beat ${beat.n}: ${beat.name.toLowerCase()}`;
+}
+const items = [...document.querySelectorAll(".beat")];
+function pick(n) { active = n; items.forEach((li) => li.classList.toggle("on", +li.dataset.n === n)); draw(); }
+items.forEach((li) => {
+  li.addEventListener("click", () => pick(+li.dataset.n));
+  li.addEventListener("focus", () => pick(+li.dataset.n));
+  li.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); pick(+li.dataset.n); } });
+});
+const ro = new ResizeObserver(draw); ro.observe(fig);
+const mo = new MutationObserver(draw); mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw);
+pick(active);
+%SKETCH%
+const S = makeSketches(D);
+for (const k of ["C", "E", "L"]) document.getElementById("sk" + k).innerHTML = S[k];
+}
+</script>
+</body>
+</html>

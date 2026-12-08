@@ -1,0 +1,18 @@
+svg text{font:1.05px "IBM Plex Mono",monospace;fill:var(--soft)}
+.old{fill:none;stroke:var(--grey);stroke-width:.09;stroke-dasharray:.5 .35}
+.gl{stroke:var(--ink);stroke-width:.14}
+.tim path,.tim line{fill:none;stroke:var(--honey);stroke-width:.12;stroke-linecap:round}
+.wv path{stroke-width:.1}
+.tree path{stroke-width:.1}
+.bk path{fill:none;stroke:var(--honey);stroke-width:.06;opacity:.3}
+.slab{stroke:var(--ink);stroke-width:.2}
+.frame{stroke:var(--ink);stroke-width:.16}
+.glz{stroke:var(--grey);stroke-width:.05}
+.rim{stroke:var(--honey);stroke-width:.2}
+.pod{fill:var(--bg);fill-opacity:.7;stroke:var(--ink);stroke-width:.08}
+.vine,.vine path{fill:none;stroke:var(--sage);stroke-width:.07}
+.lf{fill:var(--sage);opacity:.85}
+.trunk{fill:none;stroke:var(--ink);stroke-width:.1}
+.crown{fill:var(--sagefill);stroke:var(--sage);stroke-width:.06;opacity:.9}
+.ink circle,.ink path{fill:none;stroke:var(--ink);stroke-width:.07}
+.dim{stroke:var(--soft);stroke-width:.05}
