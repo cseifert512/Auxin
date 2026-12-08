@@ -1156,7 +1156,7 @@ def made_things(site, col, m):
             o["element"] = e["name"]
     bearers(site, "HOL_deck", _Frames(lambda s: site.deck_frame(s), float(site.walk_s[-1])), col, m, "deck")
     for name, path in site.paths.items():
-        for r in timber.runs(path["boardwalk"] > 0.01):
+        for r in timber.runs(path["boardwalk"] >= land.BOARD_FROM):
             s0, s1 = float(path["s"][r[0]]), float(path["s"][r[-1]])
             hw = round(float(np.median(path["width"][r])) / timber.PITCH) * timber.PITCH / 2
 
@@ -1838,7 +1838,7 @@ def write_layout(site, path, planting=None):
     paths = []
     for name, p in site.paths.items():
         paths.append({"name": name, "centreline": rnd(p["points"]), "level_m": rnd(p["level"]), "width_m": rnd(p["width"]),
-                      "surface": ["timber boardwalk" if b > 0.01 else "bound gravel" for b in p["boardwalk"]]})
+                      "surface": ["timber boardwalk" if b >= land.BOARD_FROM else "bound gravel" for b in p["boardwalk"]]})
     paths.append({"name": "deck", "centreline": rnd(site.walk[::4]), "level_m": rnd(site.deck_level[::4]),
                   "half_width_pool_side_m": rnd(site.hw_in[::4]), "half_width_outer_m": rnd(site.hw_out[::4]), "surface": "timber deck",
                   "note": "the pool side is to the left going along the centreline"})
@@ -2323,6 +2323,11 @@ def people_only(args):
         planting = garden.plan(site)
         trees = [("tree trunk", t["position_m"][0], t["position_m"][1], 0.25) for t in planting["zones"]["north"]["specimens"]["trees"]]
     recs = PEOPLE.get("records") or []
+    P._hidden_people(True)
+    for q in ((-6.42, -8.28), (-7.27, -7.56), (-6.74, -8.65)):  # where the last audit read a foot 13 to 30 cm below the boards
+        prof = [(round(dx, 2), P.ray1(site, q[0] + dx, q[1], 1.0)[0][:5], round(P.ray1(site, q[0] + dx, q[1], 1.0)[1] or -9, 3)) for dx in np.arange(-0.06, 0.061, 0.01)]
+        print(f"BOARDS at {q}: {prof}")
+    P._hidden_people(False)
     rows, nfail = P.audit(site, recs, {r["name"] for r in recs}, extra_obstacles=trees)
     report["audit"] = {"people": len(rows), "failing": nfail}
     au = next((a.split("=", 1)[1] for a in args if a.startswith("--audit=")), None)
@@ -2354,6 +2359,12 @@ def people_only(args):
         gj = OUT / "garden.json"
         if gj.exists():  # the rest of garden.json as the last full run wrote it; only its people are replaced
             data = json.loads(gj.read_text(encoding="utf-8"))
+            if "--timber" in args:  # garden-timber.glb again (the setts' faces wound up), only if the stones are the full run's
+                if [(st["kind"], st["position_m"]) for st in data.get("stones", [])] == [(st["kind"], list(st["position_m"])) for st in RECORD["stones"]]:
+                    import web
+                    report["garden_timber_glb"] = web.write_timber_glb(site, OUT / "garden-timber.glb", RECORD["stones"])
+                else:
+                    print("TIMBER NOT REWRITTEN: the stones differ from the full run's")
             data["people"] = recs
             data.setdefault("files", {}).update({"people": "garden-people.glb (still figures, one named mesh each, origin at its position_m)",
                                                  "walkers": f"garden-walkers.glb ({len(PEOPLE.get('walkers', []))} skinned walkers, each looping its walk in place at the origin, facing plan +x; "
@@ -2381,6 +2392,27 @@ def main():
     t0 = time.time()
     site, cams, report = build("full" if "--full" in args else "draft", export="--no-export" not in args)
     print(f"built in {time.time() - t0:.1f} s")
+    for b in getattr(site, "board_ends", []):
+        print(f"BOARD END {b['path']} {b['end']} at {b['at']}: step {b['step_before_m'] * 100:+.1f} cm before, {b['step_after_m'] * 100:+.1f} cm after, ramp {b['ramp_m']} m")
+    au = next((a.split("=", 1)[1] for a in args if a.startswith("--audit=")), None)
+    if au and PEOPLE.get("records"):  # the audit reports on the people; it removes nobody
+        import people as P
+        recs = PEOPLE["records"]
+        trees = []
+        if site.boundary is not None:
+            trees = [("tree trunk", t["position_m"][0], t["position_m"][1], 0.25) for t in garden.plan(site)["zones"]["north"]["specimens"]["trees"]]
+        rows, nfail = P.audit(site, recs, {r["name"] for r in recs}, extra_obstacles=trees)
+        Path(au).write_text(json.dumps(rows, indent=1, default=str), encoding="utf-8")
+        report["audit"] = {"people": len(rows), "failing": nfail, "trip_steps": P.TRIP_STEPS}
+    sheet = next((a.split("=", 1)[1] for a in args if a.startswith("--sheet=")), None)
+    if sheet and PEOPLE.get("objects"):
+        import people as P
+        report["sheet"] = len(P.contact_sheet(sheet, PEOPLE["objects"], PEOPLE["records"]))
+    if "--no-export" not in args and (OUT / "garden-walkers.glb").exists():
+        import people as P
+        report["walkers_read_back"] = P.read_walk_clips(OUT / "garden-walkers.glb")
+        for k, v in report["walkers_read_back"].items():
+            print(f"WALK CLIP {k}: {v}")
     folder = next((a.split("=", 1)[1] for a in args if a.startswith("--render=")), None)
     only = next((a.split("=", 1)[1].split(",") for a in args if a.startswith("--views=")), None)
     if folder:

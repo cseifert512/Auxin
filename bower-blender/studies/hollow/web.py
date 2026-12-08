@@ -143,8 +143,34 @@ def solid(mesh, V, F):
         ax = _unit(q[1] - q[0])
         ay = np.cross(nrm, ax)
         uv = np.column_stack([(q - q[0]) @ ax, (q - q[0]) @ ay])
-        tris = np.array([[0, i, i + 1] for i in range(1, len(q) - 1)])
+        tris = np.array(_ears(uv))
         mesh.add(q, np.tile(nrm, (len(q), 1)), uv, tris)
+
+
+def _ears(uv):
+    """Triangles of a simple polygon, anticlockwise in its own uv (a face seen from the side it faces), by clipping
+    ears: a fan from the first corner folds over where the polygon is not convex."""
+    idx = list(range(len(uv)))
+    cr = lambda a, b, c: (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])  # noqa: E731
+    out = []
+    guard = 0
+    while len(idx) > 3 and guard < 1000:
+        guard += 1
+        for k in range(len(idx)):
+            i0, i1, i2 = idx[k - 1], idx[k], idx[(k + 1) % len(idx)]
+            a, b, c = uv[i0], uv[i1], uv[i2]
+            if cr(a, b, c) <= 1e-12:
+                continue
+            if any(cr(a, b, uv[j]) >= 0 and cr(b, c, uv[j]) >= 0 and cr(c, a, uv[j]) >= 0 for j in idx if j not in (i0, i1, i2)):
+                continue
+            out.append([i0, i1, i2])
+            idx.pop(k)
+            break
+        else:
+            break
+    if len(idx) == 3:
+        out.append(idx)
+    return out if out else [[0, i, i + 1] for i in range(1, len(uv) - 1)]
 
 
 # --- stones and logs ---------------------------------------------------------------------------------------------------

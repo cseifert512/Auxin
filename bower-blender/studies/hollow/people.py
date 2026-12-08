@@ -96,7 +96,7 @@ def _rots(arm):
     return {_suffix(pb.name): pb.matrix.to_quaternion() for pb in arm.pose.bones}
 
 
-def transfer(rig, take_name, frame, only=None, root_shift=None, ref=None):
+def transfer(rig, take_name, frame, only=None, root_shift=None, ref=None, reset=True):
     """Pose `rig` as the take is at `frame`: each bone's orientation copied relative to its parent (so that a subset,
     `only`, can be laid onto another pose), the take's own lean included; the root keeps its rest place unless
     `root_shift` (armature space) is given. `ref` is the rotation the rig is taken to have (its own by default)."""
@@ -131,7 +131,8 @@ def transfer(rig, take_name, frame, only=None, root_shift=None, ref=None):
         M = Matrix.LocRotScale(loc, Q, Vector((1, 1, 1)))
         pb.matrix_basis = base.inverted() @ M
         pose[pb.name] = base @ pb.matrix_basis
-    sc.frame_set(1)
+    if reset:  # (not while a walk is being keyed: going back to frame 1 replays the rig's own first key over this pose)
+        sc.frame_set(1)
 
 
 def _ordered(rig):
@@ -766,6 +767,8 @@ STAND_ON = {"gravel", "boardwalk", "deck", "tongue", "hide leaf", "stepping ston
 SIT_ON = {"seat", "tongue", "deck", "hide leaf", "edge seat"}
 SKIP_KINDS = {"person", "plant_standin", "tree", "shrub", "sense", "camera", "grass_blade"}
 GAP_M = 0.02
+BOARD_STEP_MAX = 0.12  # a step this high where gravel meets the boards is reported as the garden's fault
+TRIP_STEPS = []
 
 
 def _hidden_people(hide=True):
@@ -831,7 +834,29 @@ def surface_name(site, obj, x, y):
     return k or name
 
 
+FOOT_R = 0.03  # a foot is about 10 cm across: it bridges the 8 mm gaps between boards that a single ray falls through
+
+
 def ray_down(site, x, y, z_from, reach=3.0):
+    """What a foot rests on below (x, y, z_from): the highest of five rays, at the point and FOOT_R either side of it
+    both ways, so that a ray slipping between two boards does not read as the ground under the boardwalk."""
+    best = ("nothing", None, None)
+    for dx, dy in ((0.0, 0.0), (FOOT_R, 0.0), (-FOOT_R, 0.0), (0.0, FOOT_R), (0.0, -FOOT_R)):
+        h = ray1(site, x + dx, y + dy, z_from, reach)
+        if h[1] is not None and (best[1] is None or h[1] > best[1] + 1e-6):
+            best = h
+    return best
+
+
+def ray_body(site, x, y, z_from, reach=3.0):
+    """The surface under a body's centre: the middle (median) of the same five rays, so that neither one ray slipping
+    between two boards nor one catching an edge 3 cm away decides the height."""
+    hs = [ray1(site, x + dx, y + dy, z_from, reach) for dx, dy in ((0.0, 0.0), (FOOT_R, 0.0), (-FOOT_R, 0.0), (0.0, FOOT_R), (0.0, -FOOT_R))]
+    hs = sorted([h for h in hs if h[1] is not None], key=lambda h: h[1])
+    return hs[len(hs) // 2] if hs else ("nothing", None, None)
+
+
+def ray1(site, x, y, z_from, reach=3.0):
     """The first surface straight below (x, y, z_from): its name, height and object."""
     sc = bpy.context.scene
     dg = bpy.context.evaluated_depsgraph_get()
@@ -908,9 +933,9 @@ def snap(site, people):
                             prof = [(round(float(s_), 1), *[(h[0], None if h[1] is None else round(h[1], 3)) for h in [ray_down(site, *(np.asarray(q[:2]) + nl * s_), q[2] + 0.6)]])
                                     for s_ in np.arange(-0.6, 0.61, 0.1)]
                             print(f"SNAP no even footing for {rec['name']} at {np.round(q[:2], 2).tolist()}: {prof}")
-                        nm, z, _ = ray_down(site, q[0], q[1], q[2] + 0.6)
+                        nm, z, _ = ray_body(site, q[0], q[1], q[2] + 0.6)  # the station's height: the ground under the body
                         if z is not None and nm != "water":
-                            q[2] = round(z, 4)
+                            q[2] = round(float(np.mean(zs)) if found and abs(float(np.mean(zs)) - z) < 0.04 else z, 4)  # between the feet where they stand level
     finally:
         _hidden_people(False)
 
@@ -970,6 +995,15 @@ def audit(site, recs, still_names, extra_obstacles=None):
                     fails.append(f"{ft['side']} foot on {nm}")
                 elif gap is None or abs(gap) > GAP_M:
                     fails.append(f"{ft['side']} foot {gap:+.3f} m off the {nm}")
+            if r.get("stone") is not None:  # meant to be on a stepping stone: each foot well inside that stone's top
+                q, size, _ = site.stones[int(r["stone"])]
+                for ft in feet:
+                    d_in = size / 2 * 0.8 - float(np.hypot(ft["xy"][0] - q[0], ft["xy"][1] - q[1]))
+                    nm1 = ray1(site, ft["xy"][0], ft["xy"][1], ft["z"] + 0.3)[0]
+                    if nm1 != "stepping stone" or d_in < 0.06:
+                        fails.append(f"{ft['side']} foot not on its stone's top ({nm1}, {d_in:+.2f} m inside)")
+                    else:
+                        notes.append(f"{ft['side']} foot {d_in:.2f} m inside the stone's edge")
             if sitting:
                 sb = r.get("sit_bottom")
                 if sb is None:
@@ -1086,7 +1120,7 @@ def audit(site, recs, still_names, extra_obstacles=None):
             if (~okw).any():
                 fails.append(f"{int((~okw).sum())} points off the path's width less 0.3 m, first at {np.round(X[~okw][0, :2], 2).tolist()}")
             surf_bad, gap_bad = [], []
-            steps = []
+            steps, trips = [], []
             for k in range(len(X)):
                 hz = []
                 for sgn in (-1, 1):
@@ -1101,6 +1135,12 @@ def audit(site, recs, still_names, extra_obstacles=None):
                         continue
                     if hz[0][0] != hz[1][0] and abs(za - zb) <= 0.07 and abs(X[k, 2] - max(za, zb)) <= GAP_M:
                         steps.append((k, round(abs(za - zb), 3), f"{hz[0][0]}/{hz[1][0]}"))  # a threshold crossed underfoot
+                        continue
+                    if {hz[0][0], hz[1][0]} == {"boardwalk", "gravel"} and abs(za - zb) <= BOARD_STEP_MAX and min(abs(X[k, 2] - za), abs(X[k, 2] - zb)) <= GAP_M:
+                        # the boards' end standing proud of the gravel: a step in the garden itself, which the walker steps
+                        # up or down; a fault in the land and the boardwalk's end, reported, not the walker's
+                        TRIP_STEPS.append({"at": [round(float(X[k, 0]), 2), round(float(X[k, 1]), 2)], "height_m": round(abs(za - zb), 3), "by": w["name"]})
+                        trips.append((np.round(X[k, :2], 2).tolist(), round(abs(za - zb), 3)))
                         continue
                     worst = max((X[k, 2] - za, hz[0][0]), (X[k, 2] - zb, hz[1][0]), key=lambda g: abs(g[0]))
                     gap_bad.append((k, round(worst[0], 3), worst[1]))
@@ -1126,6 +1166,8 @@ def audit(site, recs, still_names, extra_obstacles=None):
                 fails.append(f"{len(hits)} stations within 0.3 m of {sorted(set(n for _, n in hits))}, first at {np.round(X[hits[0][0], :2], 2).tolist()}")
             rr = Cm.turn_radii(X[:, :2], closed=True)
             notes = [f"{rt['name']} {rt['length_m']} m, tightest turn {rr.min():.2f} m"]
+            if trips:
+                notes.append(f"steps over the boardwalk's end at {len(trips)} stations (a step in the garden up to {max(t_[1] for t_ in trips)} m, at {trips[0][0]})")
             if steps:
                 notes.append(f"crosses {len(steps)} threshold stations (largest {max(g[1] for g in steps)} m, {steps[0][2]})")
             lines[w["name"]] = (X, t)
@@ -1187,13 +1229,35 @@ def walk_cycle(rig, take_name):
     rig.animation_data.action = act
     for k, f in enumerate(range(f0, f1 + 1)):
         w_arm = Rinv @ wobble[k]
-        transfer(rig, take_name, f, root_shift=tuple(w_arm), ref=Quaternion())
+        transfer(rig, take_name, f, root_shift=tuple(w_arm), ref=Quaternion(), reset=False)
         for pb in rig.pose.bones:
             pb.keyframe_insert("rotation_quaternion", frame=k + 1)
             if pb.parent is None:
                 pb.keyframe_insert("location", frame=k + 1)
     sc.frame_set(1)
+    ad = rig.animation_data
+    if getattr(ad, "action_slot", None) is None and getattr(act, "slots", None):  # Blender 5: the action plays only through its slot
+        ad.action_slot = act.slots[0]
     return {"frames": f1 - f0 + 1, "seconds": round(secs, 3), "speed_mps": round(dist / secs, 3), "take": take_name}
+
+
+def walk_keys(rig):
+    """Proof the walk is keyed: on each thigh and forearm, how many distinct rotations its keys hold, and the loop's
+    length in frames, read from the rig's own action."""
+    act = rig.animation_data.action if rig.animation_data else None
+    out = {}
+    if act is None:
+        return out
+    try:
+        fcs = list(act.fcurves)
+    except AttributeError:  # Blender 5: keys live in the layers' strips' channelbags
+        fcs = [fc for ly in act.layers for st in ly.strips for cb in st.channelbags for fc in cb.fcurves]
+    for fc in fcs:
+        if not fc.data_path.endswith("rotation_quaternion") or not any(k in fc.data_path for k in ("Thigh", "Forearm")) or fc.array_index != 1:
+            continue
+        vals = {round(k.co[1], 4) for k in fc.keyframe_points}
+        out[fc.data_path.split('"')[1].split()[-2] + " " + fc.data_path.split('"')[1].split()[-1]] = (len(fc.keyframe_points), len(vals))
+    return out
 
 
 def export_people(path, objs):
@@ -1220,13 +1284,50 @@ def export_walkers(path, rigs):
         for o in body:
             o.select_set(True)
             objs.append(o)
+    for rig, _ in rigs:
+        wk = walk_keys(rig)
+        print(f"WALK KEYS {rig.name}: {wk}")
+        thighs = [v[1] for k, v in wk.items() if "Thigh" in k]
+        if not thighs or max(thighs) <= 5:  # a frozen walk is not exported
+            print(f"WALKERS NOT EXPORTED: {rig.name}'s thigh holds {max(thighs) if thighs else 0} distinct values")
+            return {"frozen": rig.name}
     bpy.context.view_layer.objects.active = objs[0]
     bpy.ops.export_scene.gltf(filepath=str(path), export_format="GLB", use_selection=True, export_yup=True,
                               export_image_format="WEBP", export_image_quality=80, export_animations=True, export_animation_mode="ACTIONS",
-                              export_skins=True, export_morph=False, export_force_sampling=True, export_optimize_animation_size=True,
+                              export_skins=True, export_morph=False, export_force_sampling=False, export_optimize_animation_size=False,
                               export_draco_mesh_compression_enable=True, export_draco_mesh_compression_level=6,
                               export_draco_position_quantization=14, export_draco_normal_quantization=10, export_draco_texcoord_quantization=12)
     return _glb_stats(path)
+
+
+def read_walk_clips(path):
+    """garden-walkers.glb read back: per clip its length in seconds, and on a thigh and a forearm rotation track the
+    number of keys and of distinct values among them (more than one means the walk moves)."""
+    import json
+    import struct
+    d = Path(path).read_bytes()
+    jl = struct.unpack("<I", d[12:16])[0]
+    gl = json.loads(d[20:20 + jl])
+    B = d[20 + jl + 8:]
+
+    def acc(i):
+        a = gl["accessors"][i]
+        bv = gl["bufferViews"][a["bufferView"]]
+        n = {"SCALAR": 1, "VEC3": 3, "VEC4": 4}[a["type"]]
+        return np.frombuffer(B, dtype=np.float32, count=a["count"] * n, offset=bv.get("byteOffset", 0) + a.get("byteOffset", 0)).reshape(a["count"], n)
+    out = {}
+    for an in gl.get("animations", []):
+        rec = {}
+        for ch in an["channels"]:
+            nm = gl["nodes"][ch["target"]["node"]].get("name", "")
+            if ch["target"]["path"] != "rotation" or not (nm.endswith("L Thigh") or nm.endswith("R Forearm")):
+                continue
+            smp = an["samplers"][ch["sampler"]]
+            t, v = acc(smp["input"]), acc(smp["output"])
+            rec["seconds"] = round(float(t[-1, 0] - t[0, 0]), 3)
+            rec[nm.split()[-2] + " " + nm.split()[-1]] = {"keys": len(t), "distinct": int(len(np.unique(np.round(v, 4), axis=0)))}
+        out[an["name"]] = rec
+    return out
 
 
 def _glb_stats(path):

@@ -26,15 +26,14 @@ AVATARS = {
     "tongue": "Female_Adult_17", "reader": "Male_Adult_14", "leaner": "Female_Adult_09", "stone_child": "Male_Child_02",
     "watcher": "Female_Adult_06", "crouch_child": "Female_Child_01", "talk_a": "Male_Adult_03", "talk_b": "Female_Adult_02",
     "lounger": "Male_Adult_16", "serp_a": "Female_Adult_14", "serp_b": "Male_Adult_12", "serp_c": "Female_Adult_13",
-    "serp_child": "Female_Child_02", "hide_sit": "Male_Adult_05", "hide_stand": "Female_Adult_07",
-    "loop_pair_a": "Male_Adult_09", "loop_pair_b": "Female_Adult_12", "loop_walker": "Male_Adult_17", "link": "Female_Adult_04",
-    "circuit_west": "Male_Adult_18", "circuit_east": "Male_Adult_15",
+    "serp_child": "Female_Child_02", "hide_sit": "Male_Adult_18", "hide_stand": "Female_Adult_07",
+    "loop_walker": "Male_Adult_17", "loop_walker_b": "Female_Adult_12", "loop_counter": "Male_Adult_09", "link": "Female_Adult_04",
     # the edge, the gates and the street (some avatars come round twice, far apart: the library here holds 23)
     "edge_a": "Female_Adult_01", "edge_b": "Male_Adult_04", "gate_adult": "Female_Adult_08", "gate_child": "Male_Child_02",
     "pass_a": "Female_Adult_06", "pass_b": "Male_Adult_03", "crossing": "Female_Adult_12",
 }
 CHILDREN = {"stone_child", "crouch_child", "serp_child", "gate_child"}
-WALKERS = ("loop_walker", "loop_pair_a", "loop_pair_b", "circuit_west", "circuit_east")  # these loop a walk take on the web; the rest are still
+WALKERS = ("loop_walker", "loop_walker_b", "loop_counter")  # these loop a walk take on the web; the rest are still
 
 
 def _unit(v):
@@ -84,6 +83,7 @@ def _pave_z(site, xy):
 
 ROUTE_STEP = 0.25
 EDGE_MARGIN = 0.15  # a walker's line stays this far in from the edge of what it walks on (the path's width less 0.3 m)
+BOARD_IN = 0.25  # on a boardwalk, how far inside its edges both feet stay
 KEEP_RIGHT = 0.3  # how far right of a path's centre a walker keeps (less on a narrow spur)
 WALL_CLEAR = 0.4  # a walker's line outside keeps this far off a building's wall
 PROMENADE_OFF = 2.2  # along the promenade, this far out from the park edge: past the edge seat's feet, clear of the lamp row
@@ -98,7 +98,7 @@ def _walk_sd_exact(site, x, y):
         ss = t * p["s"][-1]
         hw = np.interp(ss, p["s"], p["width"]) / 2
         bw = np.interp(ss, p["s"], p["boardwalk"])
-        g = np.where(np.isfinite(d) & (bw >= 0.05), np.minimum(g, d - hw), g)
+        g = np.where(np.isfinite(d) & (bw >= land.BOARD_FROM), np.minimum(g, d - hw), g)
     return g
 
 
@@ -315,6 +315,14 @@ def _side_offsets(site, Q, kind, side):
         D = np.hypot(Q[k0:k0 + 400, 0, None] - PP[None, :, 0], Q[k0:k0 + 400, 1, None] - PP[None, :, 1])
         near = D < 0.6
         hw[k0:k0 + 400] = np.where(near.any(1), np.where(near, WW[None, :], 9.0).min(1), 0.65)
+    if not hasattr(site, "_path_boards"):
+        site._path_boards = np.concatenate([p["boardwalk"] for p in site.paths.values()])
+    bw = np.zeros(len(Q))
+    for k0 in range(0, len(Q), 400):
+        D = np.hypot(Q[k0:k0 + 400, 0, None] - PP[None, :, 0], Q[k0:k0 + 400, 1, None] - PP[None, :, 1])
+        bw[k0:k0 + 400] = site._path_boards[np.argmin(D, axis=1)]
+    # on the boards both feet (0.11 m either side of the line) stay BOARD_IN inside the boardwalk's edges
+    hw = np.where(bw >= land.BOARD_FROM, np.minimum(hw, hw - (BOARD_IN + 0.11 - EDGE_MARGIN - 0.2)), hw)
     o = np.where(kind == "in", np.minimum(KEEP_RIGHT, hw - EDGE_MARGIN - 0.2), np.where(kind == "turn", TURN_SIDE, np.where(kind == "hairpin", HAIRPIN_SIDE, 0.0))) * side
     if getattr(site, "gates", None):  # through a gate's mouth, down its middle
         g = np.array([gg["centre"] for gg in site.gates.values()])
@@ -702,10 +710,13 @@ def _cast(site):
         add(role, pose, xy, _deg(fwd), does, "serpentine", seat="serpentine", sample=i, extra={"with": ["serp_child"]} if role == "serp_c" else None)
         if role == "serp_c":
             sw = np.asarray(el["spec"]["s"])
-            k2 = int(np.clip(i + max(1, int(0.35 / max(float(sw[1] - sw[0]), 1e-3))), 0, len(sw) - 1))
+            k2 = int(np.clip(i + max(1, int(0.3 / max(float(sw[1] - sw[0]), 1e-3))), 0, len(sw) - 1))
             q2, f2 = _seat_xy(site, "serpentine", k2)
-            cq = q2 + f2 * 0.8
-            add("serp_child", "stand_child", cq, _deg(xy - cq) + 25.0, "stands beside them at the serpentine, leaning on their knee",
+            # in front of the seat, on the gravel the seat faces, not behind its back in the planting: of the two sides,
+            # the one deeper in the walk, then far enough out to clear the sitter's knees
+            cands = [q2 + f2 * sg * d for sg in (1.0, -1.0) for d in (0.5, 0.55, 0.6)]
+            cq = min(cands, key=lambda q: (float(walk_sd(site, np.asarray([q]))[0]), -float(np.hypot(*(q - xy)))))
+            add("serp_child", "stand_child", cq, _deg(xy - cq) + 25.0, "stands beside them on the gravel in front of the serpentine, leaning on their knee",
                 "serpentine", z=site.h1(*cq) + 0.014, extra={"with": ["serp_c"]})
 
     # the hide: one sitting low under the arches watching the bog, one standing at the hood's mouth, one lying on the leaf
@@ -775,23 +786,12 @@ def _cast(site):
         add(role, "walk_" + foot, X[0], _deg(t[0]), does, f"the {rname.replace('_', ' ')}", z=Z[0], extra={"route": route, "with": with_} if with_ else {"route": route})
         taken.append(X[0])
         return k
-    route_walker("loop_walker", "loop", 1.0, 0.35, "right", "walks the loop round the Bower: up the west channel, round through the confluence, down the east channel")
-    kp = route_walker("loop_pair_a", "loop", -1.0, 0.62, "left", "strolls the loop round the Bower the other way, a friend just behind", with_=["loop_pair_b"])
-    route_walker("loop_pair_b", "loop", -1.0, 0.0, "right", "strolls the loop just behind their friend, single file where the channel is narrow", behind=0.8,
-                 with_=["loop_pair_a"], k_fixed=kp)
-    if "west_circuit" in R:
-        route_walker("circuit_west", "west_circuit", 1.0, 0.55, "left", "walks a circuit: in at the west gate, up the west channel, out at the north gate and round the block")
-    if "east_circuit" in R:
-        r = R["east_circuit"]
-        # walked the other way round from as listed: in at the north gate, down the west channel, round the parting with
-        # the strolling pair, up the east channel and off it to the right onto the spur, out at the east gate. Listed the
-        # other way, this walker would cut across the face of anyone coming up the east channel where the spur leaves it.
-        X, kind = walk_route(site, r["centre"], r["kind"], -1.0)
-        ge = site.gates["east"]["centre"]
-        k_gate = int(np.argmin(np.hypot(*(X - ge).T)))
-        k_out = (k_gate - int(2.5 / ROUTE_STEP)) % len(X)  # a few steps short of the east gate, going out
-        route_walker("circuit_east", "east_circuit", -1.0, 0.0, "right", "walks a circuit the other way: in at the north gate, down the west channel, round the parting, up the east channel, out along the spur and the east gate and back up the wall's pavement",
-                     k_fixed=k_out)
+    # three on the loop round the Bower, each alone: two the one way about half a loop apart, one the other way
+    k1 = route_walker("loop_walker", "loop", 1.0, 0.35, "right", "walks the loop round the Bower: up the west channel, round through the confluence, down the east channel")
+    X1, K1 = walk_route(site, R["loop"]["centre"], R["loop"]["kind"], 1.0)
+    kb = start_on(X1, K1, ((k1 + len(X1) // 2) % len(X1)) / len(X1))  # about half a loop on, as clear of the camera as the first
+    route_walker("loop_walker_b", "loop", 1.0, 0.0, "left", "walks the loop round the Bower the same way, about half a loop behind", k_fixed=kb)
+    route_walker("loop_counter", "loop", -1.0, 0.62, "left", "walks the loop round the Bower the other way: up the east channel, round through the confluence, down the west channel")
 
     if not getattr(site, "plot", None):
         return out

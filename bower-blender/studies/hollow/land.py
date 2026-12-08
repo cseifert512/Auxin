@@ -31,6 +31,9 @@ BOG_D = 0.20  # the bog's floor below the ground around it, before hummocks and 
 MAX_GRADE = 0.05  # step-free: no steeper than 1 in 20
 
 STEP = 0.25  # paths are sampled every STEP metres
+BOARD_FROM = 0.5  # a channel is boards where its boardwalk share is this or more, bound gravel below it: one edge, no overlap
+BOARD_RAMP = 1.5  # where gravel meets a boardwalk's end the boards ease to the gravel's height over this much or more,
+BOARD_GRADE = 1.0 / 15.0  # and no steeper than this, so that the walking surface runs on unbroken (to 1 cm)
 R_PATH = 4.0  # no gravel centreline bends tighter
 SEAT_N = 5  # strakes in a seat's ribbon
 SEAT_W = SEAT_N * 0.098 - 0.008  # its depth, 0.482 m
@@ -620,9 +623,48 @@ class Site:
         tip = lambda ch, at: next((j["tip"] for j in self.joins if j["channel"] == ch and j["at"] == at), None)  # noqa: E731
         self.moved = self._fitted(tip) if self.setting != "eight" else self._moved_eight(tip)
         for name, p in self.paths.items():  # timber edging rises out of the ground before every boardwalk
-            for r in _runs(p["boardwalk"] > 0.01):
+            for r in _runs(p["boardwalk"] >= BOARD_FROM):
                 self.edging_spots.append((name, float(p["s"][r[0]]), "boardwalk"))
                 self.edging_spots.append((name, float(p["s"][r[-1]]), "boardwalk"))
+        self.board_ends = self._board_ends()
+
+    def _board_ends(self):
+        """Where bound gravel meets the end of a boardwalk: the boards eased down (or up) to the ground just beyond
+        their end over BOARD_RAMP or more at no more than BOARD_GRADE, so that nobody meets an upstand across the way.
+        Returns each end's step before and after (boards' top less the ground 0.1 m beyond the end)."""
+        out = []
+        for name, p in self.paths.items():
+            bw, ss, lev = p["boardwalk"], p["s"], p["level"]
+            for r in _runs(bw >= BOARD_FROM):
+                for end, k, sgn in (("start", r[0], -1.0), ("end", r[-1], 1.0)):
+                    s_e = float(ss[k])
+                    pt, tg = p["points"][k], np.gradient(p["points"], axis=0)[k]
+                    tg = tg / max(float(np.linalg.norm(tg)), 1e-9)
+                    q = pt + tg * sgn * 0.15  # just beyond the boards, on the gravel (or the host's, at a spur's head)
+                    before = float(lev[k]) - self.h1(*q)
+                    step, total = before, 0.0
+                    for _ in range(8):  # the ground just beyond leans on the boards' own first samples: settle it
+                        if abs(step) <= 0.003:
+                            break
+                        total += step
+                        run = max(BOARD_RAMP, abs(total) / BOARD_GRADE)
+                        d_in = (ss - s_e) * -sgn  # how far in along the boards from this end
+                        ease = np.where(d_in >= 0, 1 - smooth(0.0, run, d_in), 0.0)
+                        lev = lev - step * ease
+                        p["level"] = lev
+                        step = float(lev[k]) - self.h1(*q)
+                    after = step
+                    out.append({"path": name, "end": end, "at": [round(float(pt[0]), 2), round(float(pt[1]), 2)], "s": round(s_e, 2),
+                                "step_before_m": round(before, 3), "step_after_m": round(after, 3),
+                                "ramp_m": round(max(BOARD_RAMP, abs(before) / BOARD_GRADE), 2) if abs(before) > 0.003 else 0.0})
+        # the deck's two ends, where its boards meet the gravel: measured
+        for end, s_d, sgn in (("deck start", 0.0, -1.0), ("deck end", float(self.walk_s[-1]), 1.0)):
+            pt, nn, hi, ho, z = self.deck_frame(s_d)
+            tg = np.array([nn[1], -nn[0]])  # along the deck
+            q = pt + tg * sgn * 0.1
+            out.append({"path": "deck", "end": end, "at": [round(float(pt[0]), 2), round(float(pt[1]), 2)], "s": round(s_d, 2),
+                        "step_before_m": round(z - self.h1(*q), 3), "step_after_m": round(z - self.h1(*q), 3), "ramp_m": 0.0})
+        return out
 
     def _moved_eight(self, tip):
         """Where the eight-pier layout departs from its brief's guide points, and why."""
@@ -1373,11 +1415,15 @@ class Site:
             take(dpth - hw)
             level = np.interp(ss, path["s"], path["level"])
             bw = np.interp(ss, path["s"], path["boardwalk"])
-            gravel = np.where(np.isfinite(dpth) & (bw < 0.05), np.minimum(gravel, dpth - hw), gravel)
-            w = (1 - smooth(hw, hw + 1.2, dpth)) * (1 - bw)
+            gravel = np.where(np.isfinite(dpth) & (bw < BOARD_FROM + 0.1), np.minimum(gravel, dpth - hw), gravel)  # tucked a little under the boards' end
+            # graded to the path's level wherever it is gravel, right up to the boards' end; under the boards the wet
+            # ground is let go of within a short way, and kept below the boards
+            w = (1 - smooth(hw, hw + 1.2, dpth)) * np.clip((BOARD_FROM + 0.35 - bw) / 0.25, 0.0, 1.0)
             w = np.where(np.isfinite(dpth), w, 0.0)
             # the gravel's surface is the path's level; just outside it the ground sits 2.5 cm lower
             h = h * (1 - w) + (level - 0.025 * smooth(hw - 0.02, hw + 0.25, dpth)) * w
+            under = np.isfinite(dpth) & (bw >= BOARD_FROM + 0.3) & (dpth < hw + 0.05)  # well inside the boards, not past their end
+            h = np.where(under, np.minimum(h, level - 0.04), h)
         for pl in getattr(self, "places", {}).values():
             ol = np.asarray(pl["outline"])
             de, _, _ = to_polyline(x, y, np.vstack([ol, ol[:1]]), reach=3.0)
@@ -1446,7 +1492,7 @@ class Site:
                 ss = t * path["s"][-1]
                 hw = np.interp(ss, path["s"], path["width"]) / 2
                 bw = np.interp(ss, path["s"], path["boardwalk"])
-                g = np.where(np.isfinite(d) & (bw < 0.05), np.minimum(g, d - hw), g)
+                g = np.where(np.isfinite(d) & (bw < BOARD_FROM + 0.1), np.minimum(g, d - hw), g)
             for pl in self.places.values():
                 ol = np.asarray(pl["outline"])
                 de, _, _ = to_polyline(x, y, np.vstack([ol, ol[:1]]), reach=3.0)
@@ -1611,4 +1657,6 @@ if __name__ == "__main__":
     for name in ("west", "east"):
         ss, r = site.r_along(name, 2.0)
         print(f"r along {name}:", " ".join(f"{v:.1f}" for v in r))
+    for b in site.board_ends:
+        print(f"boards {b['path']} {b['end']} at {b['at']}: step {b['step_before_m'] * 100:+.1f} cm before, {b['step_after_m'] * 100:+.1f} cm after, ramp {b['ramp_m']} m")
     print("deck", f"{site.walk_s[-1]:.1f} m, swell at {site.s_swell:.1f}, widest {np.max(site.hw_in + site.hw_out):.2f}", "bog pools", [round(q["level"], 2) for q in site.bog_pools])

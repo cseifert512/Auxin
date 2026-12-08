@@ -402,7 +402,7 @@ def path_timber(site):
         pts, s, lev, bw = path["points"], path["s"], path["level"], path["boardwalk"]
         t = _unit(np.gradient(pts, axis=0))
         n = np.stack([-t[:, 1], t[:, 0]], -1)
-        for r in runs(bw > 0.01):
+        for r in runs(bw >= land.BOARD_FROM):
             r = np.array(r)
             nb = int(round(float(np.median(path["width"][r])) / PITCH))
             strakes = []
