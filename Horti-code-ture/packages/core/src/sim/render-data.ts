@@ -19,6 +19,23 @@ const point = (v: Vec3): Triple => [round(v.x, 5), round(v.y, 5), round(v.z, 5)]
 export const cutPieceId = (axisId: string, k: number): string => `${axisId}~cut${k}`;
 
 type Placed = { axisId: string; pointIndex: number; cutOff?: OnCutPiece };
+/**
+ * How the radius of a stem point is spread over its life in the drawing (the contract's `thickening.exponent`):
+ * radius(t) = tip + (final - tip) * ((t - born) / (lastDay - born)) ^ exponent. The engine thickens a stem once a year
+ * and keeps only its radius now; this curve is how the drawing, and the report of where a stem presses into the
+ * structure (presses.ts), fill in the years between.
+ */
+export const DRAWN_THICKENING_EXPONENT = 1.35;
+
+/**
+ * The way each held point of a stem thickens out from its support, as drawn: the `away` it was laid with, except at
+ * the few points where that would take it into what it lies on (`Timber.thickeningAway`). Free points (away zero) are
+ * left as they are. The engine's own record is not changed: side shoots and leaves are placed from it.
+ */
+function drawnAway(sim: Simulation, contact: readonly Vec3[], away: readonly Vec3[], radiusMm: readonly number[]): Vec3[] {
+  return away.map((w, i) => (w.x * w.x + w.y * w.y + w.z * w.z > 0.25 ? sim.timber.thickeningAway(contact[i]!, w, radiusMm[i]! / 1000) : w));
+}
+
 /** The stem an organ is drawn on, and its point there: a piece a cut took off, where it went with one. */
 const stemOf = (o: { axisId: string; cutOff?: OnCutPiece }): string => (o.cutOff ? cutPieceId(o.axisId, o.cutOff.piece) : o.axisId);
 const pointOf = (o: Placed): number => (o.cutOff ? o.cutOff.pointIndex : o.pointIndex);
@@ -41,7 +58,7 @@ export function toRenderData(sim: Simulation): RenderData {
     appendages: [],
     seasons: [],
     events: sim.events.map((e) => ({ day: e.day, date: e.date, plantId: e.plantId, type: e.type, outcome: e.outcome })),
-    thickening: { tipRadiusMm: 2, exponent: 1.35 },
+    thickening: { tipRadiusMm: 2, exponent: DRAWN_THICKENING_EXPONENT },
     statement: 'A scenario, not a forecast. Growth rates, dates and flowering chances are provisional assumptions that have not been measured on plants.',
     assumptions: summariseProvenance([]),
   };
@@ -87,9 +104,10 @@ export function toRenderData(sim: Simulation): RenderData {
       if (a.contact.length < 2) continue;
       // the contract has no word for a flowering side shoot yet: it is short flowering wood, which is what it calls a spur
       const stem: RenderStem = { id: a.id, plantId: plant.id, parentId: a.parent?.axisId ?? null, role: a.role, order: a.order, contact: [], away: [], bornDay: [], removedDay: [], radiusMm: [] };
+      const away = drawnAway(sim, a.contact, a.away, a.radiusMm);
       for (let i = 0; i < a.contact.length; i++) {
         const c = a.contact[i]!;
-        const w = a.away[i]!;
+        const w = away[i]!;
         stem.contact.push(round(c.x, 5), round(c.y, 5), round(c.z, 5));
         stem.away.push(round(w.x, 4), round(w.y, 4), round(w.z, 4));
         stem.bornDay.push(a.bornDayAt[i]!);
@@ -100,9 +118,10 @@ export function toRenderData(sim: Simulation): RenderData {
       // what cuts took off it, each drawn as a stem of its own from the cut end until the day it went
       (a.cutOff ?? []).forEach((piece, k) => {
         const cut: RenderStem = { id: cutPieceId(a.id, k), plantId: plant.id, parentId: a.id, role: a.role, order: a.order, contact: [], away: [], bornDay: [], removedDay: [], radiusMm: [] };
+        const pieceAway = drawnAway(sim, piece.contact, piece.away, piece.radiusMm);
         for (let i = 0; i < piece.contact.length; i++) {
           const c = piece.contact[i]!;
-          const w = piece.away[i]!;
+          const w = pieceAway[i]!;
           cut.contact.push(round(c.x, 5), round(c.y, 5), round(c.z, 5));
           cut.away.push(round(w.x, 4), round(w.y, 4), round(w.z, 4));
           cut.bornDay.push(piece.bornDayAt[i]!);

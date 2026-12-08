@@ -399,6 +399,17 @@ export type JoinBark = (typeof JOIN_BARK)[number];
 export const JOIN_STATE = ['held', 'grown_over', 'merged_wood', 'shared_ring', 'parted'] as const;
 export type JoinState = (typeof JOIN_STATE)[number];
 
+/**
+ * What a stem that goes on thickening where it lies against the structure does to it, as the design report names it
+ * (sim/presses.ts). The model lets the stem's surface pass into the member or cable; a plant cannot, and grows round
+ * it, is pinched by it, or takes it in. A tree taking in a wire fixed to it is well known.
+ *   pressed   its surface would go into a member or a cable
+ *   engulfed  it would go deeper into a cable than the cable is thick: the steel would be inside the living stem,
+ *             a cost to the building and to the plant (CLAUDE.md, "The timber is the growing surface")
+ */
+export const PRESS_OUTCOME = ['pressed', 'engulfed'] as const;
+export type PressOutcome = (typeof PRESS_OUTCOME)[number];
+
 /** How a stem is grown, part 1: what its roots are in. */
 export const ROOTED_IN = ['ground', 'container'] as const;
 export type RootedIn = (typeof ROOTED_IN)[number];

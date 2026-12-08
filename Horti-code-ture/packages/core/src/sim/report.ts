@@ -16,6 +16,7 @@ import type { EvidenceStatus, GardenerEventType } from '../vocab.ts';
 import type { Simulation } from './engine.ts';
 import { type LightReport, formatLight, lightReport } from './light-report.ts';
 import { modelProvenance } from './model.ts';
+import { type Press, findPresses } from './presses.ts';
 import { toRenderData } from './render-data.ts';
 import type { Plant } from './types.ts';
 import { type ViewCoverage, type Viewpoint, viewCoverage } from './view.ts';
@@ -76,6 +77,8 @@ export type AlertKind =
   | 'no_hold'
   | 'headroom'
   | 'thickening_watch'
+  // its stems, thickening where they lie, would go into timber or a cable: where it will grow round, be pinched or take it in (presses.ts)
+  | 'presses_structure'
   | 'joints_reached'
   | 'crown_not_reached'
   | 'not_modelled'
@@ -164,6 +167,11 @@ export interface DesignReport {
   /** Left unstated: no basis exists for hours per task. */
   gardeningHours: null;
   alerts: Alert[];
+  /**
+   * Every place where a stem, thickening where it lies, would go into timber or a cable by the end of the run
+   * (presses.ts): host, first day, depth, and whether a cable is engulfed. For a viewer to show; not drawn yet.
+   */
+  presses: Press[];
   assumptions: Record<string, Record<EvidenceStatus, number>>;
   proxyNote: string;
   statement: string;
@@ -188,6 +196,26 @@ function whyBelowTheTop(sim: Simulation, plant: Plant): string {
   return 'its main stems found no way on: route, not height, is what ran out';
 }
 
+/**
+ * One plant's presses into the structure, as a sentence: how many places, the deepest, and the cables it engulfs and
+ * from which year. Null where there are none.
+ */
+export function pressAlert(presses: readonly Press[], yearOf: (day: number) => number): { count: number; text: string } | null {
+  if (!presses.length) return null;
+  const cables = presses.filter((p) => p.kind === 'cable').length;
+  const deepest = presses.reduce((a, b) => (b.depthMm > a.depthMm ? b : a));
+  const held = presses.filter((p) => p.held).length;
+  const where = `${presses.length - cables} on timber, ${cables} on cable${held < presses.length ? `; ${presses.length - held} from shoots standing free` : ''}`;
+  let text = `as its stems thicken they would press into the structure in ${presses.length} place${presses.length === 1 ? '' : 's'} (${where}), the deepest ${Math.round(deepest.depthMm)} mm into ${deepest.hostId} (${deepest.axisId}, from ${yearOf(deepest.firstDay)})`;
+  const engulfed = presses.filter((p) => p.outcome === 'engulfed').sort((a, b) => a.engulfedDay! - b.engulfedDay!);
+  if (engulfed.length) {
+    const hosts = [...new Set(engulfed.map((p) => p.hostId))];
+    text += `; ${engulfed.length} engulf${engulfed.length === 1 ? 's' : ''} a cable (${hosts.join(', ')}), the first from ${yearOf(engulfed[0]!.engulfedDay!)}: steel inside a living stem is a cost to the building and to the plant`;
+  }
+  text += '. A plant grows round, is pinched by or takes in what it presses on, so these are the places to train it round, join it on purpose, or move the fixing';
+  return { count: presses.length, text };
+}
+
 const zoneOf = (z: number): HeightZone => (z < 2 ? HEIGHT_ZONES[0] : z < 3 ? HEIGHT_ZONES[1] : HEIGHT_ZONES[2]);
 const pad = (n: number) => String(n).padStart(2, '0');
 
@@ -208,6 +236,8 @@ export function designReport(sim: Simulation, options: ReportOptions = {}): Desi
   const { bower } = sim.scenario;
   const { graph } = bower;
   const data = toRenderData(sim);
+  // after the render data, which brings every stem's radius up to the last day
+  const presses = findPresses(sim);
   const routeM = graph.totalLength;
   let crown = 0;
   for (const n of graph.nodes.values()) crown = Math.max(crown, n.position.z);
@@ -276,6 +306,11 @@ export function designReport(sim: Simulation, options: ReportOptions = {}): Desi
       jointsReached.push({ plantId: plant.id, nodeIds, highestM });
       alerts.push({ kind: 'joints_reached', plantId: plant.id, count: nodeIds.length, text: `has clung its way unaided to ${nodeIds.length} joint${nodeIds.length === 1 ? '' : 's'} between timber members, the highest ${highestM.toFixed(1)} m up (${top}): stems can enter gaps there and thicken, so these are the joints to inspect` });
     }
+    const pressed = pressAlert(
+      presses.filter((p) => p.plantId === plant.id),
+      (day) => cal.dateOf(day).year,
+    );
+    if (pressed) alerts.push({ kind: 'presses_structure', plantId: plant.id, count: pressed.count, text: pressed.text });
     if (watch) alerts.push({ kind: 'thickening_watch', plantId: plant.id, count: watch, text: `${watch} stretch${watch === 1 ? '' : 'es'} where a stem of ${watchMm} mm or more is wound round a timber member (thickest ${Math.round(thickest)} mm): it will go on thickening there, so keep these in view` });
     const stalled = sim.decisions.filter((d) => d.plantId === plant.id && d.kind === 'no_route' && d.text.includes('nobody ties it in'));
     if (stalled.length) alerts.push({ kind: 'no_hold', plantId: plant.id, count: stalled.length, text: `${stalled.length} shoot${stalled.length === 1 ? '' : 's'} stopped for want of a hold, and nobody tied the shoot in. First: ${stalled[0]!.text}` });
@@ -426,6 +461,7 @@ export function designReport(sim: Simulation, options: ReportOptions = {}): Desi
     gardening: [...gardening.values()].sort((a, b) => a.year - b.year),
     gardeningHours: null,
     alerts,
+    presses,
     assumptions,
     proxyNote: 'Stem volume is a bookkeeping proxy from modelled stem lengths and radii. It is not a mass, a load or an engineering quantity, and must not be used to size anything.',
     statement: data.statement,
@@ -523,6 +559,14 @@ export function formatDesignReport(r: DesignReport): string {
     const acts = Object.entries(g.actions).map(([k, v]) => `${v} ${k}`);
     line(`  ${g.year}: ${acts.join(', ') || 'no visits'}; ${g.tieIns} tie-ins; ${g.stemRemovedM.toFixed(0)} m of stem cut${g.floralBudsRemoved ? `; ${g.floralBudsRemoved} flower buds lost to cuts` : ''}`);
   }
+  line();
+  const engulfed = r.presses.filter((p) => p.outcome === 'engulfed').length;
+  line('STEMS AGAINST THE STRUCTURE by the end of the run');
+  line(
+    r.presses.length
+      ? `  ${r.presses.length} place${r.presses.length === 1 ? '' : 's'} where a thickening stem would press into timber or a cable, the deepest ${Math.round(Math.max(...r.presses.map((p) => p.depthMm)))} mm; ${engulfed ? `${engulfed} engulf${engulfed === 1 ? 's' : ''} a cable` : 'no cable engulfed'} (by plant under TO KEEP IN VIEW)`
+      : '  no stem presses into timber or a cable',
+  );
   line();
   line('TO KEEP IN VIEW');
   if (!r.alerts.length) line('  nothing flagged');

@@ -48,6 +48,8 @@ export interface Block {
 const ON_FACE_M = 5e-4;
 /** How far outside a member's edges the way round it is laid, m: so that it passes them, not through them. */
 const CLEAR_M = 1e-3;
+/** A stem's contact this near a member or cable lies on it, m: a way round laid `CLEAR_M` out from an edge, and half a millimetre for rounding. */
+const LIES_ON_M = CLEAR_M + ON_FACE_M;
 /** How finely the edges of the members in the way are tried as places to pass, m. */
 const EDGE_STEP_M = 0.02;
 /**
@@ -339,6 +341,58 @@ export class Timber implements Solids {
   normal(p: Vec3, timberOnly = false): Vec3 {
     const { block } = this.nearest(p, 0.25, timberOnly);
     return block ? blockNormal(block, p) : UP;
+  }
+
+  /** Every member piece and cable piece nearer p than `reach`, with the signed distance to it (less than zero inside it). */
+  within(p: Vec3, reach: number): { block: Block; d: number }[] {
+    const out: { block: Block; d: number }[] = [];
+    for (const b of this.near(p, reach)) {
+      const d = blockDistance(b, p);
+      if (d < reach) out.push({ block: b, d });
+    }
+    return out;
+  }
+
+  /**
+   * The way a held stem thickens out from the point where it touches its support: the way its centre moves as its
+   * radius grows (the render contract: centre = contact + away x radius). That is the `away` it was laid with, the
+   * outward normal of the face it was laid on, wherever that keeps a stem of radius `rM` out of whatever the point
+   * lies on. At a few points it does not. The first point of a stretch is the last of the one before it, and keeps the
+   * way out of that one: where a stem goes from a cable on to the post it starts at, or from the end of a rail on to
+   * the post the rail abuts, that is along the face of the post and not out of it, and the stem would thicken into the
+   * post it lies on. A place where the contact line was taken round an edge faces out of the nearest member, which may
+   * not be the one it touches. There the way out is the one, of the outward normals of what the point lies on and
+   * their mean, that keeps the stem out of it best. The way out of anything else nearby is not looked for: a stem
+   * pressed against a member it crosses presses it, and that is reported (presses.ts), not drawn away.
+   */
+  thickeningAway(contact: Vec3, away: Vec3, rM: number): Vec3 {
+    const on = this.within(contact, LIES_ON_M).map((x) => x.block);
+    if (!on.length || rM <= 0) return away;
+    const into = (dir: Vec3) => {
+      const centre = addScaled(contact, dir, rM);
+      let worst = -Infinity;
+      for (const b of on) worst = Math.max(worst, rM - blockDistance(b, centre));
+      return worst;
+    };
+    let best = away;
+    let least = into(away);
+    if (least <= ON_FACE_M) return away;
+    let sum = v3(0, 0, 0);
+    const tries: Vec3[] = [];
+    for (const b of on) {
+      const n = blockNormal(b, contact);
+      tries.push(n);
+      sum = add(sum, n);
+    }
+    if (length(sum) > 1e-9) tries.push(normalize(sum));
+    for (const dir of tries) {
+      const x = into(dir);
+      if (x < least - 1e-9) {
+        least = x;
+        best = dir;
+      }
+    }
+    return best;
   }
 
   /** The member or cable nearest p, if any is within `reach`. */

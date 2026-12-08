@@ -3163,7 +3163,7 @@ export class Simulation {
     for (const plant of this.plants.values()) {
       if (plant.status === 'removed') continue;
       // a plant that died during the year still has that year to account for
-      if (plant.status === 'alive') this.thicken(plant);
+      if (plant.status === 'alive') this.thicken(plant, true);
       this.summaries.push(this.summarise(plant, date.year));
       this.yearStats.set(plant.id, { initiated: 0, opened: 0, lost: 0, fruits: 0 });
     }
@@ -3173,14 +3173,17 @@ export class Simulation {
    * Each point of a stem is as thick as the length of stem it carries: the pipe model, never shrinking. Where the model
    * says a share of last year's pipes is kept in the wood (`thickening.pipesKeptShare`, a tree's), that share of what
    * the point was is added to what it carries now, so it goes on thickening while what it carries stays the same.
+   * That share is a year's growth and is added only at the year's end (`yearEnd`); brought up to another day, as the
+   * render data does, a stem is only made as thick as what it carries, which is safe to repeat. Until 8 December 2026
+   * every call added the share again, so each render data or design report grew a tree's stems by another year's.
    */
-  thicken(plant: Plant): void {
+  thicken(plant: Plant, yearEnd = false): void {
     const { model } = this.taxon(plant);
     const tip = param(model, 'thickening.tipRadiusSquaredMm2');
     const perM = param(model, 'thickening.radiusSquaredPerMetreMm2');
     const share = param(model, 'thickening.branchShare');
     // unknown or 0 for every climber: their stems are exactly as they were before this was added
-    const kept = known(model, 'thickening.pipesKeptShare') ?? 0;
+    const kept = yearEnd ? (known(model, 'thickening.pipesKeptShare') ?? 0) : 0;
     const carried = new Map<string, Map<number, number>>();
     for (let k = plant.axisIds.length - 1; k >= 0; k--) {
       const axis = this.axes.get(plant.axisIds[k]!)!;

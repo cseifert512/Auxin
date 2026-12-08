@@ -86,7 +86,9 @@ describe('how far the readings move when unmeasured densities are multiplied', (
       expect(other.frameworkM, s.plantId).toBe(s.frameworkM);
       expect(other.highestM, s.plantId).toBe(s.highestM);
     }
-  });
+    // it grows three six-year runs of the palette itself, about 110 s on the 16 GB laptop with nothing else running, so
+    // the suite's two minutes were not enough whenever anything else was
+  }, 300_000);
 
   // A plant whose side shoots already stand at most of its nodes has little room for more, so the gain may be small.
   it('gives no fewer flowers with more side shoots, on the same framework', () => {

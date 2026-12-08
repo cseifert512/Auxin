@@ -233,6 +233,17 @@ describe('how thick a trained rod grows, set against what has been observed of e
 
 // docs/LIVING_STRUCTURE_JOINS.md: "a run with no joins is exactly today's run: every existing climber test must pass
 // unchanged". Step 1 adds no joins; what it adds to the engine for trees must leave every climber as it was.
+// The render data and the design report read a run; they do not grow it. Until 8 December 2026 each call to
+// toRenderData added another year's kept pipes to a tree's stems (engine.ts `thicken`, `yearEnd`).
+describe('reading a run does not grow it', () => {
+  it('leaves a tree exactly as thick however many times its render data is made', () => {
+    const sim = grow('salix-alba', 'trained', 6).runUntil('2032-07-15');
+    const once = toRenderData(sim).stems.map((s) => [...s.radiusMm]);
+    const twice = toRenderData(sim).stems.map((s) => [...s.radiusMm]);
+    expect(twice).toEqual(once);
+  });
+});
+
 describe('what trees add leaves every climber as it was', () => {
   it('grows a climber whose model says nothing of kept pipes exactly as one whose model says none are kept', () => {
     const rose = 'rosa-the-generous-gardener';
