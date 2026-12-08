@@ -1,0 +1,344 @@
+{
+  "schemaVersion": 1,
+  "taxonId": "platanus-occidentalis",
+  "observations": [
+    {
+      "id": "platanus-occidentalis.silvics1990.diameter-stand-17y",
+      "quantity": "stem_diameter",
+      "value": 230,
+      "unit": "mm",
+      "statistic": "mean",
+      "n": null,
+      "says": "Sycamore in a 17-year-old North Carolina stand had an average d.b.h. of more than 23 cm (9 in)",
+      "subject": {
+        "name": "Platanus occidentalis (sycamore)",
+        "relation": "this_taxon",
+        "part": "stem"
+      },
+      "age": {
+        "years": 17,
+        "about": true,
+        "clock": "plant",
+        "basis": "The stand's age as Silvics gives it. Whether the stand was sown, self-sown or planted is not said, so whether the years count from seed or from planting is not known."
+      },
+      "at": {
+        "from": "breast_height"
+      },
+      "grown": {
+        "rootedIn": "ground",
+        "support": "not_said",
+        "cut": "not_said",
+        "joined": "not_said",
+        "where": "A stand in North Carolina, United States"
+      },
+      "status": "published_plant_profile",
+      "source": "https://research.fs.usda.gov/silvics/sycamore",
+      "read": true,
+      "note": "Silvics of North America (Wells and Schmidtling 1990), \"Growth Rates and Yield Across Stages\", citing Merz (1965). A reference work, not a measurement shown. \"More than 23 cm\": the figure is a floor, an average of trees in a forest stand of about 21 m height. Forest-grown in the ground, not trained, not joined, not cut as far as said."
+    },
+    {
+      "id": "platanus-occidentalis.silvics1990.diameter-plantation-11y",
+      "quantity": "stem_diameter",
+      "value": 150,
+      "unit": "mm",
+      "statistic": "mean",
+      "n": null,
+      "says": "Annual yield at age 11 in a sycamore plantation in central Georgia was 17.2 m3/ha (245 ft3/acre). Average d.b.h. was 15 cm (6 in)",
+      "subject": {
+        "name": "Platanus occidentalis (sycamore)",
+        "relation": "this_taxon",
+        "part": "stem"
+      },
+      "age": {
+        "years": 11,
+        "about": true,
+        "clock": "planting",
+        "basis": "The plantation's age as Silvics gives it, read here as years since planting; whether counted from planting or from seed is not said."
+      },
+      "at": {
+        "from": "breast_height"
+      },
+      "grown": {
+        "rootedIn": "ground",
+        "support": "not_said",
+        "cut": "not_said",
+        "joined": "not_said",
+        "where": "A plantation in central Georgia, United States"
+      },
+      "status": "published_plant_profile",
+      "source": "https://research.fs.usda.gov/silvics/sycamore",
+      "read": true,
+      "note": "Silvics of North America (Wells and Schmidtling 1990), citing Belanger (1973). A reference work, not a measurement shown. An average of plantation trees about 19 m tall; spacing and how many trees are not given in Silvics."
+    },
+    {
+      "id": "platanus-occidentalis.tso2025.diameter-wakehurst",
+      "quantity": "stem_diameter",
+      "value": 140,
+      "unit": "mm",
+      "statistic": "single",
+      "n": 1,
+      "says": "was 17 m tall after 30 years' growth, with a trunk only 14 cm thick",
+      "subject": {
+        "name": "Platanus occidentalis",
+        "relation": "this_taxon",
+        "part": "stem"
+      },
+      "age": {
+        "years": 30,
+        "about": true,
+        "clock": "plant",
+        "basis": "\"After 30 years' growth\" of a tree raised from a wild collection; whether counted from sowing or from planting is not said."
+      },
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "ground",
+        "support": "not_said",
+        "cut": "not_said",
+        "joined": "not_said",
+        "where": "Wakehurst Place, Sussex, England, planted in woodland shelter"
+      },
+      "status": "published_plant_profile",
+      "source": "https://www.treesandshrubsonline.org/articles/platanus/platanus-occidentalis/",
+      "read": true,
+      "note": "Trees and Shrubs Online (Johnson 2025), citing the Tree Register (2025). One tree, drawn up tall and thin in woodland shelter: the article contrasts it with the thick trunks of oriental and London planes. Where on the trunk the 14 cm was taken is not said."
+    },
+    {
+      "id": "platanus-occidentalis.tso2025.diameter-bushy-house",
+      "quantity": "stem_diameter",
+      "value": 780,
+      "unit": "mm",
+      "statistic": "single",
+      "n": 1,
+      "says": "one of a pair outstationed by Kew Gardens at nearby Bushy House in 1952 was a respectable 23 m × 78 cm dbh by 2016",
+      "subject": {
+        "name": "Platanus occidentalis",
+        "relation": "this_taxon",
+        "part": "stem"
+      },
+      "age": {
+        "years": 64,
+        "about": true,
+        "clock": "planting",
+        "basis": "Worked out here: planted out at Bushy House in 1952, measured in 2016. The tree's age when planted is not said."
+      },
+      "at": {
+        "from": "breast_height"
+      },
+      "grown": {
+        "rootedIn": "ground",
+        "support": "not_said",
+        "cut": "not_said",
+        "joined": "not_said",
+        "where": "Bushy House, Teddington, England"
+      },
+      "status": "published_plant_profile",
+      "source": "https://www.treesandshrubsonline.org/articles/platanus/platanus-occidentalis/",
+      "read": true,
+      "note": "Trees and Shrubs Online (Johnson 2025), drawing on Tree Register measurements. One open-grown tree in England."
+    },
+    {
+      "id": "platanus-occidentalis.fpl2021.green-stiffness",
+      "quantity": "green_wood_stiffness",
+      "value": 7300,
+      "unit": "MPa",
+      "statistic": "mean",
+      "n": null,
+      "says": "Sycamore, American Green 0.46 45,000 7,300 52 660 20,100 2,500 6,900 4,300 2,700",
+      "subject": {
+        "name": "Platanus occidentalis (Sycamore, American)",
+        "relation": "this_taxon",
+        "part": "stem"
+      },
+      "age": null,
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "not_said",
+        "support": "not_said",
+        "cut": "not_said",
+        "joined": "not_said"
+      },
+      "status": "peer_reviewed",
+      "source": "https://research.fs.usda.gov/download/treesearch/62244.pdf",
+      "read": true,
+      "note": "Wood handbook (USDA Forest Products Laboratory, 2021), Table 5-3a, green row: small clear, straight-grained test pieces of sawn timber grown in the United States, not living stems, and nothing about a join. This taxon's own clear wood. Footnote c: modulus measured on a centre-loaded beam at a span-to-depth ratio of 14, not corrected for shear deflection (the handbook says to add about 10% to correct it). A reference handbook; its figures are averages of standard tests. Read from a text copy of the PDF (pdftotext -raw), where the row reads in order."
+    },
+    {
+      "id": "platanus-occidentalis.fpl2021.green-bending-strength",
+      "quantity": "green_wood_strength",
+      "value": 45,
+      "unit": "MPa",
+      "statistic": "mean",
+      "n": null,
+      "says": "Sycamore, American Green 0.46 45,000 7,300 52 660 20,100 2,500 6,900 4,300 2,700",
+      "subject": {
+        "name": "Platanus occidentalis (Sycamore, American)",
+        "relation": "this_taxon",
+        "part": "stem"
+      },
+      "age": null,
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "not_said",
+        "support": "not_said",
+        "cut": "not_said",
+        "joined": "not_said"
+      },
+      "loading": "bending",
+      "status": "peer_reviewed",
+      "source": "https://research.fs.usda.gov/download/treesearch/62244.pdf",
+      "read": true,
+      "note": "Wood handbook (USDA Forest Products Laboratory, 2021), Table 5-3a, green row, modulus of rupture 45,000 kPa: small clear, straight-grained test pieces of sawn timber grown in the United States, not living stems, and nothing about a join. This taxon's own clear wood. Read from a text copy of the PDF (pdftotext -raw), where the row reads in order. The same row gives shear along the grain 6,900 kPa and tension across the grain 4,300 kPa, which this file has no quantity for."
+    },
+    {
+      "id": "platanus-occidentalis.fpl2021.green-compression-strength",
+      "quantity": "green_wood_strength",
+      "value": 20.1,
+      "unit": "MPa",
+      "statistic": "mean",
+      "n": null,
+      "says": "Sycamore, American Green 0.46 45,000 7,300 52 660 20,100 2,500 6,900 4,300 2,700",
+      "subject": {
+        "name": "Platanus occidentalis (Sycamore, American)",
+        "relation": "this_taxon",
+        "part": "stem"
+      },
+      "age": null,
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "not_said",
+        "support": "not_said",
+        "cut": "not_said",
+        "joined": "not_said"
+      },
+      "loading": "compression_along_grain",
+      "status": "peer_reviewed",
+      "source": "https://research.fs.usda.gov/download/treesearch/62244.pdf",
+      "read": true,
+      "note": "Wood handbook (USDA Forest Products Laboratory, 2021), Table 5-3a, green row, compression parallel to grain 20,100 kPa: small clear, straight-grained test pieces of sawn timber grown in the United States, not living stems. This taxon's own clear wood. Read from a text copy of the PDF (pdftotext -raw), where the row reads in order."
+    },
+    {
+      "id": "platanus-occidentalis.fpl2021.basic-specific-gravity",
+      "quantity": "basic_specific_gravity",
+      "value": 0.46,
+      "unit": "ratio",
+      "statistic": "mean",
+      "n": null,
+      "says": "Sycamore, American Green 0.46 45,000 7,300 52 660 20,100 2,500 6,900 4,300 2,700",
+      "subject": {
+        "name": "Platanus occidentalis (Sycamore, American)",
+        "relation": "this_taxon",
+        "part": "stem"
+      },
+      "age": null,
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "not_said",
+        "support": "not_said",
+        "cut": "not_said",
+        "joined": "not_said"
+      },
+      "status": "peer_reviewed",
+      "source": "https://research.fs.usda.gov/download/treesearch/62244.pdf",
+      "read": true,
+      "note": "Wood handbook (USDA Forest Products Laboratory, 2021), Table 5-3a, green row. Footnote b: based on weight when oven-dry and volume when green. Dry matter per green volume, not the weight of living wood, which is mostly water. Read from a text copy of the PDF (pdftotext -raw)."
+    },
+    {
+      "id": "platanus-occidentalis.mylo2023.hispanica-joins-seen",
+      "quantity": "join_seen",
+      "value": 8,
+      "unit": "pairs",
+      "statistic": "count",
+      "n": null,
+      "says": "eight samples of Platanus × hispanica auct. non Mill. ex Münchh., nom. dub (a hybrid of Platanus orientalis and Platanus occidentalis)",
+      "subject": {
+        "name": "Platanus × hispanica (London plane), a hybrid with this species as one parent",
+        "relation": "relative",
+        "part": "stem"
+      },
+      "age": {
+        "years": [
+          8,
+          11
+        ],
+        "about": true,
+        "clock": "joining",
+        "basis": "Worked out here: test fields set up in 2008-09 and 2011, measured in autumn 2019 (M23)."
+      },
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "container",
+        "support": "not_said",
+        "cut": "pollarded",
+        "joined": "joined",
+        "where": "Test fields of the Baubotanik research group, Technical University of Munich, Germany"
+      },
+      "join": {
+        "other": "platanus-x-hispanica",
+        "method": "not_said",
+        "heldBy": "not_said",
+        "bark": "left"
+      },
+      "status": "peer_reviewed",
+      "source": "https://doi.org/10.3390/plants12061385",
+      "read": true,
+      "note": "A relative's figure, not this tree's: the London plane, a hybrid of P. orientalis and this species, the same observation as platanus-x-hispanica.mylo2023.joins-seen. It answers nothing for American sycamore; it says only that the hybrid joins its own kind. The study sampled joins that had formed, so this is no share of joins that took. The plants were kept about nine years in small containers and pollarded regularly. Read from the full text (Europe PMC, PMC10058916)."
+    },
+    {
+      "id": "platanus-occidentalis.mylo2023.hispanica-merged-wood-sample-33",
+      "quantity": "join_seasons_to_state",
+      "value": 2,
+      "unit": "season",
+      "statistic": "single",
+      "n": 1,
+      "says": "In the inosculation of P. × hispanica, the growth rings of the second year show the first signs of merged xylem tissue",
+      "subject": {
+        "name": "Platanus × hispanica (London plane), a hybrid with this species as one parent",
+        "relation": "relative",
+        "part": "stem"
+      },
+      "age": {
+        "years": [
+          8,
+          10
+        ],
+        "about": true,
+        "clock": "section_rings",
+        "basis": "The reconstruction covers \"eight or ten years\" of rings; which figure goes with which of the two samples is not said (M23)."
+      },
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "container",
+        "support": "not_said",
+        "cut": "pollarded",
+        "joined": "joined",
+        "where": "Test fields of the Baubotanik research group, Technical University of Munich, Germany"
+      },
+      "join": {
+        "other": "platanus-x-hispanica",
+        "method": "crossed",
+        "heldBy": "screwed",
+        "bark": "left",
+        "state": "merged_wood"
+      },
+      "counted": "section_rings",
+      "status": "peer_reviewed",
+      "source": "https://doi.org/10.3390/plants12061385",
+      "read": true,
+      "note": "A relative's figure, not this tree's: the London plane, the same observation as platanus-x-hispanica.mylo2023.merged-wood-sample-33. One crossed, screwed pair, sectioned. The years count rings from the pith, and the stems were joined at one to three years old, so how many seasons after the join is not given. Read from the full text (Europe PMC, PMC10058916)."
+    }
+  ]
+}

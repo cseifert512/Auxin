@@ -1,0 +1,139 @@
+{
+  "schemaVersion": 1,
+  "id": "tilia-cordata",
+  "names": {
+    "label": "Tilia cordata",
+    "rhs": {
+      "name": "Tilia cordata",
+      "plantId": 18225,
+      "status": "correct",
+      "url": "https://www.rhs.org.uk/plants/18225/tilia-cordata/details"
+    },
+    "kew": "Tilia cordata Mill.",
+    "synonyms": [
+      "Tilia parvifolia"
+    ],
+    "common": [
+      "Small-leaved lime",
+      "Little-leaf linden"
+    ]
+  },
+  "palette": {
+    "standing": "conditional",
+    "role": "Candidate for living structure: the RHS record itself says it suits coppicing, pleaching and pollarding, and a pavilion of joined limes at Delft has been pull-tested. In no planting yet. Not a climber."
+  },
+  "lifeForm": "tree",
+  "ukCultivation": "perennial",
+  "leafHabit": {
+    "value": "deciduous",
+    "status": "published_plant_profile",
+    "source": "https://www.rhs.org.uk/plants/18225/tilia-cordata/details"
+  },
+  "attachment": {
+    "mechanism": "none",
+    "selfAttaching": false,
+    "maxGraspDiameterMm": {
+      "value": null,
+      "unit": "mm",
+      "status": "unknown"
+    },
+    "supportNeeds": "Does not climb: it stands on a trunk of its own. Pleached, it is trained on a light frame of stakes or canes and wires in its early years (RHS pleaching guide). At the Delft pavilion stems were tied together in pairs with elastic rope (Wang 2024). What a building must give it is not worked out."
+  },
+  "flowering": {
+    "wood": {
+      "value": null,
+      "status": "unknown",
+      "basis": "No source read says which wood carries the flowers."
+    },
+    "rhsPruningGroup": "1",
+    "monthsUK": {
+      "value": [
+        7
+      ],
+      "status": "published_plant_profile",
+      "source": "https://www.rhs.org.uk/plants/18225/tilia-cordata/details",
+      "basis": "RHS record: flowers \"in midsummer\". Months read from the RHS season wording (spring = Mar-May, summer = Jun-Aug, autumn = Sep-Nov, winter = Dec-Feb; early, mid and late are the first, second and third month). Trees and Shrubs Online shows it in flower at Castle Howard, North Yorkshire, in July 2021."
+    },
+    "display": "Small, fragrant, pale creamy-yellow flowers in clusters of up to 10 in midsummer, held above the leaves; glossy dark green heart-shaped leaves, yellow in autumn.",
+    "scented": true
+  },
+  "size": {
+    "rhsUltimateHeightM": {
+      "value": [
+        12,
+        null
+      ],
+      "status": "published_plant_profile",
+      "source": "https://www.rhs.org.uk/plants/18225/tilia-cordata/details",
+      "unit": "m"
+    },
+    "rhsYearsToUltimate": {
+      "value": [
+        20,
+        50
+      ],
+      "status": "published_plant_profile",
+      "source": "https://www.rhs.org.uk/plants/18225/tilia-cordata/details",
+      "unit": "years"
+    }
+  },
+  "hardiness": {
+    "value": "H6",
+    "status": "published_plant_profile",
+    "source": "https://www.rhs.org.uk/plants/18225/tilia-cordata/details"
+  },
+  "site": {
+    "aspect": "Full sun or partial shade; south, west or east facing; sheltered from cold winds.",
+    "soil": "Moist but well-drained, on chalk, clay, sand or loam (RHS)."
+  },
+  "management": {
+    "calendar": [
+      {
+        "event": "tie_in",
+        "months": [
+          6,
+          7,
+          8
+        ],
+        "note": "Where pleached: new shoots are trained and tied in to the frame over the summer (RHS pleaching guide)."
+      },
+      {
+        "event": "hard_prune",
+        "months": [
+          2,
+          3
+        ],
+        "note": "Where coppiced: every stem cut to 5-7.5 cm from the ground in late winter or early spring (RHS coppicing guide, which lists lime). Where pollarded: late winter (RHS pollarding guide)."
+      }
+    ],
+    "notes": "RHS record: pruning group 1, \"a suitable tree for coppicing, pleaching and pollarding\". Pleached trees are planted and pruned in winter, their side shoots plaited with their neighbours', and once the frame is made every shoot is cut back to a single bud each year (RHS pleaching guide; the lime it names as most used is a different one, Tilia platyphyllos 'Rubra'). Regrows freely after coppicing (Trees and Shrubs Online). Hardiness: the RHS record says H6; Trees and Shrubs Online gives the RHS rating as H7, and USDA zones 3 to 7. Stem thickening, fusing and strength are in observations.json beside this file and in docs/LIVING_STRUCTURE_SHORTLIST.md: this file has no place for them."
+  },
+  "hazards": [],
+  "regional": [],
+  "sources": [
+    {
+      "label": "RHS plant profile",
+      "url": "https://www.rhs.org.uk/plants/18225/tilia-cordata/details"
+    },
+    {
+      "label": "RHS: pleaching",
+      "url": "https://www.rhs.org.uk/plants/types/trees/pleached-arbours"
+    },
+    {
+      "label": "RHS: coppicing",
+      "url": "https://www.rhs.org.uk/plants/types/trees/coppicing"
+    },
+    {
+      "label": "RHS: pollarding",
+      "url": "https://www.rhs.org.uk/plants/types/trees/pollarding"
+    },
+    {
+      "label": "Trees and Shrubs Online (2020): Tilia cordata",
+      "url": "https://www.treesandshrubsonline.org/articles/tilia/tilia-cordata/"
+    },
+    {
+      "label": "Wang (2024), Build with nature. Doctoral thesis, Delft University of Technology",
+      "url": "https://doi.org/10.4233/uuid:8557da44-3a73-4c6b-a32a-0e9dd3c1ae73"
+    }
+  ]
+}

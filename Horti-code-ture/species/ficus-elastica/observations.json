@@ -1,0 +1,82 @@
+{
+  "schemaVersion": 1,
+  "taxonId": "ficus-elastica",
+  "observations": [
+    {
+      "id": "ficus-elastica.ludwig2019.root-joins-seen",
+      "quantity": "join_seen",
+      "value": null,
+      "unit": "pairs",
+      "statistic": "not_said",
+      "n": null,
+      "says": "A wide range of inosculations were documented from 48 bridges.",
+      "subject": {
+        "name": "Ficus elastica",
+        "relation": "this_taxon",
+        "part": "aerial_root"
+      },
+      "age": null,
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "ground",
+        "support": "not_said",
+        "cut": "not_said",
+        "joined": "joined",
+        "where": "Living root bridges, Meghalaya, India"
+      },
+      "join": {
+        "other": "ficus-elastica",
+        "method": "not_said",
+        "heldBy": "not_said",
+        "bark": "not_said"
+      },
+      "status": "peer_reviewed",
+      "source": "https://doi.org/10.1038/s41598-019-48652-w",
+      "read": true,
+      "note": "Aerial roots, not stems: guided along and kept up by villagers over generations. The simplest join is two roots crossing. The survey says nothing is yet known of the joins' anatomy or strength. \"Led and tied\" is this library's word for roots guided along a structure."
+    },
+    {
+      "id": "ficus-elastica.wang2024.join-strength-benjamina",
+      "quantity": "join_strength",
+      "value": 0.75,
+      "unit": "MPa",
+      "statistic": "mean",
+      "n": null,
+      "says": "the average tensile strength of a self-growing connection is 0.75 MPa",
+      "subject": {
+        "name": "Ficus benjamina (weeping fig)",
+        "relation": "relative",
+        "part": "stem"
+      },
+      "age": {
+        "years": 8,
+        "about": true,
+        "clock": "plant",
+        "basis": "W24: \"a juvenile tree around eight years old\"."
+      },
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "not_said",
+        "support": "not_said",
+        "cut": "not_said",
+        "joined": "joined",
+        "where": "Delft University of Technology, the Netherlands"
+      },
+      "join": {
+        "other": "Ficus benjamina",
+        "method": "not_said",
+        "heldBy": "not_said",
+        "bark": "not_said"
+      },
+      "loading": "tension_across_join",
+      "status": "peer_reviewed",
+      "source": "https://doi.org/10.4233/uuid:8557da44-3a73-4c6b-a32a-0e9dd3c1ae73",
+      "read": true,
+      "note": "Tested fresh. An effective strength over the whole joined face, taken as a plane. Cracking began at about 0.8 of the breaking load; where less than about 15% of the section had fused the join parted at the face. How many joins were tested was not read. One tropical species, juvenile wood: not to be carried to any other tree."
+    }
+  ]
+}

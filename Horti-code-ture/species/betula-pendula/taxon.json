@@ -1,0 +1,118 @@
+{
+  "schemaVersion": 1,
+  "id": "betula-pendula",
+  "names": {
+    "label": "Betula pendula",
+    "rhs": {
+      "name": "Betula pendula",
+      "plantId": 2261,
+      "status": "correct",
+      "url": "https://www.rhs.org.uk/plants/2261/betula-pendula/details"
+    },
+    "kew": "Betula pendula Roth",
+    "synonyms": [
+      "Betula alba"
+    ],
+    "common": [
+      "Silver birch",
+      "Weeping birch",
+      "European white birch"
+    ]
+  },
+  "palette": {
+    "standing": "conditional",
+    "role": "A lead, not yet a candidate, for living structure: four joined stem pairs on a test field. Short-lived, bleeds when cut, and is dying of drought in southern Britain. In no planting. Not a climber."
+  },
+  "lifeForm": "tree",
+  "ukCultivation": "perennial",
+  "leafHabit": {
+    "value": "deciduous",
+    "status": "published_plant_profile",
+    "source": "https://www.rhs.org.uk/plants/2261/betula-pendula/details"
+  },
+  "attachment": {
+    "mechanism": "none",
+    "selfAttaching": false,
+    "maxGraspDiameterMm": {
+      "value": null,
+      "unit": "mm",
+      "status": "unknown"
+    },
+    "supportNeeds": "Does not climb: it stands on a trunk of its own. What it would need as living structure is not known."
+  },
+  "flowering": {
+    "wood": {
+      "value": null,
+      "status": "unknown",
+      "basis": "No source read says where the catkins are borne. The RHS genus note has them opening before or with the leaves in spring."
+    },
+    "rhsPruningGroup": "1",
+    "monthsUK": {
+      "value": [
+        3
+      ],
+      "status": "published_plant_profile",
+      "source": "https://www.rhs.org.uk/plants/2261/betula-pendula/details",
+      "basis": "RHS record: catkins \"appear in early spring\". Months read from the RHS season wording (spring = Mar-May, summer = Jun-Aug, autumn = Sep-Nov, winter = Dec-Feb; early, mid and late are the first, second and third month). No source that states months was read."
+    },
+    "display": "Yellow-brown catkins in early spring; white peeling bark, black and rugged at the base; slender drooping twigs; leaves yellow in autumn.",
+    "scented": false
+  },
+  "size": {
+    "rhsUltimateHeightM": {
+      "value": [
+        12,
+        null
+      ],
+      "status": "published_plant_profile",
+      "source": "https://www.rhs.org.uk/plants/2261/betula-pendula/details",
+      "unit": "m"
+    },
+    "rhsYearsToUltimate": {
+      "value": [
+        20,
+        50
+      ],
+      "status": "published_plant_profile",
+      "source": "https://www.rhs.org.uk/plants/2261/betula-pendula/details",
+      "unit": "years"
+    }
+  },
+  "hardiness": {
+    "value": "H7",
+    "status": "published_plant_profile",
+    "source": "https://www.rhs.org.uk/plants/2261/betula-pendula/details"
+  },
+  "site": {
+    "aspect": "Full sun or partial shade; exposed or sheltered; any aspect.",
+    "soil": "Moist but well-drained or well-drained, on chalk, clay, loam or sand (RHS). Mature trees do not stand severe drought (Trees and Shrubs Online)."
+  },
+  "management": {
+    "calendar": [],
+    "notes": "RHS pruning group 1. Birch bleeds: prune in autumn or early winter if at all (RHS tree pruning guide). Nothing read says it takes pollarding, pleaching or coppicing. Short-lived, with almost no steady middle age (Forestry Commission Information Note 12). After the summer of 2026 Trees and Shrubs Online judges it almost certainly no longer viable in many places in south-eastern and central Britain where it used to thrive, sandy heaths and city sites above all. USDA zones 2 to 8 (Trees and Shrubs Online). For stem thickening, fusing and strength see docs/LIVING_STRUCTURE_SHORTLIST.md, where almost all of it is unknown."
+  },
+  "hazards": [],
+  "regional": [],
+  "sources": [
+    {
+      "label": "RHS plant profile",
+      "url": "https://www.rhs.org.uk/plants/2261/betula-pendula/details"
+    },
+    {
+      "label": "RHS: tree pruning",
+      "url": "https://www.rhs.org.uk/plants/types/trees/pruning-guide"
+    },
+    {
+      "label": "Trees and Shrubs Online: Betula pendula",
+      "url": "https://www.treesandshrubsonline.org/articles/betula/betula-pendula/"
+    },
+    {
+      "label": "Mylo and others (2023), Conjoining trees for the provision of living architecture in future cities: a long-term inosculation study. Plants 12(6):1385",
+      "url": "https://doi.org/10.3390/plants12061385"
+    },
+    {
+      "label": "White (1998), Estimating the age of large and veteran trees in Britain. Forestry Commission Information Note 12",
+      "url": "https://cdn.forestresearch.gov.uk/1998/01/fcin012.pdf"
+    }
+  ]
+}

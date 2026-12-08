@@ -1,0 +1,145 @@
+{
+  "schemaVersion": 1,
+  "id": "platanus-occidentalis",
+  "names": {
+    "label": "Platanus occidentalis",
+    "rhs": {
+      "name": "Platanus occidentalis",
+      "plantId": 13226,
+      "status": "correct",
+      "url": "https://www.rhs.org.uk/plants/13226/platanus-occidentalis/details"
+    },
+    "kew": "Platanus occidentalis L.",
+    "synonyms": [
+      "Platanus occidentalis var. glabrata",
+      "Platanus occidentalis var. attenuata"
+    ],
+    "common": [
+      "American sycamore",
+      "American plane",
+      "Buttonwood",
+      "Buttonball tree",
+      "Water beech",
+      "Western plane"
+    ]
+  },
+  "palette": {
+    "standing": "conditional",
+    "role": "Candidate for living structure, chosen as a native of eastern North America for building there: one parent of the London plane, which fuses readily and has been built with. Its own joins have not been studied in anything read. Sprouts from the stump when young and roots from cuttings of young stems. In no planting yet. Not a climber."
+  },
+  "lifeForm": "tree",
+  "ukCultivation": "perennial",
+  "leafHabit": {
+    "value": "deciduous",
+    "status": "published_plant_profile",
+    "source": "https://www.rhs.org.uk/plants/13226/platanus-occidentalis/details"
+  },
+  "attachment": {
+    "mechanism": "none",
+    "selfAttaching": false,
+    "maxGraspDiameterMm": {
+      "value": null,
+      "unit": "mm",
+      "status": "unknown"
+    },
+    "supportNeeds": "Does not climb: it stands on a trunk of its own. How its stems would be held together to join is not worked out; no source read describes this species being joined on purpose. What a building must give it is not worked out."
+  },
+  "flowering": {
+    "wood": {
+      "value": null,
+      "status": "unknown",
+      "basis": "Silvics of North America (Wells and Schmidtling 1990) says the male flower clusters grow on short stalks on branchlets of the previous year and the female ones on older branchlets, and the NRCS plant guide that the flowers appear with the leaves. Whether that is buds set last season on old wood, or flowering shoots of the current season from those buds, as this library's words tell them apart, no source read settles. A tree pollarded every winter would lose last year's branchlets either way."
+    },
+    "rhsPruningGroup": "1",
+    "monthsUK": {
+      "value": null,
+      "status": "unknown",
+      "basis": "The RHS record leaves the flower season blank. Silvics gives May in the north of the native range and as early as late March in the south, and the NRCS plant guide April to May: American months, not British ones."
+    },
+    "display": "Inconspicuous flowers in tight balls, appearing with the leaves; fruit balls 2 to 5 cm across, usually one to a stalk, green in summer and brown over winter; grown for patchwork white, cream, grey and brown bark and large lobed leaves (RHS; NRCS; Trees and Shrubs Online).",
+    "scented": false
+  },
+  "size": {
+    "rhsUltimateHeightM": {
+      "value": [
+        12,
+        null
+      ],
+      "status": "published_plant_profile",
+      "source": "https://www.rhs.org.uk/plants/13226/platanus-occidentalis/details",
+      "unit": "m"
+    },
+    "rhsYearsToUltimate": {
+      "value": [
+        20,
+        50
+      ],
+      "status": "published_plant_profile",
+      "source": "https://www.rhs.org.uk/plants/13226/platanus-occidentalis/details",
+      "unit": "years"
+    }
+  },
+  "hardiness": {
+    "value": "H6",
+    "status": "published_plant_profile",
+    "source": "https://www.rhs.org.uk/plants/13226/platanus-occidentalis/details"
+  },
+  "site": {
+    "aspect": "Full sun; west- or south-facing; exposed or sheltered (RHS). Seedlings need direct light to survive; classed as intermediate in tolerance of shade (Silvics).",
+    "soil": "Well-drained chalk, clay, loam or sand, acid to alkaline; grow in moist, fertile soil (RHS). In the wild a tree of alluvial soils along streams and bottom lands; tolerates wet soil but dies if wholly under water for more than two weeks in the growing season (Silvics)."
+  },
+  "management": {
+    "calendar": [
+      {
+        "event": "hard_prune",
+        "months": [
+          3
+        ],
+        "note": "Where coppiced: cut in the late dormant season. In plantations in the south-eastern United States, March cutting gave the best regrowth (Silvics). A month for Britain is not stated by any source read. The NRCS plant guide reports that trees died after two successive harvests in a coppice trial."
+      }
+    ],
+    "notes": "RHS pruning group 1; tolerates severe pruning if necessary (RHS). Sprouts readily from the stump when young (sapling or pole size) and is grown as short-rotation coppice for pulp and biomass in the United States, on rotations of 4 to 10 years (Silvics). Cuttings of young, fast-growing stems root readily, autumn-planted ones grew better than spring-planted, and cuttings from mature trees do not root by ordinary means (Silvics); the RHS gives hardwood cuttings in winter. No source read describes this species being pollarded, pleached or joined on purpose. Plane anthracnose: the species is highly susceptible and can be wholly defoliated in warm, humid springs in Europe (Trees and Shrubs Online); in America it sometimes defoliates the tree, kills twigs and slows growth, though few trees die (Silvics). The hybrid London plane is grown in its place in cities for its disease resistance (Silvics; NRCS). Canker stain: Trees and Shrubs Online calls the species naturally resistant, while Silvics reports lethal stem cankers in American plantations with Ceratocystis fimbriata a prime suspect, and a strong north-to-south gradient in resistance to a killing stem canker, southern seed being more resistant. These have not been reconciled here. At Kew, Bean found it failing to ripen its shoots before autumn frosts; trees at Wakehurst, Westonbirt, Edinburgh and Bushy House have since grown well (Trees and Shrubs Online). US hardiness: USDA zone 4 (Trees and Shrubs Online); in its native range average annual temperature is 4 to 21 degC, the lowest recorded -40 degC, and late spring frosts commonly kill flowers, leaves and twigs (Silvics). Stem thickening, fusing and strength are in observations.json beside this file and in docs/LIVING_STRUCTURE_SHORTLIST.md: this file has no place for them."
+  },
+  "hazards": [
+    "Hairs of the fruit may irritate the skin and the airways: the RHS advises gloves and other protection when handling it.",
+    "A very large tree with a vigorous root system: the RHS says to allow enough space for both.",
+    "Relatively weak limbs, susceptible to wind and ice damage (NRCS plant guide); large trees often develop windshake in the wood (Silvics)."
+  ],
+  "regional": [
+    {
+      "region": "Eastern and central United States, southern Ontario and north-eastern Mexico",
+      "status": "Native: from south-western Maine (where the NRCS plant guide says it is apparently extirpated) west to Iowa and Nebraska and south to Texas and the Gulf, chiefly on bottom lands and streamsides (Silvics; NRCS).",
+      "source": "https://research.fs.usda.gov/silvics/sycamore"
+    }
+  ],
+  "sources": [
+    {
+      "label": "RHS plant profile",
+      "url": "https://www.rhs.org.uk/plants/13226/platanus-occidentalis/details"
+    },
+    {
+      "label": "Wells and Schmidtling (1990), Sycamore, Platanus occidentalis. Silvics of North America vol. 2, USDA Agriculture Handbook 654",
+      "url": "https://research.fs.usda.gov/silvics/sycamore"
+    },
+    {
+      "label": "USDA NRCS plant guide: American sycamore (2000)",
+      "url": "https://plants.sc.egov.usda.gov/DocumentLibrary/plantguide/pdf/pg_ploc.pdf"
+    },
+    {
+      "label": "Trees and Shrubs Online (Johnson 2025): Platanus occidentalis",
+      "url": "https://www.treesandshrubsonline.org/articles/platanus/platanus-occidentalis/"
+    },
+    {
+      "label": "Senalik and Farber (2021), Mechanical properties of wood. Wood handbook, chapter 5, FPL-GTR-282",
+      "url": "https://research.fs.usda.gov/download/treesearch/62244.pdf"
+    },
+    {
+      "label": "Mylo and others (2023), Conjoining trees for the provision of living architecture in future cities: a long-term inosculation study. Plants 12(6):1385 (the London plane, a hybrid of this species)",
+      "url": "https://doi.org/10.3390/plants12061385"
+    },
+    {
+      "label": "World Checklist of Vascular Plants, through GBIF",
+      "url": "https://www.gbif.org/dataset/f382f0ce-323a-4091-bb9f-add557f3a9a2"
+    }
+  ]
+}

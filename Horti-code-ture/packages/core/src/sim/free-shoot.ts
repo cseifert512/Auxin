@@ -66,8 +66,9 @@
  *   no twist, no neighbours: a shoot does not lean on another shoot.
  */
 import { type Bower, type Section, type SupportEdge, equivalentDiameterMm } from '../bower/types.ts';
-import { type Vec3, UP, add, addScaled, dot, length, normalize, scale, sub, v3 } from '../math/vec3.ts';
+import { type Vec3, UP, add, addScaled, distance, dot, length, normalize, scale, sub, v3 } from '../math/vec3.ts';
 import type { ShootPosture } from '../vocab.ts';
+import { Timber } from './timber.ts';
 
 /** Standard gravity, m/s2. Physics, not a plant parameter. */
 export const GRAVITY = 9.80665;
@@ -387,14 +388,6 @@ function distanceToSegment(p: Vec3, a: Vec3, b: Vec3): number {
   return Math.hypot(p.x - a.x - abx * t, p.y - a.y - aby * t, p.z - a.z - abz * t);
 }
 
-/** The point of segment a-b nearest to p. */
-function nearestOnSegment(p: Vec3, a: Vec3, b: Vec3): Vec3 {
-  const ab = sub(b, a);
-  const l2 = dot(ab, ab);
-  const t = l2 > 0 ? Math.min(1, Math.max(0, dot(sub(p, a), ab) / l2)) : 0;
-  return addScaled(a, ab, t);
-}
-
 /** The least distance between segments p1-q1 and p2-q2 (Ericson, Real-Time Collision Detection, 5.1.9). */
 export function segmentDistance(p1: Vec3, q1: Vec3, p2: Vec3, q2: Vec3): number {
   const d1 = sub(q1, p1);
@@ -434,19 +427,23 @@ const cellKey = (x: number, y: number, z: number): number => (x + 512) * 1048576
 const NOTHING: readonly { edge: SupportEdge; gap: number; along: Vec3 }[] = [];
 
 /**
- * The timber and cables of a Bower, cut into short straight pieces and kept
- * in a grid so that a shoot can ask what is near its tip.
+ * The timber and cables of a Bower as a shoot in the air meets them.
  *
- * Every member and cable is taken as round, with the radius of the bar of the
- * same perimeter: a rectangular section is stood in for by a rod a little
- * fatter than its narrow side and a little thinner than its diagonal. That is
- * the cheap part of the test, and what it misses is said where it is used.
+ * Whether a shoot would go into the wood is asked of the members as the boxes
+ * they are (`Timber`, timber.ts). Which supports are within its grasp is
+ * still asked of each member and cable cut into short straight pieces and
+ * taken as round, with the radius of the bar of the same perimeter: a
+ * rectangular section is stood in for by a rod a little fatter than its
+ * narrow side and a little thinner than its diagonal. A tendril or a twining
+ * tip feels for a support by about its girth, and that is what that decides.
  */
 export class Surroundings {
   private readonly cells = new Map<number, Capsule[]>();
   private question = 0;
+  private readonly timber: Timber;
 
-  constructor(bower: Bower) {
+  constructor(bower: Bower, timber: Timber = new Timber(bower)) {
+    this.timber = timber;
     const routed = new Set<string>();
     for (const edge of bower.graph.edges.values()) {
       routed.add(edge.host.id);
@@ -516,26 +513,24 @@ export class Surroundings {
    * Whether a length of stem laid from `from` to `to` would go into a member
    * or cable, and if so which, and the direction straight out of it at `to`.
    *
-   * It goes in when it comes nearer to the centre line of a piece than the
-   * piece's radius and the stem's together, and ends nearer to it than it
-   * began: a shoot that starts on a member, as every shoot does, may leave
-   * it or run along it, and may not turn into it.
+   * It goes in when its centre line comes nearer to the surface of a member
+   * than the stem's radius, and it ends nearer to the timber than it began: a
+   * shoot that starts on a member, or on a stem lying on one, may leave it or
+   * run along it, and may not turn into it. The members are their true boxes
+   * and the cables round bars (`Timber`); the length is tried at its end and
+   * its middle, which for the few centimetres a shoot lays at a time is
+   * enough to catch a corner.
    */
   enters(from: Vec3, to: Vec3, stemRadiusM: number): { out: Vec3; hostId: string } | null {
-    let worst: { out: Vec3; hostId: string } | null = null;
-    let deepest = -Infinity;
-    this.near(from, to, stemRadiusM + 1e-3, (piece) => {
-      const clear = piece.r + stemRadiusM;
-      if (segmentDistance(from, to, piece.a, piece.b) >= clear) return;
-      const at = nearestOnSegment(to, piece.a, piece.b);
-      const now = length(sub(to, at));
-      if (now >= distanceToSegment(from, piece.a, piece.b) - 1e-9) return;
-      if (clear - now <= deepest) return;
-      deepest = clear - now;
-      const away = sub(to, at);
-      worst = { out: length(away) > 1e-9 ? normalize(away) : UP, hostId: piece.hostId };
-    });
-    return worst;
+    const reach = stemRadiusM + distance(from, to) + 0.05;
+    const end = this.timber.nearest(to, reach);
+    const mid = this.timber.nearest(scale(add(from, to), 0.5), reach);
+    if (Math.min(end.d, mid.d) >= stemRadiusM) return null;
+    const began = this.timber.nearest(from, reach).d;
+    if (end.d >= began - 1e-9 && mid.d >= began - 1e-9) return null;
+    const at = end.d <= mid.d ? end : mid;
+    if (!at.block) return null;
+    return { out: this.timber.normal(to), hostId: at.block.hostId };
   }
 
   /**

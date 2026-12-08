@@ -2,8 +2,9 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { EVIDENCE_STATUS, RENDER_CONTRACT, type RenderData, type RenderLeaf } from '@horti/core';
 import { bladeFrame, bladeTurn } from '../src/plant/hold.ts';
+import { STALK_CLEAR } from '../src/plant/leaf-pose.ts';
 import { type PalmateVeins, palmateVeins, veinUv } from '../src/plant/kit.ts';
-import type { BladeHold, LeafAsset, LeafTexture } from '../src/plant/look.ts';
+import { type BladeHold, DEFAULT_LEAF_POSE, type LeafAsset, type LeafTexture } from '../src/plant/look.ts';
 import { loadLooks, lookFor } from '../src/plant/registry.ts';
 import { PlantView, makePlantMaterials } from '../src/plant/view.ts';
 import type { TexturePair } from '../src/textures.ts';
@@ -173,22 +174,30 @@ describe('a leaf in the viewer', () => {
     view.dispose();
   });
 
-  it('with a hold keeps its stalk on the direction the data gives, and hangs its blade tip down, face out from the support', () => {
+  // leaf-pose.ts: the stalk keeps the data's direction but for the leaf's own insertion (LeafPose.insertionDeg), and
+  // where the data points it into the support it is turned out to the open side.
+  it('with a hold keeps its stalk within its own insertion of the direction the data gives, out of the support, and hangs its blade tip down, face out from the support', () => {
+    // the support is to the south: the way out is north, -z in three.js
+    const away = new V3(0, 0, -1);
     for (const taxonId of ['hedera-helix', 'vitis-coignetiae']) {
-      for (const direction of [[1, 0, 0], [0, 0, 1], [0, -1, 0.3], [0.2, 0, -1]] as const) {
-        const asset = lookFor(taxonId).leaves.default;
+      const asset = lookFor(taxonId).leaves.default;
+      const insertion = (asset.pose ?? DEFAULT_LEAF_POSE).insertionDeg.value!;
+      for (const direction of [[1, 0, 0], [0, 0, 1], [0, -1, 0.3], [0.2, 0, -1], [0.5, 0.8, 0.2]] as const) {
         const view = new PlantView(oneLeaf(taxonId, { direction: [...direction] }), materials());
         view.update(camera, 300, 1);
         const { m, q } = drawnLeaf(view, asset.key);
-        // the stalk: the model's +Z, on to the data's direction (core frame to three.js: x, z, -y)
+        // the stalk: the model's +Z, near the data's direction (core frame to three.js: x, z, -y)
         const stalk = new V3(0, 0, 1).transformDirection(m);
         const d = new V3(direction[0], direction[2], -direction[1]).normalize();
-        expect(stalk.distanceTo(d), `${taxonId} ${direction.join(',')}`).toBeLessThan(1e-6);
+        expect(stalk.dot(away), `${taxonId} ${direction.join(',')}`).toBeGreaterThan(STALK_CLEAR - 1e-6);
+        if (d.dot(away) >= STALK_CLEAR) expect((stalk.angleTo(d) * 180) / Math.PI, `${taxonId} ${direction.join(',')}`).toBeLessThanOrEqual(insertion + 1e-6);
         // the blade: tip below level, face out from the support (the support is to the south: the way out is north, -z in three.js)
         const tip = new V3(0, 0, 1).applyQuaternion(q).transformDirection(m);
         const face = new V3(0, 1, 0).applyQuaternion(q).transformDirection(m);
-        expect(tip.y, `${taxonId} ${direction.join(',')}`).toBeLessThan(-0.3);
-        expect(face.z, `${taxonId} ${direction.join(',')}`).toBeLessThan(-0.3);
+        // well below level and well out; where the data runs the stalk along or into the face, at least below level and out: a blade that
+        // would hang into the support is swung out from it about its foot (clearOfSupport), which lifts its tip
+        expect(tip.y, `${taxonId} ${direction.join(',')}`).toBeLessThan(d.dot(away) >= STALK_CLEAR ? -0.3 : 0);
+        expect(face.z, `${taxonId} ${direction.join(',')}`).toBeLessThan(d.dot(away) >= STALK_CLEAR ? -0.3 : 0);
         expect(face.y).toBeGreaterThan(0);
         view.dispose();
       }

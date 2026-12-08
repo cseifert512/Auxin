@@ -1,0 +1,129 @@
+{
+  "schemaVersion": 1,
+  "id": "platanus-x-hispanica",
+  "names": {
+    "label": "Platanus × hispanica",
+    "rhs": {
+      "name": "Platanus × hispanica",
+      "plantId": 96764,
+      "status": "correct",
+      "url": "https://www.rhs.org.uk/plants/96764/platanus-x-hispanica/details"
+    },
+    "kew": "Platanus × hispanica Mill. ex Münchh.",
+    "synonyms": [
+      "Platanus × acerifolia",
+      "Platanus × hybrida"
+    ],
+    "common": [
+      "London plane",
+      "Maple-leaved plane"
+    ]
+  },
+  "palette": {
+    "standing": "conditional",
+    "role": "Candidate for living structure: fuses readily, takes pollarding and pleaching, and has been built with (the Plane Tree Cube at Nagold). In no planting yet. Not a climber."
+  },
+  "lifeForm": "tree",
+  "ukCultivation": "perennial",
+  "leafHabit": {
+    "value": "deciduous",
+    "status": "published_plant_profile",
+    "source": "https://www.rhs.org.uk/plants/96764/platanus-x-hispanica/details"
+  },
+  "attachment": {
+    "mechanism": "none",
+    "selfAttaching": false,
+    "maxGraspDiameterMm": {
+      "value": null,
+      "unit": "mm",
+      "status": "unknown"
+    },
+    "supportNeeds": "Does not climb: it stands on a trunk of its own. Grown as living structure, young stems are crossed and fixed to each other, with a screw at the Plane Tree Cube (Mylo and others 2023). What a building must give it is not worked out."
+  },
+  "flowering": {
+    "wood": {
+      "value": null,
+      "status": "unknown",
+      "basis": "No source read says which wood carries the flowers."
+    },
+    "rhsPruningGroup": "1",
+    "monthsUK": {
+      "value": null,
+      "status": "unknown",
+      "basis": "The RHS record says only that the flowers are inconspicuous. No source read states months."
+    },
+    "display": "Inconspicuous flowers, then clustered burr-like fruits; grown for flaking grey and cream bark and maple-like leaves to 20 cm wide.",
+    "scented": false
+  },
+  "size": {
+    "rhsUltimateHeightM": {
+      "value": [
+        12,
+        null
+      ],
+      "status": "published_plant_profile",
+      "source": "https://www.rhs.org.uk/plants/96764/platanus-x-hispanica/details",
+      "unit": "m"
+    },
+    "rhsYearsToUltimate": {
+      "value": [
+        20,
+        50
+      ],
+      "status": "published_plant_profile",
+      "source": "https://www.rhs.org.uk/plants/96764/platanus-x-hispanica/details",
+      "unit": "years"
+    }
+  },
+  "hardiness": {
+    "value": "H6",
+    "status": "published_plant_profile",
+    "source": "https://www.rhs.org.uk/plants/96764/platanus-x-hispanica/details"
+  },
+  "site": {
+    "aspect": "Full sun; exposed or sheltered; any aspect.",
+    "soil": "Well-drained, on chalk, clay, loam or sand; easy in moist, humus-rich, fertile soils (RHS)."
+  },
+  "management": {
+    "calendar": [
+      {
+        "event": "hard_prune",
+        "months": [
+          2
+        ],
+        "note": "Where pollarded: cut back to the pollard heads in late winter (RHS pollarding guide, which names London plane and common lime first). A plane can have every regrown branch removed."
+      }
+    ],
+    "notes": "RHS pruning group 1. Can be pleached (RHS pleaching guide). Hardwood cuttings 20-30 cm long root over winter (Trees and Shrubs Online). The RHS lists plane anthracnose and honey fungus. Canker stain disease of plane (Ceratocystis platani) has killed planes in North America and on the European mainland and passes along a row through fused roots; it had not been reported from the UK when Trees and Shrubs Online wrote in 2025. USDA zone 5 (Trees and Shrubs Online). Stem thickening, fusing and strength are in observations.json beside this file and in docs/LIVING_STRUCTURE_SHORTLIST.md: this file has no place for them."
+  },
+  "hazards": [
+    "A vigorous root system: the RHS says to avoid planting in the vicinity of buildings."
+  ],
+  "regional": [],
+  "sources": [
+    {
+      "label": "RHS plant profile",
+      "url": "https://www.rhs.org.uk/plants/96764/platanus-x-hispanica/details"
+    },
+    {
+      "label": "RHS: pollarding",
+      "url": "https://www.rhs.org.uk/plants/types/trees/pollarding"
+    },
+    {
+      "label": "RHS: pleaching",
+      "url": "https://www.rhs.org.uk/plants/types/trees/pleached-arbours"
+    },
+    {
+      "label": "Trees and Shrubs Online (2025): Platanus × hispanica",
+      "url": "https://www.treesandshrubsonline.org/articles/platanus/platanus-x-hispanica/"
+    },
+    {
+      "label": "Mylo and others (2023), Conjoining trees for the provision of living architecture in future cities: a long-term inosculation study. Plants 12(6):1385",
+      "url": "https://doi.org/10.3390/plants12061385"
+    },
+    {
+      "label": "White (1998), Estimating the age of large and veteran trees in Britain. Forestry Commission Information Note 12",
+      "url": "https://cdn.forestresearch.gov.uk/1998/01/fcin012.pdf"
+    }
+  ]
+}

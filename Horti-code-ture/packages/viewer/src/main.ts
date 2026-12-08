@@ -4,7 +4,7 @@
 // plant of one taxon closely, on a small standard frame (?specimen=<taxonId>).
 // The viewer holds no growth logic: it reads core data and calls core functions.
 import * as THREE from 'three';
-import { type Bower, Calendar, DEFAULT_SITE, type DesignReport, type ExposureField, HEMISPHERE_VIEWPOINTS, type RenderData, type Site, type SupportEdge, VAULT_VIEWPOINTS, type Viewpoint, compassWords, exposureField, foliageFromRenderData, makeHemisphereBower, makeVaultBower, sunAt } from '@horti/core';
+import { type Bower, Calendar, Timber, DEFAULT_SITE, type DesignReport, type ExposureField, HEMISPHERE_VIEWPOINTS, type RenderData, type Site, type SupportEdge, VAULT_VIEWPOINTS, type Viewpoint, compassWords, exposureField, foliageFromRenderData, makeHemisphereBower, makeVaultBower, sunAt } from '@horti/core';
 import yardBower from '../../../examples/arbour-in-a-yard.bower.json?raw';
 import arbourPlanting from '../../../examples/arbour.planting.json?raw';
 import specimenFrame from '../../../examples/specimen-frame.bower.json?raw';
@@ -772,7 +772,8 @@ function showPlants(source: PlantSource, keepDay = false): void {
 
   const data: RenderData = run ? run.data : makeTestPlant(bower).data;
   plantMaterials ??= makePlantMaterials({ bark: (grain) => makeBarkTextures(grain), leafTex: makeLeafTexture(), ownLeafTex: makeOwnLeafTexture });
-  plant = new PlantView(data, plantMaterials);
+  // leaves are kept out of the timber and cables of the Bower the plants are drawn on
+  plant = new PlantView(data, plantMaterials, { timber: new Timber(bower) });
   stage.scene.add(plant.group);
 
   const slider = el<HTMLInputElement>('plant-day');

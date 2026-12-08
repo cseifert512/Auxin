@@ -1,0 +1,241 @@
+{
+  "schemaVersion": 1,
+  "taxonId": "tilia-cordata",
+  "observations": [
+    {
+      "id": "tilia-cordata.wang2024.joins-seen-side-by-side",
+      "quantity": "join_seen",
+      "value": null,
+      "unit": "pairs",
+      "statistic": "not_said",
+      "n": null,
+      "says": "stems tied together in pairs with elastic rope after planting, some side by side; ten years on they were joined and were tested as joined trees",
+      "subject": {
+        "name": "Tilia cordata",
+        "relation": "this_taxon",
+        "part": "stem"
+      },
+      "age": {
+        "years": 10,
+        "about": true,
+        "clock": "joining",
+        "basis": "Tied after planting in November 2010; tested in 2020 (W24, chapter 6)."
+      },
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "ground",
+        "support": "not_said",
+        "cut": "not_said",
+        "joined": "joined",
+        "where": "The Tree Pavilion, botanic garden of Delft University of Technology, the Netherlands"
+      },
+      "join": {
+        "other": "tilia-cordata",
+        "method": "side_by_side",
+        "heldBy": "tied",
+        "bark": "not_said"
+      },
+      "status": "peer_reviewed",
+      "source": "https://doi.org/10.4233/uuid:8557da44-3a73-4c6b-a32a-0e9dd3c1ae73",
+      "read": true,
+      "note": "Planted with five-year-old limes. How many pairs were tied this way, how many years they took to join and how many failed were not found in the parts read; tables set as images were not read."
+    },
+    {
+      "id": "tilia-cordata.wang2024.joins-seen-crossed",
+      "quantity": "join_seen",
+      "value": null,
+      "unit": "pairs",
+      "statistic": "not_said",
+      "n": null,
+      "says": "stems tied together in pairs with elastic rope after planting, some crossed; ten years on they were joined and were tested as joined trees",
+      "subject": {
+        "name": "Tilia cordata",
+        "relation": "this_taxon",
+        "part": "stem"
+      },
+      "age": {
+        "years": 10,
+        "about": true,
+        "clock": "joining",
+        "basis": "Tied after planting in November 2010; tested in 2020 (W24, chapter 6)."
+      },
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "ground",
+        "support": "not_said",
+        "cut": "not_said",
+        "joined": "joined",
+        "where": "The Tree Pavilion, botanic garden of Delft University of Technology, the Netherlands"
+      },
+      "join": {
+        "other": "tilia-cordata",
+        "method": "crossed",
+        "heldBy": "tied",
+        "bark": "not_said"
+      },
+      "status": "peer_reviewed",
+      "source": "https://doi.org/10.4233/uuid:8557da44-3a73-4c6b-a32a-0e9dd3c1ae73",
+      "read": true,
+      "note": "Planted with five-year-old limes. How many pairs were tied this way, how many years they took to join and how many failed were not found in the parts read; tables set as images were not read."
+    },
+    {
+      "id": "tilia-cordata.wang2024.stem-area-gain",
+      "quantity": "stem_area_gain",
+      "value": [
+        0.592,
+        1.052
+      ],
+      "unit": "share",
+      "statistic": "range",
+      "n": 2,
+      "says": "within the two-year growth, tree 9B increases 59.2% area compared to stage I, while tree 10A increases 105.2% area",
+      "subject": {
+        "name": "Tilia cordata",
+        "relation": "this_taxon",
+        "part": "stem"
+      },
+      "age": {
+        "years": [
+          15,
+          17
+        ],
+        "about": true,
+        "clock": "plant",
+        "basis": "Planted at five years old in November 2010; measured June 2020 and June 2022 (W24, chapter 6)."
+      },
+      "at": {
+        "from": "breast_height"
+      },
+      "grown": {
+        "rootedIn": "ground",
+        "support": "not_said",
+        "cut": "not_said",
+        "joined": "joined",
+        "where": "The Tree Pavilion, botanic garden of Delft University of Technology, the Netherlands"
+      },
+      "overYears": 2,
+      "status": "peer_reviewed",
+      "source": "https://doi.org/10.4233/uuid:8557da44-3a73-4c6b-a32a-0e9dd3c1ae73",
+      "read": true,
+      "note": "At \"the height of DBH\". The diameters themselves are in a table set as an image, not read, so the gain has no size to start from."
+    },
+    {
+      "id": "tilia-cordata.fpl2021.green-stiffness",
+      "quantity": "green_wood_stiffness",
+      "value": 7200,
+      "unit": "MPa",
+      "statistic": "mean",
+      "n": null,
+      "says": "Basswood, American: Green 0.32, 34,000 kPa, 7,200 MPa, ..., 15,300 kPa",
+      "subject": {
+        "name": "Tilia americana (American basswood)",
+        "relation": "relative",
+        "part": "stem"
+      },
+      "age": null,
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "not_said",
+        "support": "not_said",
+        "cut": "not_said",
+        "joined": "not_said"
+      },
+      "status": "peer_reviewed",
+      "source": "https://research.fs.usda.gov/download/treesearch/62244.pdf",
+      "read": true,
+      "note": "Wood handbook (USDA Forest Products Laboratory, 2021), Table 5-3a, green: small clear, straight-grained test pieces of sawn timber grown in the United States, not living stems. A reference handbook, not a journal paper; its figures are averages of standard tests. Read from a text copy of the PDF, the row found by its figures."
+    },
+    {
+      "id": "tilia-cordata.fpl2021.green-bending-strength",
+      "quantity": "green_wood_strength",
+      "value": 34,
+      "unit": "MPa",
+      "statistic": "mean",
+      "n": null,
+      "says": "Basswood, American: Green 0.32, 34,000 kPa, 7,200 MPa, ..., 15,300 kPa",
+      "subject": {
+        "name": "Tilia americana (American basswood)",
+        "relation": "relative",
+        "part": "stem"
+      },
+      "age": null,
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "not_said",
+        "support": "not_said",
+        "cut": "not_said",
+        "joined": "not_said"
+      },
+      "loading": "bending",
+      "status": "peer_reviewed",
+      "source": "https://research.fs.usda.gov/download/treesearch/62244.pdf",
+      "read": true,
+      "note": "Wood handbook (USDA Forest Products Laboratory, 2021), Table 5-3a, green: small clear, straight-grained test pieces of sawn timber grown in the United States, not living stems. A reference handbook, not a journal paper; its figures are averages of standard tests. Read from a text copy of the PDF, the row found by its figures."
+    },
+    {
+      "id": "tilia-cordata.fpl2021.green-compression-strength",
+      "quantity": "green_wood_strength",
+      "value": 15.3,
+      "unit": "MPa",
+      "statistic": "mean",
+      "n": null,
+      "says": "Basswood, American: Green 0.32, 34,000 kPa, 7,200 MPa, ..., 15,300 kPa",
+      "subject": {
+        "name": "Tilia americana (American basswood)",
+        "relation": "relative",
+        "part": "stem"
+      },
+      "age": null,
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "not_said",
+        "support": "not_said",
+        "cut": "not_said",
+        "joined": "not_said"
+      },
+      "loading": "compression_along_grain",
+      "status": "peer_reviewed",
+      "source": "https://research.fs.usda.gov/download/treesearch/62244.pdf",
+      "read": true,
+      "note": "Wood handbook (USDA Forest Products Laboratory, 2021), Table 5-3a, green: small clear, straight-grained test pieces of sawn timber grown in the United States, not living stems. A reference handbook, not a journal paper; its figures are averages of standard tests. Read from a text copy of the PDF, the row found by its figures."
+    },
+    {
+      "id": "tilia-cordata.fpl2021.basic-specific-gravity",
+      "quantity": "basic_specific_gravity",
+      "value": 0.32,
+      "unit": "ratio",
+      "statistic": "mean",
+      "n": null,
+      "says": "Basswood, American: Green 0.32, 34,000 kPa, 7,200 MPa, ..., 15,300 kPa",
+      "subject": {
+        "name": "Tilia americana (American basswood)",
+        "relation": "relative",
+        "part": "stem"
+      },
+      "age": null,
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "not_said",
+        "support": "not_said",
+        "cut": "not_said",
+        "joined": "not_said"
+      },
+      "status": "peer_reviewed",
+      "source": "https://research.fs.usda.gov/download/treesearch/62244.pdf",
+      "read": true,
+      "note": "Wood handbook (USDA Forest Products Laboratory, 2021), Table 5-3a, green: small clear, straight-grained test pieces of sawn timber grown in the United States, not living stems. A reference handbook, not a journal paper; its figures are averages of standard tests. Read from a text copy of the PDF, the row found by its figures."
+    }
+  ]
+}

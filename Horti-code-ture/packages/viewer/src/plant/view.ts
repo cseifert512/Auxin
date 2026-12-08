@@ -16,7 +16,8 @@ import { clamp, hash2, lerp } from '../util.ts';
 import { RenderTimeline, agedShare } from './adapter.ts';
 import { LodPool, type LodRecord } from './lod.ts';
 import { bladeFrame, bladeTurn } from './hold.ts';
-import { type AppendageAsset, type FlowerAsset, type FruitAsset, type LeafAsset, type LeafTexture, type OrganModel, type Poise, type TaxonLook, type WoodLook, formOf } from './look.ts';
+import { type Keep, LEAF_CLEARANCE, type LeafSolids, type ReachPoint, checkPoints, clearStalk, droop, insert, isClear, leafVariation, reachPoints, seatOffset, swingClear } from './leaf-pose.ts';
+import { type AppendageAsset, DEFAULT_LEAF_POSE, type FlowerAsset, type FruitAsset, type LeafAsset, type LeafTexture, type OrganModel, type Poise, type TaxonLook, type WoodLook, formOf } from './look.ts';
 import { lookFor } from './registry.ts';
 import { depthMaterial, patch } from './shaders.ts';
 import { buildWoodGeometry } from './wood.ts';
@@ -26,6 +27,30 @@ const UP = new V3(0, 1, 0);
 const TAU = Math.PI * 2;
 
 const three = (t: readonly [number, number, number], out = new V3()): THREE.Vector3 => out.set(t[0], t[2], -t[1]);
+
+/** The point of a stem an organ stands on: the one the data names, where it names one the stem has, else the point nearest where the data puts the organ. */
+function standsOn(s: RenderStem, stemPoint: number | undefined, position: readonly [number, number, number]): number {
+  if (stemPoint !== undefined && Number.isInteger(stemPoint) && stemPoint >= 0 && stemPoint < s.bornDay.length) return stemPoint;
+  let best = 0;
+  let bestD = Infinity;
+  for (let i = 0; i < s.bornDay.length; i++) {
+    const d = (s.contact[3 * i]! - position[0]) ** 2 + (s.contact[3 * i + 1]! - position[1]) ** 2 + (s.contact[3 * i + 2]! - position[2]) ** 2;
+    if (d < bestD) {
+      bestD = d;
+      best = i;
+    }
+  }
+  return best;
+}
+
+/** The way a stem runs at point `i` (three.js frame, unit): along its contact line, from the point before to the point after. */
+function tangentAt(s: RenderStem, i: number, out: THREE.Vector3): THREE.Vector3 {
+  const n = s.bornDay.length;
+  const a = Math.max(0, i - 1);
+  const b = Math.min(n - 1, i + 1);
+  out.set(s.contact[3 * b]! - s.contact[3 * a]!, s.contact[3 * b + 2]! - s.contact[3 * a + 2]!, -(s.contact[3 * b + 1]! - s.contact[3 * a + 1]!));
+  return out.lengthSq() > 1e-18 ? out.normalize() : out.set(0, 1, 0);
+}
 
 /** Materials are made once and kept: one set per organ model and one bark per taxon, since each carries its taxon's colours. */
 export interface PlantMaterials {
@@ -65,7 +90,7 @@ export function makePlantMaterials({ bark, leafTex, ownLeafTex }: { bark: (grain
     leaf(asset) {
       let m = leaves.get(asset.key);
       if (!m) {
-        const options = { translucency: asset.translucency, palette: asset.palette };
+        const options = { translucency: asset.translucency, palette: asset.palette, ...(asset.underside !== undefined ? { underside: asset.underside } : {}) };
         // its own texture where the look gives one (still one material per level, as for every leaf), else the shared one
         const own = asset.texture && ownLeafTex ? ownLeafTex(asset.texture) : null;
         const map = own?.map ?? leafTex;
@@ -100,8 +125,22 @@ function geometriesOf(asset: OrganModel): THREE.BufferGeometry[][] {
   if (!g) GEOMETRY.set(asset.key, (g = Array.from({ length: asset.variants }, (_, v) => Array.from({ length: asset.lods }, (_, l) => asset.make(v, l)))));
   return g;
 }
+/** The points of each variant of a leaf model that bound where it reaches (leaf-pose.ts), at every level of detail: kept as the geometry is. */
+const REACH = new Map<string, ReachPoint[][]>();
+/** The points of each variant of a leaf model checked against the timber (leaf-pose.ts), from its finest level, and how far it reaches. */
+const CHECK = new Map<string, { points: ReachPoint[]; reach: number }[]>();
+function checkOf(asset: LeafAsset): { points: ReachPoint[]; reach: number }[] {
+  let c = CHECK.get(asset.key);
+  if (!c) CHECK.set(asset.key, (c = geometriesOf(asset).map((lods) => checkPoints(lods[0]!, lods[lods.length - 1]!))));
+  return c;
+}
+function reachOf(asset: LeafAsset): ReachPoint[][] {
+  let r = REACH.get(asset.key);
+  if (!r) REACH.set(asset.key, (r = geometriesOf(asset).map((lods) => lods.flatMap((g) => reachPoints(g)))));
+  return r;
+}
 
-/** Where an organ stands on its stem: the stem and the point of it nearest the organ, and the way out to the stem's surface. */
+/** Where an organ stands on its stem: the stem and the point of it it stands on, and the way out to the stem's surface. */
 interface Seat {
   /** Null if the data names no such stem. */
   stem: RenderStem | null;
@@ -158,6 +197,11 @@ export class PlantView {
   readonly withoutAppendages: string[];
   /** Forms the data names that a plant's look does not have, drawn in its ordinary form: "label: leaf form "adult"". */
   readonly unknownForms: string[];
+  /**
+   * Leaves the data has that are not drawn, because no swing of up to a right angle about the foot of the stalk keeps
+   * them clear of the timber and cables (leaf-pose.ts). Only where the view was given the timber.
+   */
+  readonly leavesHidden: number;
   private readonly wood: { geometry: THREE.BufferGeometry; triangles: number }[] = [];
   private readonly leafPools: { asset: LeafAsset; look: TaxonLook; pool: LodPool<LeafRecord> }[] = [];
   private readonly flowerPools: { asset: FlowerAsset; pool: LodPool<FlowerRecord> }[] = [];
@@ -168,7 +212,12 @@ export class PlantView {
   private day = 0;
   private open = 0;
 
-  constructor(data: RenderData, mats: PlantMaterials) {
+  /**
+   * `timber`: the Bower the run was grown on as solids (the core's `Timber`). Given, no leaf is drawn within
+   * `LEAF_CLEARANCE` of a member or cable; left out, a leaf is kept only out of the face of the support its own stem
+   * lies on.
+   */
+  constructor(data: RenderData, mats: PlantMaterials, { timber }: { timber?: LeafSolids } = {}) {
     this.timeline = new RenderTimeline(data);
     this.group.name = `plants:${data.scenario}`;
     this.stemSpans = data.stems.filter((s) => s.bornDay.length >= 2).map((s) => [s.bornDay[0]!, s.removedDay[0]!]);
@@ -238,7 +287,7 @@ export class PlantView {
     /** Fills a record's aHost (offset 4) and aSup (offset 8), and says where on its stem the organ stands. `Z` is the organ's direction, `p` its position. */
     const out = new V3();
     /** Also leaves `out` set to the bearing stem's way out from its support at that point (zero where it touches nothing, or there is no such stem). */
-    const seat = (stemId: string, position: readonly [number, number, number], r1: number, a: Float32Array): Seat => {
+    const seat = (stemId: string, position: readonly [number, number, number], r1: number, a: Float32Array, pointIndex?: number, seatBy?: THREE.Vector3): Seat => {
       const host = stems.get(stemId);
       if (!host) {
         a.set([p.x, p.y, p.z, r1], 4);
@@ -246,27 +295,22 @@ export class PlantView {
         return { stem: null, pointIndex: 0, outX: 0, outY: 0, outZ: 0 };
       }
       const { s, index } = host;
-      let best = 0;
-      let bestD = Infinity;
-      for (let i = 0; i < s.bornDay.length; i++) {
-        const d = (s.contact[3 * i]! - position[0]) ** 2 + (s.contact[3 * i + 1]! - position[1]) ** 2 + (s.contact[3 * i + 2]! - position[2]) ** 2;
-        if (d < bestD) {
-          bestD = d;
-          best = i;
-        }
-      }
+      const best = pointIndex ?? standsOn(s, undefined, position);
       const away = three([s.away[3 * best]!, s.away[3 * best + 1]!, s.away[3 * best + 2]!]);
       out.copy(away);
       if (out.lengthSq() > 1e-12) out.normalize();
-      // aHost: base of the bearing stem (its centre at the end of the run), and its phase
+      // aHost: the anchor the bearing stem sways about (its centre at its base at the end of the run, as the wood has
+      // it), and its phase. Not where the organ stands: that is its instance position and aSeat.
       const base = three([s.contact[0]!, s.contact[1]!, s.contact[2]!]).addScaledVector(three([s.away[0]!, s.away[1]!, s.away[2]!]), s.radiusMm[0]! / 1000);
       a.set([base.x, base.y, base.z, hash2(index, 17)], 4);
       a.set([away.x, away.y, away.z, 0], 8);
-      return { stem: s, pointIndex: best, outX: away.x + Z.x, outY: away.y + Z.y, outZ: away.z + Z.z };
+      // from the contact line out to the stem's surface, per metre of the stem's radius on the day shown (seatOn)
+      const by = seatBy ?? new V3(away.x + Z.x, away.y + Z.y, away.z + Z.z);
+      return { stem: s, pointIndex: best, outX: by.x, outY: by.y, outZ: by.z };
     };
-    /** A frame with +Z along `direction` (core frame) and +Y as far towards the sky as it will go, rolled a little about +Z. Leaves Z set. */
-    const along = (direction: readonly [number, number, number], rollBy: number, length: number) => {
-      three(direction, Z).normalize();
+    /** A frame with +Z along `direction` (three.js frame, unit) and +Y as far towards the sky as it will go, rolled by `rollBy` about +Z. Leaves Z set to the direction given. */
+    const frame = (direction: THREE.Vector3, rollBy: number, length: number) => {
+      Z.copy(direction);
       X.crossVectors(UP, Z);
       if (X.lengthSq() < 1e-4) X.set(1, 0, 0);
       X.normalize();
@@ -275,6 +319,8 @@ export class PlantView {
       m4.multiply(roll.makeRotationZ(rollBy));
       m4.scale(scl.set(length, length, length));
     };
+    /** The same from a direction in the core frame. */
+    const along = (direction: readonly [number, number, number], rollBy: number, length: number) => frame(three(direction, axis).normalize(), rollBy, length);
     /**
      * How a flower or fruit is turned (see Poise in look.ts). With no direction it is as authored, turned to a compass
      * bearing of its own. With one, the model's axis goes on to it and the model's +Z as far towards the sky as it will.
@@ -304,25 +350,95 @@ export class PlantView {
     };
 
     // ---- leaves ----------------------------------------------------------------
+    // Each leaf stands on a point of its stem (`stemPoint`, or the nearest point to where the data puts it) and is
+    // posed there (leaf-pose.ts): turned by its own insertion, droop and twist, drawn from the place it stands; on a
+    // stretch the stem holds, turned out of the support where any of it would go behind its face; and seated with the
+    // foot of its stalk on the stem's surface, square to the stem, on the side the stalk points to.
     const leafRecords = new Map<LeafAsset, LeafRecord[]>();
     const lookOfLeaf = new Map<LeafAsset, TaxonLook>();
+    /** How many leaves have been posed at each point of each stem: the second of a pair is not the first. */
+    const atPoint = new Map<string, number>();
+    const D = new V3();
+    const T = new V3();
+    const awayAt = new V3();
+    const awayUnit = new V3();
+    const stalk = new V3();
+    const offset = new V3();
+    const blade = new THREE.Quaternion();
+    /** The radius of every stem at its tip: the least the stem lifts a leaf seated on it off its support. */
+    const tipRadiusM = data.thickening.tipRadiusMm / 1000;
+    const clearance = LEAF_CLEARANCE.value!;
+    const lift = new V3();
+    let hidden = 0;
     data.leaves.forEach((leaf, n) => {
       const look = looks.get(leaf.plantId);
       if (!look) return;
       noteForm(leaf.plantId, 'leaf', leaf.form, look.leaves);
       const asset = formOf(look.leaves, leaf.form);
       lookOfLeaf.set(asset, look);
-      const r1 = hash2(n, 3);
-      along(leaf.direction, (r1 - 0.5) * 0.9, leaf.lengthM);
-      three(leaf.position, p);
+      const host = stems.get(leaf.stemId);
+      const s = host?.s ?? null;
+      const pointIndex = s ? standsOn(s, leaf.stemPoint, leaf.position) : 0;
+      const key = `${host?.index ?? -1 - n}:${pointIndex}`;
+      const ordinal = atPoint.get(key) ?? 0;
+      atPoint.set(key, ordinal + 1);
+      const v = leafVariation(host?.index ?? n, pointIndex, ordinal, asset.pose ?? DEFAULT_LEAF_POSE);
+      const [rTone, rPick, rRise, rTurn, rBearing, rRank] = v.r;
+      // the stalk, turned by the leaf's own insertion in the plane of the stem and itself
+      three(leaf.direction, D).normalize();
+      if (s) tangentAt(s, pointIndex, T);
+      else T.set(0, 1, 0);
+      insert(D, T, v.insertion, D);
+      if (s) three([s.away[3 * pointIndex]!, s.away[3 * pointIndex + 1]!, s.away[3 * pointIndex + 2]!], awayAt);
+      else awayAt.set(0, 0, 0);
+      const held = awayAt.lengthSq() > 0.25;
+      awayUnit.copy(awayAt);
+      if (held) awayUnit.normalize();
+      else awayUnit.set(0, 0, 0);
+      // a leaf drawn whole is let down at its joint (a held blade hangs as its hold has it)
+      if (!asset.hold) droop(D, v.droop, D);
+      // and out of the support it lies on, before the blade is hung from it
+      clearStalk(D, awayUnit, D);
+      // turned about its midrib
+      frame(D, v.twist, leaf.lengthM);
+      // the foot of the stalk is on the stem's contact line at the point it stands on, then seated on its surface
+      if (s) p.set(s.contact[3 * pointIndex]!, s.contact[3 * pointIndex + 2]!, -s.contact[3 * pointIndex + 1]!);
+      else three(leaf.position, p);
       m4.setPosition(p);
-      const tone = 0.88 + 0.24 * r1;
+      const variant = asset.pick(leaf.lengthM, rPick);
+      const reach = reachOf(asset)[variant]!;
+      const check = checkOf(asset)[variant]!;
+      const keep: Keep = timber
+        ? { away: awayUnit, reach, slack: tipRadiusM, solids: timber, check: check.points, clearance, lift: (st) => seatOffset(st, T, awayAt, lift).multiplyScalar(tipRadiusM) }
+        : { away: awayUnit, reach, slack: tipRadiusM };
+      if (asset.hold) {
+        const f = bladeFrame(Z, awayUnit, asset.hold, rRise, rTurn, rBearing);
+        const plain = { x: f.x.clone(), y: f.y.clone(), z: f.z };
+        // turned about its midrib by the leaf's own twist
+        f.x.applyAxisAngle(f.z, v.twist);
+        f.y.applyAxisAngle(f.z, v.twist);
+        bladeTurn(m4, f, blade);
+        // but a blade lying against its support is not twisted into it: it lies as its hold has it
+        if ((held || timber) && !isClear(m4, blade, v.breadth, keep)) bladeTurn(m4, plain, blade);
+      } else blade.set(0, 0, 0, 1);
+      if (timber) {
+        // nothing to keep clear of where no member or cable is within the leaf's reach of its foot
+        const within = check.reach * leaf.lengthM * v.breadth + clearance;
+        const footAt = { x: p.x, y: -p.z, z: p.y };
+        if (timber.nearest(footAt, within).d < within && swingClear(m4, blade, v.breadth, keep) === null) {
+          hidden++;
+          return;
+        }
+      } else if (held) swingClear(m4, blade, v.breadth, keep);
       const a = new Float32Array(20);
-      const at = seat(leaf.stemId, leaf.position, r1, a);
+      // aState.w: the blade's width, as a share of the model's, less one (zero draws it as authored)
+      a[3] = v.breadth - 1;
+      stalk.set(0, 0, 1).transformDirection(m4);
+      const at = seat(leaf.stemId, leaf.position, rTone, a, pointIndex, seatOffset(stalk, T, awayAt, offset));
       // aBlade (offset 16): how the blade is held in the world, or as authored where the look gives no hold
-      if (asset.hold) a.set(bladeTurn(m4, bladeFrame(Z, out, asset.hold, hash2(n, 71), hash2(n, 73), hash2(n, 79)), q).toArray(), 16);
-      else a.set([0, 0, 0, 1], 16);
-      collect(leafRecords, asset, { m: new Float32Array(m4.elements), c: [tone, tone, tone], a, x: p.x, y: p.y, z: p.z, variant: asset.pick(leaf.lengthM, r1), rank: hash2(n, 5), leaf, ...at });
+      a.set(blade.toArray(), 16);
+      const tone = 0.88 + 0.24 * rTone;
+      collect(leafRecords, asset, { m: new Float32Array(m4.elements), c: [tone, tone, tone], a, x: p.x, y: p.y, z: p.z, variant, rank: rRank, leaf, ...at });
     });
     for (const [asset, records] of leafRecords) {
       const pool = new LodPool({
@@ -442,6 +558,7 @@ export class PlantView {
       this.appendagePools.push({ asset, look: lookOfAppendage.get(asset)!, pool });
     }
     this.unknownForms = [...unknown];
+    this.leavesHidden = hidden;
   }
 
   /**

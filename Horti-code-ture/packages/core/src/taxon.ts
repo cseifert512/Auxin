@@ -91,8 +91,8 @@ export const taxonSchema = z
     size: z.strictObject({
       /** RHS ultimate-height band [min, max]; max null means "higher than min". Not a route length. */
       rhsUltimateHeightM: sourced(z.tuple([z.number().nonnegative(), z.number().positive().nullable()])),
-      /** RHS years to reach the ultimate-height band. Not an extension rate. */
-      rhsYearsToUltimate: sourced(z.tuple([z.number().positive(), z.number().positive()])),
+      /** RHS years to reach the ultimate-height band [min, max]; max null means "more than min" (hornbeam: "more than 50 years"). Not an extension rate. */
+      rhsYearsToUltimate: sourced(z.tuple([z.number().positive(), z.number().positive().nullable()])),
     }),
     hardiness: sourced(z.enum(RHS_HARDINESS)),
     site: z.strictObject({
@@ -126,8 +126,8 @@ export const taxonSchema = z
     if ((t.attachment.mechanism === 'none' || t.attachment.mechanism === 'scramble_and_tie') && t.attachment.selfAttaching) {
       ctx.addIssue({ code: 'custom', path: ['attachment', 'selfAttaching'], message: `mechanism "${t.attachment.mechanism}" cannot attach itself` });
     }
-    if ((t.attachment.mechanism === 'none') !== (t.lifeForm === 'shrub')) {
-      ctx.addIssue({ code: 'custom', path: ['lifeForm'], message: 'a shrub has no climbing mechanism, and a climber must have one' });
+    if ((t.attachment.mechanism === 'none') !== (t.lifeForm === 'shrub' || t.lifeForm === 'tree')) {
+      ctx.addIssue({ code: 'custom', path: ['lifeForm'], message: 'a shrub or a tree has no climbing mechanism, and a climber must have one' });
     }
   });
 

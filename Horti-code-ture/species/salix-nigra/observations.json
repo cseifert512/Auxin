@@ -1,0 +1,372 @@
+{
+  "schemaVersion": 1,
+  "taxonId": "salix-nigra",
+  "observations": [
+    {
+      "id": "salix-nigra.silvics1990.diameter-breast-5yr",
+      "quantity": "stem_diameter",
+      "value": 66,
+      "unit": "mm",
+      "statistic": "mean",
+      "n": null,
+      "says": "In the Mississippi Valley, average heights are 9.8 in (32 ft) and average breast-high diameters are 6.6 cm (2.6 in) when the saplings are 5 years old (4).",
+      "subject": {
+        "name": "Salix nigra",
+        "relation": "this_taxon",
+        "part": "stem"
+      },
+      "age": {
+        "years": 5,
+        "about": false,
+        "clock": "plant"
+      },
+      "at": {
+        "from": "breast_height"
+      },
+      "grown": {
+        "rootedIn": "ground",
+        "support": "free",
+        "cut": "not_said",
+        "joined": "not_said",
+        "where": "Mississippi Valley, United States: saplings raised from seed, in a passage that opens \"Seedlings grow best when there is abundant moisture available throughout the growing season\""
+      },
+      "status": "published_plant_profile",
+      "source": "https://research.fs.usda.gov/silvics/black-willow",
+      "read": true,
+      "note": "Silvics of North America (Pitcher and McKnight 1990), a reference handbook resting here on McKnight's 1965 account (its reference 4), which was not read; no measurement is shown. An average of saplings, how many not said. The web page prints \"in\" where the printed volume has \"m\" for the height (a scanned copy of the volume read the same day has \"9.8 m (32 R)\"); the diameter is in cm in both. \"Free\" is this library's reading: these are seedlings in the open, not trees led along a support."
+    },
+    {
+      "id": "salix-nigra.silvics1990.diameter-breast-10yr",
+      "quantity": "stem_diameter",
+      "value": 140,
+      "unit": "mm",
+      "statistic": "mean",
+      "n": null,
+      "says": "In natural stands of the lower Mississippi Valley, 10-year-old trees average 15 in (49 ft) in height and 14 cm (5.6 in) in d.b.h.",
+      "subject": {
+        "name": "Salix nigra",
+        "relation": "this_taxon",
+        "part": "stem"
+      },
+      "age": {
+        "years": 10,
+        "about": false,
+        "clock": "plant"
+      },
+      "at": {
+        "from": "breast_height"
+      },
+      "grown": {
+        "rootedIn": "ground",
+        "support": "free",
+        "cut": "not_said",
+        "joined": "not_said",
+        "where": "Natural stands of the lower Mississippi Valley, United States: the best sites for the species"
+      },
+      "status": "published_plant_profile",
+      "source": "https://research.fs.usda.gov/silvics/black-willow",
+      "read": true,
+      "note": "Silvics of North America (Pitcher and McKnight 1990), resting on McKnight's 1965 account, not read; no measurement is shown. An average of the trees of a stand. In a stand the small trees die first, so the average of the survivors at a later age is not what one tree grew. The web page prints \"in\" where the printed volume has \"m\" for the height (scanned copy: \"15 m (49 ft)\"); the diameter is in cm in both. These are the species' best sites; in the north and on poor sites trees stay much smaller (salix-nigra.silvics1990.diameter-breast-north)."
+    },
+    {
+      "id": "salix-nigra.silvics1990.diameter-breast-20yr",
+      "quantity": "stem_diameter",
+      "value": 190,
+      "unit": "mm",
+      "statistic": "mean",
+      "n": null,
+      "says": "In 20 years the trees will average 22 in (72 ft) and 19 cm (7.5 in)",
+      "subject": {
+        "name": "Salix nigra",
+        "relation": "this_taxon",
+        "part": "stem"
+      },
+      "age": {
+        "years": 20,
+        "about": false,
+        "clock": "plant"
+      },
+      "at": {
+        "from": "breast_height"
+      },
+      "grown": {
+        "rootedIn": "ground",
+        "support": "free",
+        "cut": "not_said",
+        "joined": "not_said",
+        "where": "Natural stands of the lower Mississippi Valley, United States: the best sites for the species"
+      },
+      "status": "published_plant_profile",
+      "source": "https://research.fs.usda.gov/silvics/black-willow",
+      "read": true,
+      "note": "Silvics of North America (Pitcher and McKnight 1990), resting on McKnight's 1965 account, not read; no measurement is shown. An average of the trees of a stand, so the step from one age to the next is not one tree's growth. The web page prints \"in\" for metres (scanned copy: \"22 m (72 ft)\")."
+    },
+    {
+      "id": "salix-nigra.silvics1990.diameter-breast-40yr",
+      "quantity": "stem_diameter",
+      "value": 490,
+      "unit": "mm",
+      "statistic": "mean",
+      "n": null,
+      "says": "in 40 years, 31 in (101 ft) and 49 cm (19.4 in).",
+      "subject": {
+        "name": "Salix nigra",
+        "relation": "this_taxon",
+        "part": "stem"
+      },
+      "age": {
+        "years": 40,
+        "about": false,
+        "clock": "plant"
+      },
+      "at": {
+        "from": "breast_height"
+      },
+      "grown": {
+        "rootedIn": "ground",
+        "support": "free",
+        "cut": "not_said",
+        "joined": "not_said",
+        "where": "Natural stands of the lower Mississippi Valley, United States: the best sites for the species"
+      },
+      "status": "published_plant_profile",
+      "source": "https://research.fs.usda.gov/silvics/black-willow",
+      "read": true,
+      "note": "Silvics of North America (Pitcher and McKnight 1990), resting on McKnight's 1965 account, not read; no measurement is shown. An average of the trees of a stand. The rise from 19 cm at 20 years to 49 cm at 40 is far steeper than from 10 to 20 years; the source does not explain it, and the loss of smaller trees from the stand may be part of it. The cm and inch figures agree, so it is not a slip of conversion. The web page prints \"in\" for metres (scanned copy: \"31 m (101 ft)\")."
+    },
+    {
+      "id": "salix-nigra.silvics1990.diameter-breast-north",
+      "quantity": "stem_diameter",
+      "value": [
+        150,
+        460
+      ],
+      "unit": "mm",
+      "statistic": "typical",
+      "n": null,
+      "says": "Black willows in the North and those on poor sites in the South generally reach a maximum height of 9 to 18 in (30 to 60 ft) and 15 to 46 cm (6 to 18 in) in d.b.h.",
+      "subject": {
+        "name": "Salix nigra",
+        "relation": "this_taxon",
+        "part": "stem"
+      },
+      "age": null,
+      "at": {
+        "from": "breast_height"
+      },
+      "grown": {
+        "rootedIn": "ground",
+        "support": "free",
+        "cut": "not_said",
+        "joined": "not_said",
+        "where": "The north of its range, and poor sites in the south, United States"
+      },
+      "status": "published_plant_profile",
+      "source": "https://research.fs.usda.gov/silvics/black-willow",
+      "read": true,
+      "note": "Silvics of North America (Pitcher and McKnight 1990). The largest size such trees generally reach, at no stated age. A spread of sizes the source gives, not a range of stems measured. The web page prints \"in\" for metres (scanned copy: \"9 to 18 m (30 to 60 ft)\")."
+    },
+    {
+      "id": "salix-nigra.fpl2021.green-stiffness",
+      "quantity": "green_wood_stiffness",
+      "value": 5400,
+      "unit": "MPa",
+      "statistic": "mean",
+      "n": null,
+      "says": "Willow, black: Green 0.36, 33,000 kPa, 5,400 MPa, 76 kJ m-3, --, 14,100 kPa, 1,200 kPa, 4,700 kPa",
+      "subject": {
+        "name": "Salix nigra (black willow)",
+        "relation": "this_taxon",
+        "part": "stem"
+      },
+      "age": null,
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "not_said",
+        "support": "not_said",
+        "cut": "not_said",
+        "joined": "not_said"
+      },
+      "status": "peer_reviewed",
+      "source": "https://research.fs.usda.gov/download/treesearch/62244.pdf",
+      "read": true,
+      "note": "Wood handbook (USDA Forest Products Laboratory, 2021), Table 5-3a, green: small clear, straight-grained test pieces of sawn timber grown in the United States, not living stems. A reference handbook, not a journal paper; its figures are averages of standard tests. Modulus from a simply supported, centre-loaded beam at a span of 14 depths; the table's note says it can be raised by 10% to correct for shear deflection. Read from a text copy of the PDF on 7 December 2026: names and figures are set apart there, and the row was matched by counting the 18 species of that part of the table, checked against American sycamore and yellow-poplar on either side. At 12% moisture the same row gives 7,000 MPa."
+    },
+    {
+      "id": "salix-nigra.fpl2021.green-bending-strength",
+      "quantity": "green_wood_strength",
+      "value": 33,
+      "unit": "MPa",
+      "statistic": "mean",
+      "n": null,
+      "says": "Willow, black: Green 0.36, 33,000 kPa, 5,400 MPa, 76 kJ m-3, --, 14,100 kPa, 1,200 kPa, 4,700 kPa",
+      "subject": {
+        "name": "Salix nigra (black willow)",
+        "relation": "this_taxon",
+        "part": "stem"
+      },
+      "age": null,
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "not_said",
+        "support": "not_said",
+        "cut": "not_said",
+        "joined": "not_said"
+      },
+      "loading": "bending",
+      "status": "peer_reviewed",
+      "source": "https://research.fs.usda.gov/download/treesearch/62244.pdf",
+      "read": true,
+      "note": "Wood handbook (USDA Forest Products Laboratory, 2021), Table 5-3a, green, modulus of rupture: small clear, straight-grained test pieces of sawn timber grown in the United States, not living stems. A reference handbook, not a journal paper; its figures are averages of standard tests. Row matched as for salix-nigra.fpl2021.green-stiffness. At 12% moisture the same row gives 54,000 kPa."
+    },
+    {
+      "id": "salix-nigra.fpl2021.green-compression-strength",
+      "quantity": "green_wood_strength",
+      "value": 14.1,
+      "unit": "MPa",
+      "statistic": "mean",
+      "n": null,
+      "says": "Willow, black: Green 0.36, 33,000 kPa, 5,400 MPa, 76 kJ m-3, --, 14,100 kPa, 1,200 kPa, 4,700 kPa",
+      "subject": {
+        "name": "Salix nigra (black willow)",
+        "relation": "this_taxon",
+        "part": "stem"
+      },
+      "age": null,
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "not_said",
+        "support": "not_said",
+        "cut": "not_said",
+        "joined": "not_said"
+      },
+      "loading": "compression_along_grain",
+      "status": "peer_reviewed",
+      "source": "https://research.fs.usda.gov/download/treesearch/62244.pdf",
+      "read": true,
+      "note": "Wood handbook (USDA Forest Products Laboratory, 2021), Table 5-3a, green, maximum crushing strength parallel to the grain: small clear, straight-grained test pieces of sawn timber grown in the United States, not living stems. A reference handbook, not a journal paper; its figures are averages of standard tests. Row matched as for salix-nigra.fpl2021.green-stiffness. The same row gives compression across the grain 1,200 kPa (at the proportional limit) and shear along the grain 4,700 kPa, for which this library has no quantity."
+    },
+    {
+      "id": "salix-nigra.fpl2021.basic-specific-gravity",
+      "quantity": "basic_specific_gravity",
+      "value": 0.36,
+      "unit": "ratio",
+      "statistic": "mean",
+      "n": null,
+      "says": "Willow, black: Green 0.36, 33,000 kPa, 5,400 MPa, 76 kJ m-3, --, 14,100 kPa, 1,200 kPa, 4,700 kPa",
+      "subject": {
+        "name": "Salix nigra (black willow)",
+        "relation": "this_taxon",
+        "part": "stem"
+      },
+      "age": null,
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "not_said",
+        "support": "not_said",
+        "cut": "not_said",
+        "joined": "not_said"
+      },
+      "status": "peer_reviewed",
+      "source": "https://research.fs.usda.gov/download/treesearch/62244.pdf",
+      "read": true,
+      "note": "Wood handbook (USDA Forest Products Laboratory, 2021), Table 5-3a: specific gravity on oven-dry weight and green volume. Not the weight of living wood, which is mostly water. Silvics of North America gives 0.34 to 0.41 without saying on what volume."
+    },
+    {
+      "id": "salix-nigra.mylo2023.alba-joins-seen",
+      "quantity": "join_seen",
+      "value": 17,
+      "unit": "pairs",
+      "statistic": "count",
+      "n": null,
+      "says": "17 inosculation samples of Salix alba among the 32 measured in autumn 2019",
+      "subject": {
+        "name": "Salix alba (white willow)",
+        "relation": "relative",
+        "part": "stem"
+      },
+      "age": {
+        "years": [
+          8,
+          11
+        ],
+        "about": true,
+        "clock": "joining",
+        "basis": "Worked out here: test fields set up in 2008-09 and 2011, measured in autumn 2019 (M23)."
+      },
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "container",
+        "support": "not_said",
+        "cut": "pollarded",
+        "joined": "joined",
+        "where": "Test fields of the Baubotanik research group, Technical University of Munich, Germany"
+      },
+      "join": {
+        "other": "salix-alba",
+        "method": "not_said",
+        "heldBy": "not_said",
+        "bark": "left"
+      },
+      "status": "peer_reviewed",
+      "source": "https://doi.org/10.3390/plants12061385",
+      "read": true,
+      "note": "White willow, another species of the same genus, not black willow: the same observation as salix-alba.mylo2023.joins-seen, entered here so that a question about black willow says a near relative has been seen to join. No source read shows black willow stems joined. Shoots of plants one to three years old were crossed or bent together and held with thin rope or a screw; the bark was not cut. How many pairs were tried is not said, so this is no share of joins that took. The plants spent about nine years in small containers and were pollarded regularly; decay was found in almost every sample (M23)."
+    },
+    {
+      "id": "salix-nigra.mylo2023.alba-shared-ring-sample-18",
+      "quantity": "join_seasons_to_state",
+      "value": 6,
+      "unit": "season",
+      "statistic": "single",
+      "n": 1,
+      "says": "no change in the annual ring geometry at the point of connection until the fourth year of growth; the first common annual ring appears during the sixth year of growth",
+      "subject": {
+        "name": "Salix alba (white willow)",
+        "relation": "relative",
+        "part": "stem"
+      },
+      "age": {
+        "years": [
+          8,
+          10
+        ],
+        "about": true,
+        "clock": "section_rings",
+        "basis": "The reconstruction covers \"eight or ten years\" of rings; which figure goes with which of the two samples is not said (M23)."
+      },
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "container",
+        "support": "not_said",
+        "cut": "pollarded",
+        "joined": "joined",
+        "where": "Test fields of the Baubotanik research group, Technical University of Munich, Germany"
+      },
+      "join": {
+        "other": "salix-alba",
+        "method": "side_by_side",
+        "heldBy": "tied",
+        "bark": "left",
+        "state": "shared_ring"
+      },
+      "counted": "section_rings",
+      "status": "peer_reviewed",
+      "source": "https://doi.org/10.3390/plants12061385",
+      "read": true,
+      "note": "White willow, not black willow: the same observation as salix-alba.mylo2023.shared-ring-sample-18. One pair, bent together and tied with rope. The years count rings of the section from the pith, and the stems were joined at one to three years old, so how many seasons after the join the shared ring came is not given."
+    }
+  ]
+}

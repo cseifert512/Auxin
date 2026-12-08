@@ -1,0 +1,157 @@
+{
+  "schemaVersion": 1,
+  "id": "salix-alba",
+  "names": {
+    "label": "Salix alba",
+    "rhs": {
+      "name": "Salix alba",
+      "plantId": 97712,
+      "status": "correct",
+      "url": "https://www.rhs.org.uk/plants/97712/salix-alba/details"
+    },
+    "kew": "Salix alba L.",
+    "synonyms": [],
+    "common": [
+      "White willow",
+      "Huntingdon willow",
+      "Swallow-tailed willow"
+    ]
+  },
+  "palette": {
+    "standing": "conditional",
+    "role": "Candidate for living structure: the tree whose stems have been measured fusing on a test field. Fast, short-lived and prone to decay. In no planting yet. Not a climber."
+  },
+  "lifeForm": "tree",
+  "ukCultivation": "perennial",
+  "leafHabit": {
+    "value": "deciduous",
+    "status": "published_plant_profile",
+    "source": "https://www.rhs.org.uk/plants/97712/salix-alba/details"
+  },
+  "attachment": {
+    "mechanism": "none",
+    "selfAttaching": false,
+    "maxGraspDiameterMm": {
+      "value": null,
+      "unit": "mm",
+      "status": "unknown"
+    },
+    "supportNeeds": "Does not climb: it stands on a trunk of its own. Grown as living structure, bare rods are pushed into the ground and tied to each other where they cross (RHS living willow guide). What a building must give it is not worked out."
+  },
+  "flowering": {
+    "wood": {
+      "value": null,
+      "status": "unknown",
+      "basis": "Not resolved. Bean (Trees and Shrubs Online) has the catkins appearing with the leaves on short leafy laterals. No source read says whether that counts as the wood of the season before, on which the buds pass the winter, or of the current season, to which the short lateral belongs."
+    },
+    "rhsPruningGroup": "1",
+    "monthsUK": {
+      "value": [
+        3,
+        4,
+        5
+      ],
+      "status": "published_plant_profile",
+      "source": "https://www.rhs.org.uk/plants/97712/salix-alba/details",
+      "basis": "RHS record: catkins \"appear with the leaves in spring\". Months read from the RHS season wording (spring = Mar-May, summer = Jun-Aug, autumn = Sep-Nov, winter = Dec-Feb; early, mid and late are the first, second and third month). No source that states months was read."
+    },
+    "display": "Catkins 4-6 cm long with the leaves in spring; long narrow leaves, silky, silvery-white at a distance.",
+    "scented": false
+  },
+  "size": {
+    "rhsUltimateHeightM": {
+      "value": [
+        12,
+        null
+      ],
+      "status": "published_plant_profile",
+      "source": "https://www.rhs.org.uk/plants/97712/salix-alba/details",
+      "unit": "m"
+    },
+    "rhsYearsToUltimate": {
+      "value": [
+        20,
+        50
+      ],
+      "status": "published_plant_profile",
+      "source": "https://www.rhs.org.uk/plants/97712/salix-alba/details",
+      "unit": "years"
+    }
+  },
+  "hardiness": {
+    "value": "H6",
+    "status": "published_plant_profile",
+    "source": "https://www.rhs.org.uk/plants/97712/salix-alba/details"
+  },
+  "site": {
+    "aspect": "Full sun; exposed or sheltered; any aspect.",
+    "soil": "Moist or wet: moist but well-drained or poorly drained, on chalk, clay, loam or sand (RHS). Its roots take water from a wide area."
+  },
+  "management": {
+    "calendar": [
+      {
+        "event": "plant",
+        "months": [
+          12,
+          1,
+          2,
+          3
+        ],
+        "note": "Living willow: bare rods or whips are pushed 30 cm or more into the ground from winter to early spring (RHS living willow guide)."
+      },
+      {
+        "event": "tie_in",
+        "months": [
+          12,
+          1,
+          2
+        ],
+        "note": "Living willow: in winter, when the shoots are pliable, new growth is woven in; crossings are tied together, and tied crossings may graft (RHS living willow guide)."
+      },
+      {
+        "event": "hard_prune",
+        "months": [
+          2,
+          3
+        ],
+        "note": "Where kept as a coppice: every stem cut to 5-7.5 cm from the ground in late winter or early spring (RHS coppicing guide, which lists a variety of this species)."
+      }
+    ],
+    "notes": "RHS pruning group 1. Pollarding is a risk with willow: the RHS names willow and poplar as trees with weaker wood whose regrown branches are weakly attached and can break off. On a test field, willows pollarded regularly for years had decay in almost every sample, spread far into the wood (Mylo and others 2023). Raised from hardwood cuttings in winter, or from sets up to 3.5 m long and 2-3 cm thick (RHS). Stem thickening, fusing and strength are in observations.json beside this file and in docs/LIVING_STRUCTURE_SHORTLIST.md: this file has no place for them."
+  },
+  "hazards": [
+    "Roots take up a lot of water from a wide area: the RHS record says to avoid planting near buildings, and the RHS living willow guide to plant at least 10 m from drains or buildings.",
+    "The regrown branches of a pollarded willow are weakly attached and can break off (RHS pollarding guide)."
+  ],
+  "regional": [],
+  "sources": [
+    {
+      "label": "RHS plant profile",
+      "url": "https://www.rhs.org.uk/plants/97712/salix-alba/details"
+    },
+    {
+      "label": "RHS: living willow structures",
+      "url": "https://www.rhs.org.uk/garden-features/living-willow"
+    },
+    {
+      "label": "RHS: coppicing",
+      "url": "https://www.rhs.org.uk/plants/types/trees/coppicing"
+    },
+    {
+      "label": "RHS: pollarding",
+      "url": "https://www.rhs.org.uk/plants/types/trees/pollarding"
+    },
+    {
+      "label": "Trees and Shrubs Online (Bean): Salix alba",
+      "url": "https://www.treesandshrubsonline.org/articles/salix/salix-alba/"
+    },
+    {
+      "label": "Mylo and others (2023), Conjoining trees for the provision of living architecture in future cities: a long-term inosculation study. Plants 12(6):1385",
+      "url": "https://doi.org/10.3390/plants12061385"
+    },
+    {
+      "label": "Middleton and others (2023), Comparing structural models of linear elastic responses to bending in inosculated joints. Trees 37:891-903",
+      "url": "https://doi.org/10.1007/s00468-023-02392-7"
+    }
+  ]
+}

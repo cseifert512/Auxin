@@ -31,8 +31,14 @@ const EXPECTED_MECHANISM: Record<string, AttachmentMechanism> = {
   'sarcococca-confusa': 'none',
 };
 
+// docs/LIVING_STRUCTURE_SHORTLIST.md: the candidates for living structure, nine entered on 4 December 2026 and two North
+// American natives (black willow, American sycamore) on 7 December 2026. Trees: none climbs.
+const TREES = ['acer-platanoides', 'alnus-glutinosa', 'betula-pendula', 'carpinus-betulus', 'corylus-colurna', 'ficus-elastica', 'platanus-occidentalis', 'platanus-x-hispanica', 'salix-alba', 'salix-nigra', 'tilia-cordata'] as const;
+for (const id of TREES) EXPECTED_MECHANISM[id] = 'none';
+
 describe('taxon library', () => {
-  it('holds the 17 candidate taxa, each valid and beside its prose profile', () => {
+  it('holds the 17 taxa of the climbing palette and the 11 candidates for living structure, each valid and beside its prose profile', () => {
+    expect(taxa.size).toBe(28);
     expect([...taxa.keys()].sort()).toEqual(Object.keys(EXPECTED_MECHANISM).sort());
     for (const id of taxa.keys()) expect(existsSync(join(speciesDir, id, 'SPECIES_PROFILE.md')), id).toBe(true);
   });
@@ -45,9 +51,24 @@ describe('taxon library', () => {
     expect(new Set([...taxa.values()].map((t) => t.attachment.mechanism)).size).toBe(6);
   });
 
-  it('has exactly one non-climber, and it is a shrub', () => {
-    const shrubs = [...taxa.values()].filter((t) => t.lifeForm === 'shrub');
-    expect(shrubs.map((t) => t.id)).toEqual(['sarcococca-confusa']);
+  it('has one shrub and eleven trees, and nothing else that does not climb', () => {
+    const of = (form: string) => [...taxa.values()].filter((t) => t.lifeForm === form).map((t) => t.id);
+    expect(of('shrub')).toEqual(['sarcococca-confusa']);
+    expect(of('tree')).toEqual([...TREES]);
+    const cannotClimb = [...taxa.values()].filter((t) => t.attachment.mechanism === 'none').map((t) => t.id);
+    expect(cannotClimb.sort()).toEqual([...TREES, 'sarcococca-confusa'].sort());
+  });
+
+  // docs/LIVING_STRUCTURE_GAPS.md: the palette has no standing for a candidate for living structure, so none is in a
+  // planting and none claims a place among the climbers. Three trees have had a growth model since 7 December 2026, to
+  // be grown as a trained rod (docs/LIVING_STRUCTURE_JOINS.md, step 1): that puts none of them in the palette
+  it('keeps every tree out of the standing palette: conditional, and said in words to be in no planting', () => {
+    for (const id of TREES) {
+      const t = taxa.get(id)!;
+      expect(t.palette.standing, id).toBe('conditional');
+      expect(t.palette.role, id).toMatch(/In no planting/);
+      expect(t.palette.role, id).toMatch(/Not a climber/);
+    }
   });
 
   it('never lets the rose attach itself', () => {
@@ -145,6 +166,30 @@ describe('taxon schema guards', () => {
   it('refuses unrecognised fields', () => {
     const t = base();
     t.growthRateMPerYear = 3;
+    expect(() => parseTaxon(t)).toThrow();
+  });
+
+  it('refuses a tree that is given a way of climbing, and a climber that is called a tree', () => {
+    const climber = base();
+    climber.lifeForm = 'tree';
+    expect(() => parseTaxon(climber)).toThrow(/a shrub or a tree has no climbing mechanism/);
+    const tree = JSON.parse(JSON.stringify(taxa.get('tilia-cordata')!));
+    tree.attachment.mechanism = 'tendril';
+    expect(() => parseTaxon(tree)).toThrow(/a shrub or a tree has no climbing mechanism/);
+    tree.attachment.mechanism = 'none';
+    tree.attachment.selfAttaching = true;
+    expect(() => parseTaxon(tree)).toThrow(/cannot attach itself/);
+  });
+
+  it('takes years to maturity with an open upper end, as it takes a height band with one, and still no bare number', () => {
+    const hornbeam = taxa.get('carpinus-betulus')!.size.rhsYearsToUltimate;
+    // the RHS says "more than 50 years" of hornbeam, and nothing closes the range
+    expect(hornbeam.value).toEqual([50, null]);
+    expect(hornbeam.status).toBe('published_plant_profile');
+    const t = base();
+    t.size.rhsYearsToUltimate = { value: [null, 50], status: 'published_plant_profile', source: 'https://example.org', unit: 'years' };
+    expect(() => parseTaxon(t)).toThrow();
+    t.size.rhsYearsToUltimate = 50;
     expect(() => parseTaxon(t)).toThrow();
   });
 });

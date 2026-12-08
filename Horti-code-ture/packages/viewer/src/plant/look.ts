@@ -14,7 +14,7 @@
 // per raceme) belong in species/<id>/morphology.json, read with the core's
 // characterOf. See TAXON_LOOKS.md.
 import type * as THREE from 'three';
-import type { AppendageKind } from '@horti/core';
+import { type AppendageKind, type Morphology, type Sourced, characterOf, hasCharacter, provisional } from '@horti/core';
 
 /** Linear RGB, each 0 to 1. `lin('#rrggbb')` in the kit turns a screen colour into one. */
 export type Triple = readonly [number, number, number];
@@ -133,6 +133,82 @@ export interface LeafAsset extends OrganModel {
   texture?: LeafTexture;
   /** How the blade is held in the world. Left out: the whole leaf is turned with its stalk, as authored. */
   hold?: BladeHold;
+  /** How far each leaf differs from the next in how it is set on the stem (LeafPose). Left out: `DEFAULT_LEAF_POSE`. */
+  pose?: LeafPose;
+  /**
+   * How much paler the underside of the blade is drawn than the upper side (1: the same). Appearance, judged in the
+   * picture as the palette is. Left out: `DEFAULT_UNDERSIDE` in shaders.ts.
+   */
+  underside?: number;
+}
+
+/**
+ * How far each leaf differs from the next in how it is set on the stem, so that a run of leaves does not look stamped
+ * out. Each leaf draws its own from where it stands (its stem and the point of it), never from a random stream of the
+ * plant, so a frame of a film is the same leaf as the last and nothing in the simulation moves. These are plant
+ * numbers, so each is `Sourced`: a taxon gives its own in `species/<id>/morphology.json` (read with `leafPoseFrom`),
+ * and the shared default is a provisional design assumption.
+ *
+ *   insertionDeg  how far either way the stalk's angle from the stem may differ from the direction the data gives
+ *   droopDeg      how far a leaf without a hold is let down at its joint (about its own across axis); a leaf with a
+ *                 hold already hangs its blade as low as it will go (BladeHold), and is not let down further
+ *   twistDeg      how far either way the blade is turned about its midrib
+ *   breadth       the width of the blade as a share of the model's: the length stays the data's
+ */
+export interface LeafPose {
+  insertionDeg: Sourced<number>;
+  droopDeg: Sourced<readonly [number, number]>;
+  twistDeg: Sourced<number>;
+  breadth: Sourced<readonly [number, number]>;
+}
+
+/** The pose every leaf is given where its taxon states none. */
+export const DEFAULT_LEAF_POSE: LeafPose = {
+  insertionDeg: provisional(
+    10,
+    "Generic, not any taxon's. Leaves along a stem do not all leave it at one angle; the growth engine gives each node one direction by rule, and this lets each leaf stand up to this much either way of it. Judged in the picture so that a run of leaves stops looking stamped out while still reading as one plant; not measured.",
+    { unit: 'degrees' },
+  ),
+  droopDeg: provisional(
+    [0, 18],
+    "Generic, not any taxon's. How far a leaf drawn whole with its stalk (one without a BladeHold) is let down at its joint under its own weight, from none to this much. Judged in the picture; not measured.",
+    { unit: 'degrees' },
+  ),
+  twistDeg: provisional(
+    25,
+    "Generic, not any taxon's. How far either way a blade is turned about its midrib. Kept at the roll the viewer gave every leaf before poses were added (0.45 radians either way), which was judged in the picture; not measured.",
+    { unit: 'degrees' },
+  ),
+  breadth: provisional(
+    [0.9, 1.1],
+    "Generic, not any taxon's. Blades of one plant differ in width for their length; the length is the render data's and is not touched, so only the width is varied, by a tenth either way. Judged in the picture; not measured.",
+    { unit: "share of the model's width" },
+  ),
+};
+
+/**
+ * A taxon's leaf pose from its morphology file: `<prefix>.pose.insertionDeg`, `.droopDeg`, `.twistDeg` and `.breadth`,
+ * each where the file has it, and the shared default for the rest.
+ */
+export function leafPoseFrom(morphology: Morphology, prefix = 'leaf'): LeafPose {
+  const number = (key: string, fallback: Sourced<number>): Sourced<number> => {
+    if (!hasCharacter(morphology, key)) return fallback;
+    const c = characterOf(morphology, key);
+    if (typeof c.value !== 'number') throw new Error(`${morphology.taxonId}: ${key} must be a number`);
+    return c as Sourced<number>;
+  };
+  const range = (key: string, fallback: Sourced<readonly [number, number]>): Sourced<readonly [number, number]> => {
+    if (!hasCharacter(morphology, key)) return fallback;
+    const c = characterOf(morphology, key);
+    if (!Array.isArray(c.value) || c.value.length !== 2 || c.value.some((v) => typeof v !== 'number')) throw new Error(`${morphology.taxonId}: ${key} must be a range of two numbers`);
+    return c as Sourced<readonly [number, number]>;
+  };
+  return {
+    insertionDeg: number(`${prefix}.pose.insertionDeg`, DEFAULT_LEAF_POSE.insertionDeg),
+    droopDeg: range(`${prefix}.pose.droopDeg`, DEFAULT_LEAF_POSE.droopDeg),
+    twistDeg: number(`${prefix}.pose.twistDeg`, DEFAULT_LEAF_POSE.twistDeg),
+    breadth: range(`${prefix}.pose.breadth`, DEFAULT_LEAF_POSE.breadth),
+  };
 }
 
 /**

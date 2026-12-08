@@ -1,7 +1,8 @@
 // How a blade is held in the world (BladeHold in look.ts). The viewer decides
 // how an organ is held, never whether or where it is: the stalk keeps the
-// direction the render data gives it, and only the blade turns, where it joins
-// the stalk. All in three.js axes (y up).
+// direction the render data gives it (but for the leaf's own small turn and
+// keeping out of its support, leaf-pose.ts), and only the blade turns, where it
+// joins the stalk. All in three.js axes (y up).
 //
 //   face   the upper side looks to the open side: away from what the bearing
 //          stem lies on, raised above level by the look's `rise`; straight up

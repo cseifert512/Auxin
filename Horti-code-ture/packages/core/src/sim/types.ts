@@ -122,6 +122,32 @@ export interface Axis {
   plannedM?: number;
   /** For a flowering side shoot shortened by a gardener (`shorten_side_shoots`): the growing season the cut was made for. */
   shortenedYear?: number;
+  /**
+   * What cuts have taken off this axis, oldest first. A cut stem that grows again grows from the cut, so at the cut
+   * what went is moved here and the axis's own lists hold only what stands: `alive` is then their length.
+   */
+  cutOff?: CutPiece[];
+}
+
+/**
+ * The part of a stem a cut took off, kept so that a film shows it until the day it went. Its first point is the cut
+ * end, which stays on the stem as well: the piece is drawn from where it was cut.
+ */
+export interface CutPiece {
+  contact: Vec3[];
+  away: Vec3[];
+  bornDayAt: number[];
+  removedDayAt: (number | null)[];
+  radiusMm: number[];
+}
+
+/**
+ * Where an organ stood on a piece a cut took off: which of its axis's `cutOff` pieces, and the point on it. Its own
+ * `pointIndex` is then the cut end, so that it never names a point the stem grows after the cut.
+ */
+export interface OnCutPiece {
+  piece: number;
+  pointIndex: number;
 }
 
 /** Progress along a stem towards the next of something set at intervals. */
@@ -151,6 +177,8 @@ export interface LeafNode {
 export interface LeafSite {
   plantId: string;
   axisId: string;
+  /** Set where a cut took it off with the stem it stood on. */
+  cutOff?: OnCutPiece;
   pointIndex: number;
   position: Vec3;
   direction: Vec3;
@@ -188,6 +216,8 @@ export interface FruitSite {
   id: string;
   plantId: string;
   axisId: string;
+  /** Set where a cut took it off with the stem it stood on. */
+  cutOff?: OnCutPiece;
   pointIndex: number;
   position: Vec3;
   /** Unit direction it is held in; null where it hangs. */
@@ -211,6 +241,8 @@ export interface FruitSite {
 export interface AppendageSite {
   plantId: string;
   axisId: string;
+  /** Set where a cut took it off with the stem it stood on. */
+  cutOff?: OnCutPiece;
   /** The stem point it goes with when the stem is cut. */
   pointIndex: number;
   kind: AppendageKind;
@@ -230,6 +262,8 @@ export interface FloralBud {
   plantId: string;
   /** The wood that bears it: a spur or pruned stub, or a shoot of the current year. Always the plant's own wood. */
   axisId: string;
+  /** Set where a cut took it off with the stem it stood on. */
+  cutOff?: OnCutPiece;
   /** The point of that wood it stands on; null for the tip of a spur, wherever pruning has left that tip. */
   pointIndex: number | null;
   fate: 'floral';

@@ -1,0 +1,140 @@
+{
+  "schemaVersion": 1,
+  "id": "carpinus-betulus",
+  "names": {
+    "label": "Carpinus betulus",
+    "rhs": {
+      "name": "Carpinus betulus",
+      "plantId": 3136,
+      "status": "correct",
+      "url": "https://www.rhs.org.uk/plants/3136/carpinus-betulus/details"
+    },
+    "kew": "Carpinus betulus L.",
+    "synonyms": [
+      "Carpinus caucasia",
+      "Carpinus caucasica",
+      "Carpinus vulgaris"
+    ],
+    "common": [
+      "Common hornbeam",
+      "European hornbeam"
+    ]
+  },
+  "palette": {
+    "standing": "conditional",
+    "role": "Candidate for living structure: a standard tree for pleaching and hedging, and an old laid hornbeam is recorded with a fused mass of stems. Slow. In no planting yet. Not a climber."
+  },
+  "lifeForm": "tree",
+  "ukCultivation": "perennial",
+  "leafHabit": {
+    "value": "deciduous",
+    "status": "published_plant_profile",
+    "source": "https://www.rhs.org.uk/plants/3136/carpinus-betulus/details"
+  },
+  "attachment": {
+    "mechanism": "none",
+    "selfAttaching": false,
+    "maxGraspDiameterMm": {
+      "value": null,
+      "unit": "mm",
+      "status": "unknown"
+    },
+    "supportNeeds": "Does not climb: it stands on a trunk of its own. Pleached, it is trained on a light frame of stakes or canes and wires in its early years (RHS pleaching guide). What a building must give it is not worked out."
+  },
+  "flowering": {
+    "wood": {
+      "value": null,
+      "status": "unknown",
+      "basis": "No source read says which wood carries the catkins."
+    },
+    "rhsPruningGroup": "1",
+    "monthsUK": {
+      "value": [
+        3,
+        4,
+        5
+      ],
+      "status": "published_plant_profile",
+      "source": "https://www.rhs.org.uk/plants/3136/carpinus-betulus/details",
+      "basis": "RHS record: \"Catkins open in spring\". Months read from the RHS season wording (spring = Mar-May, summer = Jun-Aug, autumn = Sep-Nov, winter = Dec-Feb; early, mid and late are the first, second and third month). No source that states months was read."
+    },
+    "display": "Catkins in spring, then hop-like fruiting catkins to 8 cm; ribbed leaves, yellow in autumn; a fluted grey trunk.",
+    "scented": false
+  },
+  "size": {
+    "rhsUltimateHeightM": {
+      "value": [
+        12,
+        null
+      ],
+      "status": "published_plant_profile",
+      "source": "https://www.rhs.org.uk/plants/3136/carpinus-betulus/details",
+      "unit": "m"
+    },
+    "rhsYearsToUltimate": {
+      "value": [
+        50,
+        null
+      ],
+      "status": "published_plant_profile",
+      "source": "https://www.rhs.org.uk/plants/3136/carpinus-betulus/details",
+      "basis": "RHS record: \"more than 50 years\". The upper end is open.",
+      "unit": "years"
+    }
+  },
+  "hardiness": {
+    "value": "H7",
+    "status": "published_plant_profile",
+    "source": "https://www.rhs.org.uk/plants/3136/carpinus-betulus/details"
+  },
+  "site": {
+    "aspect": "Full sun or partial shade; exposed or sheltered; any aspect.",
+    "soil": "Fertile, moist but well-drained or well-drained, on chalk, clay, loam or sand (RHS)."
+  },
+  "management": {
+    "calendar": [
+      {
+        "event": "tie_in",
+        "months": [
+          6,
+          7,
+          8
+        ],
+        "note": "Where pleached: new shoots are trained and tied in to the frame over the summer (RHS pleaching guide, which is headed with lime, ash, beech and hornbeam)."
+      },
+      {
+        "event": "hard_prune",
+        "months": [
+          2,
+          3
+        ],
+        "note": "Where coppiced: every stem cut to 5-7.5 cm from the ground in late winter or early spring (RHS coppicing guide, which lists hornbeam)."
+      }
+    ],
+    "notes": "RHS pruning group 1. Stands the hard cutting used to renew an old hedge (RHS coppicing guide). When an old pollard is cut again it is better to leave some branches on (RHS pollarding guide). Long coppiced and pollarded for fuel, and old pollards thicken very slowly (Trees and Shrubs Online). Hardiness: the RHS record says H7; Trees and Shrubs Online gives the RHS rating as H6, and USDA zones 4 to 5. The RHS lists powdery mildews, coral spot and sometimes honey fungus. Stem thickening, fusing and strength are in observations.json beside this file and in docs/LIVING_STRUCTURE_SHORTLIST.md: this file has no place for them."
+  },
+  "hazards": [],
+  "regional": [],
+  "sources": [
+    {
+      "label": "RHS plant profile",
+      "url": "https://www.rhs.org.uk/plants/3136/carpinus-betulus/details"
+    },
+    {
+      "label": "RHS: pleaching",
+      "url": "https://www.rhs.org.uk/plants/types/trees/pleached-arbours"
+    },
+    {
+      "label": "RHS: coppicing",
+      "url": "https://www.rhs.org.uk/plants/types/trees/coppicing"
+    },
+    {
+      "label": "RHS: pollarding",
+      "url": "https://www.rhs.org.uk/plants/types/trees/pollarding"
+    },
+    {
+      "label": "Trees and Shrubs Online (2022): Carpinus betulus",
+      "url": "https://www.treesandshrubsonline.org/articles/carpinus/carpinus-betulus/"
+    }
+  ]
+}

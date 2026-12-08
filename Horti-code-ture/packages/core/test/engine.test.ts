@@ -175,7 +175,11 @@ describe('pruning has consequences', () => {
       // the framework's runs: a shoot of the year that took hold from the air is not framework (SIMULATION_KEY.md 4.3 f),
       // and where it turns towards depends on the leaf of the other plant, which stripping spurs changes
       expect(a.runsSelf + a.runsTied - a.runsFromAir, String(y)).toBe(b.runsSelf + b.runsTied - b.runsFromAir);
-      expect(a.routeShare, String(y)).toBe(b.routeShare);
+      // the route it holds, which counts the laths those shoots of the year took hold of: since stems lie on the outside
+      // of the wood (7 December 2026) a whip of the stripped plant takes hold of one in 2034 that the other's does not
+      // (T.5.5-6.4, 0.003 of the structure), as the neighbour's do in the test before. Until then the two were the same
+      // to the last digit.
+      expect(Math.abs(a.routeShare - b.routeShare), String(y)).toBeLessThan(0.01);
     }
     expect(summary(stripped, 'wisteria.0', 2033).spurs).toBeLessThan(summary(trained, 'wisteria.0', 2033).spurs);
   });
@@ -362,6 +366,10 @@ describe('how the plant holds the structure', () => {
           // the first and last few points of a run cross over the lattice node at each end
           for (let i = r.firstPoint + 3; i <= r.lastPoint - 3; i++) {
             const p = a.contact[i]!;
+            // or go over the face of a member that crosses this one at a joint, round the outside of it (Timber.wrap,
+            // since 7 December 2026: until then a stem went through it); on that member's surface, not this one's
+            const host = sim.timber.hostNear(p, 0.003);
+            if (host !== null && host !== edge.host.id && Math.abs(sim.timber.distance(p)) < 0.002) continue;
             let d = Infinity;
             for (const q of samples) d = Math.min(d, Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z));
             // never inside the section, never floating off it (allowing for the lane a second stem takes)

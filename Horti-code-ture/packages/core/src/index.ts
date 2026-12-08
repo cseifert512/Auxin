@@ -6,6 +6,9 @@ export * from './taxon.ts';
 export * from './morphology.ts';
 export * from './calendar.ts';
 export * from './attachment.ts';
+export type * from './living/types.ts';
+export * from './living/schema.ts';
+export * from './living/questions.ts';
 export * as vec from './math/vec3.ts';
 export type { Vec3 } from './math/vec3.ts';
 export { Polyline } from './math/polyline.ts';
@@ -30,6 +33,8 @@ export * from './sim/types.ts';
 export * from './sim/stem-path.ts';
 export { Simulation } from './sim/engine.ts';
 export { toRenderData } from './sim/render-data.ts';
+// the timber and cables as solids: what a stem rests on the outside of, and what the viewer keeps leaves out of
+export { Timber } from './sim/timber.ts';
 export * from './sim/scenarios.ts';
 export * from './sim/planting.ts';
 export * from './sim/view.ts';

@@ -1,0 +1,464 @@
+{
+  "schemaVersion": 1,
+  "taxonId": "salix-nigra",
+  "statement": "A running model of black willow (Salix nigra) grown as a trained rod, not a calibrated one, and not reviewed by a botanist or an arborist. One leader is led along the structure and tied in by the gardener on every stretch, as a pleached tree's or a rose's canes are; it never takes hold by itself, and it grows no branch stems. The shoots it makes along its length each year are cut off in winter. Nothing has been measured of a black willow trained, cut or joined. Its thickening is set so that a rod on the specimen frame stays below the average free-standing trees of a stand on the best American sites at the same age (USDA Silvics: 66 mm at breast height at five years, 140 mm at ten), and above half of them: those are trees with whole crowns, not rods, and the band is a choice. How far a leader is led in a season is a choice too. Its flowers are not modelled: which of its wood carries them is not established. Use it to show what a trained rod implies on a design, not to predict a date or a size.",
+  "names": {
+    "basis": "No forms are named: black willow is drawn with one leaf form and no flowers or fruit, which the engine does not form for it."
+  },
+  "params": {
+    "phenology.budburstDoy": {
+      "value": 80,
+      "unit": "day of year",
+      "status": "provisional_design_assumption",
+      "basis": "Late March: shoots taken to start as the catkins come, which Bean has \"produced on short leafy shoots in April\" (https://www.treesandshrubsonline.org/articles/salix/salix-nigra/); in its native range it flowers from February in the south to late June in the north (USDA Silvics). A choice."
+    },
+    "phenology.growthEndDoy": {
+      "value": 258,
+      "unit": "day of year",
+      "status": "provisional_design_assumption",
+      "basis": "Mid September: shoots taken to stop lengthening as the days shorten. No dated record read; a choice."
+    },
+    "phenology.leafFlushDoy": {
+      "value": [
+        90,
+        125
+      ],
+      "unit": "day of year",
+      "status": "provisional_design_assumption",
+      "basis": "April, the catkins coming \"on short leafy shoots in April\" (Bean, https://www.treesandshrubsonline.org/articles/salix/salix-nigra/). A choice inside that."
+    },
+    "phenology.autumnColourDoy": {
+      "value": [
+        285,
+        315
+      ],
+      "unit": "day of year",
+      "status": "provisional_design_assumption",
+      "basis": "October to early November. No source read gives a colour or a date; a choice, the same as white willow's."
+    },
+    "phenology.leafFallDoy": {
+      "value": [
+        300,
+        335
+      ],
+      "unit": "day of year",
+      "status": "provisional_design_assumption",
+      "basis": "Late October to November, after the colour. No dated record read; a choice."
+    },
+    "phenology.floralInitiationDoy": {
+      "value": [
+        200,
+        230
+      ],
+      "unit": "day of year",
+      "status": "provisional_design_assumption",
+      "basis": "Not read by the engine for this tree: its profile leaves flowering.wood unknown, so the engine forms no flowers on it at all and says so in the run (docs/LIVING_STRUCTURE_GAPS.md). A value is required by the model file; this one is late summer, when next spring's buds are taken to form. A choice."
+    },
+    "phenology.flowerOpenDoy": {
+      "value": [
+        91,
+        120
+      ],
+      "unit": "day of year",
+      "status": "provisional_design_assumption",
+      "basis": "Not read by the engine for this tree: its profile leaves flowering.wood unknown, so the engine forms no flowers on it at all and says so in the run (docs/LIVING_STRUCTURE_GAPS.md). A value is required by the model file; this one is the months of its profile (flowering.monthsUK, April, Bean), as days of the year."
+    },
+    "phenology.petalFallDoy": {
+      "value": [
+        121,
+        170
+      ],
+      "unit": "day of year",
+      "status": "provisional_design_assumption",
+      "basis": "Not read by the engine for this tree: its profile leaves flowering.wood unknown, so the engine forms no flowers on it at all and says so in the run (docs/LIVING_STRUCTURE_GAPS.md). A value is required by the model file; this one is a few weeks after the flowering window. A choice."
+    },
+    "phenology.flowerLastsDays": {
+      "value": [
+        0,
+        0
+      ],
+      "unit": "days",
+      "status": "provisional_design_assumption",
+      "basis": "Not read by the engine for this tree: its profile leaves flowering.wood unknown, so the engine forms no flowers on it at all and says so in the run (docs/LIVING_STRUCTURE_GAPS.md). A value is required by the model file; this one is [0, 0], the display going over together."
+    },
+    "extension.leaderMPerSeason": {
+      "value": 1.8,
+      "unit": "m",
+      "status": "provisional_design_assumption",
+      "basis": "Length a leader led and tied adds in a full season. Nobody in what this library holds has measured how far a tied leader of black willow is led (question 2, howFarLed, unknown). The figures that bear on it are of free trees: saplings in the Mississippi Valley average 9.8 m tall at five years and natural stands 15 m at ten (USDA Silvics, https://research.fs.usda.gov/silvics/black-willow; in observations.json), about 2 and 1.5 m of height a year; seedlings in a good place often pass 1.2 m in their first year. A rod that is cut and tied is taken to grow a little less than a free sapling on the best sites: 1.8 m is a choice of that order, and the range is the band run by npm run sensitivity -- band.",
+      "range": [
+        1.2,
+        2.4
+      ]
+    },
+    "extension.lateralMPerSeasonByOrder": {
+      "value": [
+        0.6
+      ],
+      "unit": "m",
+      "status": "provisional_design_assumption",
+      "basis": "Not read for a rod grown with architecture.maxBranchOrder 0 (no branch stems): a value is required by the model file; this one is a short shoot."
+    },
+    "extension.whipMPerSeason": {
+      "value": 1.0,
+      "unit": "m",
+      "status": "provisional_design_assumption",
+      "basis": "Not read: the rod makes no long shoots of the year (organs.whipsPerYearMax 0). A value is required by the model file."
+    },
+    "extension.establishmentFactorByYear": {
+      "value": [
+        0.6,
+        0.9
+      ],
+      "status": "provisional_design_assumption",
+      "basis": "A cutting rooting in its first season is taken to make three fifths of its later growth, and nine tenths in its second. Cuttings are the usual way of raising it, and in one streambank trial cuttings set in early February broke bud by late March (USDA Silvics; Pezeshki and others 2007, in the shortlist). No figure for the first season's growth read; a choice, and the range says how far it might be out.",
+      "range": [
+        [
+          0.4,
+          0.75
+        ],
+        [
+          0.8,
+          1.0
+        ]
+      ]
+    },
+    "architecture.trunkStemStartYears": {
+      "value": [
+        0
+      ],
+      "unit": "growing seasons",
+      "status": "provisional_design_assumption",
+      "basis": "One stem: a trained rod is one leader, led and tied along the structure (docs/LIVING_STRUCTURE_JOINS.md, \"What has to come first\"). How many rods go in at a foot is a decision about the building, made in the planting plan by planting more than one."
+    },
+    "architecture.nurseryCaneM": {
+      "value": 0.8,
+      "unit": "m",
+      "status": "provisional_design_assumption",
+      "basis": "The cutting as planted stands under a metre above the ground: on one Mississippi streambank, cuttings 2.5 m long were set 1.5 to 1.8 m deep (Pezeshki and others 2007, https://doi.org/10.1016/j.ecoleng.2006.07.014, in the shortlist). 0.8 m is a choice of that order for a rod beside a building."
+    },
+    "architecture.maxBranchOrder": {
+      "value": 0,
+      "status": "provisional_design_assumption",
+      "basis": "No branch stems: the first version grows only a leader led and tied, with what it makes along its length each year taken off in winter (docs/LIVING_STRUCTURE_JOINS.md, \"What has to come first\"). The shoots of the year are its side shoots (sideShoots.*). A free-standing crown, and branches led as a second rod, come later."
+    },
+    "architecture.lateralLengthMByOrder": {
+      "value": [
+        0.6
+      ],
+      "unit": "m",
+      "status": "provisional_design_assumption",
+      "basis": "Not read for a rod grown with architecture.maxBranchOrder 0 (no branch stems): a value is required by the model file; this one is a short shoot."
+    },
+    "architecture.lateralLengthSpread": {
+      "value": 0.3,
+      "status": "provisional_design_assumption",
+      "basis": "Not read for a rod grown with architecture.maxBranchOrder 0 (no branch stems): a value is required by the model file; this one is a middling spread."
+    },
+    "architecture.lateralChanceByParentOrder": {
+      "value": [
+        0
+      ],
+      "status": "provisional_design_assumption",
+      "basis": "No branch stems on a rod (architecture.maxBranchOrder 0), so no chance of one."
+    },
+    "architecture.budExtraDormancyChance": {
+      "value": 0.5,
+      "status": "provisional_design_assumption",
+      "basis": "Not read for a rod grown with architecture.maxBranchOrder 0 (no branch stems): a value is required by the model file; this one is copied from the rose model (species/rosa-the-generous-gardener/model.json), the template for a plant that cannot hold on and is tied in by the gardener."
+    },
+    "architecture.budExtraDormancyYears": {
+      "value": [
+        1,
+        3
+      ],
+      "unit": "years",
+      "status": "provisional_design_assumption",
+      "basis": "Not read for a rod grown with architecture.maxBranchOrder 0 (no branch stems): a value is required by the model file; this one is copied from the rose model (species/rosa-the-generous-gardener/model.json), the template for a plant that cannot hold on and is tied in by the gardener."
+    },
+    "architecture.maxStemsPerRoute": {
+      "value": 2,
+      "status": "provisional_design_assumption",
+      "basis": "Copied from the rose model (species/rosa-the-generous-gardener/model.json), the template for a plant that cannot hold on and is tied in by the gardener: rods a gardener ties along one lath or cable. Two to a member is a choice; nothing about black willow decides it."
+    },
+    "architecture.maxStemsPerPrimaryMember": {
+      "value": 2,
+      "status": "provisional_design_assumption",
+      "basis": "Copied from the rose model (species/rosa-the-generous-gardener/model.json), the template for a plant that cannot hold on and is tied in by the gardener: the same limit on a glulam member. A choice."
+    },
+    "routing.occupancyCost": {
+      "value": 2.2,
+      "status": "provisional_design_assumption",
+      "basis": "Copied from the rose model (species/rosa-the-generous-gardener/model.json), the template for a plant that cannot hold on and is tied in by the gardener. A rod goes where the gardener leads and ties it: while it is being led up it is taken the shortest way to the top, and this number decides only between ways of the same length, and where it is left to run on once there. Nothing about black willow decides it."
+    },
+    "routing.downhillCostPerM": {
+      "value": 4,
+      "status": "provisional_design_assumption",
+      "basis": "Copied from the rose model (species/rosa-the-generous-gardener/model.json), the template for a plant that cannot hold on and is tied in by the gardener. A rod goes where the gardener leads and ties it: while it is being led up it is taken the shortest way to the top, and this number decides only between ways of the same length, and where it is left to run on once there. Nothing about black willow decides it."
+    },
+    "routing.uphillBonusPerM": {
+      "value": 0.6,
+      "status": "provisional_design_assumption",
+      "basis": "Copied from the rose model (species/rosa-the-generous-gardener/model.json), the template for a plant that cannot hold on and is tied in by the gardener. A rod goes where the gardener leads and ties it: while it is being led up it is taken the shortest way to the top, and this number decides only between ways of the same length, and where it is left to run on once there. Nothing about black willow decides it."
+    },
+    "routing.straightOnBonus": {
+      "value": 0.5,
+      "status": "provisional_design_assumption",
+      "basis": "Copied from the rose model (species/rosa-the-generous-gardener/model.json), the template for a plant that cannot hold on and is tied in by the gardener. A rod goes where the gardener leads and ties it: while it is being led up it is taken the shortest way to the top, and this number decides only between ways of the same length, and where it is left to run on once there. Nothing about black willow decides it."
+    },
+    "routing.riserBonus": {
+      "value": 1.2,
+      "status": "provisional_design_assumption",
+      "basis": "Copied from the rose model (species/rosa-the-generous-gardener/model.json), the template for a plant that cannot hold on and is tied in by the gardener. A rod goes where the gardener leads and ties it: while it is being led up it is taken the shortest way to the top, and this number decides only between ways of the same length, and where it is left to run on once there. Nothing about black willow decides it."
+    },
+    "routing.tierBonus": {
+      "value": 1.6,
+      "status": "provisional_design_assumption",
+      "basis": "Copied from the rose model (species/rosa-the-generous-gardener/model.json), the template for a plant that cannot hold on and is tied in by the gardener. A rod goes where the gardener leads and ties it: while it is being led up it is taken the shortest way to the top, and this number decides only between ways of the same length, and where it is left to run on once there. Nothing about black willow decides it."
+    },
+    "routing.roleDropChance": {
+      "value": 0.15,
+      "status": "provisional_design_assumption",
+      "basis": "Copied from the rose model (species/rosa-the-generous-gardener/model.json), the template for a plant that cannot hold on and is tied in by the gardener. A rod goes where the gardener leads and ties it: while it is being led up it is taken the shortest way to the top, and this number decides only between ways of the same length, and where it is left to run on once there. Nothing about black willow decides it."
+    },
+    "routing.noise": {
+      "value": 0.9,
+      "status": "provisional_design_assumption",
+      "basis": "Copied from the rose model (species/rosa-the-generous-gardener/model.json), the template for a plant that cannot hold on and is tied in by the gardener. A rod goes where the gardener leads and ties it: while it is being led up it is taken the shortest way to the top, and this number decides only between ways of the same length, and where it is left to run on once there. Nothing about black willow decides it."
+    },
+    "routing.giveUpCost": {
+      "value": 4.2,
+      "status": "provisional_design_assumption",
+      "basis": "Copied from the rose model (species/rosa-the-generous-gardener/model.json), the template for a plant that cannot hold on and is tied in by the gardener. A rod goes where the gardener leads and ties it: while it is being led up it is taken the shortest way to the top, and this number decides only between ways of the same length, and where it is left to run on once there. Nothing about black willow decides it."
+    },
+    "attachment.maxGraspDiameterMm": {
+      "value": 1,
+      "unit": "mm",
+      "status": "provisional_design_assumption",
+      "basis": "Not used: a tree holds on by nothing of its own and is tied wherever it goes (ON_STRUCTURE led_and_tied). A value is required by the model file."
+    },
+    "attachment.minPitchM": {
+      "value": 0.3,
+      "unit": "m",
+      "status": "provisional_design_assumption",
+      "basis": "Not used: a tree does not twine. A value is required by the model file."
+    },
+    "attachment.pitchPerCircumference": {
+      "value": 1.46,
+      "status": "provisional_design_assumption",
+      "basis": "Not used: a tree does not twine. A value is required by the model file."
+    },
+    "organs.leafSpacingM": {
+      "value": [
+        0.015,
+        0.03
+      ],
+      "unit": "m",
+      "status": "provisional_design_assumption",
+      "basis": "Stem length between leaves along a shoot. Not counted on a plant: a choice, as white willow's."
+    },
+    "organs.leafLengthM": {
+      "value": [
+        0.076,
+        0.127
+      ],
+      "unit": "m",
+      "status": "published_plant_profile",
+      "source": "https://www.treesandshrubsonline.org/articles/salix/salix-nigra/",
+      "basis": "Bean: leaves \"3 to 5 in. long, 1/4 to 3/4 in. wide\" (written in metres). The stalk, \"1/8 to 1/4 in. long\", is not added."
+    },
+    "organs.leavesPerNode": {
+      "value": 1,
+      "status": "provisional_design_assumption",
+      "basis": "Leaves standing singly, one to a node, as willows carry them. No source read states it for this tree; a choice."
+    },
+    "organs.spurChance": {
+      "value": 0,
+      "status": "provisional_design_assumption",
+      "basis": "No spurs: spurs are wisteria's, and no source read gives black willow short flowering wood of that kind (CLAUDE.md, \"Mechanism traits do not transfer\")."
+    },
+    "organs.spurLengthM": {
+      "value": [
+        0.05,
+        0.1
+      ],
+      "unit": "m",
+      "status": "provisional_design_assumption",
+      "basis": "Not read: the rod makes no spurs (organs.spurChance 0). A value is required by the model file."
+    },
+    "organs.spurLeafCount": {
+      "value": [
+        0,
+        0
+      ],
+      "unit": "leaves",
+      "status": "provisional_design_assumption",
+      "basis": "No spurs, so no spur leaves."
+    },
+    "organs.racemeLengthM": {
+      "value": [
+        0.025,
+        0.076
+      ],
+      "unit": "m",
+      "status": "published_plant_profile",
+      "source": "https://www.treesandshrubsonline.org/articles/salix/salix-nigra/",
+      "basis": "Catkin length, for a viewer: Bean gives catkins \"1 to 3 in. long, slender\" (written in metres). Not read by the engine, which forms no flowers on this tree."
+    },
+    "organs.whipShareOfNodes": {
+      "value": 0,
+      "status": "provisional_design_assumption",
+      "basis": "No long shoots of the year from the rod beyond its side shoots: the gardener keeps it a rod. A choice."
+    },
+    "organs.whipsPerYearMax": {
+      "value": 0,
+      "status": "provisional_design_assumption",
+      "basis": "As organs.whipShareOfNodes: none. A choice."
+    },
+    "organs.whipLengthM": {
+      "value": [
+        1,
+        2
+      ],
+      "unit": "m",
+      "status": "provisional_design_assumption",
+      "basis": "Not read: the rod makes no long shoots (organs.whipsPerYearMax 0). A value is required by the model file."
+    },
+    "organs.leafLifespanYears": {
+      "value": 1,
+      "unit": "growing seasons",
+      "status": "published_plant_profile",
+      "source": "https://plants.usda.gov/DocumentLibrary/plantguide/pdf/pg_sani.pdf",
+      "basis": "Deciduous: the leaves of a season fall in its autumn."
+    },
+    "organs.clearStemHeightM": {
+      "value": 0.3,
+      "unit": "m",
+      "status": "provisional_design_assumption",
+      "basis": "The foot of the rod kept clear of side shoots, where the gardener keeps it clean and where the living-structure observations measure a stem (docs/LIVING_STRUCTURE_OBSERVATIONS.md: the foot is the lowest 0.3 m). A choice."
+    },
+    "flowering.competenceYears": {
+      "value": 3,
+      "unit": "growing seasons",
+      "status": "provisional_design_assumption",
+      "basis": "Not read by the engine for this tree: its profile leaves flowering.wood unknown, so the engine forms no flowers on it at all and says so in the run (docs/LIVING_STRUCTURE_GAPS.md). A value is required by the model file; this one is a choice."
+    },
+    "flowering.maturityRamp": {
+      "value": [
+        0.5,
+        1
+      ],
+      "status": "provisional_design_assumption",
+      "basis": "Not read by the engine for this tree: its profile leaves flowering.wood unknown, so the engine forms no flowers on it at all and says so in the run (docs/LIVING_STRUCTURE_GAPS.md). A value is required by the model file; this one is a choice."
+    },
+    "flowering.spurFloralChance": {
+      "value": 0,
+      "status": "provisional_design_assumption",
+      "basis": "No spurs (organs.spurChance 0)."
+    },
+    "flowering.unprunedFactor": {
+      "value": 1,
+      "status": "provisional_design_assumption",
+      "basis": "Not read by the engine for this tree: its profile leaves flowering.wood unknown, so the engine forms no flowers on it at all and says so in the run (docs/LIVING_STRUCTURE_GAPS.md). A value is required by the model file; this one is 1, no effect."
+    },
+    "flowering.currentSeasonFlowersPerM": {
+      "value": 0,
+      "unit": "per m",
+      "status": "provisional_design_assumption",
+      "basis": "Not read by the engine for this tree: its profile leaves flowering.wood unknown, so the engine forms no flowers on it at all and says so in the run (docs/LIVING_STRUCTURE_GAPS.md). A value is required by the model file; this one is 0. The flowers are wind-pollinated catkins; where on the plant they come in the library's words is not settled, and no flowering class is invented for them."
+    },
+    "flowering.currentSeasonMinShootM": {
+      "value": 0.15,
+      "unit": "m",
+      "status": "provisional_design_assumption",
+      "basis": "Not read by the engine for this tree: its profile leaves flowering.wood unknown, so the engine forms no flowers on it at all and says so in the run (docs/LIVING_STRUCTURE_GAPS.md). A value is required by the model file; this one is a short shoot."
+    },
+    "pruning.summerLeavesKept": {
+      "value": [
+        5,
+        6
+      ],
+      "unit": "leaves",
+      "status": "provisional_design_assumption",
+      "basis": "Copied from the rose model (species/rosa-the-generous-gardener/model.json), the template for a plant that cannot hold on and is tied in by the gardener. Not read: no summer pruning of a rod is scheduled. A value is required by the model file."
+    },
+    "pruning.winterBudsKept": {
+      "value": [
+        2,
+        3
+      ],
+      "unit": "buds",
+      "status": "provisional_design_assumption",
+      "basis": "Copied from the rose model (species/rosa-the-generous-gardener/model.json), the template for a plant that cannot hold on and is tied in by the gardener. Not read: no spur pruning of a rod is scheduled. A value is required by the model file."
+    },
+    "regrowth.shootsPerCut": {
+      "value": [
+        1,
+        3
+      ],
+      "unit": "shoots",
+      "status": "provisional_design_assumption",
+      "basis": "Copied from the rose model (species/rosa-the-generous-gardener/model.json), the template for a plant that cannot hold on and is tied in by the gardener. Read only if the rod is cut hard, which no routine of this model does. Black willow sprouts from the base and can be cut to the ground every two or three years (USDA Silvics; NC State Extension, in taxon.json)."
+    },
+    "thickening.tipRadiusSquaredMm2": {
+      "value": 2.0,
+      "unit": "mm2",
+      "status": "provisional_design_assumption",
+      "basis": "Radius squared at a growing tip: a willow shoot of the year about 3 mm across at its tip. Not measured; a choice, as white willow's."
+    },
+    "thickening.radiusSquaredPerMetreMm2": {
+      "value": 31,
+      "unit": "mm2 per m",
+      "status": "provisional_design_assumption",
+      "basis": "Set here, not measured, so that a rod of this model led up the specimen frame (examples/specimen-frame.bower.json) lies below the average stem of a free-standing stand on the best American sites, and above half of it, at the ages given: 66 mm at breast height at five years and 140 mm at ten (USDA Silvics, https://research.fs.usda.gov/silvics/black-willow; in observations.json). Those are stand averages of trees with whole crowns, on the best sites, measured higher up the stem; a rod that carries only its own shoots of the year, cut each winter, is taken to be thinner, and the band is a choice. Nothing has been measured of a trained black willow. The test that holds it there says how loosely (packages/core/test/trees.test.ts)."
+    },
+    "thickening.branchShare": {
+      "value": 0.9,
+      "status": "provisional_design_assumption",
+      "basis": "Copied from the rose model (species/rosa-the-generous-gardener/model.json), the template for a plant that cannot hold on and is tied in by the gardener. Not read for a rod with no branch stems."
+    },
+    "thickening.pipesKeptShare": {
+      "value": 1,
+      "status": "provisional_design_assumption",
+      "basis": "A tree keeps the wood it has laid down: the pipes of the shoots cut away each winter stay in the rod as older wood (the pipe model's disused pipes, Shinozaki and others 1964, not read here), so every year's pipes are added to the last's. 1 is the plain reading of a tree that does not shed its wood; how much of the area under a pollard or a rod is still conducting is not the question here. A choice."
+    },
+    "sideShoots.bearingWoodAgeYears": {
+      "value": 1,
+      "unit": "years",
+      "status": "provisional_design_assumption",
+      "basis": "The shoots of the year break from the rod's wood of the year before, as a pollard's or a coppiced rod's do (RHS pollarding and coppicing guides, in the taxon's sources: the shoots regrow from the cut wood each spring). A choice of one year."
+    },
+    "sideShoots.perMetrePerYear": {
+      "value": 12,
+      "unit": "per m per year",
+      "status": "provisional_design_assumption",
+      "basis": "Shoots of the year a metre of rod puts out. Not counted on a plant: a choice, as white willow's."
+    },
+    "sideShoots.lengthM": {
+      "value": [
+        0.4,
+        1.2
+      ],
+      "unit": "m",
+      "status": "provisional_design_assumption",
+      "basis": "Length a shoot of the year reaches before it is cut in winter. Not measured; a choice of about a metre, as white willow's."
+    },
+    "sideShoots.lifespanYears": {
+      "value": 1,
+      "unit": "growing seasons",
+      "status": "provisional_design_assumption",
+      "basis": "The shoots of the year are cut off the rod each winter, which keeps it a rod: the gardener's act in living structure (its regrowth after cutting is in USDA Silvics and NC State Extension; nothing read covers it as living structure). The engine sheds a side shoot that has lived its seasons before the next spring, which is how that winter cut is drawn here; no gardener's event is logged for it. A choice."
+    },
+    "sideShoots.terminalFlowerShare": {
+      "value": 0,
+      "status": "provisional_design_assumption",
+      "basis": "Leafy only: no flowering class is modelled for black willow (flowering.wood unknown), so its shoots end in no flower."
+    },
+    "sideShoots.baseDiameterMm": {
+      "value": 6,
+      "unit": "mm",
+      "status": "provisional_design_assumption",
+      "basis": "Diameter at the base of a shoot of the longest length. Not measured; a choice of a pencil-thick shoot."
+    }
+  }
+}

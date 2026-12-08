@@ -1,0 +1,156 @@
+{
+  "schemaVersion": 1,
+  "id": "salix-nigra",
+  "names": {
+    "label": "Salix nigra",
+    "rhs": {
+      "name": "Salix nigra",
+      "plantId": 161029,
+      "status": "correct",
+      "url": "https://www.rhs.org.uk/plants/161029/salix-nigra/details",
+      "note": "The RHS record holds the name, the common names (American black willow, black willow), the family and that it is not native to Britain. It gives no size, hardiness rating, site or pruning group. The RHS also calls a different plant, Salix gracilistyla 'Melanostachys', black willow."
+    },
+    "kew": "Salix nigra Marshall",
+    "synonyms": [
+      "Salix nigra Marsh.",
+      "Salix nigra var. altissima Sarg.",
+      "Salix nigra var. lindheimerii C.K.Schneid."
+    ],
+    "common": [
+      "Black willow",
+      "American black willow",
+      "Swamp willow"
+    ]
+  },
+  "palette": {
+    "standing": "conditional",
+    "role": "Candidate for living structure, chosen because it is native to eastern North America, where the owners build. Fast, short-lived, weak-wooded and prone to rot. Its own clear-wood strength is published; nothing read shows its stems joined. In no planting yet. Not a climber."
+  },
+  "lifeForm": "tree",
+  "ukCultivation": "perennial",
+  "leafHabit": {
+    "value": "deciduous",
+    "status": "published_plant_profile",
+    "source": "https://plants.usda.gov/DocumentLibrary/plantguide/pdf/pg_sani.pdf"
+  },
+  "attachment": {
+    "mechanism": "none",
+    "selfAttaching": false,
+    "maxGraspDiameterMm": {
+      "value": null,
+      "unit": "mm",
+      "status": "unknown"
+    },
+    "supportNeeds": "Does not climb: it stands on a trunk of its own, often several. Grown as living structure, it would be planted as cuttings or live stakes, which root readily in moist ground (USDA Silvics; NRCS plant guide), and its stems tied where they cross. What a building must give it is not worked out."
+  },
+  "flowering": {
+    "wood": {
+      "value": null,
+      "status": "unknown",
+      "basis": "Not resolved. Bean (Trees and Shrubs Online) has the catkins on short leafy shoots in April; the NRCS plant guide has them on the ends of leafy shoots, usually with the leaves. No source read says whether that counts as the wood of the season before, on which the buds pass the winter, or of the current season, to which the short shoot belongs."
+    },
+    "rhsPruningGroup": null,
+    "monthsUK": {
+      "value": [
+        4
+      ],
+      "status": "published_plant_profile",
+      "source": "https://www.treesandshrubsonline.org/articles/salix/salix-nigra/",
+      "basis": "Bean's text: catkins \"produced on short leafy shoots in April\". Bean is a British work and calls the tree quite hardy in Britain, but the passage does not say whether April was seen in Britain or in its native range. In North America it flowers from February in the south to late June in the north (USDA Silvics)."
+    },
+    "display": "Slender catkins 4-5 cm long on the ends of short leafy shoots, male and female on separate trees, as the leaves come; long narrow lance-shaped leaves, yellow-green on both sides; dark grey-brown, deeply furrowed bark.",
+    "scented": false
+  },
+  "size": {
+    "rhsUltimateHeightM": {
+      "value": null,
+      "unit": "m",
+      "status": "unknown",
+      "basis": "The RHS record gives no height. Not RHS figures, and not used here: 9-18 m in the north and on poor southern sites, up to 43 m on the best alluvial sites of the lower Mississippi (USDA Silvics); usually 20 m (USDA Fire Effects Information System)."
+    },
+    "rhsYearsToUltimate": {
+      "value": null,
+      "unit": "years",
+      "status": "unknown",
+      "basis": "The RHS record gives none. Not an RHS figure: \"The average black willow is mature in 55 years\" (USDA Silvics)."
+    }
+  },
+  "hardiness": {
+    "value": null,
+    "status": "unknown",
+    "basis": "The RHS record gives no rating. Bean calls it \"quite hardy\" in Britain, where it was introduced in 1811. In North America: USDA zones 4a to 9b (NC State Extension), and it survives extremes of 46 to -50 degC in parts of its range (USDA Silvics). No RHS H rating is inferred from these here."
+  },
+  "site": {
+    "aspect": "Full sun: very intolerant of shade, less tolerant than any tree it grows with (USDA Silvics). Kept out of full shade (NC State Extension).",
+    "soil": "Wet: almost any soil, but its shallow, spreading roots need a constant supply of moisture through the growing season. Grows at or just below water level, and is not much harmed by flooding and silt (USDA Silvics); survived 32 days or more under water on one flooded site (USDA Fire Effects Information System)."
+  },
+  "management": {
+    "calendar": [
+      {
+        "event": "plant",
+        "months": [
+          12,
+          1,
+          2,
+          3
+        ],
+        "note": "As cuttings or live stakes, the usual way of raising it (USDA Silvics); on one Mississippi streambank, cuttings 2.5 cm thick and 2.5 m long, collected in January, were set 1.5-1.8 m deep in early February and broke bud by late March (Pezeshki and others 2007). December and March are added by inference, as the leafless season: no source read gives a planting season for this tree."
+      },
+      {
+        "event": "hard_prune",
+        "months": [
+          2,
+          3
+        ],
+        "note": "Where kept to the size of a shrub: cut to the ground every 2-3 years; otherwise pruned as needed in late winter to early spring (NC State Extension)."
+      }
+    ],
+    "notes": "No RHS pruning group. Very young root stocks sprout prolifically and the tree suckers readily; it sprouts again from the base after fire (USDA Silvics; Fire Effects Information System). Weak: almost all large trees have large broken limbs, and the wood cracks in wind, ice or snow (USDA Silvics; NC State Extension). Rot: top and branch rot account for 86 percent of the cull, and wounds let wood-rotting fungi in (USDA Silvics). Short-lived: the oldest sound tree recorded was 70 years old (USDA Silvics). Nothing read covers pollarding, pleaching or joining this species. Stem thickening and strength figures are in observations.json beside this file and in docs/LIVING_STRUCTURE_SHORTLIST.md: this file has no place for them."
+  },
+  "hazards": [
+    "Weak wood: \"almost all large trees have large broken limbs\" (USDA Silvics); it cracks in wind, ice or snow and is not recommended as a specimen in gardens (NC State Extension).",
+    "Roots may seek out water and sewer pipes and block drains if it is badly sited (NC State Extension).",
+    "Prone to rot where wounded (USDA Silvics)."
+  ],
+  "regional": [
+    {
+      "region": "Eastern United States and adjacent Canada and Mexico",
+      "status": "Native: from New Brunswick and Maine west to Minnesota, south to the Rio Grande and the Gulf coast. Some authorities treat Salix gooddingii as a variety of it, which would extend the range west (USDA Silvics).",
+      "source": "https://research.fs.usda.gov/silvics/black-willow"
+    }
+  ],
+  "sources": [
+    {
+      "label": "RHS plant record (names only)",
+      "url": "https://www.rhs.org.uk/plants/161029/salix-nigra/details"
+    },
+    {
+      "label": "Pitcher JA and McKnight JS (1990), Black willow. Silvics of North America, vol. 2, USDA Forest Service Agriculture Handbook 654",
+      "url": "https://research.fs.usda.gov/silvics/black-willow"
+    },
+    {
+      "label": "USDA NRCS plant guide: black willow (Row and Geyer, 2010)",
+      "url": "https://plants.usda.gov/DocumentLibrary/plantguide/pdf/pg_sani.pdf"
+    },
+    {
+      "label": "USDA Fire Effects Information System: Salix nigra (Tesky, 1992)",
+      "url": "https://www.fs.usda.gov/database/feis/plants/tree/salnig/all.html"
+    },
+    {
+      "label": "NC State Extension plant toolbox: Salix nigra",
+      "url": "https://plants.ces.ncsu.edu/plants/salix-nigra/"
+    },
+    {
+      "label": "Trees and Shrubs Online (Bean): Salix nigra",
+      "url": "https://www.treesandshrubsonline.org/articles/salix/salix-nigra/"
+    },
+    {
+      "label": "Senalik CA and Farber B (2021), Mechanical properties of wood. Wood handbook, FPL-GTR-282, chapter 5",
+      "url": "https://research.fs.usda.gov/download/treesearch/62244.pdf"
+    },
+    {
+      "label": "Pezeshki SR and others (2007), Factors governing survival of black willow (Salix nigra) cuttings in a streambank restoration project. Ecological Engineering 29:56-65",
+      "url": "https://doi.org/10.1016/j.ecoleng.2006.07.014"
+    }
+  ]
+}

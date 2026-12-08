@@ -1,0 +1,101 @@
+{
+  "schemaVersion": 1,
+  "taxonId": "salix-nigra",
+  "characters": {
+    "habit.lifeForm": {
+      "value": "deciduous tree, grown here as a trained rod",
+      "status": "published_plant_profile",
+      "source": "https://www.treesandshrubsonline.org/articles/salix/salix-nigra/",
+      "basis": "Bean: \"attaining in the wild, under optimum conditions, a height of 100 ft or more, but more commonly a medium-sized tree\". Grown in this library as a leader led and tied, which is a decision about the building (model.json)."
+    },
+    "leaf.arrangement": {
+      "value": "alternate",
+      "status": "provisional_design_assumption",
+      "basis": "Leaves standing singly along the shoot, as willows carry them. No source read states it for this tree."
+    },
+    "leaf.shape": {
+      "value": "lanceolate or linear-lanceolate, sometimes falcate, narrowing gradually to a long fine point",
+      "status": "published_plant_profile",
+      "source": "https://www.treesandshrubsonline.org/articles/salix/salix-nigra/",
+      "basis": "Bean: \"Leaves lanceolate or linear-lanceolate, sometimes falcate ... narrowing gradually to a long fine point, finely and regularly toothed\"."
+    },
+    "leaf.margin": {
+      "value": "finely and regularly toothed",
+      "status": "published_plant_profile",
+      "source": "https://www.treesandshrubsonline.org/articles/salix/salix-nigra/",
+      "basis": "Bean, as leaf.shape."
+    },
+    "leaf.lengthM": {
+      "value": [
+        0.076,
+        0.127
+      ],
+      "unit": "m",
+      "status": "published_plant_profile",
+      "source": "https://www.treesandshrubsonline.org/articles/salix/salix-nigra/",
+      "basis": "Bean: \"3 to 5 in. long\", written in metres. The same figure as organs.leafLengthM in the growth model."
+    },
+    "leaf.widthM": {
+      "value": [
+        0.0064,
+        0.019
+      ],
+      "unit": "m",
+      "status": "published_plant_profile",
+      "source": "https://www.treesandshrubsonline.org/articles/salix/salix-nigra/",
+      "basis": "Bean: \"1/4 to 3/4 in. wide\", written in metres."
+    },
+    "leaf.widthToLength": {
+      "value": 0.12,
+      "status": "provisional_design_assumption",
+      "basis": "Worked out, not read: the middle of Bean's widths (about 13 mm) on the middle of his lengths (about 102 mm). Narrower for its length than white willow's leaf."
+    },
+    "leaf.stalkLengthM": {
+      "value": [
+        0.003,
+        0.0064
+      ],
+      "unit": "m",
+      "status": "published_plant_profile",
+      "source": "https://www.treesandshrubsonline.org/articles/salix/salix-nigra/",
+      "basis": "Bean: \"stalk 1/8 to 1/4 in. long, downy\", written in metres."
+    },
+    "leaf.stalkShareOfLength": {
+      "value": 0.05,
+      "status": "provisional_design_assumption",
+      "basis": "Worked out, not read: Bean's stalk (3 to 6 mm) beside his blade (76 to 127 mm), as a share of the whole leaf."
+    },
+    "leaf.colour": {
+      "value": "palish green on both sides, almost or quite glabrous except on the midrib",
+      "status": "published_plant_profile",
+      "source": "https://www.treesandshrubsonline.org/articles/salix/salix-nigra/",
+      "basis": "Bean: \"palish green, and almost or quite glabrous on both sides except on the midrib\". The taxon profile has it yellow-green on both sides (NRCS). Greener than white willow's, which is silky and silvery."
+    },
+    "leaf.colourAutumn": {
+      "value": null,
+      "status": "unknown"
+    },
+    "stem.colourYoung": {
+      "value": "yellowish at first, reddish brown by autumn",
+      "status": "published_plant_profile",
+      "source": "https://www.treesandshrubsonline.org/articles/salix/salix-nigra/",
+      "basis": "Bean: \"branchlets yellowish at first, becoming reddish brown by autumn, soon glabrous\"."
+    },
+    "stem.barkOld": {
+      "value": "dark, deeply furrowed",
+      "status": "published_plant_profile",
+      "source": "https://www.treesandshrubsonline.org/articles/salix/salix-nigra/",
+      "basis": "Bean: \"bark dark, deeply furrowed\". The taxon profile: dark grey-brown."
+    },
+    "catkin.lengthM": {
+      "value": [
+        0.025,
+        0.076
+      ],
+      "unit": "m",
+      "status": "published_plant_profile",
+      "source": "https://www.treesandshrubsonline.org/articles/salix/salix-nigra/",
+      "basis": "Bean: \"Catkins produced on short leafy shoots in April, 1 to 3 in. long, slender\", written in metres. Not drawn: the engine forms no flowers on this tree."
+    }
+  }
+}

@@ -35,6 +35,8 @@ A Bower should be a **managed multi-species plant community** supported by an ar
 | *Thunbergia alata* | Annual bright summer colour | Herbaceous stem twining | Light low-level trellis and annual replant access | Replaceable annual |
 | *Sarcococca confusa* | Ground-level evergreen and winter fragrance | **None — shrub** | Shaded soil bed near a path; no climbing surface | Ground companion |
 
+*Not in this table:* the eleven trees entered on 4 and 7 December 2026 as candidates for living structure (`docs/LIVING_STRUCTURE_SHORTLIST.md`). They do not climb, are in no planting, and have no standing in this palette; their data files say `conditional` because the vocabulary has no better word. Since 7 December 2026 three of them (white willow, black willow, American sycamore) have a growth model and are grown as a trained rod, led and tied; that gives them no place here.
+
 *Taxonomic note:* Kew and RHS use the accepted spelling **Clematis armandi** (one final “i”), although **Clematis armandii** appears in some gardening contexts. The folder uses the authoritative spelling.
 
 *Working labels versus accepted names (checked 11 November 2026).* Several labels used in this table are familiar trade names that the RHS or Kew now file as synonyms. The labels are kept here and as folder ids; the accepted names are:

@@ -1,0 +1,101 @@
+{
+  "schemaVersion": 1,
+  "taxonId": "carpinus-betulus",
+  "observations": [
+    {
+      "id": "carpinus-betulus.tso.girth-gain-kew",
+      "quantity": "girth_gain",
+      "value": 0.35,
+      "unit": "share",
+      "statistic": "single",
+      "n": 1,
+      "says": "has added about 35% to its girth in the 110 years since it was first measured",
+      "subject": {
+        "name": "Carpinus betulus",
+        "relation": "this_taxon",
+        "part": "stem"
+      },
+      "age": null,
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "ground",
+        "support": "free",
+        "cut": "pollarded",
+        "joined": "not_said",
+        "where": "Woodland Glade, Royal Botanic Gardens, Kew, England"
+      },
+      "overYears": 110,
+      "status": "published_plant_profile",
+      "source": "https://www.treesandshrubsonline.org/articles/carpinus/carpinus-betulus/",
+      "read": true,
+      "note": "An \"apparent pollard\", old when first measured; the source says it \"could well have grown slower in its youth when it was actively managed\"."
+    },
+    {
+      "id": "carpinus-betulus.tso.girth-gain-kent",
+      "quantity": "girth_gain",
+      "value": 0.06,
+      "unit": "share",
+      "statistic": "single",
+      "n": 1,
+      "says": "over the same span of time as the Kew tree this has only added 6% to its girth",
+      "subject": {
+        "name": "Carpinus betulus",
+        "relation": "this_taxon",
+        "part": "stem"
+      },
+      "age": null,
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "ground",
+        "support": "free",
+        "cut": "pollarded",
+        "joined": "not_said",
+        "where": "Bockhanger Wood, near Ashford, Kent, England"
+      },
+      "overYears": 110,
+      "status": "published_plant_profile",
+      "source": "https://www.treesandshrubsonline.org/articles/carpinus/carpinus-betulus/",
+      "read": true,
+      "note": "An ancient pollard, likely the one Elwes measured in 1908."
+    },
+    {
+      "id": "carpinus-betulus.tso.fused-hedge-tree",
+      "quantity": "join_seen",
+      "value": null,
+      "unit": "pairs",
+      "statistic": "not_said",
+      "n": null,
+      "says": "a wild hornbeam in East Sussex, once a laid hedge tree, with a fused mass of stems 3 m wide; it died in 2020 to 2021",
+      "subject": {
+        "name": "Carpinus betulus",
+        "relation": "this_taxon",
+        "part": "stem"
+      },
+      "age": null,
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "ground",
+        "support": "not_said",
+        "cut": "not_said",
+        "joined": "joined",
+        "where": "East Sussex, England"
+      },
+      "join": {
+        "other": "carpinus-betulus",
+        "method": "not_said",
+        "heldBy": "not_said",
+        "bark": "not_said"
+      },
+      "status": "published_plant_profile",
+      "source": "https://www.treesandshrubsonline.org/articles/carpinus/carpinus-betulus/",
+      "read": true,
+      "note": "One tree's own stems, joined as a laid hedge's are, by no method anyone recorded. Laying a hedge is not one of the library's ways of cutting, so how it was cut is written as not said."
+    }
+  ]
+}

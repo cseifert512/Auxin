@@ -102,6 +102,8 @@ The repo includes **17 taxa/cultivars** discussed for potential Bower use. They 
 - **Temporary annual colour:** seasonally replanted *Thunbergia alata*.
 - **Ground-adjacent scent:** *Sarcococca confusa* (a shrub, **not a climber**).
 
+Since 4 December 2026 the library also holds trees, **eleven** since black willow and American sycamore were added on 7 December, entered as candidates for structure that is itself alive (stems that thicken, fuse and carry load). They are outside the 17 and outside every planting: the simulator cannot yet grow a tree. `docs/LIVING_STRUCTURE_SHORTLIST.md` gives the evidence for each and `docs/LIVING_STRUCTURE_GAPS.md` what is missing. Since 5 December 2026 that evidence is also in a form a program can ask: observations of each tree's stems, and five questions answered from them with an answer or unknown (`docs/LIVING_STRUCTURE_OBSERVATIONS.md`). The design table asks them; the simulator does not.
+
 Baseline reference climate: **temperate United Kingdom**. Every new site requires reassessment of sun, climate, wind, hardiness, soils, ecology, irrigation, legal constraints, and maintainer capacity. A species that is beautiful in a sheltered British courtyard may be inappropriate on an exposed, elevated shell or in a different biome.
 
 Scientific modelling should proceed from **basic functional–structural plant models**, not from assumptions that one biologically universal growth equation exists. Preserve individual stems, growth cohorts, attachment contacts, bud history, leaf states and gardener actions. Start with defensible coarse approximations; add physiological detail only when it changes a decision.

@@ -1,0 +1,115 @@
+{
+  "schemaVersion": 1,
+  "id": "alnus-glutinosa",
+  "names": {
+    "label": "Alnus glutinosa",
+    "rhs": {
+      "name": "Alnus glutinosa",
+      "plantId": 897,
+      "status": "correct",
+      "url": "https://www.rhs.org.uk/plants/897/alnus-glutinosa/details"
+    },
+    "kew": "Alnus glutinosa (L.) Gaertn.",
+    "synonyms": [],
+    "common": [
+      "Common alder",
+      "Black alder",
+      "European alder"
+    ]
+  },
+  "palette": {
+    "standing": "conditional",
+    "role": "A lead, not yet a candidate, for living structure: one joined stem pair on a test field. A tree for wet ground that coppices. In no planting. Not a climber."
+  },
+  "lifeForm": "tree",
+  "ukCultivation": "perennial",
+  "leafHabit": {
+    "value": "deciduous",
+    "status": "published_plant_profile",
+    "source": "https://www.rhs.org.uk/plants/897/alnus-glutinosa/details"
+  },
+  "attachment": {
+    "mechanism": "none",
+    "selfAttaching": false,
+    "maxGraspDiameterMm": {
+      "value": null,
+      "unit": "mm",
+      "status": "unknown"
+    },
+    "supportNeeds": "Does not climb: it stands on a trunk of its own. What it would need as living structure is not known."
+  },
+  "flowering": {
+    "wood": {
+      "value": "previous_season",
+      "status": "provisional_design_assumption",
+      "basis": "Inferred from a published description; the source does not put it in these words. Trees and Shrubs Online: the male catkins are \"formed in autumn and exposed over winter\", and the female ones are formed in autumn and open in spring. Catkins formed in autumn stand on that year's shoots, which are the previous season's wood by the time they open."
+    },
+    "rhsPruningGroup": "1",
+    "monthsUK": {
+      "value": null,
+      "status": "unknown",
+      "basis": "Trees and Shrubs Online has the catkins formed in autumn and the female ones opening in spring; the RHS record says young catkins are conspicuous in winter. Neither states the months of flowering."
+    },
+    "display": "Grey-purple buds and young catkins conspicuous in winter; rounded bright green leaves.",
+    "scented": false
+  },
+  "size": {
+    "rhsUltimateHeightM": {
+      "value": [
+        12,
+        null
+      ],
+      "status": "published_plant_profile",
+      "source": "https://www.rhs.org.uk/plants/897/alnus-glutinosa/details",
+      "unit": "m"
+    },
+    "rhsYearsToUltimate": {
+      "value": [
+        20,
+        50
+      ],
+      "status": "published_plant_profile",
+      "source": "https://www.rhs.org.uk/plants/897/alnus-glutinosa/details",
+      "unit": "years"
+    }
+  },
+  "hardiness": {
+    "value": "H7",
+    "status": "published_plant_profile",
+    "source": "https://www.rhs.org.uk/plants/897/alnus-glutinosa/details"
+  },
+  "site": {
+    "aspect": "Full sun; exposed or sheltered; any aspect.",
+    "soil": "Moist but well-drained or poorly drained, on chalk, clay or loam; the genus thrives in poor, wet conditions (RHS). Moderately sensitive to drought (Trees and Shrubs Online)."
+  },
+  "management": {
+    "calendar": [],
+    "notes": "RHS pruning group 1. Coppices: the largest alder recorded in Britain is a coppice stool 14.75 m across (Trees and Shrubs Online); no source read gives the months for cutting it. Raised from seed or hardwood cuttings (RHS). Phytophthora alni is a serious disease of riverside alders (Trees and Shrubs Online); the RHS lists Phytophthora and honey fungus. USDA zones 3 to 7 (Trees and Shrubs Online). For stem thickening, fusing and strength see docs/LIVING_STRUCTURE_SHORTLIST.md, where almost all of it is unknown."
+  },
+  "hazards": [],
+  "regional": [
+    {
+      "region": "Parts of North America, Australia and New Zealand",
+      "status": "A moderate to serious non-native invasive species of wet sites (Trees and Shrubs Online, citing CABI 2018).",
+      "source": "https://www.treesandshrubsonline.org/articles/alnus/alnus-glutinosa/"
+    }
+  ],
+  "sources": [
+    {
+      "label": "RHS plant profile",
+      "url": "https://www.rhs.org.uk/plants/897/alnus-glutinosa/details"
+    },
+    {
+      "label": "Trees and Shrubs Online: Alnus glutinosa",
+      "url": "https://www.treesandshrubsonline.org/articles/alnus/alnus-glutinosa/"
+    },
+    {
+      "label": "Mylo and others (2023), Conjoining trees for the provision of living architecture in future cities: a long-term inosculation study. Plants 12(6):1385",
+      "url": "https://doi.org/10.3390/plants12061385"
+    },
+    {
+      "label": "White (1998), Estimating the age of large and veteran trees in Britain. Forestry Commission Information Note 12",
+      "url": "https://cdn.forestresearch.gov.uk/1998/01/fcin012.pdf"
+    }
+  ]
+}

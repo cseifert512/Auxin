@@ -1,0 +1,444 @@
+{
+  "schemaVersion": 1,
+  "taxonId": "salix-alba",
+  "observations": [
+    {
+      "id": "salix-alba.mylo2023.diameter-foot-a",
+      "quantity": "stem_diameter",
+      "value": 98,
+      "unit": "mm",
+      "statistic": "median",
+      "spread": {
+        "kind": "interquartile_range",
+        "value": 6
+      },
+      "n": 17,
+      "says": "Ab 9.8 (0.6) cm, about 100 mm above the ground",
+      "subject": {
+        "name": "Salix alba",
+        "relation": "this_taxon",
+        "part": "stem"
+      },
+      "age": {
+        "years": [
+          9,
+          14
+        ],
+        "about": true,
+        "clock": "plant",
+        "basis": "Worked out here, not given per sample: the test fields were set up in 2008-09 and 2011 and measured in autumn 2019, so 8 to 11 years after the joins were made, on plants one to three years old when joined (M23)."
+      },
+      "at": {
+        "from": "ground",
+        "m": 0.1
+      },
+      "grown": {
+        "rootedIn": "container",
+        "support": "not_said",
+        "cut": "pollarded",
+        "joined": "joined",
+        "where": "Test fields of the Baubotanik research group, Technical University of Munich, Germany"
+      },
+      "status": "peer_reviewed",
+      "source": "https://doi.org/10.3390/plants12061385",
+      "read": true,
+      "note": "Table 1 of the paper: median and interquartile range of 17 joined pairs, \"A\" and \"B\" being the two plants of each pair. The plants were kept about nine years in small containers, moved several times, then planted in the ground, and pollarded regularly the whole time; decay was found in almost every sample (M23). So this is growth held back, and \"in containers\" here is most of their life, not all of it. The paper's text elsewhere puts this species at \"approximately 6 mm in diameter after 11 years of growth\", which does not agree with its own table; the table is used here and which is the slip is not resolved."
+    },
+    {
+      "id": "salix-alba.mylo2023.diameter-foot-b",
+      "quantity": "stem_diameter",
+      "value": 92,
+      "unit": "mm",
+      "statistic": "median",
+      "spread": {
+        "kind": "interquartile_range",
+        "value": 18
+      },
+      "n": 17,
+      "says": "Bb 9.2 (1.8) cm, about 100 mm above the ground",
+      "subject": {
+        "name": "Salix alba",
+        "relation": "this_taxon",
+        "part": "stem"
+      },
+      "age": {
+        "years": [
+          9,
+          14
+        ],
+        "about": true,
+        "clock": "plant",
+        "basis": "Worked out here, not given per sample: the test fields were set up in 2008-09 and 2011 and measured in autumn 2019, so 8 to 11 years after the joins were made, on plants one to three years old when joined (M23)."
+      },
+      "at": {
+        "from": "ground",
+        "m": 0.1
+      },
+      "grown": {
+        "rootedIn": "container",
+        "support": "not_said",
+        "cut": "pollarded",
+        "joined": "joined",
+        "where": "Test fields of the Baubotanik research group, Technical University of Munich, Germany"
+      },
+      "status": "peer_reviewed",
+      "source": "https://doi.org/10.3390/plants12061385",
+      "read": true,
+      "note": "Table 1 of the paper: median and interquartile range of 17 joined pairs, \"A\" and \"B\" being the two plants of each pair. The plants were kept about nine years in small containers, moved several times, then planted in the ground, and pollarded regularly the whole time; decay was found in almost every sample (M23). So this is growth held back, and \"in containers\" here is most of their life, not all of it. The paper's text elsewhere puts this species at \"approximately 6 mm in diameter after 11 years of growth\", which does not agree with its own table; the table is used here and which is the slip is not resolved."
+    },
+    {
+      "id": "salix-alba.mylo2023.diameter-above-join-a",
+      "quantity": "stem_diameter",
+      "value": 74,
+      "unit": "mm",
+      "statistic": "median",
+      "spread": {
+        "kind": "interquartile_range",
+        "value": 11
+      },
+      "n": 17,
+      "says": "At 7.4 (1.1) cm, 350 mm above the inosculation",
+      "subject": {
+        "name": "Salix alba",
+        "relation": "this_taxon",
+        "part": "stem"
+      },
+      "age": {
+        "years": [
+          9,
+          14
+        ],
+        "about": true,
+        "clock": "plant",
+        "basis": "Worked out here, not given per sample: the test fields were set up in 2008-09 and 2011 and measured in autumn 2019, so 8 to 11 years after the joins were made, on plants one to three years old when joined (M23)."
+      },
+      "at": {
+        "from": "join",
+        "m": 0.35
+      },
+      "grown": {
+        "rootedIn": "container",
+        "support": "not_said",
+        "cut": "pollarded",
+        "joined": "joined",
+        "where": "Test fields of the Baubotanik research group, Technical University of Munich, Germany"
+      },
+      "status": "peer_reviewed",
+      "source": "https://doi.org/10.3390/plants12061385",
+      "read": true,
+      "note": "Table 1 of the paper: median and interquartile range of 17 joined pairs, \"A\" and \"B\" being the two plants of each pair. The plants were kept about nine years in small containers, moved several times, then planted in the ground, and pollarded regularly the whole time; decay was found in almost every sample (M23). So this is growth held back, and \"in containers\" here is most of their life, not all of it. The paper's text elsewhere puts this species at \"approximately 6 mm in diameter after 11 years of growth\", which does not agree with its own table; the table is used here and which is the slip is not resolved."
+    },
+    {
+      "id": "salix-alba.mylo2023.diameter-above-join-b",
+      "quantity": "stem_diameter",
+      "value": 82,
+      "unit": "mm",
+      "statistic": "median",
+      "spread": {
+        "kind": "interquartile_range",
+        "value": 18
+      },
+      "n": 17,
+      "says": "Bt 8.2 (1.8) cm, 350 mm above the inosculation",
+      "subject": {
+        "name": "Salix alba",
+        "relation": "this_taxon",
+        "part": "stem"
+      },
+      "age": {
+        "years": [
+          9,
+          14
+        ],
+        "about": true,
+        "clock": "plant",
+        "basis": "Worked out here, not given per sample: the test fields were set up in 2008-09 and 2011 and measured in autumn 2019, so 8 to 11 years after the joins were made, on plants one to three years old when joined (M23)."
+      },
+      "at": {
+        "from": "join",
+        "m": 0.35
+      },
+      "grown": {
+        "rootedIn": "container",
+        "support": "not_said",
+        "cut": "pollarded",
+        "joined": "joined",
+        "where": "Test fields of the Baubotanik research group, Technical University of Munich, Germany"
+      },
+      "status": "peer_reviewed",
+      "source": "https://doi.org/10.3390/plants12061385",
+      "read": true,
+      "note": "Table 1 of the paper: median and interquartile range of 17 joined pairs, \"A\" and \"B\" being the two plants of each pair. The plants were kept about nine years in small containers, moved several times, then planted in the ground, and pollarded regularly the whole time; decay was found in almost every sample (M23). So this is growth held back, and \"in containers\" here is most of their life, not all of it. The paper's text elsewhere puts this species at \"approximately 6 mm in diameter after 11 years of growth\", which does not agree with its own table; the table is used here and which is the slip is not resolved."
+    },
+    {
+      "id": "salix-alba.mylo2023.joins-seen",
+      "quantity": "join_seen",
+      "value": 17,
+      "unit": "pairs",
+      "statistic": "count",
+      "n": null,
+      "says": "17 inosculation samples of Salix alba among the 32 measured in autumn 2019",
+      "subject": {
+        "name": "Salix alba",
+        "relation": "this_taxon",
+        "part": "stem"
+      },
+      "age": {
+        "years": [
+          8,
+          11
+        ],
+        "about": true,
+        "clock": "joining",
+        "basis": "Worked out here: test fields set up in 2008-09 and 2011, measured in autumn 2019 (M23)."
+      },
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "container",
+        "support": "not_said",
+        "cut": "pollarded",
+        "joined": "joined",
+        "where": "Test fields of the Baubotanik research group, Technical University of Munich, Germany"
+      },
+      "join": {
+        "other": "salix-alba",
+        "method": "not_said",
+        "heldBy": "not_said",
+        "bark": "left"
+      },
+      "status": "peer_reviewed",
+      "source": "https://doi.org/10.3390/plants12061385",
+      "read": true,
+      "note": "Shoots of plants one to three years old were crossed (\"crosswise connection\") or bent together (\"bending (tangential connection)\") and held with thin rope or a screw; the bark was not cut. Of the 32 samples of all five species, 26 were crossed and 6 bent; which were Salix alba is in the paper's Table S1, not read. The study sampled joins that had formed: how many pairs were tried is not said, so this is no share of joins that took. The plants were kept about nine years in small containers, moved several times, then planted in the ground, and pollarded regularly the whole time; decay was found in almost every sample (M23). So this is growth held back, and \"in containers\" here is most of their life, not all of it."
+    },
+    {
+      "id": "salix-alba.mylo2023.shared-ring-sample-18",
+      "quantity": "join_seasons_to_state",
+      "value": 6,
+      "unit": "season",
+      "statistic": "single",
+      "n": 1,
+      "says": "no change in the annual ring geometry at the point of connection until the fourth year of growth; the first common annual ring appears during the sixth year of growth",
+      "subject": {
+        "name": "Salix alba",
+        "relation": "this_taxon",
+        "part": "stem"
+      },
+      "age": {
+        "years": [
+          8,
+          10
+        ],
+        "about": true,
+        "clock": "section_rings",
+        "basis": "The reconstruction covers \"eight or ten years\" of rings; which figure goes with which of the two samples is not said (M23)."
+      },
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "container",
+        "support": "not_said",
+        "cut": "pollarded",
+        "joined": "joined",
+        "where": "Test fields of the Baubotanik research group, Technical University of Munich, Germany"
+      },
+      "join": {
+        "other": "salix-alba",
+        "method": "side_by_side",
+        "heldBy": "tied",
+        "bark": "left",
+        "state": "shared_ring"
+      },
+      "counted": "section_rings",
+      "status": "peer_reviewed",
+      "source": "https://doi.org/10.3390/plants12061385",
+      "read": true,
+      "note": "Sample #18, joined by \"bending connection and rope fixation\", sectioned and reconstructed in 3D; seven common rings when cut. The years count the rings of the section from the pith, and the stems were joined at one to three years old, so how many seasons after the join the shared ring came is not given. The plants were kept about nine years in small containers, moved several times, then planted in the ground, and pollarded regularly the whole time; decay was found in almost every sample (M23). So this is growth held back, and \"in containers\" here is most of their life, not all of it."
+    },
+    {
+      "id": "salix-alba.vancasteren2012.green-stiffness",
+      "quantity": "green_wood_stiffness",
+      "value": 5000,
+      "unit": "MPa",
+      "statistic": "typical",
+      "n": null,
+      "says": "the Young's modulus of green S. alba branches to be around 5 GPa",
+      "subject": {
+        "name": "Salix alba",
+        "relation": "this_taxon",
+        "part": "branch"
+      },
+      "age": null,
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "not_said",
+        "support": "not_said",
+        "cut": "not_said",
+        "joined": "not_said"
+      },
+      "status": "peer_reviewed",
+      "source": "van Casteren A, Sellers W, Thorpe S, Coward S, Crompton R, Ennos A (2012). Why don't branches snap? The mechanics of bending failure in three temperate angiosperm trees. Trees",
+      "read": false,
+      "via": "https://doi.org/10.1007/s00468-023-02392-7",
+      "note": "Known here only from Middleton and others (2023), who also say no study of orthotropic green S. alba properties was found. How it was measured, on how many branches and of what size was not read."
+    },
+    {
+      "id": "salix-alba.fpl2021.green-stiffness",
+      "quantity": "green_wood_stiffness",
+      "value": 5400,
+      "unit": "MPa",
+      "statistic": "mean",
+      "n": null,
+      "says": "Willow, black: Green 0.36, 33,000 kPa, 5,400 MPa, ..., 14,100 kPa",
+      "subject": {
+        "name": "Salix nigra (black willow)",
+        "relation": "relative",
+        "part": "stem"
+      },
+      "age": null,
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "not_said",
+        "support": "not_said",
+        "cut": "not_said",
+        "joined": "not_said"
+      },
+      "status": "peer_reviewed",
+      "source": "https://research.fs.usda.gov/download/treesearch/62244.pdf",
+      "read": true,
+      "note": "Wood handbook (USDA Forest Products Laboratory, 2021), Table 5-3a, green: small clear, straight-grained test pieces of sawn timber grown in the United States, not living stems. A reference handbook, not a journal paper; its figures are averages of standard tests. Read from a text copy of the PDF, the row found by its figures."
+    },
+    {
+      "id": "salix-alba.fpl2021.green-bending-strength",
+      "quantity": "green_wood_strength",
+      "value": 33,
+      "unit": "MPa",
+      "statistic": "mean",
+      "n": null,
+      "says": "Willow, black: Green 0.36, 33,000 kPa, 5,400 MPa, ..., 14,100 kPa",
+      "subject": {
+        "name": "Salix nigra (black willow)",
+        "relation": "relative",
+        "part": "stem"
+      },
+      "age": null,
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "not_said",
+        "support": "not_said",
+        "cut": "not_said",
+        "joined": "not_said"
+      },
+      "loading": "bending",
+      "status": "peer_reviewed",
+      "source": "https://research.fs.usda.gov/download/treesearch/62244.pdf",
+      "read": true,
+      "note": "Wood handbook (USDA Forest Products Laboratory, 2021), Table 5-3a, green: small clear, straight-grained test pieces of sawn timber grown in the United States, not living stems. A reference handbook, not a journal paper; its figures are averages of standard tests. Read from a text copy of the PDF, the row found by its figures."
+    },
+    {
+      "id": "salix-alba.fpl2021.green-compression-strength",
+      "quantity": "green_wood_strength",
+      "value": 14.1,
+      "unit": "MPa",
+      "statistic": "mean",
+      "n": null,
+      "says": "Willow, black: Green 0.36, 33,000 kPa, 5,400 MPa, ..., 14,100 kPa",
+      "subject": {
+        "name": "Salix nigra (black willow)",
+        "relation": "relative",
+        "part": "stem"
+      },
+      "age": null,
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "not_said",
+        "support": "not_said",
+        "cut": "not_said",
+        "joined": "not_said"
+      },
+      "loading": "compression_along_grain",
+      "status": "peer_reviewed",
+      "source": "https://research.fs.usda.gov/download/treesearch/62244.pdf",
+      "read": true,
+      "note": "Wood handbook (USDA Forest Products Laboratory, 2021), Table 5-3a, green: small clear, straight-grained test pieces of sawn timber grown in the United States, not living stems. A reference handbook, not a journal paper; its figures are averages of standard tests. Read from a text copy of the PDF, the row found by its figures."
+    },
+    {
+      "id": "salix-alba.fpl2021.basic-specific-gravity",
+      "quantity": "basic_specific_gravity",
+      "value": 0.36,
+      "unit": "ratio",
+      "statistic": "mean",
+      "n": null,
+      "says": "Willow, black: Green 0.36, 33,000 kPa, 5,400 MPa, ..., 14,100 kPa",
+      "subject": {
+        "name": "Salix nigra (black willow)",
+        "relation": "relative",
+        "part": "stem"
+      },
+      "age": null,
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "not_said",
+        "support": "not_said",
+        "cut": "not_said",
+        "joined": "not_said"
+      },
+      "status": "peer_reviewed",
+      "source": "https://research.fs.usda.gov/download/treesearch/62244.pdf",
+      "read": true,
+      "note": "Wood handbook (USDA Forest Products Laboratory, 2021), Table 5-3a, green: small clear, straight-grained test pieces of sawn timber grown in the United States, not living stems. A reference handbook, not a journal paper; its figures are averages of standard tests. Read from a text copy of the PDF, the row found by its figures."
+    },
+    {
+      "id": "salix-alba.bean.girth-caerulea",
+      "quantity": "stem_girth",
+      "value": [
+        1219,
+        1524
+      ],
+      "unit": "mm",
+      "statistic": "typical",
+      "n": null,
+      "says": "raised from a cutting, will, in twelve or fourteen years, attain a girth of 4 to 5 ft",
+      "subject": {
+        "name": "Salix alba var. caerulea, the cricket-bat willow",
+        "relation": "variety",
+        "part": "stem"
+      },
+      "age": {
+        "years": [
+          12,
+          14
+        ],
+        "about": false,
+        "clock": "plant"
+      },
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "ground",
+        "support": "not_said",
+        "cut": "not_said",
+        "joined": "not_said",
+        "where": "Britain, \"in good situations (it likes a stiff, moist, but not waterlogged soil)\""
+      },
+      "status": "published_plant_profile",
+      "source": "https://www.treesandshrubsonline.org/articles/salix/salix-alba/",
+      "read": true,
+      "note": "Bean's text on Trees and Shrubs Online. 4 to 5 ft written in mm. The height of the girth is not said. A variety grown for timber, on good ground."
+    }
+  ]
+}

@@ -1,0 +1,109 @@
+{
+  "schemaVersion": 1,
+  "taxonId": "salix-alba",
+  "characters": {
+    "habit.lifeForm": {
+      "value": "deciduous tree, grown here as a trained rod",
+      "status": "published_plant_profile",
+      "source": "https://www.rhs.org.uk/plants/97712/salix-alba/details",
+      "basis": "RHS plant record: \"A tree, up to 25m high, with dark grey furrowed bark.\" Grown in this library as a leader led and tied, which is a decision about the building (model.json)."
+    },
+    "leaf.arrangement": {
+      "value": "alternate",
+      "status": "provisional_design_assumption",
+      "basis": "Leaves standing singly along the shoot, as willows carry them. No source read states it for this tree."
+    },
+    "leaf.shape": {
+      "value": "lanceolate, much tapered at both ends",
+      "status": "published_plant_profile",
+      "source": "https://www.treesandshrubsonline.org/articles/salix/salix-alba/",
+      "basis": "Bean: \"Leaves lanceolate, 11/2 to 31/2 in. long, 1/4 to 5/8 in. wide, much tapered at both ends, very finely toothed\". The RHS: \"long, narrow pointed leaves\"."
+    },
+    "leaf.margin": {
+      "value": "very finely toothed",
+      "status": "published_plant_profile",
+      "source": "https://www.treesandshrubsonline.org/articles/salix/salix-alba/",
+      "basis": "Bean, as leaf.shape."
+    },
+    "leaf.lengthM": {
+      "value": [
+        0.038,
+        0.089
+      ],
+      "unit": "m",
+      "status": "published_plant_profile",
+      "source": "https://www.treesandshrubsonline.org/articles/salix/salix-alba/",
+      "basis": "Bean: 1.5 to 3.5 in, written in metres. The RHS: \"up to 10cm long\". The same figure as organs.leafLengthM in the growth model."
+    },
+    "leaf.widthM": {
+      "value": [
+        0.0064,
+        0.0159
+      ],
+      "unit": "m",
+      "status": "published_plant_profile",
+      "source": "https://www.treesandshrubsonline.org/articles/salix/salix-alba/",
+      "basis": "Bean: 1/4 to 5/8 in wide, written in metres."
+    },
+    "leaf.widthToLength": {
+      "value": 0.17,
+      "status": "provisional_design_assumption",
+      "basis": "Worked out, not read: the middle of Bean's widths (about 11 mm) on the middle of his lengths (about 64 mm). A narrow leaf, about a sixth as wide as long."
+    },
+    "leaf.stalkLengthM": {
+      "value": [
+        0.003,
+        0.013
+      ],
+      "unit": "m",
+      "status": "published_plant_profile",
+      "source": "https://www.treesandshrubsonline.org/articles/salix/salix-alba/",
+      "basis": "Bean: \"stalk 1/8 to 1/2 in. long\", written in metres."
+    },
+    "leaf.stalkShareOfLength": {
+      "value": 0.12,
+      "status": "provisional_design_assumption",
+      "basis": "Worked out, not read: Bean's stalk (3 to 13 mm) beside his blade (38 to 89 mm), as a share of the whole leaf, stalk and blade, which is what a viewer draws one unit long."
+    },
+    "leaf.colour": {
+      "value": "dull green above, blue-green beneath, silky, so that they appear silvery-white at a distance",
+      "status": "published_plant_profile",
+      "source": "https://www.rhs.org.uk/plants/97712/salix-alba/details",
+      "basis": "RHS plant record, in its words."
+    },
+    "leaf.surface": {
+      "value": "permanently covered beneath with silky down, less so above",
+      "status": "published_plant_profile",
+      "source": "https://www.treesandshrubsonline.org/articles/salix/salix-alba/",
+      "basis": "Bean, in his words."
+    },
+    "leaf.colourAutumn": {
+      "value": "yellow",
+      "status": "published_plant_profile",
+      "source": "https://www.rhs.org.uk/plants/97712/salix-alba/details",
+      "basis": "RHS plant record: autumn foliage \"Yellow\" in its table of colours. No date."
+    },
+    "stem.colourYoung": {
+      "value": "grey with silky down, slowly becoming glabrous and brown",
+      "status": "published_plant_profile",
+      "source": "https://www.treesandshrubsonline.org/articles/salix/salix-alba/",
+      "basis": "Bean: \"twigs at first grey with silky down, slowly becoming glabrous and brown\"."
+    },
+    "stem.barkOld": {
+      "value": "dark grey, furrowed",
+      "status": "published_plant_profile",
+      "source": "https://www.rhs.org.uk/plants/97712/salix-alba/details",
+      "basis": "RHS: \"dark grey furrowed bark\". Bean: \"bark shallowly fissured\". The furrows of a stem a few years old, as a rod is, are not described."
+    },
+    "catkin.lengthM": {
+      "value": [
+        0.04,
+        0.06
+      ],
+      "unit": "m",
+      "status": "published_plant_profile",
+      "source": "https://www.rhs.org.uk/plants/97712/salix-alba/details",
+      "basis": "RHS: \"catkins, 4-6cm long, appear with the leaves in spring\". Not drawn: the engine forms no flowers on this tree, its flowering wood not being established."
+    }
+  }
+}

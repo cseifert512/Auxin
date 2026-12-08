@@ -1,0 +1,376 @@
+{
+  "schemaVersion": 1,
+  "taxonId": "platanus-x-hispanica",
+  "observations": [
+    {
+      "id": "platanus-x-hispanica.mylo2023.diameter-foot-a",
+      "quantity": "stem_diameter",
+      "value": 75,
+      "unit": "mm",
+      "statistic": "median",
+      "spread": {
+        "kind": "interquartile_range",
+        "value": 25
+      },
+      "n": 8,
+      "says": "Ab 7.5 (2.5) cm, about 100 mm above the ground",
+      "subject": {
+        "name": "Platanus × hispanica",
+        "relation": "this_taxon",
+        "part": "stem"
+      },
+      "age": {
+        "years": [
+          9,
+          14
+        ],
+        "about": true,
+        "clock": "plant",
+        "basis": "Worked out here, not given per sample: the test fields were set up in 2008-09 and 2011 and measured in autumn 2019, so 8 to 11 years after the joins were made, on plants one to three years old when joined (M23)."
+      },
+      "at": {
+        "from": "ground",
+        "m": 0.1
+      },
+      "grown": {
+        "rootedIn": "container",
+        "support": "not_said",
+        "cut": "pollarded",
+        "joined": "joined",
+        "where": "Test fields of the Baubotanik research group, Technical University of Munich, Germany"
+      },
+      "status": "peer_reviewed",
+      "source": "https://doi.org/10.3390/plants12061385",
+      "read": true,
+      "note": "Table 1 of the paper: median and interquartile range of 8 joined pairs, \"A\" and \"B\" being the two plants of each pair. The plants were kept about nine years in small containers, moved several times, then planted in the ground, and pollarded regularly the whole time; decay was found in almost every sample (M23). So this is growth held back, and \"in containers\" here is most of their life, not all of it."
+    },
+    {
+      "id": "platanus-x-hispanica.mylo2023.diameter-foot-b",
+      "quantity": "stem_diameter",
+      "value": 66,
+      "unit": "mm",
+      "statistic": "median",
+      "spread": {
+        "kind": "interquartile_range",
+        "value": 29
+      },
+      "n": 8,
+      "says": "Bb 6.6 (2.9) cm, about 100 mm above the ground",
+      "subject": {
+        "name": "Platanus × hispanica",
+        "relation": "this_taxon",
+        "part": "stem"
+      },
+      "age": {
+        "years": [
+          9,
+          14
+        ],
+        "about": true,
+        "clock": "plant",
+        "basis": "Worked out here, not given per sample: the test fields were set up in 2008-09 and 2011 and measured in autumn 2019, so 8 to 11 years after the joins were made, on plants one to three years old when joined (M23)."
+      },
+      "at": {
+        "from": "ground",
+        "m": 0.1
+      },
+      "grown": {
+        "rootedIn": "container",
+        "support": "not_said",
+        "cut": "pollarded",
+        "joined": "joined",
+        "where": "Test fields of the Baubotanik research group, Technical University of Munich, Germany"
+      },
+      "status": "peer_reviewed",
+      "source": "https://doi.org/10.3390/plants12061385",
+      "read": true,
+      "note": "Table 1 of the paper: median and interquartile range of 8 joined pairs, \"A\" and \"B\" being the two plants of each pair. The plants were kept about nine years in small containers, moved several times, then planted in the ground, and pollarded regularly the whole time; decay was found in almost every sample (M23). So this is growth held back, and \"in containers\" here is most of their life, not all of it."
+    },
+    {
+      "id": "platanus-x-hispanica.mylo2023.diameter-above-join-a",
+      "quantity": "stem_diameter",
+      "value": 57,
+      "unit": "mm",
+      "statistic": "median",
+      "spread": {
+        "kind": "interquartile_range",
+        "value": 15
+      },
+      "n": 8,
+      "says": "At 5.7 (1.5) cm, 350 mm above the inosculation",
+      "subject": {
+        "name": "Platanus × hispanica",
+        "relation": "this_taxon",
+        "part": "stem"
+      },
+      "age": {
+        "years": [
+          9,
+          14
+        ],
+        "about": true,
+        "clock": "plant",
+        "basis": "Worked out here, not given per sample: the test fields were set up in 2008-09 and 2011 and measured in autumn 2019, so 8 to 11 years after the joins were made, on plants one to three years old when joined (M23)."
+      },
+      "at": {
+        "from": "join",
+        "m": 0.35
+      },
+      "grown": {
+        "rootedIn": "container",
+        "support": "not_said",
+        "cut": "pollarded",
+        "joined": "joined",
+        "where": "Test fields of the Baubotanik research group, Technical University of Munich, Germany"
+      },
+      "status": "peer_reviewed",
+      "source": "https://doi.org/10.3390/plants12061385",
+      "read": true,
+      "note": "Table 1 of the paper: median and interquartile range of 8 joined pairs, \"A\" and \"B\" being the two plants of each pair. The plants were kept about nine years in small containers, moved several times, then planted in the ground, and pollarded regularly the whole time; decay was found in almost every sample (M23). So this is growth held back, and \"in containers\" here is most of their life, not all of it."
+    },
+    {
+      "id": "platanus-x-hispanica.mylo2023.diameter-above-join-b",
+      "quantity": "stem_diameter",
+      "value": 60,
+      "unit": "mm",
+      "statistic": "median",
+      "spread": {
+        "kind": "interquartile_range",
+        "value": 19
+      },
+      "n": 8,
+      "says": "Bt 6.0 (1.9) cm, 350 mm above the inosculation",
+      "subject": {
+        "name": "Platanus × hispanica",
+        "relation": "this_taxon",
+        "part": "stem"
+      },
+      "age": {
+        "years": [
+          9,
+          14
+        ],
+        "about": true,
+        "clock": "plant",
+        "basis": "Worked out here, not given per sample: the test fields were set up in 2008-09 and 2011 and measured in autumn 2019, so 8 to 11 years after the joins were made, on plants one to three years old when joined (M23)."
+      },
+      "at": {
+        "from": "join",
+        "m": 0.35
+      },
+      "grown": {
+        "rootedIn": "container",
+        "support": "not_said",
+        "cut": "pollarded",
+        "joined": "joined",
+        "where": "Test fields of the Baubotanik research group, Technical University of Munich, Germany"
+      },
+      "status": "peer_reviewed",
+      "source": "https://doi.org/10.3390/plants12061385",
+      "read": true,
+      "note": "Table 1 of the paper: median and interquartile range of 8 joined pairs, \"A\" and \"B\" being the two plants of each pair. The plants were kept about nine years in small containers, moved several times, then planted in the ground, and pollarded regularly the whole time; decay was found in almost every sample (M23). So this is growth held back, and \"in containers\" here is most of their life, not all of it."
+    },
+    {
+      "id": "platanus-x-hispanica.mylo2023.joins-seen",
+      "quantity": "join_seen",
+      "value": 8,
+      "unit": "pairs",
+      "statistic": "count",
+      "n": null,
+      "says": "8 inosculation samples of Platanus × hispanica among the 32 measured in autumn 2019",
+      "subject": {
+        "name": "Platanus × hispanica",
+        "relation": "this_taxon",
+        "part": "stem"
+      },
+      "age": {
+        "years": [
+          8,
+          11
+        ],
+        "about": true,
+        "clock": "joining",
+        "basis": "Worked out here: test fields set up in 2008-09 and 2011, measured in autumn 2019 (M23)."
+      },
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "container",
+        "support": "not_said",
+        "cut": "pollarded",
+        "joined": "joined",
+        "where": "Test fields of the Baubotanik research group, Technical University of Munich, Germany"
+      },
+      "join": {
+        "other": "platanus-x-hispanica",
+        "method": "not_said",
+        "heldBy": "not_said",
+        "bark": "left"
+      },
+      "status": "peer_reviewed",
+      "source": "https://doi.org/10.3390/plants12061385",
+      "read": true,
+      "note": "Shoots of plants one to three years old were crossed (\"crosswise connection\") or bent together (\"bending (tangential connection)\") and held with thin rope or a screw; the bark was not cut. Of the 32 samples of all five species, 26 were crossed and 6 bent; which were Platanus × hispanica is in the paper's Table S1, not read. The study sampled joins that had formed: how many pairs were tried is not said, so this is no share of joins that took. The paper found no significant difference between rope and screw for this species. The plants were kept about nine years in small containers, moved several times, then planted in the ground, and pollarded regularly the whole time; decay was found in almost every sample (M23). So this is growth held back, and \"in containers\" here is most of their life, not all of it."
+    },
+    {
+      "id": "platanus-x-hispanica.mylo2023.merged-wood-sample-33",
+      "quantity": "join_seasons_to_state",
+      "value": 2,
+      "unit": "season",
+      "statistic": "single",
+      "n": 1,
+      "says": "the growth rings of the second year show the first signs of merged xylem tissue",
+      "subject": {
+        "name": "Platanus × hispanica",
+        "relation": "this_taxon",
+        "part": "stem"
+      },
+      "age": {
+        "years": [
+          8,
+          10
+        ],
+        "about": true,
+        "clock": "section_rings",
+        "basis": "The reconstruction covers \"eight or ten years\" of rings; which figure goes with which of the two samples is not said (M23)."
+      },
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "container",
+        "support": "not_said",
+        "cut": "pollarded",
+        "joined": "joined",
+        "where": "Test fields of the Baubotanik research group, Technical University of Munich, Germany"
+      },
+      "join": {
+        "other": "platanus-x-hispanica",
+        "method": "crossed",
+        "heldBy": "screwed",
+        "bark": "left",
+        "state": "merged_wood"
+      },
+      "counted": "section_rings",
+      "status": "peer_reviewed",
+      "source": "https://doi.org/10.3390/plants12061385",
+      "read": true,
+      "note": "Sample #33, joined by \"crosswise connection and screw fixation\", sectioned and reconstructed in 3D. The years count the rings of the section from the pith, and the stems were joined at one to three years old, so how many seasons after the join is not given. The plants were kept about nine years in small containers, moved several times, then planted in the ground, and pollarded regularly the whole time; decay was found in almost every sample (M23). So this is growth held back, and \"in containers\" here is most of their life, not all of it."
+    },
+    {
+      "id": "platanus-x-hispanica.fpl2021.green-stiffness",
+      "quantity": "green_wood_stiffness",
+      "value": 7300,
+      "unit": "MPa",
+      "statistic": "mean",
+      "n": null,
+      "says": "Sycamore, American: Green 0.46, 45,000 kPa, 7,300 MPa, ..., 20,100 kPa",
+      "subject": {
+        "name": "Platanus occidentalis (American sycamore), one of its parents",
+        "relation": "relative",
+        "part": "stem"
+      },
+      "age": null,
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "not_said",
+        "support": "not_said",
+        "cut": "not_said",
+        "joined": "not_said"
+      },
+      "status": "peer_reviewed",
+      "source": "https://research.fs.usda.gov/download/treesearch/62244.pdf",
+      "read": true,
+      "note": "Wood handbook (USDA Forest Products Laboratory, 2021), Table 5-3a, green: small clear, straight-grained test pieces of sawn timber grown in the United States, not living stems. A reference handbook, not a journal paper; its figures are averages of standard tests. Read from a text copy of the PDF, the row found by its figures."
+    },
+    {
+      "id": "platanus-x-hispanica.fpl2021.green-bending-strength",
+      "quantity": "green_wood_strength",
+      "value": 45,
+      "unit": "MPa",
+      "statistic": "mean",
+      "n": null,
+      "says": "Sycamore, American: Green 0.46, 45,000 kPa, 7,300 MPa, ..., 20,100 kPa",
+      "subject": {
+        "name": "Platanus occidentalis (American sycamore), one of its parents",
+        "relation": "relative",
+        "part": "stem"
+      },
+      "age": null,
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "not_said",
+        "support": "not_said",
+        "cut": "not_said",
+        "joined": "not_said"
+      },
+      "loading": "bending",
+      "status": "peer_reviewed",
+      "source": "https://research.fs.usda.gov/download/treesearch/62244.pdf",
+      "read": true,
+      "note": "Wood handbook (USDA Forest Products Laboratory, 2021), Table 5-3a, green: small clear, straight-grained test pieces of sawn timber grown in the United States, not living stems. A reference handbook, not a journal paper; its figures are averages of standard tests. Read from a text copy of the PDF, the row found by its figures."
+    },
+    {
+      "id": "platanus-x-hispanica.fpl2021.green-compression-strength",
+      "quantity": "green_wood_strength",
+      "value": 20.1,
+      "unit": "MPa",
+      "statistic": "mean",
+      "n": null,
+      "says": "Sycamore, American: Green 0.46, 45,000 kPa, 7,300 MPa, ..., 20,100 kPa",
+      "subject": {
+        "name": "Platanus occidentalis (American sycamore), one of its parents",
+        "relation": "relative",
+        "part": "stem"
+      },
+      "age": null,
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "not_said",
+        "support": "not_said",
+        "cut": "not_said",
+        "joined": "not_said"
+      },
+      "loading": "compression_along_grain",
+      "status": "peer_reviewed",
+      "source": "https://research.fs.usda.gov/download/treesearch/62244.pdf",
+      "read": true,
+      "note": "Wood handbook (USDA Forest Products Laboratory, 2021), Table 5-3a, green: small clear, straight-grained test pieces of sawn timber grown in the United States, not living stems. A reference handbook, not a journal paper; its figures are averages of standard tests. Read from a text copy of the PDF, the row found by its figures."
+    },
+    {
+      "id": "platanus-x-hispanica.fpl2021.basic-specific-gravity",
+      "quantity": "basic_specific_gravity",
+      "value": 0.46,
+      "unit": "ratio",
+      "statistic": "mean",
+      "n": null,
+      "says": "Sycamore, American: Green 0.46, 45,000 kPa, 7,300 MPa, ..., 20,100 kPa",
+      "subject": {
+        "name": "Platanus occidentalis (American sycamore), one of its parents",
+        "relation": "relative",
+        "part": "stem"
+      },
+      "age": null,
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "not_said",
+        "support": "not_said",
+        "cut": "not_said",
+        "joined": "not_said"
+      },
+      "status": "peer_reviewed",
+      "source": "https://research.fs.usda.gov/download/treesearch/62244.pdf",
+      "read": true,
+      "note": "Wood handbook (USDA Forest Products Laboratory, 2021), Table 5-3a, green: small clear, straight-grained test pieces of sawn timber grown in the United States, not living stems. A reference handbook, not a journal paper; its figures are averages of standard tests. Read from a text copy of the PDF, the row found by its figures."
+    }
+  ]
+}

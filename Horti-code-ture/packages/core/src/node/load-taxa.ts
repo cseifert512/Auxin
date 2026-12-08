@@ -4,6 +4,8 @@
  */
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { parseObservations } from '../living/schema.ts';
+import type { Observation } from '../living/types.ts';
 import { type Morphology, parseMorphology } from '../morphology.ts';
 import { type BandEnd, type GrowthModel, atBandEnd, parseGrowthModel } from '../sim/model.ts';
 import { type TaxonProfile, parseTaxon } from '../taxon.ts';
@@ -43,6 +45,22 @@ export function loadMorphologies(speciesDir: string): Map<string, Morphology> {
     const morphology = parseMorphology(JSON.parse(readFileSync(file, 'utf8')), file);
     if (morphology.taxonId !== name) throw new Error(`${file}: taxonId "${morphology.taxonId}" does not match its folder "${name}"`);
     out.set(name, morphology);
+  }
+  return out;
+}
+
+/**
+ * The observations of living stems that exist so far: one `observations.json` beside a taxon's profile
+ * (docs/LIVING_STRUCTURE_OBSERVATIONS.md). A taxon with no file has none, and every question asked of it is unknown.
+ */
+export function loadObservations(speciesDir: string): Map<string, Observation[]> {
+  const out = new Map<string, Observation[]>();
+  for (const name of readdirSync(speciesDir).sort()) {
+    const file = join(speciesDir, name, 'observations.json');
+    if (!existsSync(file)) continue;
+    const parsed = parseObservations(JSON.parse(readFileSync(file, 'utf8')), file);
+    if (parsed.taxonId !== name) throw new Error(`${file}: taxonId "${parsed.taxonId}" does not match its folder "${name}"`);
+    out.set(name, parsed.observations);
   }
   return out;
 }

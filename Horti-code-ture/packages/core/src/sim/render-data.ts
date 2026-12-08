@@ -3,6 +3,7 @@ import type { Vec3 } from '../math/vec3.ts';
 import { summariseProvenance } from '../provenance.ts';
 import { RENDER_CONTRACT, type RenderAppendage, type RenderData, type RenderFlower, type RenderFruit, type RenderLeaf, type RenderSeason, type RenderStem, type Triple } from '../render/contract.ts';
 import type { Simulation } from './engine.ts';
+import type { OnCutPiece } from './types.ts';
 import { modelProvenance, param } from './model.ts';
 import { throughNewYear, windowFrom, windowTo } from './windows.ts';
 
@@ -13,6 +14,14 @@ const round = (x: number, places: number) => Math.round(x * 10 ** places) / 10 *
 const unit = (v: Vec3): Triple => [round(v.x, 4), round(v.y, 4), round(v.z, 4)];
 /** A place, to a hundredth of a millimetre. */
 const point = (v: Vec3): Triple => [round(v.x, 5), round(v.y, 5), round(v.z, 5)];
+
+/** The stem a piece cut off an axis is drawn as: piece `k` of `axisId`'s `cutOff`. */
+export const cutPieceId = (axisId: string, k: number): string => `${axisId}~cut${k}`;
+
+type Placed = { axisId: string; pointIndex: number; cutOff?: OnCutPiece };
+/** The stem an organ is drawn on, and its point there: a piece a cut took off, where it went with one. */
+const stemOf = (o: { axisId: string; cutOff?: OnCutPiece }): string => (o.cutOff ? cutPieceId(o.axisId, o.cutOff.piece) : o.axisId);
+const pointOf = (o: Placed): number => (o.cutOff ? o.cutOff.pointIndex : o.pointIndex);
 
 export function toRenderData(sim: Simulation): RenderData {
   const cal = sim.calendar;
@@ -88,13 +97,27 @@ export function toRenderData(sim: Simulation): RenderData {
         stem.radiusMm.push(round(a.radiusMm[i]!, 2));
       }
       data.stems.push(stem);
+      // what cuts took off it, each drawn as a stem of its own from the cut end until the day it went
+      (a.cutOff ?? []).forEach((piece, k) => {
+        const cut: RenderStem = { id: cutPieceId(a.id, k), plantId: plant.id, parentId: a.id, role: a.role, order: a.order, contact: [], away: [], bornDay: [], removedDay: [], radiusMm: [] };
+        for (let i = 0; i < piece.contact.length; i++) {
+          const c = piece.contact[i]!;
+          const w = piece.away[i]!;
+          cut.contact.push(round(c.x, 5), round(c.y, 5), round(c.z, 5));
+          cut.away.push(round(w.x, 4), round(w.y, 4), round(w.z, 4));
+          cut.bornDay.push(piece.bornDayAt[i]!);
+          cut.removedDay.push(piece.removedDayAt[i] ?? -1);
+          cut.radiusMm.push(round(piece.radiusMm[i]!, 2));
+        }
+        data.stems.push(cut);
+      });
     }
   }
 
   for (const leaf of sim.leaves) {
-    const out: RenderLeaf = { plantId: leaf.plantId, stemId: leaf.axisId, position: triple(leaf.position), direction: triple(leaf.direction), lengthM: round(leaf.lengthM, 3), firstYear: leaf.firstYear, lastYear: leaf.lastYear, evergreen: leaf.evergreen, bornDay: leaf.bornDay, removedDay: leaf.removedDay ?? -1 };
+    const out: RenderLeaf = { plantId: leaf.plantId, stemId: stemOf(leaf), position: triple(leaf.position), direction: triple(leaf.direction), lengthM: round(leaf.lengthM, 3), firstYear: leaf.firstYear, lastYear: leaf.lastYear, evergreen: leaf.evergreen, bornDay: leaf.bornDay, removedDay: leaf.removedDay ?? -1 };
     if (leaf.form !== undefined) out.form = leaf.form;
-    out.stemPoint = leaf.pointIndex;
+    out.stemPoint = pointOf(leaf);
     data.leaves.push(out);
   }
 
@@ -102,7 +125,7 @@ export function toRenderData(sim: Simulation): RenderData {
     if (bud.openDay === null || !bud.position) continue;
     const out: RenderFlower = {
       plantId: bud.plantId,
-      stemId: bud.axisId,
+      stemId: stemOf(bud),
       position: triple(bud.position),
       lengthM: round(bud.lengthM, 3),
       year: bud.floweringYear,
@@ -113,20 +136,20 @@ export function toRenderData(sim: Simulation): RenderData {
     };
     if (bud.direction) out.direction = unit(bud.direction);
     if (bud.form !== undefined) out.form = bud.form;
-    if (bud.pointIndex !== null) out.stemPoint = bud.pointIndex;
+    if (bud.pointIndex !== null) out.stemPoint = bud.cutOff ? bud.cutOff.pointIndex : bud.pointIndex;
     data.flowers.push(out);
   }
 
   for (const fruit of sim.fruits) {
-    const out: RenderFruit = { plantId: fruit.plantId, stemId: fruit.axisId, position: point(fruit.position), lengthM: round(fruit.lengthM, 3), year: fruit.year, swell: [fruit.swell[0], fruit.swell[1]], ripen: [fruit.ripen[0], fruit.ripen[1]], removedDay: fruit.removedDay ?? -1 };
+    const out: RenderFruit = { plantId: fruit.plantId, stemId: stemOf(fruit), position: point(fruit.position), lengthM: round(fruit.lengthM, 3), year: fruit.year, swell: [fruit.swell[0], fruit.swell[1]], ripen: [fruit.ripen[0], fruit.ripen[1]], removedDay: fruit.removedDay ?? -1 };
     if (fruit.direction) out.direction = unit(fruit.direction);
-    out.stemPoint = fruit.pointIndex;
+    out.stemPoint = pointOf(fruit);
     if (fruit.form !== undefined) out.form = fruit.form;
     data.fruits.push(out);
   }
 
   for (const a of sim.appendages) {
-    const out: RenderAppendage = { plantId: a.plantId, stemId: a.axisId, kind: a.kind, position: point(a.position), direction: unit(a.direction), lengthM: round(a.lengthM, 4), holding: a.holding, stemPoint: a.pointIndex, bornDay: a.bornDay, removedDay: a.removedDay ?? -1 };
+    const out: RenderAppendage = { plantId: a.plantId, stemId: stemOf(a), kind: a.kind, position: point(a.position), direction: unit(a.direction), lengthM: round(a.lengthM, 4), holding: a.holding, stemPoint: pointOf(a), bornDay: a.bornDay, removedDay: a.removedDay ?? -1 };
     if (a.heldDiameterMm !== null) out.heldDiameterMm = round(a.heldDiameterMm, 1);
     data.appendages.push(out);
   }

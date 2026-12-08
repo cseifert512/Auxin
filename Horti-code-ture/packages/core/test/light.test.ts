@@ -80,7 +80,7 @@ describe('what a profile says about light', () => {
   const read = (id: string) => readLight(profiles.get(id)!);
 
   it('can be read for every taxon in the library, and says that the reading is an interpretation', () => {
-    expect(profiles.size).toBe(17);
+    expect(profiles.size).toBe(28);
     for (const [id, p] of profiles) {
       const r = readLight(p);
       expect(r.accepts.length, id).toBeGreaterThan(0);

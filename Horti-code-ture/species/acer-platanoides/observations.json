@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "taxonId": "acer-platanoides",
+  "observations": [
+    {
+      "id": "acer-platanoides.mylo2023.joins-seen",
+      "quantity": "join_seen",
+      "value": 2,
+      "unit": "pairs",
+      "statistic": "count",
+      "n": null,
+      "says": "2 inosculation samples of Acer platanoides among the 32 measured in autumn 2019",
+      "subject": {
+        "name": "Acer platanoides",
+        "relation": "this_taxon",
+        "part": "stem"
+      },
+      "age": {
+        "years": [
+          8,
+          11
+        ],
+        "about": true,
+        "clock": "joining",
+        "basis": "Worked out here: test fields set up in 2008-09 and 2011, measured in autumn 2019 (M23)."
+      },
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "container",
+        "support": "not_said",
+        "cut": "pollarded",
+        "joined": "joined",
+        "where": "Test fields of the Baubotanik research group, Technical University of Munich, Germany"
+      },
+      "join": {
+        "other": "acer-platanoides",
+        "method": "not_said",
+        "heldBy": "not_said",
+        "bark": "left"
+      },
+      "status": "peer_reviewed",
+      "source": "https://doi.org/10.3390/plants12061385",
+      "read": true,
+      "note": "Shoots of plants one to three years old were crossed (\"crosswise connection\") or bent together (\"bending (tangential connection)\") and held with thin rope or a screw; the bark was not cut. Of the 32 samples of all five species, 26 were crossed and 6 bent; which were Acer platanoides is in the paper's Table S1, not read. The study sampled joins that had formed: how many pairs were tried is not said, so this is no share of joins that took. The paper gives no figures for this species apart: too few samples. The plants were kept about nine years in small containers, moved several times, then planted in the ground, and pollarded regularly the whole time; decay was found in almost every sample (M23). So this is growth held back, and \"in containers\" here is most of their life, not all of it."
+    }
+  ]
+}

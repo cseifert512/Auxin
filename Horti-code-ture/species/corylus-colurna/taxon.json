@@ -1,0 +1,112 @@
+{
+  "schemaVersion": 1,
+  "id": "corylus-colurna",
+  "names": {
+    "label": "Corylus colurna",
+    "rhs": {
+      "name": "Corylus colurna",
+      "plantId": 4517,
+      "status": "correct",
+      "url": "https://www.rhs.org.uk/plants/4517/corylus-colurna/details"
+    },
+    "kew": "Corylus colurna L.",
+    "synonyms": [
+      "Corylus avellana 'Colurna'"
+    ],
+    "common": [
+      "Turkish hazel"
+    ]
+  },
+  "palette": {
+    "standing": "conditional",
+    "role": "A lead, not yet a candidate, for living structure: one of five species in a greenhouse fusing trial, read only as an abstract. A drought-hardy street tree with a straight trunk. In no planting. Not a climber."
+  },
+  "lifeForm": "tree",
+  "ukCultivation": "perennial",
+  "leafHabit": {
+    "value": "deciduous",
+    "status": "published_plant_profile",
+    "source": "https://www.rhs.org.uk/plants/4517/corylus-colurna/details"
+  },
+  "attachment": {
+    "mechanism": "none",
+    "selfAttaching": false,
+    "maxGraspDiameterMm": {
+      "value": null,
+      "unit": "mm",
+      "status": "unknown"
+    },
+    "supportNeeds": "Does not climb: it stands on a trunk of its own. What it would need as living structure is not known."
+  },
+  "flowering": {
+    "wood": {
+      "value": "previous_season",
+      "status": "provisional_design_assumption",
+      "basis": "Inferred; no source says it in these words. The long male catkins hang from the bare winter twigs in February (Trees and Shrubs Online), when no growth of the year has been made, so they stand on the shoots of the season before. The same reasoning this library uses for Sarcococca confusa."
+    },
+    "rhsPruningGroup": "7",
+    "monthsUK": {
+      "value": [
+        2
+      ],
+      "status": "published_plant_profile",
+      "source": "https://www.treesandshrubsonline.org/articles/corylus/corylus-colurna/",
+      "basis": "Trees and Shrubs Online: the tree's winter outline is \"complemented in February\" by its male catkins, and its photographs of them at Castle Howard, North Yorkshire, are dated February 2023. Stated as a month. The RHS genus note says early spring."
+    },
+    "display": "Pendulous yellow male catkins to 8 cm in late winter; nuts in a deeply fringed husk; a symmetrical, conical tree.",
+    "scented": false
+  },
+  "size": {
+    "rhsUltimateHeightM": {
+      "value": [
+        12,
+        null
+      ],
+      "status": "published_plant_profile",
+      "source": "https://www.rhs.org.uk/plants/4517/corylus-colurna/details",
+      "unit": "m"
+    },
+    "rhsYearsToUltimate": {
+      "value": [
+        20,
+        50
+      ],
+      "status": "published_plant_profile",
+      "source": "https://www.rhs.org.uk/plants/4517/corylus-colurna/details",
+      "unit": "years"
+    }
+  },
+  "hardiness": {
+    "value": "H6",
+    "status": "published_plant_profile",
+    "source": "https://www.rhs.org.uk/plants/4517/corylus-colurna/details"
+  },
+  "site": {
+    "aspect": "Full sun or partial shade; exposed or sheltered; any aspect.",
+    "soil": "Well-drained or moist but well-drained, on chalk, clay, loam or sand (RHS). Stands drought and cold on any soil that is not waterlogged (Trees and Shrubs Online)."
+  },
+  "management": {
+    "calendar": [],
+    "notes": "RHS pruning group 7. Hazels as a genus are on the RHS coppicing list, but this one is grown as a single-trunked tree and nothing read says how it takes coppicing, pollarding or pleaching. Planted as a street tree (Trees and Shrubs Online). The RHS lists honey fungus, silver leaf and powdery mildews. USDA zone 5 (Trees and Shrubs Online). For stem thickening, fusing and strength see docs/LIVING_STRUCTURE_SHORTLIST.md, where all of it is unknown."
+  },
+  "hazards": [],
+  "regional": [],
+  "sources": [
+    {
+      "label": "RHS plant profile",
+      "url": "https://www.rhs.org.uk/plants/4517/corylus-colurna/details"
+    },
+    {
+      "label": "RHS: coppicing",
+      "url": "https://www.rhs.org.uk/plants/types/trees/coppicing"
+    },
+    {
+      "label": "Trees and Shrubs Online (2023): Corylus colurna",
+      "url": "https://www.treesandshrubsonline.org/articles/corylus/corylus-colurna/"
+    },
+    {
+      "label": "Faucon and others (2024), a greenhouse trial of fusing in five tree species. Preprint on bioRxiv, not peer reviewed; only its abstract was read",
+      "url": "https://doi.org/10.1101/2024.10.30.621064"
+    }
+  ]
+}

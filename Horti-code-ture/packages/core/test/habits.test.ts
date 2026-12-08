@@ -1088,7 +1088,11 @@ describe('flowering side shoots that grow on', () => {
   };
 
   it('do not, while the model says nothing of it: a shoot stays the length it made in its first season', () => {
-    const old = shoots(still).filter((a) => a.bornYear <= 2033);
+    // the shoots of every year but the last, each with a later season to grow on in. Until 7 December 2026 those of
+    // 2033 and before, 31 of them. Since a stem lies on the face of its rib (stem-path.ts) its points stand a fraction of
+    // a millimetre from where they stood on the route line, and a side shoot is drawn from its place (one node in ten
+    // a year, rounded to a tenth of a millimetre), so the same nodes drew again: 19 by 2033, 34 by 2034.
+    const old = shoots(still).filter((a) => a.bornYear <= 2034);
     expect(old.length).toBeGreaterThan(20);
     for (const a of old) {
       expect([...madeIn(a).keys()]).toEqual([a.bornYear]);

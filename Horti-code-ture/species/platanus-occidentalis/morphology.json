@@ -1,0 +1,97 @@
+{
+  "schemaVersion": 1,
+  "taxonId": "platanus-occidentalis",
+  "characters": {
+    "habit.lifeForm": {
+      "value": "deciduous tree, grown here as a trained rod",
+      "status": "published_plant_profile",
+      "source": "https://www.treesandshrubsonline.org/articles/platanus/platanus-occidentalis/",
+      "basis": "Trees and Shrubs Online (Johnson 2025): \"A large tree, to c. 55 m tall.\" Grown in this library as a leader led and tied, which is a decision about the building (model.json)."
+    },
+    "leaf.arrangement": {
+      "value": "alternate",
+      "status": "provisional_design_assumption",
+      "basis": "Leaves standing singly along the shoot, as planes carry them. No source read states it for this tree."
+    },
+    "leaf.lobeCount": {
+      "value": [
+        3,
+        5
+      ],
+      "status": "published_plant_profile",
+      "source": "https://www.treesandshrubsonline.org/articles/platanus/platanus-occidentalis/",
+      "basis": "Johnson: \"Leaves with 3(-5) lobes which are usually very shallow and taper from their bases, and which may be indistinct\". Three usually, five at most."
+    },
+    "leaf.lobeDepth": {
+      "value": "very shallow, tapering from their bases, sometimes indistinct",
+      "status": "published_plant_profile",
+      "source": "https://www.treesandshrubsonline.org/articles/platanus/platanus-occidentalis/",
+      "basis": "Johnson, as leaf.lobeCount; later \"The leaves, being only shallowly lobed\"."
+    },
+    "leaf.lengthM": {
+      "value": [
+        0.07,
+        0.2
+      ],
+      "unit": "m",
+      "status": "published_plant_profile",
+      "source": "https://www.treesandshrubsonline.org/articles/platanus/platanus-occidentalis/",
+      "basis": "Johnson: leaves \"7-20(-35) x 10-20(-40) cm\", the usual range written in metres. The same figure as organs.leafLengthM in the growth model."
+    },
+    "leaf.widthM": {
+      "value": [
+        0.1,
+        0.2
+      ],
+      "unit": "m",
+      "status": "published_plant_profile",
+      "source": "https://www.treesandshrubsonline.org/articles/platanus/platanus-occidentalis/",
+      "basis": "Johnson, as leaf.lengthM: the second figure, 10 to 20 cm."
+    },
+    "leaf.widthToLength": {
+      "value": 1.1,
+      "status": "provisional_design_assumption",
+      "basis": "Worked out, not read: the middle of Johnson's widths (15 cm) on the middle of his lengths (13.5 cm). A leaf a little broader than long."
+    },
+    "leaf.stalkShareOfLength": {
+      "value": 0.28,
+      "status": "provisional_design_assumption",
+      "basis": "No source read gives the leaf stalk of this tree. Planes carry their broad leaves on long stalks; a share of about a quarter of the whole leaf is a choice, for drawing."
+    },
+    "leaf.surface": {
+      "value": "stellate hairs, mostly shed through the early growing season; never white beneath",
+      "status": "published_plant_profile",
+      "source": "https://www.treesandshrubsonline.org/articles/platanus/platanus-occidentalis/",
+      "basis": "Johnson: \"densely covered in stellate hairs which are mostly shed through the early growing season, and never pubescent enough to appear white underneath\"; \"the young foliage is slightly hairier\"."
+    },
+    "leaf.colour": {
+      "value": "mid green",
+      "status": "provisional_design_assumption",
+      "basis": "No source read gives the colour of the leaf. A mid green, a little paler beneath where the hairs linger, is a choice for drawing."
+    },
+    "leaf.colourAutumn": {
+      "value": null,
+      "status": "unknown"
+    },
+    "stem.barkOld": {
+      "value": "flaking in fine scales, brown, grey and whitish: a patchwork, often rugged on older trunks",
+      "status": "published_plant_profile",
+      "source": "https://www.treesandshrubsonline.org/articles/platanus/platanus-occidentalis/",
+      "basis": "Johnson: \"Bark flaking in fine coloured scales, brown, grey and whitish, but often becoming rugged on older trunks\", and a caption: \"White bark is characteristic of Platanus occidentalis\". The taxon profile (RHS): grown for patchwork white, cream, grey and brown bark."
+    },
+    "stem.colourYoung": {
+      "value": null,
+      "status": "unknown"
+    },
+    "fruit.ballWidthM": {
+      "value": [
+        0.018,
+        0.04
+      ],
+      "unit": "m",
+      "status": "published_plant_profile",
+      "source": "https://www.treesandshrubsonline.org/articles/platanus/platanus-occidentalis/",
+      "basis": "Johnson: \"mature fruit-balls large, (18-)23-33(-40) mm wide\". Not drawn: the engine forms no flowers or fruit on this tree."
+    }
+  }
+}

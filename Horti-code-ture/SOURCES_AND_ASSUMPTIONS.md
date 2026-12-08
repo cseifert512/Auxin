@@ -29,6 +29,25 @@
 - OpenAlea Multiscale Tree Graph — https://mtg.readthedocs.io/en/stable/user/api_mtg.html
 - Accepted name *Clematis armandi* (Kew POWO) — https://powo.science.kew.org/taxon/urn%3Alsid%3Aipni.org%3Anames%3A709497-1
 
+## Sources for the living-structure candidates (4 December 2026)
+
+Read for `docs/LIVING_STRUCTURE_SHORTLIST.md`, which says of each how much was read and lists the sources seen only in someone else's account. Since 5 December 2026 the figures taken from them are also observations in `species/<id>/observations.json`, each with `read` true or false and, where false, the account that was read (`docs/LIVING_STRUCTURE_OBSERVATIONS.md`).
+
+- Mylo MD, Ludwig F, Rahman MA, Shu Q, Fleckenstein C, Speck T, Speck O (2023), *Conjoining trees for the provision of living architecture in future cities: a long-term inosculation study*, *Plants* 12(6):1385 — https://doi.org/10.3390/plants12061385. **Scope:** joined stem pairs of white willow and London plane on a test field, kept in pots for about nine years and pollarded; a few of birch, Norway maple and alder.
+- Middleton W, Erdal HI, Detter A, D'Acunto P, Ludwig F (2023), *Comparing structural models of linear elastic responses to bending in inosculated joints*, *Trees* 37:891–903 — https://doi.org/10.1007/s00468-023-02392-7. **Scope:** four joined willow pairs pulled within their elastic range; no strength.
+- Ludwig F, Middleton W, Gallenmüller F, Rogers P, Speck T (2019), *Living bridges using aerial roots of* Ficus elastica: *an interdisciplinary perspective*, *Scientific Reports* 9:12226 — https://doi.org/10.1038/s41598-019-48652-w
+- Wang X (2024), *Build with nature*, doctoral thesis, Delft University of Technology — https://doi.org/10.4233/uuid:8557da44-3a73-4c6b-a32a-0e9dd3c1ae73. **Scope:** joins of juvenile *Ficus benjamina* broken in tension; a pavilion of joined *Tilia cordata* pulled, not broken. Read in part.
+- Wang X, Gard W, Borska H, Ursem B, van de Kuilen JWG (2020), *Vertical greenery systems: from plants to trees with self-growing interconnections*, *European Journal of Wood and Wood Products* 78:1031–1043 — https://doi.org/10.1007/s00107-020-01583-0
+- Faucon P and others (2024), a greenhouse trial of fusing in five tree species, preprint — https://doi.org/10.1101/2024.10.30.621064. **Only the abstract was read; not peer reviewed.**
+- White J (1998), *Estimating the age of large and veteran trees in Britain*, Forestry Commission Information Note 12 — https://cdn.forestresearch.gov.uk/1998/01/fcin012.pdf
+- Brazier JD (1990), *The timbers of farm woodland trees*, Forestry Commission Bulletin 91 — https://cdn.forestresearch.gov.uk/1990/03/fcbu091.pdf. **Scope:** sawn, dried timber.
+- Senalik CA, Farber B (2021), *Mechanical properties of wood*, chapter 5 of the *Wood handbook*, FPL-GTR-282 — https://research.fs.usda.gov/download/treesearch/62244.pdf. **Scope:** North American species, clear test pieces; used only for relatives of the candidates.
+- RHS: Pollarding — https://www.rhs.org.uk/plants/types/trees/pollarding
+- RHS: Coppicing — https://www.rhs.org.uk/plants/types/trees/coppicing
+- RHS: Pleaching — https://www.rhs.org.uk/plants/types/trees/pleached-arbours
+- RHS: Living willow structures — https://www.rhs.org.uk/garden-features/living-willow
+- RHS: Tree pruning — https://www.rhs.org.uk/plants/types/trees/pruning-guide
+
 ## Per-species bibliography
 
 Each `SPECIES_PROFILE.md` contains its direct RHS profile URL. The species profiles are initial handoff notes, **not a comprehensive literature review** of each plant's architectural physiology.

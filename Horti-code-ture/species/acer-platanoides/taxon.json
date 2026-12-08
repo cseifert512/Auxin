@@ -1,0 +1,125 @@
+{
+  "schemaVersion": 1,
+  "id": "acer-platanoides",
+  "names": {
+    "label": "Acer platanoides",
+    "rhs": {
+      "name": "Acer platanoides",
+      "plantId": 246,
+      "status": "correct",
+      "url": "https://www.rhs.org.uk/plants/246/acer-platanoides/details"
+    },
+    "kew": "Acer platanoides L.",
+    "synonyms": [],
+    "common": [
+      "Norway maple",
+      "Plane-leaved maple"
+    ]
+  },
+  "palette": {
+    "standing": "conditional",
+    "role": "A lead, not yet a candidate, for living structure: two joined stem pairs on a test field and a place in one greenhouse fusing trial, and nothing else found. In no planting. Not a climber."
+  },
+  "lifeForm": "tree",
+  "ukCultivation": "perennial",
+  "leafHabit": {
+    "value": "deciduous",
+    "status": "published_plant_profile",
+    "source": "https://www.rhs.org.uk/plants/246/acer-platanoides/details"
+  },
+  "attachment": {
+    "mechanism": "none",
+    "selfAttaching": false,
+    "maxGraspDiameterMm": {
+      "value": null,
+      "unit": "mm",
+      "status": "unknown"
+    },
+    "supportNeeds": "Does not climb: it stands on a trunk of its own. What it would need as living structure is not known."
+  },
+  "flowering": {
+    "wood": {
+      "value": "previous_season",
+      "status": "provisional_design_assumption",
+      "basis": "Inferred; no source says it in these words. The flowers open in April before the leaves unfold (Trees and Shrubs Online) and on bare branches (RHS record), when no growth of the year has been made, so they come from buds carried over winter on the shoots of the season before. The same reasoning this library uses for Sarcococca confusa."
+    },
+    "rhsPruningGroup": "1",
+    "monthsUK": {
+      "value": [
+        4
+      ],
+      "status": "published_plant_profile",
+      "source": "https://www.treesandshrubsonline.org/articles/acer/acer-platanoides/",
+      "basis": "Trees and Shrubs Online: \"Flowering in April, before unfolding leaves\". Stated as a month. The RHS season grid shows the flowers in spring."
+    },
+    "display": "Scented yellow flowers in conspicuous clusters on bare branches; five-lobed leaves turning bright yellow, orange or brown in autumn.",
+    "scented": true
+  },
+  "size": {
+    "rhsUltimateHeightM": {
+      "value": [
+        12,
+        null
+      ],
+      "status": "published_plant_profile",
+      "source": "https://www.rhs.org.uk/plants/246/acer-platanoides/details",
+      "unit": "m"
+    },
+    "rhsYearsToUltimate": {
+      "value": [
+        20,
+        50
+      ],
+      "status": "published_plant_profile",
+      "source": "https://www.rhs.org.uk/plants/246/acer-platanoides/details",
+      "unit": "years"
+    }
+  },
+  "hardiness": {
+    "value": "H7",
+    "status": "published_plant_profile",
+    "source": "https://www.rhs.org.uk/plants/246/acer-platanoides/details"
+  },
+  "site": {
+    "aspect": "Full sun or partial shade; exposed or sheltered; any aspect.",
+    "soil": "Moist but well-drained or well-drained, on chalk, clay, loam or sand (RHS)."
+  },
+  "management": {
+    "calendar": [],
+    "notes": "RHS pruning group 1. Maples bleed sap if cut in spring: prune while dormant (RHS pollarding and tree pruning guides). The maple on the RHS pollarding list is a different one, Acer negundo; how this one takes pollarding, pleaching or coppicing was not found. Growth slows or stops in summer heat, and it is not long-lived (Trees and Shrubs Online). The RHS lists verticillium wilt, acer leaf scorch and honey fungus. For stem thickening, fusing and strength see docs/LIVING_STRUCTURE_SHORTLIST.md, where almost all of it is unknown."
+  },
+  "hazards": [],
+  "regional": [
+    {
+      "region": "Eastern United States and adjoining Canada",
+      "status": "Widely highlighted as invasive in natural areas: a prolific and aggressive seeder. Not considered invasive in the warmer, drier southern States (Trees and Shrubs Online, 2020).",
+      "source": "https://www.treesandshrubsonline.org/articles/acer/acer-platanoides/"
+    }
+  ],
+  "sources": [
+    {
+      "label": "RHS plant profile",
+      "url": "https://www.rhs.org.uk/plants/246/acer-platanoides/details"
+    },
+    {
+      "label": "RHS: pollarding",
+      "url": "https://www.rhs.org.uk/plants/types/trees/pollarding"
+    },
+    {
+      "label": "RHS: tree pruning",
+      "url": "https://www.rhs.org.uk/plants/types/trees/pruning-guide"
+    },
+    {
+      "label": "Trees and Shrubs Online (2020): Acer platanoides",
+      "url": "https://www.treesandshrubsonline.org/articles/acer/acer-platanoides/"
+    },
+    {
+      "label": "Mylo and others (2023), Conjoining trees for the provision of living architecture in future cities: a long-term inosculation study. Plants 12(6):1385",
+      "url": "https://doi.org/10.3390/plants12061385"
+    },
+    {
+      "label": "Faucon and others (2024), a greenhouse trial of fusing in five tree species. Preprint on bioRxiv, not peer reviewed; only its abstract was read",
+      "url": "https://doi.org/10.1101/2024.10.30.621064"
+    }
+  ]
+}

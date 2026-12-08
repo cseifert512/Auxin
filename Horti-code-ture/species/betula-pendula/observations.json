@@ -1,0 +1,163 @@
+{
+  "schemaVersion": 1,
+  "taxonId": "betula-pendula",
+  "observations": [
+    {
+      "id": "betula-pendula.mylo2023.joins-seen",
+      "quantity": "join_seen",
+      "value": 4,
+      "unit": "pairs",
+      "statistic": "count",
+      "n": null,
+      "says": "4 inosculation samples of Betula pendula among the 32 measured in autumn 2019",
+      "subject": {
+        "name": "Betula pendula",
+        "relation": "this_taxon",
+        "part": "stem"
+      },
+      "age": {
+        "years": [
+          8,
+          11
+        ],
+        "about": true,
+        "clock": "joining",
+        "basis": "Worked out here: test fields set up in 2008-09 and 2011, measured in autumn 2019 (M23)."
+      },
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "container",
+        "support": "not_said",
+        "cut": "pollarded",
+        "joined": "joined",
+        "where": "Test fields of the Baubotanik research group, Technical University of Munich, Germany"
+      },
+      "join": {
+        "other": "betula-pendula",
+        "method": "not_said",
+        "heldBy": "not_said",
+        "bark": "left"
+      },
+      "status": "peer_reviewed",
+      "source": "https://doi.org/10.3390/plants12061385",
+      "read": true,
+      "note": "Shoots of plants one to three years old were crossed (\"crosswise connection\") or bent together (\"bending (tangential connection)\") and held with thin rope or a screw; the bark was not cut. Of the 32 samples of all five species, 26 were crossed and 6 bent; which were Betula pendula is in the paper's Table S1, not read. The study sampled joins that had formed: how many pairs were tried is not said, so this is no share of joins that took. The paper gives no figures for this species apart: too few samples. The plants were kept about nine years in small containers, moved several times, then planted in the ground, and pollarded regularly the whole time; decay was found in almost every sample (M23). So this is growth held back, and \"in containers\" here is most of their life, not all of it."
+    },
+    {
+      "id": "betula-pendula.fpl2021.green-stiffness",
+      "quantity": "green_wood_stiffness",
+      "value": 8100,
+      "unit": "MPa",
+      "statistic": "mean",
+      "n": null,
+      "says": "Birch, Paper: Green 0.48, 44,000 kPa, 8,100 MPa, ..., 16,300 kPa",
+      "subject": {
+        "name": "Betula papyrifera (paper birch)",
+        "relation": "relative",
+        "part": "stem"
+      },
+      "age": null,
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "not_said",
+        "support": "not_said",
+        "cut": "not_said",
+        "joined": "not_said"
+      },
+      "status": "peer_reviewed",
+      "source": "https://research.fs.usda.gov/download/treesearch/62244.pdf",
+      "read": true,
+      "note": "Wood handbook (USDA Forest Products Laboratory, 2021), Table 5-3a, green: small clear, straight-grained test pieces of sawn timber grown in the United States, not living stems. A reference handbook, not a journal paper; its figures are averages of standard tests. Read from a text copy of the PDF, the row found by its figures."
+    },
+    {
+      "id": "betula-pendula.fpl2021.green-bending-strength",
+      "quantity": "green_wood_strength",
+      "value": 44,
+      "unit": "MPa",
+      "statistic": "mean",
+      "n": null,
+      "says": "Birch, Paper: Green 0.48, 44,000 kPa, 8,100 MPa, ..., 16,300 kPa",
+      "subject": {
+        "name": "Betula papyrifera (paper birch)",
+        "relation": "relative",
+        "part": "stem"
+      },
+      "age": null,
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "not_said",
+        "support": "not_said",
+        "cut": "not_said",
+        "joined": "not_said"
+      },
+      "loading": "bending",
+      "status": "peer_reviewed",
+      "source": "https://research.fs.usda.gov/download/treesearch/62244.pdf",
+      "read": true,
+      "note": "Wood handbook (USDA Forest Products Laboratory, 2021), Table 5-3a, green: small clear, straight-grained test pieces of sawn timber grown in the United States, not living stems. A reference handbook, not a journal paper; its figures are averages of standard tests. Read from a text copy of the PDF, the row found by its figures."
+    },
+    {
+      "id": "betula-pendula.fpl2021.green-compression-strength",
+      "quantity": "green_wood_strength",
+      "value": 16.3,
+      "unit": "MPa",
+      "statistic": "mean",
+      "n": null,
+      "says": "Birch, Paper: Green 0.48, 44,000 kPa, 8,100 MPa, ..., 16,300 kPa",
+      "subject": {
+        "name": "Betula papyrifera (paper birch)",
+        "relation": "relative",
+        "part": "stem"
+      },
+      "age": null,
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "not_said",
+        "support": "not_said",
+        "cut": "not_said",
+        "joined": "not_said"
+      },
+      "loading": "compression_along_grain",
+      "status": "peer_reviewed",
+      "source": "https://research.fs.usda.gov/download/treesearch/62244.pdf",
+      "read": true,
+      "note": "Wood handbook (USDA Forest Products Laboratory, 2021), Table 5-3a, green: small clear, straight-grained test pieces of sawn timber grown in the United States, not living stems. A reference handbook, not a journal paper; its figures are averages of standard tests. Read from a text copy of the PDF, the row found by its figures."
+    },
+    {
+      "id": "betula-pendula.fpl2021.basic-specific-gravity",
+      "quantity": "basic_specific_gravity",
+      "value": 0.48,
+      "unit": "ratio",
+      "statistic": "mean",
+      "n": null,
+      "says": "Birch, Paper: Green 0.48, 44,000 kPa, 8,100 MPa, ..., 16,300 kPa",
+      "subject": {
+        "name": "Betula papyrifera (paper birch)",
+        "relation": "relative",
+        "part": "stem"
+      },
+      "age": null,
+      "at": {
+        "from": "not_said"
+      },
+      "grown": {
+        "rootedIn": "not_said",
+        "support": "not_said",
+        "cut": "not_said",
+        "joined": "not_said"
+      },
+      "status": "peer_reviewed",
+      "source": "https://research.fs.usda.gov/download/treesearch/62244.pdf",
+      "read": true,
+      "note": "Wood handbook (USDA Forest Products Laboratory, 2021), Table 5-3a, green: small clear, straight-grained test pieces of sawn timber grown in the United States, not living stems. A reference handbook, not a journal paper; its figures are averages of standard tests. Read from a text copy of the PDF, the row found by its figures."
+    }
+  ]
+}

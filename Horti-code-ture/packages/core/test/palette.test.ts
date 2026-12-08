@@ -22,17 +22,30 @@ const palette = designReport(paletteSim);
 const open = (r: DesignReport, plantId: string) => r.months.filter((m) => (m.flowers[plantId] ?? 0) > 0).map((m) => m.month);
 
 describe('growth models for the climbing palette', () => {
-  it('exist for every climber, and not for the shrub', () => {
+  it('exist for every climber and for three trees grown as a trained rod, and not for the shrub or the other trees', () => {
     const all = loadTaxa(speciesDir);
     const without = [...all.keys()].filter((id) => !library.has(id)).sort();
-    expect(without).toEqual(['sarcococca-confusa']);
-    expect(all.get('sarcococca-confusa')!.attachment.mechanism).toBe('none');
-    expect(library.size).toBe(16);
+    // the eleven trees are the candidates for living structure (docs/LIVING_STRUCTURE_SHORTLIST.md). Since 7 December
+    // 2026 three of them have a growth model and are grown as a leader led and tied (docs/LIVING_STRUCTURE_JOINS.md,
+    // step 1); the other eight the engine cannot grow
+    expect(without).toEqual(['acer-platanoides', 'alnus-glutinosa', 'betula-pendula', 'carpinus-betulus', 'corylus-colurna', 'ficus-elastica', 'platanus-x-hispanica', 'sarcococca-confusa', 'tilia-cordata']);
+    for (const id of without) expect(all.get(id)!.attachment.mechanism, id).toBe('none');
+    expect(without.filter((id) => all.get(id)!.lifeForm === 'tree')).toHaveLength(8);
+    const trees = [...library.keys()].filter((id) => all.get(id)!.lifeForm === 'tree');
+    expect(trees).toEqual(['platanus-occidentalis', 'salix-alba', 'salix-nigra']);
+    // a tree with a growth model still does not climb: its profile is unchanged, and it is in no planting (taxa.test.ts)
+    for (const id of trees) expect(all.get(id)!.attachment.mechanism, id).toBe('none');
+    expect(library.size).toBe(19);
   });
 
-  it('grow from a library that records which wood flowers for every taxon, as these tests assume it', () => {
+  it('grow from a library that records which wood flowers for every taxon of the palette, as these tests assume it', () => {
     const all = loadTaxa(speciesDir);
-    for (const [id, t] of all) expect(t.flowering.wood.value, id).not.toBeNull();
+    for (const [id, t] of all) if (t.lifeForm !== 'tree') expect(t.flowering.wood.value, id).not.toBeNull();
+    // the trees are in no planting. For eight of them no source read says which wood carries the flowers, and it stays
+    // unknown instead of being guessed (docs/LIVING_STRUCTURE_GAPS.md)
+    const unresolved = [...all.values()].filter((t) => t.flowering.wood.value === null).map((t) => t.id);
+    expect(unresolved).toEqual(['betula-pendula', 'carpinus-betulus', 'ficus-elastica', 'platanus-occidentalis', 'platanus-x-hispanica', 'salix-alba', 'salix-nigra', 'tilia-cordata']);
+    for (const id of unresolved) expect(all.get(id)!.flowering.wood.status, id).toBe('unknown');
     for (const [id, wood] of Object.entries(RESOLVED_WOOD)) {
       expect(all.get(id)!.flowering.wood.value, id).toBe(wood);
       // none of these is a measurement: each is a published statement or an inference labelled as one
@@ -348,7 +361,12 @@ describe('the alternates, each grown alone at the foot of a rib', () => {
     expect(open(r, 'hydrangea').every((m) => m === 6 || m === 7)).toBe(true);
     // July to October (Clematis on the Web: "Jul, Aug, Sep, Oct"): flowers that open late in September last into October
     expect(open(r, 'diana').every((m) => m >= 7 && m <= 10)).toBe(true);
-    expect(open(r, 'diana')).toEqual(expect.arrayContaining([8, 9]));
+    // the months its flowers opened in the last year, not the days a month's flower count is taken on (the 15th): on
+    // 15 August 2034 none of its flowers happened to be open (since 7 December 2026), though some opened in August
+    const cal = sims.trained.calendar;
+    const opened = new Set(sims.trained.buds.filter((b) => b.plantId === 'diana' && b.openDay !== null && cal.dateOf(b.openDay).year === 2034).map((b) => cal.dateOf(b.openDay!).month));
+    expect([...opened].every((m) => m >= 7 && m <= 10)).toBe(true);
+    expect([...opened]).toEqual(expect.arrayContaining([8, 9]));
     expect(open(r, 'campsis').every((m) => m >= 8 && m <= 10)).toBe(true);
     expect(open(r, 'campsis')).toEqual(expect.arrayContaining([9]));
   });

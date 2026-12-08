@@ -206,6 +206,15 @@ export const GROWTH_PARAMS = {
   'thickening.tipRadiusSquaredMm2': 'number',
   'thickening.radiusSquaredPerMetreMm2': 'number',
   'thickening.branchShare': 'number',
+  /**
+   * Share, 0 to 1, of a point's cross-section that stays as wood under the next year's: what a tree keeps of the pipes
+   * of shoots that have since been cut or shed (the pipe model's disused pipes). Each year end a point becomes
+   * `max(was, carried now + share * was)` in radius squared: at 1 every year's pipes are added to the last's, so a stem
+   * goes on thickening while what it carries stays the same length, as a tree's trunk does under a pollard or a rod
+   * whose side shoots are cut every winter. Unknown, or 0: a point is as thick as the most it has carried, as for every
+   * climber before this existed. Added 7 December 2026 for the trees of living structure.
+   */
+  'thickening.pipesKeptShare': 'number',
   // ---- an unsupported shoot: a slender rod that bends under its own weight, turns towards the light and can take hold
   // of a support it comes near (sim/free-shoot.ts). Unknown: the generic value of the same name is used
   // (sim/generic-shoot.ts), and the run says so once for the plant.
@@ -404,6 +413,7 @@ export const GROWTH_PARAMS_OPTIONAL = [
   'flowering.firstFlushDays',
   'organs.leafTurnToOpenShare',
   'phenology.evergreenLeafFallDoy',
+  'thickening.pipesKeptShare',
 ] as const satisfies readonly GrowthParamKey[];
 export type OptionalParamKey = (typeof GROWTH_PARAMS_OPTIONAL)[number];
 export type RequiredParamKey = Exclude<GrowthParamKey, OptionalParamKey>;
@@ -480,6 +490,7 @@ const optionalShapes: { [K in OptionalParamKey]: z.ZodType } = {
   'flowering.firstFlushDays': lengths,
   'organs.leafTurnToOpenShare': share,
   'phenology.evergreenLeafFallDoy': window,
+  'thickening.pipesKeptShare': share,
 };
 
 const paramShape = Object.fromEntries(

@@ -692,8 +692,14 @@ describe('flowering side shoots: a second kind of growth on an established stem'
       const host = sim.axes.get(a.parent!.axisId)!;
       expect(['leader', 'lateral']).toContain(host.role);
       expect(year(a.bornDay) - year(host.bornDayAt[a.parent!.pointIndex]!), a.id).toBeGreaterThanOrEqual(2);
-      // it starts where its bearing stem is, at a leaf node of that stem
-      expect(a.contact[0]).toEqual(host.contact[a.parent!.pointIndex]);
+      // it starts where its bearing stem is, at a leaf node of that stem: on that stem's surface (timber.test.ts), so
+      // no further from where the stem touches its support than the stem is thick, and out of the wood. Until 7 December
+      // 2026 it started on the line where the stem touches the timber, behind the stem.
+      const at = a.parent!.pointIndex;
+      const base = a.contact[0]!;
+      const touch = host.contact[at]!;
+      expect(Math.hypot(base.x - touch.x, base.y - touch.y, base.z - touch.z), a.id).toBeLessThanOrEqual((2 * host.radiusMm[at]!) / 1000 + 1e-9);
+      expect(sim.timber.depth(base), a.id).toBeLessThan(5e-4);
     }
     // none in the first two years: there is no wood old enough
     expect(sim.summaries.filter((s) => s.year <= 2028).every((s) => s.sideShoots === 0)).toBe(true);
@@ -855,7 +861,10 @@ describe('flowering side shoots: a second kind of growth on an established stem'
 
     it('goes with it, and takes its leaves and its flower bud', () => {
       const beyond = shoots.filter((a) => a.bornDay < day && a.removedDay === day);
-      expect(beyond.length).toBeGreaterThan(3);
+      // 8 until 7 December 2026, 3 since: a stem now lies on the face of its rib (stem-path.ts), its points a fraction
+      // of a millimetre from where they stood on the route line, and the side shoots drawn from those places (one node
+      // in ten a year) came out fewer, 10 standing on the day of the cut against 22
+      expect(beyond.length).toBeGreaterThan(2);
       for (const a of beyond) {
         expect(a.removedDayAt.every((d) => d === day)).toBe(true);
         for (const l of cut.leaves.filter((x) => x.axisId === a.id)) expect(l.removedDay).toBe(day);

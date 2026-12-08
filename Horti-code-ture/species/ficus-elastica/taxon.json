@@ -1,0 +1,101 @@
+{
+  "schemaVersion": 1,
+  "id": "ficus-elastica",
+  "names": {
+    "label": "Ficus elastica",
+    "rhs": {
+      "name": "Ficus elastica",
+      "plantId": 95720,
+      "status": "correct",
+      "url": "https://www.rhs.org.uk/plants/95720/ficus-elastica/details"
+    },
+    "kew": "Ficus elastica Roxb. ex Hornem.",
+    "synonyms": [],
+    "common": [
+      "Rubber plant",
+      "India rubber tree",
+      "India rubber fig"
+    ]
+  },
+  "palette": {
+    "standing": "conditional",
+    "role": "The proof that living structure can last: the living root bridges of Meghalaya are grown from its aerial roots. Not hardy in Britain, where it is a pot plant under heated glass. In no planting. Not a climber."
+  },
+  "lifeForm": "tree",
+  "ukCultivation": "perennial",
+  "leafHabit": {
+    "value": "evergreen",
+    "status": "published_plant_profile",
+    "source": "https://www.rhs.org.uk/plants/95720/ficus-elastica/details"
+  },
+  "attachment": {
+    "mechanism": "none",
+    "selfAttaching": false,
+    "maxGraspDiameterMm": {
+      "value": null,
+      "unit": "mm",
+      "status": "unknown"
+    },
+    "supportNeeds": "Does not climb: it stands on a trunk of its own. For a bridge its aerial roots are led across a river and fuse where they cross (Ludwig and others 2019). In Britain it is a pot plant under heated glass."
+  },
+  "flowering": {
+    "wood": {
+      "value": null,
+      "status": "unknown",
+      "basis": "Not looked for. The RHS record says figs are produced on mature trees in hot climates."
+    },
+    "rhsPruningGroup": "1",
+    "monthsUK": {
+      "value": null,
+      "status": "unknown",
+      "basis": "RHS record: figs \"on mature trees in hot climates\". Nothing read says it flowers under glass in Britain."
+    },
+    "display": "Grown for large, glossy dark green leaves 30-45 cm long, sometimes red-flushed; yellow figs only on mature trees in hot climates.",
+    "scented": false
+  },
+  "size": {
+    "rhsUltimateHeightM": {
+      "value": [
+        2.5,
+        4
+      ],
+      "status": "published_plant_profile",
+      "source": "https://www.rhs.org.uk/plants/95720/ficus-elastica/details",
+      "unit": "m"
+    },
+    "rhsYearsToUltimate": {
+      "value": [
+        10,
+        20
+      ],
+      "status": "published_plant_profile",
+      "source": "https://www.rhs.org.uk/plants/95720/ficus-elastica/details",
+      "unit": "years"
+    }
+  },
+  "hardiness": {
+    "value": "H1b",
+    "status": "published_plant_profile",
+    "source": "https://www.rhs.org.uk/plants/95720/ficus-elastica/details"
+  },
+  "site": {
+    "aspect": "Full sun or partial shade; south, west or east facing; sheltered and warm: under heated glass in Britain, in bright filtered light.",
+    "soil": "Loam, moist but well-drained; in Britain a pot of houseplant compost, watered moderately in growth and sparingly in winter (RHS)."
+  },
+  "management": {
+    "calendar": [],
+    "notes": "RHS pruning group 1. Raised from semi-ripe cuttings or by layering (RHS). The RHS height and years are of a pot plant under glass in Britain; the RHS calls it a large tropical tree. The living root bridges stand between 57 and 1211 m above sea level in Meghalaya, made by villagers and added to by generations of builders (Ludwig and others 2019). Root thickening, fusing and strength are in observations.json beside this file and in docs/LIVING_STRUCTURE_SHORTLIST.md: this file has no place for them."
+  },
+  "hazards": [],
+  "regional": [],
+  "sources": [
+    {
+      "label": "RHS plant profile",
+      "url": "https://www.rhs.org.uk/plants/95720/ficus-elastica/details"
+    },
+    {
+      "label": "Ludwig and others (2019), Living bridges using aerial roots of Ficus elastica: an interdisciplinary perspective. Scientific Reports 9:12226",
+      "url": "https://doi.org/10.1038/s41598-019-48652-w"
+    }
+  ]
+}

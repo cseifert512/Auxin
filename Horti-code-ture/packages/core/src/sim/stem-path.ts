@@ -60,26 +60,42 @@ export function pathAt(path: StemPath, d: number): { p: Vec3; away: Vec3 } {
 interface Frame {
   /** Centre of the support. */
   c: Vec3;
-  /** Direction of travel. */
+  /** Direction along the support, from its `from` end to its `to` end. */
   t: Vec3;
-  /** Across the section, with w x d = t. */
-  w: Vec3;
-  /** Towards the route line: the side a resting stem lies on. */
+  /**
+   * The depth axis of the section, and its width axis (v = u x t): how the section is turned. A
+   * rectangular section has its depth along u and its width along v; its four faces look along +u, -u, +v and -v.
+   */
+  u: Vec3;
+  v: Vec3;
+  /** Towards the route line: the side a resting stem used to be laid on, and still the side preferred where faces tie. */
   d: Vec3;
 }
 
 /** Remove from `v` its component along unit vector `t`. */
 const reject = (v: Vec3, t: Vec3): Vec3 => addScaled(v, t, -dot(v, t));
 
+/** Up, squared to a line; for an upright line, where up says nothing, the same arbitrary side every time. */
+function upright(t: Vec3): Vec3 {
+  const d = reject(UP, t);
+  return length(d) > 1e-6 ? normalize(d) : anyPerpendicular(t);
+}
+
 /**
- * Frames along an edge, travelled from `from` to `to` or the other way.
- * The "towards the route" direction comes from the offset between the route
- * line and the centre line where there is one (timber), and otherwise from
- * the ends of the route (a cable reached over a node) or from plain up.
+ * Frames along an edge from its `from` end to its `to` end, at `n + 1` evenly spaced places.
+ *
+ * The "towards the route" direction `d` comes from the offset between the route line and the centre line where
+ * there is one all along (timber of the reference Bowers, whose routes lie on an outer face), and otherwise from the
+ * ends of the route (a member read from a design file, whose joints sit on the stoutest member, or a cable reached
+ * over a node) or from plain up.
+ *
+ * How the section is turned (`u`, its depth axis) is the same rule the viewer draws it by
+ * (packages/viewer/src/structure/frames.ts): along a route that lies clear of the centre line, towards it; on a
+ * member whose routes run on its centre line, up, squared to the member's line. A round section has no turn of its
+ * own, and takes `d`.
  */
-function frames(edge: SupportEdge, reverse: boolean, n: number): Frame[] {
-  const curve = reverse ? edge.curve.reversed() : edge.curve;
-  const axis = reverse ? edge.axis.reversed() : edge.axis;
+function frames(edge: SupportEdge, n: number): Frame[] {
+  const { curve, axis } = edge;
   const offsetAt = (f: number) => {
     const t = axis.tangentAt(f * axis.length);
     return reject(sub(curve.pointAt(f * curve.length), axis.pointAt(f * axis.length)), t);
@@ -100,7 +116,127 @@ function frames(edge: SupportEdge, reverse: boolean, n: number): Frame[] {
     else if (byEnds) d = reject(lerp(normalize(end0), normalize(end1), f), t);
     else d = reject(UP, t);
     d = length(d) > 1e-6 ? normalize(d) : anyPerpendicular(t);
-    out.push({ c, t, w: cross(d, t), d });
+    const u = direct || edge.section.shape === 'round' ? d : upright(t);
+    out.push({ c, t, u, v: cross(u, t), d });
+  }
+  return out;
+}
+
+/**
+ * One of the four faces of a member a stem can lie on: 0 looks along the depth axis of the section, 1 against it,
+ * 2 along its width axis and 3 against it (see `Frame`). On a round section they are four sides of the bar.
+ */
+export type Face = 0 | 1 | 2 | 3;
+const FACES: readonly Face[] = [0, 1, 2, 3];
+
+/** The outward normal of a face at a frame. */
+const faceNormal = (f: Frame, k: Face): Vec3 => (k === 0 ? f.u : k === 1 ? scale(f.u, -1) : k === 2 ? f.v : scale(f.v, -1));
+
+/** How far a face stands from the centre line: half the depth of the section, half its width, or its radius. */
+function faceDepth(section: Section, k: Face): number {
+  if (section.shape === 'round') return section.diameterMm / 2000;
+  return (k < 2 ? section.depthMm : section.widthMm) / 2000;
+}
+
+/** The face nearest the side the route lies on: where nothing else decides, the face a stem was always laid on. */
+function routeFace(fr: readonly Frame[]): Face {
+  const mid = fr[fr.length >> 1]!;
+  let best: Face = 0;
+  for (const k of FACES) if (dot(faceNormal(mid, k), mid.d) > dot(faceNormal(mid, best), mid.d) + 1e-9) best = k;
+  return best;
+}
+
+/**
+ * The face of a member that looks most nearly along `dir`, where the stem meets the member: at its start, or at its
+ * end where the stem travels the other way. A twining stem coils round every face, so which one it starts on decides
+ * no room it has; it starts on the one it arrives at (`dir`, its direction away from its support where it comes
+ * from), so that the coil begins where the stem is, whichever way it winds.
+ */
+export function faceToward(edge: SupportEdge, dir: Vec3, reverse = false): Face {
+  const fr = frames(edge, 2);
+  const at = fr[reverse ? fr.length - 1 : 0]!;
+  let best: Face = 0;
+  for (const k of FACES) if (dot(faceNormal(at, k), dir) > dot(faceNormal(at, best), dir) + 1e-9) best = k;
+  return best;
+}
+
+/** What a face is chosen against: the signed distance from a point to the nearest solid, in metres, leaving out the member or support `except` where it is given. */
+export interface Solids {
+  distance(p: Vec3, except?: string): number;
+}
+
+/** Stems of these radii, m, are tried on each face: room for a young shoot, a stem of a few years and a stout one. */
+const FACE_PROBES_M = [0.01, 0.025, 0.05] as const;
+/**
+ * Faces whose probes go into other timber by less than this more than the roomiest face's, summed over the probes
+ * (m), have the same room: the corner of a neighbouring member a fraction of a millimetre proud of a face (a ring of
+ * the reference hemisphere where it meets a rib) is not a member across it, as a rail across every upright is (about
+ * a tenth of a metre a crossing).
+ */
+const FACE_TIE_M = 0.005;
+
+/**
+ * The face of a member a stem lies along: the one with the most room, so that a stem tied along a rail of a two-layer
+ * lattice lies on the rail's open face and not between the rail and every upright it crosses. Each face is tried by
+ * laying stems of a few radii along it (`FACE_PROBES_M`) and adding up how far they would go into what `solids`
+ * holds: the other timber, not the cables (`Timber.wood`). Where faces have the same room, the stem stays on the face it arrives on (`prefer`, its direction away from
+ * its support where it comes from), then takes the side the route lies on, then the face that looks most upwards.
+ * The whole stretch is laid on the one face: a stem does not wander from face to face along a member.
+ */
+export function chooseFace(edge: SupportEdge, solids: Solids, prefer?: Vec3): Face {
+  const n = Math.max(2, Math.ceil(edge.axis.length / 0.02));
+  const fr = frames(edge, n);
+  const room = FACES.map((k) => {
+    let into = 0;
+    const depth = faceDepth(edge.section, k);
+    for (const f of fr) {
+      const nrm = faceNormal(f, k);
+      // not the member itself: on a curved one the corners of the straight pieces it is made of stand proud of its faces
+      for (const r of FACE_PROBES_M) into += Math.max(0, r - solids.distance(addScaled(f.c, nrm, depth + r), edge.host.id));
+    }
+    return into;
+  });
+  const least = Math.min(...room);
+  const mid = fr[n >> 1]!;
+  const towards = routeFace(fr);
+  const rank = (k: Face): number[] => {
+    const nrm = faceNormal(mid, k);
+    return [prefer && length(prefer) > 0.5 && dot(nrm, prefer) > 0.7 ? 1 : 0, k === towards ? 1 : 0, nrm.z];
+  };
+  let best: Face | null = null;
+  for (const k of FACES) {
+    if (room[k]! > least + FACE_TIE_M) continue;
+    if (best === null) {
+      best = k;
+      continue;
+    }
+    const a = rank(k);
+    const b = rank(best);
+    for (let j = 0; j < a.length; j++) {
+      if (a[j]! > b[j]! + 1e-9) {
+        best = k;
+        break;
+      }
+      if (a[j]! < b[j]! - 1e-9) break;
+    }
+  }
+  return best ?? towards;
+}
+
+/**
+ * How each straight piece of an edge's member is turned, for drawing its solid (`Timber`): the depth axis at the
+ * middle of each segment of `edge.axis`, by the same rule a stem lying on it uses.
+ */
+export function sectionAxes(edge: SupportEdge): Vec3[] {
+  const pts = edge.axis.points;
+  const cum = edge.axis.cumulative;
+  const total = edge.axis.length;
+  const n = Math.max(2, Math.ceil(total / 0.05));
+  const fr = frames(edge, n);
+  const out: Vec3[] = [];
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const s = total > 0 ? (cum[i]! + cum[i + 1]!) / 2 / total : 0;
+    out.push(fr[Math.min(n, Math.max(0, Math.round(s * n)))]!.u);
   }
   return out;
 }
@@ -130,25 +266,35 @@ export interface LieOptions {
   reverse?: boolean;
   /** Sideways shift across the member, for stems sharing it. */
   sideOffsetM?: number;
+  /** The face it lies on (`chooseFace`); left out, the face on the side the route lies on. */
+  face?: Face;
 }
 
-/** A stem lying along the route line. */
+/**
+ * A stem lying along a member, on one of its faces, the whole way from joint to joint. It does not follow the route
+ * line where that leaves the member: a route read from a design file runs from joints that sit on the centre line of
+ * the stoutest member, and a stem laid on it went through the wood there. How a stem gets from one member's face to
+ * the next is the business of `Timber.wrap`, which takes it round the outside.
+ */
 export function liePath(edge: SupportEdge, options: LieOptions = {}): StemPath {
   const { reverse = false, sideOffsetM = 0 } = options;
-  const n = Math.max(2, Math.ceil(edge.curve.length / 0.02));
-  const fr = frames(edge, reverse, n);
-  const curve = reverse ? edge.curve.reversed() : edge.curve;
-  const o = outline(edge.section);
+  const n = Math.max(2, Math.ceil(edge.axis.length / 0.02));
+  const fr = frames(edge, n);
+  const k = options.face ?? routeFace(fr);
+  const depth = faceDepth(edge.section, k);
   const points: Vec3[] = [];
   const away: Vec3[] = [];
   for (let i = 0; i <= n; i++) {
     const f = fr[i]!;
-    const onRoute = curve.pointAt((i / n) * curve.length);
-    // rest on the route line where it stands clear of the centre line, else on top of the element
-    const clear = length(reject(sub(onRoute, f.c), f.t)) > 1e-3;
-    const base = clear ? onRoute : addScaled(f.c, f.d, edge.section.shape === 'round' ? o.d : o.d / Math.pow(2, 1 / o.p));
-    points.push(addScaled(base, f.w, sideOffsetM));
-    away.push(f.d);
+    const nrm = faceNormal(f, k);
+    // across the face, the same way whichever way along the member the stem travels
+    const across = cross(nrm, f.t);
+    points.push(addScaled(addScaled(f.c, nrm, depth), across, reverse ? -sideOffsetM : sideOffsetM));
+    away.push(nrm);
+  }
+  if (reverse) {
+    points.reverse();
+    away.reverse();
   }
   return finish(points, away);
 }
@@ -173,6 +319,8 @@ export interface TwineOptions {
    * to reach its place.
    */
   bulge?: number;
+  /** The face it starts and finishes on (`chooseFace`); left out, the face on the side the route lies on. */
+  face?: Face;
 }
 
 /** A stem twining round the support. */
@@ -182,8 +330,18 @@ export function twinePath(edge: SupportEdge, options: TwineOptions): StemPath {
   const pitch = Math.max(minPitchM, pitchPerCircumference * Math.PI * (edge.gripDiameterMm / 1000));
   const turns = Math.max(1, Math.round(axisLength / pitch));
   const n = Math.max(8, Math.ceil(axisLength / 0.01), turns * 24);
-  const fr = frames(edge, reverse, n);
-  const o = outline(edge.section);
+  // frames are worked out along the member and then turned to the way the stem travels; the coil starts and
+  // finishes on the face it is given, and its outline is the section turned the same way
+  const along = frames(edge, n);
+  const k = options.face ?? routeFace(along);
+  const fr = along.map((f) => {
+    const t = reverse ? scale(f.t, -1) : f.t;
+    const d = faceNormal(f, k);
+    return { c: f.c, t, w: cross(d, t), d };
+  });
+  if (reverse) fr.reverse();
+  const flat = outline(edge.section);
+  const o = k < 2 ? flat : { a: flat.d, d: flat.a, p: flat.p };
   // w x d = t, so increasing phi turns right-handed about the direction of travel
   const sign = handedness === 'right_handed' ? 1 : -1;
   const points: Vec3[] = [];
