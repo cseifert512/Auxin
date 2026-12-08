@@ -88,6 +88,7 @@ _S = [
 
 CLIMBERS = {"P1": "rosa-the-generous-gardener", "P2": "wisteria-sinensis", "P3": "lonicera-periclymenum-graham-thomas", "P4": "lonicera-periclymenum-graham-thomas",
             "P5": "clematis-viticella-etoile-violette", "P6": "hydrangea-anomala-subsp-petiolaris", "P7": "hydrangea-anomala-subsp-petiolaris", "P8": "wisteria-sinensis"}
+HIDE_CLIMBERS = ("lonicera-periclymenum-graham-thomas", "clematis-viticella-etoile-violette")  # the hide's feet: by the boardwalk, and at the far tip
 CLIMBER_SCENT = {"rosa-the-generous-gardener": ("old rose, myrrh", [6, 7, 8, 9]), "wisteria-sinensis": ("sweet, heavy", [5]),
                  "lonicera-periclymenum-graham-thomas": ("honeysuckle, strongest at dusk", [6, 7, 8, 9])}
 
@@ -194,25 +195,36 @@ def zone_of(site, f):
 # --- where a plant may go ------------------------------------------------------------------------------------------------
 
 def _seats(site):
-    """Circles that stand for the timber forms off the paths (the eddy is a path): centre, radius."""
+    """Circles that stand for the timber forms off the paths: every seat ribbon with the lattice behind it, and the
+    hide's leaf: centre, radius."""
     out = []
-    leaf = site.hide_outline()
-    for k in range(0, len(leaf), 6):
-        out.append((leaf[k], 0.5))
-    out.append((leaf.mean(axis=0), 1.1))
-    sc = site.serpentine_curve(0.25)
-    for p, n, lift in zip(sc["points"], sc["inward"], sc["lift"]):
-        if lift > 0.05:
-            out.append((p + n * 0.35, 0.68))  # the seat from its back (behind the line) to its toe
+    for name, sp in site.seat_specs.items():
+        if name == "deck_wave":
+            continue
+        k = max(int(0.25 / max(float(sp["s"][1] - sp["s"][0]), 1e-3)), 1)
+        for i in range(0, len(sp["s"]), k):
+            b = sp["back"][i]
+            out.append((sp["line"][i] + sp["across"][i] * 0.12 * b, 0.42 + 0.12 * abs(b)))
+    leaf = site.hide["outline"]
+    for q in leaf[::4]:
+        out.append((q, 0.35))
+    out.append((leaf.mean(axis=0), 1.2))
     return out
 
 
+def island(f):
+    """The pointed islands between channels that part or meet: planted low."""
+    return (f["d_edge"] > 0) & (f["d_edge"] + f["d_edge2"] < 3.0)
+
+
 def clear(site, f, sid):
-    """Where no plant of this species may stand: works, paths, water, pier feet."""
+    """Where no plant of this species may stand: works, paths, water, pier feet; nothing tall on an island."""
     edge = land.PATH_W / 2.0 + (EDGE_CLEAR if tall(sid) else 0.05)
     ok = f["d_path"] > edge
     ok &= np.where(np.isfinite(f["deck_out"]), f["deck_out"] > (EDGE_CLEAR if tall(sid) else 0.08), True)
     ok &= f["d_pier"] > 0.15 + CLEAR_PIER
+    if tall(sid):
+        ok &= ~island(f)
     for centre, rad in _seats(site):
         ok &= np.hypot(f["x"] - centre[0], f["y"] - centre[1]) > rad + (EDGE_CLEAR if tall(sid) else 0.0)
     return ok
@@ -574,13 +586,23 @@ def _specimens(site, rng):
             f = fields_at(site, np.array([p[0]]), np.array([p[1]]))
             if f["d_path"][0] < land.PATH_W / 2 + 1.6 or f["d_pier"][0] < 2.0:
                 continue
+            if any(np.hypot(*(p - q)) < rq + 1.2 for q, rq in seats):
+                continue
             if any(np.hypot(*(p - q)) < max(spacing, sp) for q, sp in taken):
                 continue
             taken.append((p, spacing))
             return p
         return None
 
-    for p in site.serpentine_curve(0.1)["trees"]:  # the stems the serpentine bench winds between
+    seats = _seats(site)
+    sp = site.seat_specs["serpentine"]
+    mid = len(sp["s"]) // 2
+    for half, sign in ((slice(0, mid), 1.0), (slice(mid, None), -1.0)):  # a birch behind each bay of the serpentine
+        L, A = sp["line"][half], sp["across"][half]
+        chord = L[-1] - L[0]
+        nrm = np.array([-chord[1], chord[0]]) / np.linalg.norm(chord)
+        j = int(np.argmax(np.abs((L - L[0]) @ nrm)))
+        p = L[j] + A[j] * sign * 1.7
         taken.append((p, 2.0))
         trees.append({"species": "betula_pendula", "position_m": np.round(p, 3).tolist(), "height_m": round(rng.uniform(6.0, 7.5), 2), "stems": 3, "facing_deg": round(rng.uniform(0, 360), 1)})
     for sid, n in plan:
@@ -634,6 +656,9 @@ def plan(site, seed=SEED):
     zones["north"]["specimens"] = {"trees": trees, "shrubs": shrubs}
     climbers = [{"pier": pid, "position_m": np.round(site.piers[pid], 3).tolist(), "species_id": CLIMBERS[pid],
                  "library": "Horti-code-ture/species/" + CLIMBERS[pid]} for pid in sorted(site.piers)]
+    for foot, sid in zip(site.hide["feet"], HIDE_CLIMBERS):  # one at each of the hide's two bundled feet, to grow up its hood
+        climbers.append({"pier": None, "support": "hide foot", "position_m": np.round(foot, 3).tolist(), "species_id": sid,
+                         "library": "Horti-code-ture/species/" + sid})
     used = sorted(set(names) | {t["species"] for t in trees + shrubs})
     species = {}
     for sid in used:
@@ -753,7 +778,7 @@ def senses(site, planting):
     for cl in planting["climbers"]:
         if cl["species_id"] in CLIMBER_SCENT:
             note, months = CLIMBER_SCENT[cl["species_id"]]
-            add("scent", cl["species_id"].replace("-", "_"), cl["position_m"], 4.0, months, "dusk" if "dusk" in note else "warm days", f"climber on pier {cl['pier']}", note + " (provisional)")
+            add("scent", cl["species_id"].replace("-", "_"), cl["position_m"], 4.0, months, "dusk" if "dusk" in note else "warm days", (f"climber on pier {cl['pier']}" if cl['pier'] else "climber at the hide's foot"), note + " (provisional)")
     add("scent", "damp_moss", site.basin, 3.0, allyear, "all day, strongest after rain", "moss on the seep's rocks", "cool, green, earthy")
     add("scent", "wet_earth", site.bog, 6.0, allyear, "after rain and on warm evenings", "the bog's peat and mud", "earthy, a little sulphur in late summer")
     for e in out:

@@ -25,6 +25,121 @@ PATH_W = 1.5
 BOG_D = 0.20  # the bog's floor below the ground around it, before hummocks and pools
 MAX_GRADE = 0.05  # step-free: no steeper than 1 in 20
 
+STEP = 0.25  # paths are sampled every STEP metres
+R_PATH = 4.0  # no gravel centreline bends tighter
+SEAT_N = 5  # strakes in a seat's ribbon
+SEAT_W = SEAT_N * 0.098 - 0.008  # its depth, 0.482 m
+SEAT_H = 0.435  # seat height at the ribbon's middle: the front edge is 0.45 with the tilt
+RAMP_L = 2.5  # a ribbon rises over two opposite arcs this long: radius 3.70 m (its inner strakes on a 3.3 m curve, 3.3 m)
+TILT = 4.0  # degrees the seat falls toward its back
+EDDY_R_IN = 3.3  # the eddy ribbon's centreline at its tightest (front edge 3.06 m)
+EDDY_TURN = 245.0  # degrees the eddy ribbon turns from the path to its tip
+SERP_R = 3.3  # the serpentine's tightest centreline radius
+LEAF_L = 6.0  # the hide's leaf, tip to tip
+ARCH_RISE = 2.0  # the hide's arches rise this far in their own planes
+ARCH_PHI = (15.0, 70.0)  # their planes' tilt above the deck, lowest (behind the seat) to the brow
+ARCH_N = 8
+DECK_MORE = (0.3, 0.7, 1.1, 0.5)  # metres the deck's guides stand further back from the pool than 0.5 m, so that easing does not carry it over the water
+DECK_EASE = 60  # samples (0.05 m) of the Gaussian that eases the deck's centreline
+DECK_WAVE = (4.55, 13.35)
+LEAD_K = 4.3  # a parting's lead, in multiples of its end offset
+RUN_ON = 1.5  # metres a channel runs straight on past its lead before turning its own way
+LEAD_PAST = 0.3  # the lead runs on this far past where the two channels' gravel parts
+DECK_IN_TURN = 30.0
+LINK_TURN = 25.0  # degrees the cross link leaves the deck turned from B3's radial, toward the north  # degrees the deck's first metre is turned from B1's radial, toward the south-east  # the deck bench along the deck's centreline, metres
+
+
+def _unit(v):
+    v = np.asarray(v, float)
+    return v / max(float(np.linalg.norm(v)), 1e-12)
+
+
+def _ease(pts, sigma, step=STEP):
+    """A Gaussian easing of a polyline, its ends and their headings kept (odd reflection)."""
+    k = max(sigma / step, 0.5)
+    half = min(int(3 * k), len(pts) - 2)
+    ker = np.exp(-0.5 * (np.arange(-half, half + 1) / k) ** 2)
+    ker /= ker.sum()
+    ext = np.vstack([2 * pts[0] - pts[half:0:-1], pts, 2 * pts[-1] - pts[-2:-half - 2:-1]])
+    return np.column_stack([np.convolve(ext[:, j], ker, mode="valid") for j in range(2)])
+
+
+def curvature(pts, step=None):
+    """Signed curvature (1/m, positive turning left) at each sample of a polyline."""
+    pts = np.asarray(pts, float)
+    s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(pts, axis=0).T))])
+    x1, y1 = np.gradient(pts[:, 0], s), np.gradient(pts[:, 1], s)
+    x2, y2 = np.gradient(x1, s), np.gradient(y1, s)
+    return (x1 * y2 - y1 * x2) / np.maximum((x1 * x1 + y1 * y1) ** 1.5, 1e-12)
+
+
+def _runs(mask):
+    out, cur = [], []
+    for i, m in enumerate(mask):
+        if m:
+            cur.append(i)
+        elif cur:
+            out.append(cur)
+            cur = []
+    if cur:
+        out.append(cur)
+    return out
+
+
+def _close(mask, gap, grow):
+    """Fill gaps shorter than `gap` samples between runs of True, then grow every run by `grow` samples each way."""
+    m = np.asarray(mask, bool).copy()
+    rs = _runs(m)
+    for a, b in zip(rs[:-1], rs[1:]):
+        if b[0] - a[-1] - 1 < gap:
+            m[a[-1]:b[0]] = True
+    out = m.copy()
+    for r in _runs(m):
+        out[max(r[0] - grow, 0):r[-1] + grow + 1] = True
+    return out
+
+
+def _grade(level, s, a=None, b=None):
+    """A path's levels made step-free (no steeper than MAX_GRADE) and eased (no sudden change of grade), its two ends
+    held where they were asked to be."""
+    lev = np.asarray(level, float).copy()
+    step = MAX_GRADE * float(np.mean(np.diff(s)))
+    k = 1.0 / float(np.mean(np.diff(s)))
+    ker = np.exp(-0.5 * (np.arange(-int(3 * k), int(3 * k) + 1) / k) ** 2)
+    ker /= ker.sum()
+
+    def clamp(v):
+        for _ in range(4):
+            for i in range(1, len(v)):
+                v[i] = np.clip(v[i], v[i - 1] - step, v[i - 1] + step)
+            for i in range(len(v) - 2, -1, -1):
+                v[i] = np.clip(v[i], v[i + 1] - step, v[i + 1] + step)
+        return v
+    for _ in range(3):
+        lev = clamp(lev)
+        lev = np.convolve(np.pad(lev, len(ker) // 2, mode="edge"), ker, mode="valid")
+        if a is not None:
+            lev += (a - lev[0]) * (1 - smooth(0.0, 3.0, s))
+        if b is not None:
+            lev += (b - lev[-1]) * (1 - smooth(0.0, 3.0, s[-1] - s))
+    return clamp(lev)
+
+
+def two_arc(x, L=RAMP_L, H=SEAT_H):
+    """Rise over a run L made of two opposite circular arcs of the same radius, ((L/2)^2 + (H/2)^2) / H."""
+    x = np.clip(np.asarray(x, float), 0.0, L)
+    R = ((L / 2) ** 2 + (H / 2) ** 2) / H
+    return np.where(x <= L / 2, R - np.sqrt(np.maximum(R * R - x * x, 0.0)), H - (R - np.sqrt(np.maximum(R * R - (L - x) ** 2, 0.0))))
+
+
+def seat_profile(s, a, b, H=SEAT_H, L=RAMP_L, sink_end=0.0, L_down=None):
+    """A seat's height along its ribbon: rising from the floor at a over L, level, and down again to the floor (or
+    sink_end below it) at b, over L_down (L if not given)."""
+    s = np.asarray(s, float)
+    up = two_arc(s - a, L, H)
+    down = two_arc(b - s, L_down or L, H + sink_end) - sink_end
+    return np.minimum(up, down)
+
 
 # --- small numeric helpers -------------------------------------------------------
 
@@ -212,11 +327,13 @@ class Site:
         c = self.c
         b1, b5 = self.bay_mid["B1"], self.bay_mid["B5"]
         u1, u5 = (b1 - c) / np.linalg.norm(b1 - c), (b5 - c) / np.linalg.norm(b5 - c)
-        ref = lambda th: polar(self.pc, th, float(self.waterline_r(math.radians(th))) + 0.5 + 0.75)  # noqa: E731  inner edge 0.5 back
-        ctrl = [b1 + 1.2 * u1, b1, ref(-75), ref(-38), ref(0), ref(36), b5, b5 + 1.2 * u5]
+        ref = lambda th, more=0.0: polar(self.pc, th, float(self.waterline_r(math.radians(th))) + 0.5 + 0.75 + more)  # noqa: E731  inner edge 0.5 back
+        a = math.radians(DECK_IN_TURN)  # the deck comes in to B1 from the south-south-east, the way the centre channel arrives
+        v1 = np.array([u1[0] * math.cos(a) - u1[1] * math.sin(a), u1[0] * math.sin(a) + u1[1] * math.cos(a)])
+        ctrl = [b1 + 1.4 * v1, b1, ref(-75, DECK_MORE[0]), ref(-38, DECK_MORE[1]), ref(0, DECK_MORE[2]), ref(36, DECK_MORE[3]), b5, b5 + 1.2 * u5]
         walk, _ = resample(catmull(ctrl, 24), 0.05)
         # one smooth line: the pool's lobes would otherwise put kinks in it
-        k = 24
+        k = DECK_EASE
         kern = np.exp(-0.5 * (np.arange(-3 * k, 3 * k + 1) / k) ** 2)
         kern /= kern.sum()
         sm = np.stack([np.convolve(np.pad(walk[:, i], 3 * k, mode="reflect", reflect_type="odd"), kern, mode="valid") for i in (0, 1)], -1)
@@ -227,7 +344,7 @@ class Site:
         s = self.walk_s
         # separate half-widths: the outline is asymmetric, 1.6 m at the bays swelling to 3.6 m beside the pool
         self.hw_in = 0.8 + 0.2 * bump((s - self.s_swell) / 2.6)
-        self.hw_out = 0.8 + 1.8 * bump((s - self.s_swell - 0.5) / 4.2) ** 0.85
+        self.hw_out = 0.8 + 1.8 * bump((s - self.s_swell - 0.5) / 6.0) ** 0.85  # broad enough that its edge bends no tighter than 3.5 m
         L = s[-1]
         s_down = float(s[np.argmin(np.abs(th - (-70)) + 100 * (s > L / 2))])
         s_up = float(s[np.argmin(np.abs(th - 48) + 100 * (s < L / 2))])
@@ -238,6 +355,15 @@ class Site:
         outer = self.walk - np.stack([-np.gradient(self.walk[:, 1]), np.gradient(self.walk[:, 0])], -1) / np.hypot(np.gradient(self.walk[:, 0]), np.gradient(self.walk[:, 1]))[:, None] * self.hw_out[:, None]
         j = int(np.argmin(np.hypot(*(outer - b3).T)))
         self.spur_s, self.spur_at = float(s[j]), outer[j]
+        # the outer edge as one eased line, with its own normal toward the pool: the deck's outer five strakes follow
+        # it the whole way and lift from it into the bench
+        tg = _ease(np.gradient(self.walk, axis=0), 0.3, 0.05)
+        tg /= np.linalg.norm(tg, axis=1)[:, None]
+        nl = np.stack([-tg[:, 1], tg[:, 0]], -1)
+        oe = _ease(self.walk - nl * self.hw_out[:, None], 0.6, 0.05)
+        t2 = np.gradient(oe, axis=0)
+        t2 /= np.linalg.norm(t2, axis=1)[:, None]
+        self.deck_oe, self.deck_oe_n = oe, np.stack([-t2[:, 1], t2[:, 0]], -1)
 
     def deck_frame(self, s):
         """Centreline point, left normal (toward the pool), half widths in and out, level at s metres along."""
@@ -312,7 +438,7 @@ class Site:
     def _bog_patches(self):
         """Two or three small patches of open water among the hummocks."""
         self.bog_pools = []
-        for along_m, across_m, r in ((-1.8, 0.4, 0.9), (0.7, -0.8, 0.7), (2.2, 0.6, 0.55)):
+        for along_m, across_m, r in ((-1.8, 0.4, 0.9), (0.7, -0.8, 0.7), (2.2, -0.3, 0.55)):
             p = self.bog + self.bog_axis * along_m + np.array([-self.bog_axis[1], self.bog_axis[0]]) * across_m
             self.bog_pools.append({"centre": p, "r": r, "level": -9.0})
         floor = self.fields(np.array([q["centre"][0] for q in self.bog_pools]), np.array([q["centre"][1] for q in self.bog_pools]), upto="deck")["h"]
@@ -321,196 +447,462 @@ class Site:
         inner = self.bog - self.bog_axis * (self.bog_a - 0.9)
         self.bog_floor_in = float(self.fields(np.array([inner[0]]), np.array([inner[1]]), upto="prebog")["h"][0]) - BOG_D
 
-    # --- the garden ---------------------------------------------------------------------
+    # --- the garden: one flow parting round the Bower ------------------------------------
+    #
+    # People move through the hollow as water moves round a boulder: one stream comes in from the south-south-east,
+    # parts into three channels round the Bower and gathers again under the north trees before it leaves. Every
+    # centreline is one smooth line: straight between guide points, then eased (a Gaussian, then again only where a bend
+    # is still tighter than R_PATH). A channel leaves or joins another along it: it shares the other's centreline for a
+    # metre and a half, then draws away as a parabola in the other's own frame, so that the two part (or meet) at under
+    # 25 degrees with a pointed island of low planting between them. Widths breathe; where a channel crosses wet ground
+    # it becomes a boardwalk on its own.
 
     def _garden(self):
-        """The braided path network, the sun eddy, the hide, the serpentine bench and the stepping stones."""
-        c = self.c
-        R = lambda x, y: c + np.array([x, y], float)  # noqa: E731  the brief's points are given relative to c
-        self.paths = {}
-        # the sun eddy: a teardrop of gravel about 5 x 4 m, its narrow end toward the Bower, like water turning in an eddy
-        self.eddy_axis_deg = 20.0
-        ax = np.array([math.cos(math.radians(self.eddy_axis_deg)), math.sin(math.radians(self.eddy_axis_deg))])
-        self.eddy_ax = ax
-        self.eddy_a, self.eddy_b = 2.6, 2.05
-        mouth = R(11.2, -1.2)
-        self.eddy_c = mouth + ax * self.eddy_a
-        self.sun = self.eddy_c  # kept under its old name for the code that asks for "the sun place"
-        self.eddy_outline = self.eddy_points(np.linspace(0, 2 * np.pi, 160, endpoint=False))
-        g = self.fields(self.eddy_outline[::8, 0], self.eddy_outline[::8, 1], upto="deck")["h"]
-        self.sun_level = float(np.mean(g)) + 0.025
-        self.sun_r = 2.3  # a nominal reach, for the code that keeps plants off it
-        # arrival: a long S that shows the Bower obliquely, loses it, then turns in on the bay's axis
-        d0 = self.walk[1] - self.walk[0]
-        d0 /= np.linalg.norm(d0)
-        arrival = catmull([R(5, -23.5), R(5, -22), R(6.5, -17), R(5.5, -12.5), R(2.0, -9.2), self.walk[0] - d0 * 2.2, self.walk[0]], 16)
-        self._path("arrival", arrival, end_level=float(self.deck_level[0]), merges_at=[R(2.0, -9.2), R(5.5, -12.5)])
-        # north and west: from the deck's end round behind the seep, over the bog on a boardwalk, merging into the arrival
-        d1 = self.walk[-1] - self.walk[-2]
-        d1 /= np.linalg.norm(d1)
-        guides = [self.walk[-1], self.walk[-1] + d1 * 1.6, R(2.2, 7.6), R(2.4, 10), R(0.5, 12), R(-3, 12.2), R(-6.5, 10.6), R(-9.3, 7.4),
-                  R(-10.6, 3), R(-10.4, -1.5), R(-9.2, -4.6), R(-8.2, -7.4), R(-5.6, -9.6), R(-2, -10.6)]
-        nw = catmull(self.confluence(guides, "arrival", R(2.0, -9.2)), 16)
-        self._path("north_west", nw, start_level=float(self.deck_level[-1]), end_level=self.level_at("arrival", R(2.0, -9.2)), boardwalk_between=(R(-10.6, 3), R(-5.6, -9.6)), merges_at=[R(2.4, 10)])
-        # the east strand: from the deck's swell out through bay B3 into the eddy's narrow end
+        G = lambda x, y: np.array([x, y], float)  # noqa: E731
+        self.paths, self.places, self.joins, self.moved, self.seat_specs, self.edging_spots = {}, {}, [], [], {}, []
+        w0, wN = self.walk[0], self.walk[-1]
+        d0, d1 = _unit(self.walk[1] - self.walk[0]), _unit(self.walk[-1] - self.walk[-2])
+        # the centre channel: the stem from the site's edge, carrying on past both partings to the deck at B1
+        cen = self._line([G(5.6, -28.0), G(5.25, -25.6), G(4.95, -23.0), G(4.75, -20.0), G(4.8, -17.0), G(4.55, -14.6), G(2.6, -11.9),
+                          w0 - d0 * 3.2, w0], sigma=1.1)
+        s_e = float(np.argmin(np.hypot(*(cen - G(4.9, -16.0)).T))) * STEP
+
+        def cen_w(s, L):
+            return 2.0 + (1.7 - 2.0) * smooth(s_e, s_e + 5.0, s) + (1.6 - 1.7) * smooth(L - 3.0, L, s)
+        self._path("centre", cen, end_level=float(self.deck_level[0]), width=cen_w)
+        self.edging_spots.append(("centre", "end", "deck"))
+        # the north channel: from the deck's end at B5 in one soft S to the confluence, then out by the outflow
+        nor = self._line([wN, wN + d1 * 0.9, wN + d1 * 2.6, G(1.75, 9.9), G(0.75, 12.6), G(-0.9, 15.2), G(-2.35, 17.9),
+                          G(-3.55, 20.6), G(-5.0, 23.5)], sigma=1.2)
+        self.K = G(-1.3, 15.6)
+        sk = float(np.argmin(np.hypot(*(nor - self.K).T))) * STEP
+
+        def nor_w(s, L):
+            return 1.6 + 0.1 * smooth(0.0, 3.0, s) + 0.1 * smooth(sk + 2.0, sk + 6.0, s)
+        self._path("north", nor, start_level=float(self.deck_level[-1]), width=nor_w)
+        self.edging_spots.append(("north", "start", "deck"))
+        # the west channel: peels off the stem, runs along the bog's edge on a boardwalk, swings wide to the west for the
+        # long view back over the wet ground, comes in close at the seep ridge and runs north into the confluence
+        self._branch("west", "centre", G(5.3, -26.0), [G(-0.2, -14.2), G(-4.4, -11.9), G(-7.4, -9.4), G(-9.6, -6.6),
+                     G(-11.6, -3.6), G(-13.7, -0.2), G(-14.4, 2.6), G(-12.6, 5.6), G(-9.4, 7.0), G(-6.6, 7.0), G(-4.9, 8.0)],
+                     "north", G(-4.2, 22.0), width=1.5)
+        # the east channel: leaves the centre, passes close by the Bower's south-east side, swings out through the tall
+        # grasses past the sun eddy, comes back in and runs beside the north channel into the confluence
+        self._branch("east", "centre", G(4.95, -23.0), [G(7.1, -7.4), G(8.7, -4.4), G(10.6, -1.9), G(11.9, 0.9), G(11.8, 4.0),
+                     G(10.2, 6.6), G(7.6, 8.0), G(5.0, 9.3)], "north", G(-2.3, 18.0), width=1.5)
+        # the cross link: from the deck out through bay B3, curving north into the east channel like a tributary
         b3 = self.bay_mid["B3"]
-        out_dir = (b3 - self.spur_at) / np.linalg.norm(b3 - self.spur_at)
-        east = catmull([self.spur_at - out_dir * 0.3, self.spur_at + out_dir * 0.6, b3, R(7.5, -2.4), R(9.4, -2.0), mouth - ax * 0.4, mouth + ax * 0.9], 16)
-        self._path("east", east, start_level=float(DECK_Z), end_level=self.sun_level, width=(1.2, 1.2))
-        # the grass strand: from the eddy's south flank down between the tall grasses, merging into the arrival
-        p0, t0 = self.eddy_exit(-150)
-        grass = catmull(self.confluence([p0 - t0 * 0.8, p0 + t0 * 0.6, p0 + t0 * 1.6, R(11.5, -4.5), R(10.5, -8.5), R(8, -11.5)], "arrival", R(5.5, -12.5)), 16)
-        self._path("grass", grass, start_level=self.sun_level, end_level=self.level_at("arrival", R(5.5, -12.5)), width=(0.9, 0.9))
-        # the north-east strand: from the eddy's north flank, merging into the north walk
-        p0, t0 = self.eddy_exit(150)
-        ne = catmull(self.confluence([p0 - t0 * 0.8, p0 + t0 * 0.6, p0 + t0 * 1.6, R(11, 1.5), R(8.5, 6), R(5, 9.5)], "north_west", R(2.4, 10)), 16)
-        self._path("north_east", ne, start_level=self.sun_level, end_level=self.level_at("north_west", R(2.4, 10)), width=(0.9, 0.9))
-        # stepping stones: from the deck west to the sitting boulder, then over the ridge through bay B6 to the north walk
-        self._stones(R)
-        # the hide: a pointed leaf of timber growing sideways off the boardwalk over the bog
-        lp = self.paths["north_west"]
-        k = int(np.argmin(np.hypot(*(lp["points"] - R(-8.2, -7.4)).T)))
-        p, nxt = lp["points"][k], lp["points"][min(k + 1, len(lp["points"]) - 1)]
-        d = (nxt - p) / np.linalg.norm(nxt - p)
-        n = np.array([-d[1], d[0]])
-        if np.dot(n, self.bog - p) < 0:
-            n = -n
-        hw = float(lp["width"][k]) / 2
-        pool = min(self.bog_pools, key=lambda q: np.hypot(*(q["centre"] - p)))
-        reach = (pool["centre"] - p) / np.linalg.norm(pool["centre"] - p)
-        reach = 0.6 * reach + 0.4 * n
-        reach /= np.linalg.norm(reach)
-        self.hide = {"centre": p + n * (hw + 1.3), "base": p, "s": float(lp["s"][k]), "along": d, "toward": n, "reach": reach,
-                     "tip": p + n * hw + reach * 3.2, "level": float(lp["level"][k]), "size": (3.2, 1.9), "half_width_path": hw}
-        # the serpentine bench: the north walk's north edge lifting into an S of seat about 7 m long, between tree stems
-        k = int(np.argmin(np.hypot(*(lp["points"] - R(-3, 12.2)).T)))
-        self.serpentine = {"s0": float(lp["s"][k]) - 3.5, "s1": float(lp["s"][k]) + 3.5, "path": "north_west"}
-        self.north_bench = {"centre": R(-3, 12.6), "facing": (c - R(-3, 12.6)) / np.linalg.norm(c - R(-3, 12.6)), "level": float(lp["level"][k]), "length": 7.0}
+        rad = _unit(b3 - self.c)
+        a = math.radians(LINK_TURN)  # it leaves the deck's edge turned north of B3's radial, already on its way to the east channel
+        out_dir = np.array([rad[0] * math.cos(a) - rad[1] * math.sin(a), rad[0] * math.sin(a) + rad[1] * math.cos(a)])
+        head = np.array([self.spur_at - out_dir * 0.25, self.spur_at + out_dir * 0.6])
+        self._branch("link", None, head, [G(8.0, -0.5)], "east", G(11.3, 5.2), width=1.15, start_level=float(DECK_Z), lead=(None, 6.0), run=(0.5, 0.5))
+        self.edging_spots.append(("link", "start", "deck"))
+        self._eddy()
+        self._confluence()
+        self._hide()
+        self._deck_wave()
+        self._stones()
+        tip = lambda ch, at: next((j["tip"] for j in self.joins if j["channel"] == ch and j["at"] == at), None)  # noqa: E731
+        self.moved = [
+            {"what": "the stem's start", "brief": [5.0, -23.4], "used": [5.6, -28.0],
+             "why": "run on to the garden's edge, so that the west channel can peel off it with the 9 m lead a parting under 25 degrees needs"},
+            {"what": "where the west channel peels off", "brief": [4.5, -19.0], "used": {"leaves_the_stem": [5.3, -26.0], "island_tip": tip("west", "start")},
+             "why": "a tangential parting at 25 degrees: the gravel separates (the island's tip) about 9 m after the lines part"},
+            {"what": "west channel guide", "brief": [0.0, -15.5], "used": [-0.2, -14.2], "why": "the long lead off the stem arrives further north; moved to keep the bend at 4 m or more"},
+            {"what": "west channel guide", "brief": [-5.0, -12.5], "used": [-4.4, -11.9], "why": "the same: an even curve onto the bog's edge"},
+            {"what": "west channel's far swing", "brief": [-14.0, 1.5], "used": [[-13.7, -0.2], [-14.4, 2.6]], "why": "two guides, so the far swing is a long even curve at r 14"},
+            {"what": "the deck's first metre at B1", "brief": [-1.7, -6.6], "used": np.round(self.walk[0], 2).tolist(),
+             "why": "turned 30 degrees to the south-south-east so that the centre channel runs into it without a hook (its tightest bend 4.3 m)"},
+            {"what": "the cross link", "brief": "from B3 (5.7, -0.9) east, curving north into the east channel just upstream of the eddy",
+             "used": {"leaves_the_deck": np.round(self.spur_at, 2).tolist(), "turned_deg": LINK_TURN, "island_tip": tip("link", "east")},
+             "why": "it leaves the deck's outer edge turned 25 degrees north of B3's radial; its gravel merges with the east channel's opposite the eddy's peel"},
+            {"what": "the confluence", "brief": [-1.5, 15.0], "used": np.round(self.K, 2).tolist(),
+             "why": "the channels gather over 8 m: west and east run in beside the north channel as braids and merge with it at (-4.2, 22.0) and (-2.3, 18.0)"},
+            {"what": "the third bog pool", "brief": None, "used": np.round(self.bog_pools[2]["centre"], 2).tolist(), "why": "moved 0.9 m north-west, clear of the hide's leaf"},
+        ]
+        for name, p in self.paths.items():  # timber edging rises out of the ground before every boardwalk
+            for r in _runs(p["boardwalk"] > 0.01):
+                self.edging_spots.append((name, float(p["s"][r[0]]), "boardwalk"))
+                self.edging_spots.append((name, float(p["s"][r[-1]]), "boardwalk"))
+
+    # --- building a channel ---------------------------------------------------------------
+
+    def _line(self, guides, sigma=1.0, head=None, tail=None, run=1.5):
+        """One smooth centreline through guide points, sampled every STEP. `head` and `tail` are drawn stretches to start
+        and end with, kept as they are (another channel's centreline and a lead off it); between them the line runs
+        straight between the guides, on from the head and in to the tail along their own headings for `run` metres, and
+        is then eased: a Gaussian first, then again only where a bend is still tighter than R_PATH."""
+        g = [np.asarray(q, float) for q in guides]
+        run = max(run, 3.0 * sigma)  # as long as the easing's reach, so the eased ends keep the protected headings
+        if head is not None:
+            head = np.asarray(head, float)
+            th = _unit(head[-1] - head[-2])
+            g = [head[-1], head[-1] + th * run] + g
+        if tail is not None:
+            tail = np.asarray(tail, float)
+            tt = _unit(tail[1] - tail[0])
+            g = g + [tail[0] - tt * run, tail[0]]
+        free, _ = resample(np.array(g), STEP / 2)
+        free, _ = resample(free, STEP)
+        nh = len(head) - 1 if head is not None else 0
+        nt = len(tail) - 1 if tail is not None else 0
+        # the free part is eased on its own: odd reflection keeps its ends and their headings, which are the protected ones
+        free = _ease(free, sigma)
+        full = np.vstack(([head[:-1]] if nh else []) + [free] + ([tail[1:]] if nt else []))
+        n = len(full)
+        idx = np.arange(n)
+        ramp = max(int(0.5 * run / STEP), 2)
+        keep = np.ones(n)  # 1 where the line may move: 0 on the head and tail, rising over `ramp` samples into the free part
+        if nh:
+            keep *= smooth(nh - (4 if nh > 32 else 0), nh + ramp, idx)  # a lead's last metre may give a little
+        if nt:
+            keep *= smooth(n - 1 - nt + (4 if nt > 32 else 0), n - 1 - nt - ramp, idx)
+        out = full
+        k = 0.75 / STEP
+        ker = np.exp(-0.5 * (np.arange(-int(3 * k), int(3 * k) + 1) / k) ** 2)
+        best = np.inf
+        for it in range(150):
+            kap = np.abs(curvature(out))
+            bad = kap > 1.0 / (R_PATH * 1.03)
+            if not bad.any():
+                break
+            if it % 10 == 0:
+                if kap.max() > best * 0.98:
+                    break  # not easing any further: leave it and let the check report it
+                best = kap.max()
+            wgt = np.clip(np.convolve(np.pad(bad.astype(float), len(ker) // 2), ker, mode="valid") * 1.5, 0, 1) * keep
+            wgt[0] = wgt[-1] = 0.0
+            out = out + wgt[:, None] * (_ease(out, 0.5) - out)
+        pts, _ = resample(out, STEP)
+        return pts
+
+    def _s_near(self, name, p):
+        hp = self.paths[name]
+        return float(hp["s"][int(np.argmin(np.hypot(*(hp["points"] - p).T)))])
+
+    def _branch(self, name, host, near, guides, into, into_near, width=1.5, start_level=None, share=1.5, lead=(None, None), run=(RUN_ON, RUN_ON)):
+        """A channel that leaves `host` (sharing its centreline for `share` metres) and runs into `into` the same way.
+        Over a lead either end it draws away from (or in to) the other line as a parabola in that line's own frame, out
+        to just past where their gravel parts, so that the two lines part (or meet) at about 23 degrees and leave a
+        pointed island between them: the lead is LEAD_K times that offset. With host None, `near` is the line's start."""
+        pre, post = [], []
+
+        def lead_pts(other, s_at, sign, guide, L, run_on):
+            p, d, nl, hw, lev = self.path_frame(other, s_at)
+            side = 1.0 if np.dot(nl, np.asarray(guide) - p) > 0 else -1.0
+            y_end = hw + width / 2 + LEAD_PAST
+            L = L or LEAD_K * y_end
+            out = []
+            for f in np.linspace(STEP / L, 1.0, max(int(L / STEP), 2)):
+                q, dq, nq, hq, _ = self.path_frame(other, s_at + sign * f * L)
+                out.append(q + nq * side * y_end * f * f)
+            return np.array(out)
+        if host is None:
+            head = np.asarray(near, float)
+        else:
+            s0 = self._s_near(host, near)
+            hp = self.paths[host]
+            head = hp["points"][(hp["s"] >= s0 - share) & (hp["s"] <= s0)]
+            start_level = self.level_at(host, head[-1])
+            head = np.vstack([head, lead_pts(host, s0, 1.0, guides[0], lead[0], run[0])])
+        s1 = self._s_near(into, into_near)
+        ip = self.paths[into]
+        tail = ip["points"][(ip["s"] >= s1) & (ip["s"] <= s1 + share)]
+        tail = np.vstack([lead_pts(into, s1, -1.0, guides[-1], lead[1], run[1])[::-1], tail])
+        pts = self._line(list(guides), sigma=1.0, head=head, tail=tail, run=max(run[0], 0.5))
+
+        def w(s, L):
+            return width + 0.08 * np.sin(2 * np.pi * s / 11.0 + len(name))
+        self._path(name, pts, start_level=start_level, end_level=self.level_at(into, tail[0]), width=w)
+        for end, other in (("start", host), ("end", into)):
+            if other is not None:
+                self.joins.append(self._island(name, other, end))
+
+    def _island(self, name, other, end):
+        """Where a channel's gravel parts from (or meets) another's: the island's tip, the angle between the two
+        centrelines there, and the width of gravel at the parting."""
+        a, b = self.paths[name], self.paths[other]
+        pts, s, hw = a["points"], a["s"], a["width"] / 2
+        d, t, _ = to_polyline(pts[:, 0], pts[:, 1], b["points"])
+        hwb = np.interp(t * b["s"][-1], b["s"], b["width"]) / 2
+        gap = d - hw - hwb
+        order = range(len(s)) if end == "start" else range(len(s) - 1, -1, -1)
+        k = next((i for i in order if gap[i] > 0.0), None)
+        if k is None:
+            return {"channel": name, "with": other, "at": end, "tip": None}
+        ta = _unit(pts[min(k + 1, len(pts) - 1)] - pts[max(k - 1, 0)])
+        j = int(np.clip(np.searchsorted(b["s"], t[k] * b["s"][-1]), 1, len(b["s"]) - 1))
+        tb = _unit(b["points"][j] - b["points"][j - 1])
+        ang = math.degrees(math.acos(float(np.clip(abs(np.dot(ta, tb)), -1, 1))))
+        return {"channel": name, "with": other, "at": end, "tip": np.round(pts[k], 2).tolist(), "angle_deg": round(ang, 1),
+                "metres_shared_before_tip": round(float(s[k] if end == "start" else s[-1] - s[k]), 1)}
+
+    def _path(self, name, pts, start_level=None, end_level=None, width=None):
+        pts, s = resample(np.asarray(pts, float), STEP)
+        L = float(s[-1])
+        w = np.asarray(width(s, L) if callable(width) else np.full(len(s), width or PATH_W), float)
+        t = np.gradient(pts, axis=0)
+        t /= np.linalg.norm(t, axis=1)[:, None]
+        nl = np.stack([-t[:, 1], t[:, 0]], -1)
+        f = self.fields(pts[:, 0], pts[:, 1], upto="deck")
+        g = f["h"]
+        k = int(2.0 / STEP)
+        g = np.convolve(np.pad(g, k, mode="edge"), np.ones(2 * k + 1) / (2 * k + 1), mode="valid")
+        # wet ground under the line or either edge: the channel becomes a boardwalk there, and on for a metre either side
+        wet = (f["bog_q"] < 1.12) | (f["d_swale"] < 1.0)
+        for side in (1, -1):
+            e = pts + nl * (side * w / 2)[:, None]
+            fe = self.fields(e[:, 0], e[:, 1], upto="prebog")
+            wet |= (fe["bog_q"] < 1.05) | (fe["d_swale"] < 0.8)
+        wet = _close(wet, int(5.0 / STEP), int(1.0 / STEP))
+        ramp = int(2.0 / STEP)
+        boardwalk = np.clip(np.convolve(np.pad(wet.astype(float), ramp, mode="edge"), np.ones(2 * ramp + 1) / (2 * ramp + 1), mode="valid") * 2.0, 0, 1)
+        wet_floor = np.minimum(f["h"], g)
+        floor = np.convolve(np.pad(wet_floor, 6, mode="edge"), np.ones(13) / 13, mode="valid")
+        raise_to = np.maximum(g + 0.025, floor + 0.30)
+        level = g + 0.025 + (raise_to - g - 0.025) * boardwalk
+        if start_level is not None:
+            level += (start_level - level[0]) * (1 - smooth(0.0, 5.0, s))
+        if end_level is not None:
+            level += (end_level - level[-1]) * (1 - smooth(0.0, 5.0, L - s))
+        level = _grade(level, s, start_level, end_level)
+        self.paths[name] = {"points": pts, "s": s, "level": level, "boardwalk": boardwalk, "width": w}
 
     def path_frame(self, name, s):
-        """Point, unit tangent, left normal, half width and level at s metres along a path."""
+        """Point, unit tangent, left normal, half width and level at s metres along a path (the tangent eased between
+        samples, so that offsets from it are smooth)."""
         hp = self.paths[name]
         ss = hp["s"]
         i = int(np.clip(np.searchsorted(ss, s), 1, len(ss) - 1))
-        f = (s - ss[i - 1]) / (ss[i] - ss[i - 1])
+        f = float(np.clip((s - ss[i - 1]) / (ss[i] - ss[i - 1]), 0.0, 1.0)) if 0 <= s <= ss[-1] else (s - ss[i - 1]) / (ss[i] - ss[i - 1])
         p = hp["points"][i - 1] + f * (hp["points"][i] - hp["points"][i - 1])
-        d = hp["points"][i] - hp["points"][i - 1]
-        d /= np.linalg.norm(d)
+        tg = hp.get("tangent")
+        if tg is None:
+            tg = np.gradient(hp["points"], axis=0)
+            tg /= np.linalg.norm(tg, axis=1)[:, None]
+            hp["tangent"] = tg
+        fc = min(max(f, 0.0), 1.0)
+        d = _unit(tg[i - 1] * (1 - fc) + tg[i] * fc)
         return p, d, np.array([-d[1], d[0]]), float(np.interp(s, ss, hp["width"])) / 2, float(np.interp(s, ss, hp["level"]))
-
-    def serpentine_curve(self, step=0.05):
-        """The S of the serpentine bench along the north walk's outer edge: points, the direction a sitter faces, seat height,
-        how far the edge has lifted (0..1) and how much back there is (0..1), at each step."""
-        sp = self.serpentine
-        out = {"points": [], "inward": [], "level": [], "seat_h": [], "lift": [], "back": [], "offset": []}
-        s0, s1 = sp["s0"], sp["s1"]
-        for s in np.arange(s0 - 2.0, s1 + 2.0 + 1e-9, step):
-            p, d, n, hw, lev = self.path_frame(sp["path"], s)
-            if np.dot(n, p - self.c) < 0:
-                n = -n  # the outer (north) side
-            e = smooth(0.0, 1.6, s - s0) * smooth(0.0, 1.6, s1 - s)
-            eo = smooth(-2.0, 1.3, s - s0) * smooth(-2.0, 1.3, s1 - s)
-            wig = 0.32 + 0.3 * math.sin(2 * math.pi * (s - s0) / 6.0 - 0.9)
-            off = hw + 0.03 + eo * (0.42 + wig)  # the seat stands back from the gravel, its front swinging in and out
-            out["points"].append(p + n * off)
-            out["offset"].append(off - hw)
-            out["level"].append(lev)
-            out["seat_h"].append(0.40 + 0.05 * math.sin(2 * math.pi * (s - s0) / 6.3))
-            out["lift"].append(e)
-        pts = np.array(out["points"])
-        tang = np.gradient(pts, axis=0)
-        tang /= np.linalg.norm(tang, axis=1)[:, None]
-        inward = np.stack([-tang[:, 1], tang[:, 0]], -1)
-        if np.dot(inward[len(inward) // 2], self.c - pts[len(pts) // 2]) < 0:
-            inward = -inward
-        off = np.array(out["offset"])
-        mid = np.arange(len(off))
-        core = (mid > len(off) * 0.25) & (mid < len(off) * 0.75)
-        kb = int(np.argmax(np.where(core, off, -1)))  # the back stands in the deepest bend of the middle
-        sb = (mid - kb) * step
-        back = bump(sb / 1.3) ** 0.5 * (np.abs(sb) < 1.3)
-        out.update(points=pts, inward=inward, back=back, level=np.array(out["level"]), seat_h=np.array(out["seat_h"]), lift=np.array(out["lift"]), offset=off)
-        # tree stems: behind the inner bends, where the S swings back toward the path
-        trees = []
-        for k in range(1, len(off) - 1):
-            if off[k] < off[k - 1] and off[k] <= off[k + 1] and out["lift"][k] > 0.5:
-                trees.append(pts[k] - inward[k] * 1.1)
-        trees.append(pts[kb] - inward[kb] * 1.6)
-        out["trees"] = trees
-        return out
-
-    def hide_outline(self, n=40):
-        """The hide's leaf: two curves from the ends of its base on the boardwalk's edge, swelling out and meeting in a point."""
-        hd = self.hide
-        p, d, nrm, hw, lev = self.path_frame("north_west", hd["s"])
-        if np.dot(nrm, hd["toward"]) < 0:
-            nrm = -nrm
-        base_a = p + nrm * hw - d * 1.35
-        base_b = p + nrm * hw + d * 1.35
-        tip = hd["tip"]
-        t = np.linspace(0, 1, n)[:, None]
-        side = []
-        for b0, sgn in ((base_a, -1), (base_b, 1)):
-            ctrl = b0 + hd["reach"] * 1.6 + d * sgn * 0.75
-            side.append((1 - t) ** 2 * b0 + 2 * (1 - t) * t * ctrl + t * t * tip)
-        return np.vstack([side[0], side[1][::-1]])
 
     def level_at(self, name, p):
         hp = self.paths[name]
         return float(hp["level"][int(np.argmin(np.hypot(*(hp["points"] - p).T)))])
 
-    def eddy_points(self, u):
-        """The eddy's outline: an ellipse whose narrow end (u = pi) points back toward the Bower."""
-        u = np.asarray(u, float)
-        ax = self.eddy_ax
-        nx = np.array([-ax[1], ax[0]])
-        x = self.eddy_a * np.cos(u)
-        y = self.eddy_b * np.sin(u) * (0.55 + 0.45 * (1 + np.cos(u)) / 2)
-        return self.eddy_c[None, :] + x[:, None] * ax[None, :] + y[:, None] * nx[None, :]
+    def r_along(self, name, every=1.0):
+        """Distance from the Bower's centre along a channel, every `every` metres: (s, r)."""
+        hp = self.paths[name]
+        ss = np.arange(0.0, hp["s"][-1], every)
+        P = np.column_stack([np.interp(ss, hp["s"], hp["points"][:, 0]), np.interp(ss, hp["s"], hp["points"][:, 1])])
+        return ss, np.hypot(*(P - self.c).T)
 
-    def eddy_exit(self, u_deg):
-        """A point on the eddy's edge and the outward tangent a strand leaves along, bent a little away from the eddy."""
-        u = math.radians(u_deg)
-        p = self.eddy_points(np.array([u]))[0]
-        q = self.eddy_points(np.array([u + 0.02]))[0]
-        t = (q - p) / np.linalg.norm(q - p)
-        out = (p - self.eddy_c) / np.linalg.norm(p - self.eddy_c)
-        if u_deg < 0:
-            t = -t
-        t = t + 0.6 * out
-        return p - out * 0.4, t / np.linalg.norm(t)
+    # --- the seats, as plan lines for timber.py -----------------------------------------
+    #
+    # Every seat is the same thing: a ribbon of the floor's own strakes (SEAT_N of them) that leaves the floor and rises
+    # to SEAT_H over a ramp of two opposite arcs RAMP_L long, tilts back, and comes down the same way. A spec gives the
+    # ribbon's centreline, the unit `across` it (the side the seat falls toward when tilt is positive), the floor level
+    # under it, the seat's height above that floor and its tilt at every sample, and on which side (if any) a lattice
+    # back stands. timber.py makes the strakes, cradles and backs from it.
 
-    def confluence(self, guides, host, at):
-        """Guide points for a strand that ends by flowing into `host` near `at`: alongside for 2-3 m, then together,
-        leaving a pointed island of planting between them, like a river confluence."""
-        hp = self.paths[host]
-        k = int(np.argmin(np.hypot(*(hp["points"] - at).T)))
-        M = hp["points"][k]
-        t = hp["points"][min(k + 2, len(hp["points"]) - 1)] - hp["points"][max(k - 2, 0)]
-        t /= np.linalg.norm(t)
-        g = [np.asarray(p, float) for p in guides]
-        far = next((q for q in g[::-1] if np.hypot(*(q - M)) > 4.0), g[0])
-        if np.dot(t, M - far) < 0:  # the strand joins the host's flow in the direction it was already heading
-            t = -t
-        while len(g) > 2 and (np.hypot(*(g[-1] - M)) < 2.0 or np.dot(t, M - g[-1]) < 2.2):
-            g.pop()
-        n = np.array([-t[1], t[0]])
-        if np.dot(n, g[-1] - M) < 0:
-            n = -n
-        w = float(hp["width"][k]) / 2
-        L = float(np.clip(np.dot(t, M - g[-1]) - 1.0, 1.6, 5.2))  # alongside for as long as the approach allows
-        return g + [M - t * L + n * (w + 0.44 * L), M - t * 0.52 * L + n * (w + 0.16 * L), M - t * 0.17 * L + n * (w * 0.45), M + t * 0.9, M + t * 1.4]
+    def _ribbon(self, name, line, across, base_z, z, tilt, back, **extra):
+        line = np.asarray(line, float)
+        s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(line, axis=0).T))])
+        spec = {"line": line, "s": s, "across": np.asarray(across, float), "base_z": np.asarray(base_z, float), "z": np.asarray(z, float),
+                "tilt_deg": np.asarray(tilt, float), "back": np.asarray(back, float)}
+        spec.update(extra)
+        self.seat_specs[name] = spec
+        return spec
 
-    def _stones(self, R):
+    def _eddy(self):
+        """The sun eddy on the east channel's outer bank: the ribbon peels off the path's edge going downstream and spirals
+        inward, its curvature growing from 1/6 to 1/EDDY_R_IN, then narrows by taper cuts to a point and sinks. The gravel
+        pocket it holds opens to the south-west."""
+        ep = self.paths["east"]
+        sp = self._s_near("east", np.array([12.15, 0.2]))
+        p, d, nl, hw, lev = self.path_frame("east", sp)
+        right = -nl
+        # curvature growing from 1/6 to 1/EDDY_R_IN over L1, then held until the ribbon has turned EDDY_TURN degrees
+        L1 = 7.0
+        L2 = (math.radians(EDDY_TURN) - L1 * (1 / 6.0 + 1 / EDDY_R_IN) / 2) * EDDY_R_IN
+        ss = np.arange(0.0, L1 + L2 + 1e-9, 0.04)
+        kap = np.where(ss < L1, 1 / 6.0 + (1 / EDDY_R_IN - 1 / 6.0) * ss / L1, 1 / EDDY_R_IN)
+        th0 = math.atan2(d[1], d[0])
+        th = th0 - np.concatenate([[0.0], np.cumsum((kap[1:] + kap[:-1]) / 2 * np.diff(ss))])  # turning right
+        start = p + right * (hw + SEAT_W / 2)
+        line = start + np.column_stack([np.concatenate([[0.0], np.cumsum(np.cos(th[:-1]) * np.diff(ss))]),
+                                        np.concatenate([[0.0], np.cumsum(np.sin(th[:-1]) * np.diff(ss))])])
+        across = np.column_stack([-np.sin(th), np.cos(th)])  # left of the way it runs: the outside of the spiral
+        Ltot = float(ss[-1])
+        g = self.fields(line[:, 0], line[:, 1], upto="deck")["h"]
+        self.eddy_level = lev
+        z = seat_profile(ss, 0.0, Ltot - 0.3, sink_end=0.06, L_down=3.0)
+        ends = [Ltot - 0.3 - 0.75 * k for k in range(SEAT_N)][::-1]  # the outer strakes end first, the front one last
+        full = (z > SEAT_H - 0.03)
+        back = np.where(full & (ss > 1.6) & (ss < ends[0] - 1.6), 1.0, 0.0)
+        self._ribbon("eddy", line, across, np.full(len(ss), lev), z, TILT * z / SEAT_H, back,
+                     strake_ends=ends, taper_len=0.9, peel=(float(sp), "east", "right"))
+        front = line - across * (SEAT_W / 2)
+        tip = front[-1]
+        # the pocket: inside the front edge, closed back along the path's east edge
+        k_close = self._s_near("east", tip)
+        q, dq, nq, hq, _ = self.path_frame("east", min(k_close, sp))
+        edge_back = [self.path_frame("east", s_)[0] - self.path_frame("east", s_)[2] * (self.path_frame("east", s_)[3] - 0.05)
+                     for s_ in np.linspace(min(k_close, sp - 1.0), sp, 8)]
+        # the open side: not a straight cut but a soft curve drawn in toward the pocket, from the tip to the path's edge
+        a_, b_ = front[-1], np.array(edge_back[0])
+        ctrl = (a_ + b_) / 2 + (front.mean(0) - (a_ + b_) / 2) * 0.35
+        u_ = np.linspace(0, 1, 12)[1:-1, None]
+        mouth = (1 - u_) ** 2 * a_ + 2 * u_ * (1 - u_) * ctrl + u_ ** 2 * b_
+        outline = np.vstack([front[::5], mouth, np.array(edge_back)])
+        self.places["eddy"] = {"outline": outline, "level": lev, "surface": "bound gravel",
+                               "note": "the sun eddy: a pocket held by a ribbon of seat that peels off the east channel's outer edge and spirals in"}
+        self.eddy_c = outline.mean(0)
+        self.edging_spots.append(("east", float(sp), "seat", "right"))
+
+    def _gravel_edge(self, p, dirn, clear=0.15):
+        """From p, step along dirn until clear of every channel's gravel by `clear`: the point just outside the edge."""
+        dirn = _unit(dirn)
+        for k in range(200):
+            q = p + dirn * (0.05 * k)
+            if all(float(to_polyline(q[0:1], q[1:2], hp["points"])[0][0]) - float(np.max(hp["width"])) / 2 > clear - 1e-9
+                   for hp in self.paths.values()):
+                return q
+        return p
+
+    def _confluence(self):
+        """The confluence under the north trees, where the channels have gathered into one wide stream: the serpentine
+        stands on its east bank, a true S of seat whose back changes sides at the middle. Its west bay, back to the north,
+        faces south-south-west to the Bower over a lobe of gravel open to the stream; its east bay, back to the south, faces
+        out to the north-north-east over a lobe of its own. The middle is flat and backless, and is where one steps from one
+        lobe to the other."""
+        L = 11.0
+        kap0 = 1.0 / SERP_R
+        chord = _unit(np.array([0.93, -0.37]))
+        thc = math.atan2(chord[1], chord[0])
+        ss = np.arange(0.0, L + 1e-9, 0.04)
+        th = thc + kap0 * L / (2 * np.pi) - kap0 * L / (2 * np.pi) * (1 - np.cos(2 * np.pi * ss / L))
+        rel = np.column_stack([np.concatenate([[0.0], np.cumsum(np.cos(th[:-1]) * np.diff(ss))]),
+                               np.concatenate([[0.0], np.cumsum(np.sin(th[:-1]) * np.diff(ss))])])
+        # the west end ramps up out of the stream's east edge, a little past the confluence
+        sw = self._s_near("north", self.K) + 2.4
+        p, d, nl, hw, lev = self.path_frame("north", sw)
+        start = self._gravel_edge(p, -nl, clear=-0.05)
+        line = start + rel
+        across = np.column_stack([-np.sin(th), np.cos(th)])  # left of travel: north-ish
+        base = np.full(len(ss), lev)
+        self.K_level = lev
+        z = seat_profile(ss, 0.0, L)
+        mid = L / 2
+        tilt = TILT * np.clip((mid - ss) / 0.8, -1, 1) * z / SEAT_H  # falls to the north in the west bay, to the south in the east
+        backs = np.where(ss < mid - 0.8, 1.0, np.where(ss > mid + 0.8, -1.0, 0.0))
+        self._ribbon("serpentine", line, across, base, z, tilt, backs, crossover=(mid - 0.8, mid + 0.8))
+        nrm = np.array([-chord[1], chord[0]])  # north-north-east
+        km = int(np.searchsorted(ss, mid))
+        # the west lobe: from the stream's edge along the west bay's front (south side) to the crossover, and back in a
+        # broad curve to the stream's edge further south
+        front_w = (line - across * (SEAT_W / 2 + 0.02))[:km + 1]
+        s_a = sw - 3.6
+        pa, da, na, ha, _ = self.path_frame("north", s_a)
+        a_pt = self._gravel_edge(pa, -na, clear=-0.25)
+        c_pt = front_w[-1]
+        arc = catmull([c_pt, c_pt - nrm * 1.3 - chord * 1.4, (c_pt + a_pt) / 2 - nrm * 1.5, a_pt], 10)
+        west = np.vstack([front_w[::5], arc[1:], (start - nrm * 0.3)[None, :]])
+        self.places["confluence"] = {"outline": west, "level": lev, "surface": "bound gravel",
+                                     "note": "the serpentine's west bay: a lobe of the gathered stream, facing the Bower"}
+        # the east lobe: along the east bay's front (north side) from the crossover to the east end, and round
+        front_e = (line + across * (SEAT_W / 2 + 0.02))[km:]
+        e_end = line[-1]
+        lobe = catmull([e_end + chord * 0.6, e_end + nrm * 2.0 - chord * 0.4, (front_e[0] + e_end) / 2 + nrm * 2.4,
+                        front_e[0] + nrm * 1.0 + chord * 0.2, front_e[0]], 10)
+        east = np.vstack([front_e[::5], lobe[:-1]])
+        self.places["confluence_out"] = {"outline": east, "level": lev, "surface": "bound gravel",
+                                         "note": "the serpentine's east bay: a lobe facing out to the north-north-east, reached over the flat middle of the seat"}
+
+    def _hide(self):
+        """The hide, grown off the west channel's boardwalk out into the bog like a leaf off a stem: a leaf of platform
+        LEAF_L from its broad base at the boardwalk's edge to its pointed far tip, a hood of ARCH_N arches each in its own
+        plane, springing from two bundled feet at the leaf's ends and leaning from ARCH_PHI[0] to ARCH_PHI[1] degrees off
+        the vertical toward the leaf's back, and a ribbon of seat along the back edge under the low arches. The open side
+        faces the bog's pools. The arches stand beside the boardwalk, never over it."""
+        # it grows west into the bog's south-western lobe from the boardwalk's outer edge, its back to the meadow and its
+        # open side to the bog, the pools and the Bower beyond
+        G = lambda x, y: np.array([x, y], float)  # noqa: E731
+        sm = self._s_near("west", G(-8.9, -8.9))
+        p, d, nl, hw, lev = self.path_frame("west", sm)
+        side = nl if np.dot(nl, G(-14.7, -8.4) - p) > 0 else -nl
+        f0 = p + side * (hw + 0.15)
+        along = _unit(G(-14.7, -8.4) - f0)
+        f1 = f0 + along * LEAF_L
+        left = np.array([-along[1], along[0]])
+        out = -left if np.dot(left, self.c - f0) > 0 else left  # the back: away from the Bower
+        axis_mid = (f0 + f1) / 2
+        feet = [f0, f1]
+        R = ((LEAF_L / 2) ** 2 + ARCH_RISE ** 2) / (2 * ARCH_RISE)
+        phis = np.linspace(ARCH_PHI[0], ARCH_PHI[1], ARCH_N)
+        xs = np.linspace(-LEAF_L / 2, LEAF_L / 2, 121)
+        rho = np.sqrt(np.maximum(R * R - xs ** 2, 0.0)) - (R - ARCH_RISE)
+        # the seat: a crescent along the back, concave toward the open side, its back edge in under the low arches
+        Rr = 5.0
+        x = np.linspace(-2.6, 2.75, 135)
+        off_c = 1.85 - SEAT_W / 2 - (Rr - SEAT_W / 2 - np.sqrt((Rr - SEAT_W / 2) ** 2 - x ** 2))
+        line = axis_mid[None, :] + along[None, :] * x[:, None] + out[None, :] * off_c[:, None]
+        tg = np.gradient(line, axis=0)
+        tg /= np.linalg.norm(tg, axis=1)[:, None]
+        across = np.stack([-tg[:, 1], tg[:, 0]], -1)
+        across *= np.sign(np.einsum("ij,j->i", across, out))[:, None]
+        ss = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(line, axis=0).T))])
+        z = seat_profile(ss, 0.0, ss[-1])
+        self._ribbon("hide", line, across, np.full(len(x), lev), z, TILT * z / SEAT_H, np.zeros(len(x)))
+        # the leaf: its back side reaches past the seat or the lowest arch, its open side about 1.35 m; broad at the
+        # base where it meets the boardwalk, pointed at the far tip
+        back_edge = line + across * (SEAT_W / 2)
+        reach_seat = np.interp(xs, x, np.einsum("ij,j->i", back_edge - axis_mid, out), left=0.0, right=0.0) + 0.12
+        reach_arch = rho * math.sin(math.radians(ARCH_PHI[1])) + 0.10
+        u = (xs + LEAF_L / 2) / LEAF_L  # 0 at the base, 1 at the far tip
+        tip = np.clip((1.0 - u) / 0.22, 0, 1) ** 0.6
+        back = np.maximum(np.maximum(reach_seat, reach_arch), 1.1) * tip
+        front = (1.1 + 0.25 * np.sin(np.pi * np.clip(u / 0.7, 0, 1))) * tip
+        outer = axis_mid[None, :] + along[None, :] * xs[:, None] + out[None, :] * back[:, None]
+        inner = axis_mid[None, :] + along[None, :] * xs[:, None] - out[None, :] * front[:, None]
+        base = [axis_mid - along * (LEAF_L / 2 + 0.13) - out * 1.1, axis_mid - along * (LEAF_L / 2 + 0.13) + out * back[0]]
+        outline = np.vstack([base[0][None, :], inner, outer[::-1], base[1][None, :]])
+        self.hide = {"s": sm, "level": lev, "axis_mid": axis_mid, "along": along, "out": out, "feet": feet, "arch_R": R, "arch_rise": ARCH_RISE,
+                     "arch_phi_deg": phis.tolist(), "leaf_x": xs, "leaf_back": back, "leaf_front": front,
+                     "outline": outline, "path": "west", "half_width_path": hw, "tip": f1}
+
+    def _deck_wave(self):
+        """The deck's bench: its outer five strakes lifting into a ribbon of seat along the swell, facing the pool."""
+        s0, s1 = DECK_WAVE
+        sel = (self.walk_s >= s0) & (self.walk_s <= s1)
+        line = self.deck_oe[sel] + self.deck_oe_n[sel] * (0.01 + SEAT_W / 2)
+        line, sl = resample(line, 0.04)
+        ss = s0 + sl / sl[-1] * (s1 - s0)
+        nn = np.gradient(line, axis=0)
+        nn /= np.linalg.norm(nn, axis=1)[:, None]
+        nn = np.stack([-nn[:, 1], nn[:, 0]], -1)
+        z0 = np.interp(ss, self.walk_s, self.deck_level)
+        z = seat_profile(sl, 0.0, sl[-1])
+        # the back reaches out over the ramps a little, so that its end feet stand where the seat is still low
+        back = np.where((sl > 1.2) & (sl < sl[-1] - 1.2), 1.0, 0.0)
+        self._ribbon("deck_wave", line, -nn, z0, z, TILT * z / SEAT_H, back, deck_s=ss)
+
+    def _stones(self):
         rng = np.random.default_rng(12)
         self.seat = self.basin + np.array([math.cos(math.radians(22)), math.sin(math.radians(22))]) * 0.85
-        target = R(2.0, 2.6)
+        target = np.array([2.0, 2.6]) + self.c
         i = int(np.argmin(np.hypot(*(self.walk - target).T)))
         p, n, hi, ho, z = self.deck_frame(self.walk_s[i])
         start = p + n * (hi + 0.45) if np.dot(n, self.seat - p) > 0 else p - n * (ho + 0.45)
         b6 = self.bay_mid["B6"]
+        # over the ridge and down into the west channel where it comes in close
+        sj = self._s_near("west", np.array([-5.8, 8.6]))
+        pj, dj, nj, hj, lj = self.path_frame("west", sj)
+        if np.dot(nj, b6 - pj) < 0:
+            nj = -nj
+        end = pj + nj * (hj + 0.25)
         guides = [start, (start + self.seat) / 2 + np.array([0.0, 0.25]), self.seat + (start - self.seat) / np.linalg.norm(start - self.seat) * 0.9,
-                  self.seat + np.array([-0.2, 0.9]), b6, R(-3.6, 5.6), R(-5.2, 8.6), R(-6.1, 9.9)]
+                  self.seat + np.array([-0.2, 0.9]), b6, b6 + np.array([-1.1, 1.0]), (b6 + end) / 2 + np.array([0.3, 0.6]), end]
         line, s = resample(catmull(guides, 16), 0.05)
         out, pos = [], 0.0
         while pos < s[-1]:
@@ -521,51 +913,6 @@ class Site:
             pos += rng.uniform(0.6, 0.68)
         self.stones = out
         self.stones_line = line
-
-    def _path(self, name, pts, start_level=None, end_level=None, width=(1.5, 1.9), boardwalk_between=None, merges_at=()):
-        pts, s = resample(pts, 0.25)
-        # ease the line: no bend tighter than a walker's, the two ends kept where they are (odd reflection keeps their heading)
-        k = 5
-        ker = np.exp(-0.5 * (np.arange(-3 * k, 3 * k + 1) / k) ** 2)
-        ker /= ker.sum()
-        pad = 3 * k
-        ext = np.vstack([2 * pts[0] - pts[pad:0:-1], pts, 2 * pts[-1] - pts[-2:-pad - 2:-1]])
-        pts = np.column_stack([np.convolve(ext[:, j], ker, mode="valid") for j in range(2)])
-        pts, s = resample(pts, 0.25)
-        f = self.fields(pts[:, 0], pts[:, 1], upto="deck")
-        g = f["h"]
-        k = 9  # about 2 m either side
-        g = np.convolve(np.pad(g, k, mode="edge"), np.ones(2 * k + 1) / (2 * k + 1), mode="valid")
-        boardwalk = np.zeros(len(s))
-        level = g + 0.025
-        if boardwalk_between is not None:
-            i0 = int(np.argmin(np.hypot(*(pts - boardwalk_between[0]).T)))
-            i1 = int(np.argmin(np.hypot(*(pts - boardwalk_between[1]).T)))
-            i0, i1 = min(i0, i1), max(i0, i1)
-            wet = np.zeros(len(s))
-            wet[i0:i1 + 1] = 1.0
-            ramp = int(2.5 / 0.25)
-            boardwalk = np.clip(np.convolve(np.pad(wet, ramp, mode="edge"), np.ones(2 * ramp + 1) / (2 * ramp + 1), mode="valid") * 2.0, 0, 1)
-            wet_floor = np.minimum(f["h"], g)
-            floor = np.convolve(np.pad(wet_floor, 6, mode="edge"), np.ones(13) / 13, mode="valid")
-            raise_to = np.maximum(g + 0.025, floor + 0.30)
-            level = g + 0.025 + (raise_to - g - 0.025) * boardwalk
-        if start_level is not None:
-            level += (start_level - level[0]) * (1 - smooth(0.0, 5.0, s))
-        if end_level is not None:
-            level += (end_level - level[-1]) * (1 - smooth(0.0, 5.0, s[-1] - s))
-        step = MAX_GRADE * 0.25
-        for _ in range(6):
-            for i in range(1, len(level)):
-                level[i] = np.clip(level[i], level[i - 1] - step, level[i - 1] + step)
-            for i in range(len(level) - 2, -1, -1):
-                level[i] = np.clip(level[i], level[i + 1] - step, level[i + 1] + step)
-        w0, w1 = width
-        w = (w0 + w1) / 2 + (w1 - w0) / 2 * np.sin(2 * np.pi * s / 9.0 + len(name))  # the width breathes
-        for m in merges_at:  # and swells where another strand flows in
-            dm = np.hypot(*(pts - m).T)
-            w = w + (2.4 - w) * (1 - smooth(0.5, 3.0, dm)) * 0.8
-        self.paths[name] = {"points": pts, "s": s, "level": level, "boardwalk": boardwalk, "width": w}
 
 
     # --- the height function ----------------------------------------------------------
@@ -667,33 +1014,39 @@ class Site:
             out["h"] = h * pier
             return out
         # the paths: bound gravel 2.5 cm proud, the ground graded to it; the boardwalk leaves the wet ground alone.
-        # d_path is reported as the distance to the nearest path EDGE plus PATH_W / 2, so that rules written for a 1.5 m path hold
+        # d_path is reported as the distance to the nearest path EDGE plus PATH_W / 2, so that rules written for a 1.5 m path
+        # hold; d_edge2 is the distance to the edge of the next nearest channel or place (an island lies between the two)
         near_edge = np.full(x.shape, np.inf)
+        second = np.full(x.shape, np.inf)
+
+        def take(e):
+            nonlocal near_edge, second
+            second = np.where(e < near_edge, near_edge, np.minimum(second, e))
+            near_edge = np.minimum(near_edge, e)
         for path in self.paths.values():
-            dpth, tpth, _ = to_polyline(x, y, path["points"], reach=3.0)
+            dpth, tpth, _ = to_polyline(x, y, path["points"], reach=3.5)
             if not np.isfinite(dpth).any():
                 continue
             ss = tpth * path["s"][-1]
             hw = np.interp(ss, path["s"], path["width"]) / 2
-            near_edge = np.minimum(near_edge, dpth - hw)
+            take(dpth - hw)
             level = np.interp(ss, path["s"], path["level"])
             bw = np.interp(ss, path["s"], path["boardwalk"])
             w = (1 - smooth(hw, hw + 1.2, dpth)) * (1 - bw)
             w = np.where(np.isfinite(dpth), w, 0.0)
             h = h * (1 - w) + (level - 0.025) * w
-        if hasattr(self, "eddy_outline"):
-            de, _, _ = to_polyline(x, y, np.vstack([self.eddy_outline, self.eddy_outline[:1]]), reach=3.0)
-            inside = inside_polygon(x, y, self.eddy_outline)
+        for pl in getattr(self, "places", {}).values():
+            ol = np.asarray(pl["outline"])
+            de, _, _ = to_polyline(x, y, np.vstack([ol, ol[:1]]), reach=3.0)
+            inside = inside_polygon(x, y, ol)
             de = np.where(inside, -np.where(np.isfinite(de), de, 3.0), de)
-            near_edge = np.minimum(near_edge, de)
+            take(de)
             w = np.where(np.isfinite(de), 1 - smooth(0.0, 1.2, de), 0.0)
-            h = h * (1 - w) + (self.sun_level - 0.025) * w
-        else:
-            de = np.full(x.shape, np.inf)
+            h = h * (1 - w) + (pl["level"] - 0.025) * w
         if hasattr(self, "stones_line"):
             dst, _, _ = to_polyline(x, y, self.stones_line, reach=1.5)
             near_edge = np.minimum(near_edge, dst - 0.4)
-        out.update(d_path=near_edge + PATH_W / 2, d_edge=near_edge, d_sun=de)
+        out.update(d_path=near_edge + PATH_W / 2, d_edge=near_edge, d_edge2=second)
         out["h"] = h * pier
         return out
 
@@ -748,10 +1101,16 @@ if __name__ == "__main__":
     t0 = time.time()
     site = Site(load_design())
     print(f"site set out in {time.time() - t0:.1f} s")
-    for name, p in [("pier P1", site.piers["P1"]), ("basin", site.basin), ("hummock", site.hummock), ("pc", site.pc), ("bog", site.bog), ("B8 mid", site.bay_mid["B8"]), ("sun", site.sun)]:
+    for name, p in [("pier P1", site.piers["P1"]), ("basin", site.basin), ("hummock", site.hummock), ("pc", site.pc), ("bog", site.bog), ("B8 mid", site.bay_mid["B8"])]:
         print(f"{name:10s} ({p[0]:6.2f},{p[1]:6.2f})  h={site.h1(*p):6.3f}")
     for name, path in site.paths.items():
         grade = np.abs(np.diff(path["level"])) / np.diff(path["s"])
-        print(f"path {name}: {path['s'][-1]:.1f} m, level {path['level'].min():.2f}..{path['level'].max():.2f}, steepest 1 in {1 / max(grade.max(), 1e-6):.0f}, boardwalk {np.sum(path['boardwalk'] > 0.99) * 0.25:.1f} m")
+        k = curvature(path["points"])
+        print(f"path {name}: {path['s'][-1]:.1f} m, width {path['width'].min():.2f}..{path['width'].max():.2f}, level {path['level'].min():.2f}..{path['level'].max():.2f}, "
+              f"steepest 1 in {1 / max(grade.max(), 1e-6):.0f}, tightest bend {1 / np.abs(k).max():.1f} m, boardwalk {np.sum(path['boardwalk'] > 0.99) * STEP:.1f} m")
+    for j in site.joins:
+        print("join", j)
+    for name in ("west", "east"):
+        ss, r = site.r_along(name, 2.0)
+        print(f"r along {name}:", " ".join(f"{v:.1f}" for v in r))
     print("deck", f"{site.walk_s[-1]:.1f} m, swell at {site.s_swell:.1f}, widest {np.max(site.hw_in + site.hw_out):.2f}", "bog pools", [round(q["level"], 2) for q in site.bog_pools])
-    print("runnel bed", np.round(site.runnel_bed_z[::8], 3))
