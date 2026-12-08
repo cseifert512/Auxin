@@ -10,7 +10,8 @@ import type { Bower } from '../bower/types.ts';
 import type { Site } from '../light/site.ts';
 import type { Vec3 } from '../math/vec3.ts';
 import type { TaxonProfile } from '../taxon.ts';
-import type { AppendageKind, AttachmentStatus, BudEnd, BudStage, GardenerEventType, StemsLedUp } from '../vocab.ts';
+import type { AppendageKind, AttachmentStatus, BudEnd, BudStage, GardenerEventType, StemsLedUp, TieRelease } from '../vocab.ts';
+import type { JoinWay } from './join-model.ts';
 import type { FreeShoot } from './free-shoot.ts';
 import type { LightFrom } from './light-from.ts';
 import type { GrowthModel } from './model.ts';
@@ -421,7 +422,40 @@ export interface Planting {
   train?: Partial<TrainingPlan>;
 }
 
+/**
+ * A bind a gardener means to make: two stems of one taxon brought together at a place and fixed there
+ * (docs/LIVING_STRUCTURE_JOINS.md, "The gardener's acts"). Which stems is not named: a gardener takes the stem of each
+ * plant that comes nearest the place, two different stems where both plants are one. The bind is made on the first
+ * visit on which both reach it; until then the gardener comes back on the same day of each year.
+ */
+export interface BindPlan {
+  /** Unique in the scenario: the join it makes is called by it. */
+  id: string;
+  /** The plants whose stems are bound: two, or the same one twice. */
+  plants: [string, string];
+  /** Where, in the frame of the Bower. */
+  at: Vec3;
+  /** How, in the plant library's three words. */
+  way: JoinWay;
+  /** How far from the place a stem may be and still be drawn to it and tied: a decision about the job, in metres. */
+  reachM: number;
+  /**
+   * For a tied join: the diameter of stem the tie holds without pressing on it, in millimetres. Left out: it is put on
+   * snug, at the thicker of the two stems where they are bound on the day.
+   */
+  tieHoldsMm?: number;
+  /** The tie loosened or taken off, on the first visit after this many growing seasons from the bind; loosened, it is put back to hold stems up to `holdsMm`. */
+  loosen?: { afterSeasons: number; release: TieRelease; holdsMm?: number };
+}
+
 export type GardenerAction =
+  /** A planned bind attempted: made where both stems reach the place, and tried again a year later where they do not. */
+  | { type: 'bind'; plantId: string; bind: BindPlan }
+  /**
+   * The tie of a join loosened (put back looser: to hold stems up to `holdsMm`, or else with the room it was first
+   * given over the thicker stem as it is now) or removed.
+   */
+  | { type: 'loosen_tie'; plantId: string; joinId: string; release: TieRelease; holdsMm?: number }
   /** `train` changes the plan from this day on; a part of it left out stays as it was. */
   | { type: 'train_leader'; plantId: string; tieToTimber: boolean; train?: Partial<TrainingPlan> }
   | { type: 'spur_prune'; plantId: string; season: 'summer' | 'winter' }
@@ -463,7 +497,7 @@ export type GardenerAction =
     }
   /** Every free shoot of the year that holds nothing and whose tip stands further than `freeBeyondM` from where it left its support, cut off there. */
   | { type: 'trim_to_bounds'; plantId: string; freeBeyondM: number }
-  | { type: Exclude<GardenerEventType, 'train_leader' | 'spur_prune' | 'hard_prune' | 'monitor' | 'plant' | 'shorten_side_shoots' | 'trim_to_bounds'>; plantId: string; note?: string };
+  | { type: Exclude<GardenerEventType, 'train_leader' | 'spur_prune' | 'hard_prune' | 'monitor' | 'plant' | 'shorten_side_shoots' | 'trim_to_bounds' | 'bind' | 'loosen_tie'>; plantId: string; note?: string };
 
 export type GardenerEvent = GardenerAction & {
   id: string;
@@ -538,8 +572,9 @@ export interface EventRecord {
  * its growth model does not give. Said once for each plant. Kept apart from `assumed`, which is about the plant's own
  * record (which way it twines), not about the mechanics of every shoot.
  * `attached`: a shoot in the air came within reach of a support it can grasp, and took hold.
+ * `not_yet_bound`: a gardener came to make a planned bind and the stems did not both reach the place yet.
  */
-export type DecisionKind = 'route_chosen' | 'no_route' | 'attached' | 'tied' | 'lateral_broke' | 'side_shoots_broke' | 'side_shoots_grew_on' | 'shed' | 'regrew' | 'stopped' | 'floral_initiated' | 'flowered' | 'bud_lost' | 'not_modelled' | 'part_not_modelled' | 'assumed' | 'generic_shoot' | 'died' | 'replanted';
+export type DecisionKind = 'route_chosen' | 'no_route' | 'attached' | 'tied' | 'lateral_broke' | 'side_shoots_broke' | 'side_shoots_grew_on' | 'shed' | 'regrew' | 'stopped' | 'floral_initiated' | 'flowered' | 'bud_lost' | 'not_modelled' | 'part_not_modelled' | 'assumed' | 'generic_shoot' | 'died' | 'replanted' | 'not_yet_bound';
 
 /** Why the plant did what it did: the trace asked for by PROJECT_CONTEXT.md section 7.6. */
 export interface Decision {

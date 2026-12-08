@@ -10,6 +10,8 @@
 //   aLife    = (day born, day removed, radius at the end of the run in m, furrow depth)
 //   aSup     = (direction away from the support; zero if unsupported, how the ring is drawn: see `ring` below)
 //   aAnchor  = (base of the stem xyz, phase)
+//   aJoin    = 0, or where a ring is near a join between stems (joins.ts): 1 + slot * 4 + role, role 0 the stem
+//              lying under, 1 the stem lying over it, 2 a stem the upper one bears
 //
 // Where a stem joins the one that bears it, the two are drawn as one piece of
 // wood: the stem starts inside its bearer, and swells into a collar where it
@@ -77,6 +79,72 @@ function radialSegments(maxRadiusM: number, role: RenderStem['role']): number {
   if (maxRadiusM > 0.012) return 10;
   if (maxRadiusM > 0.006) return 7;
   return role === 'lateral' ? 5 : 4;
+}
+
+/**
+ * Where a stem stands at a join between stems (joins.ts), for drawing its wood. A stem at a join is drawn with more
+ * sides and close-set rings near it, so that the bark closing over the join (the wood program, shaders.ts) is drawn
+ * smooth; each ring near it carries the join's slot (`aJoin`). Drawing detail only, no plant number.
+ */
+export interface JoinZone {
+  /** The join's row in the joins texture (joins.ts). */
+  slot: number;
+  /** 0 the stem lying under at the join, 1 the stem lying over it, 2 a stem the one over it bears. */
+  role: 0 | 1 | 2;
+  /** The join's point on this stem's contact line (three.js frame). */
+  centre: THREE.Vector3;
+  /** Rings within this distance of `centre` carry the join (m): as far as the upper stem rises to lie over the lower. */
+  reach: number;
+  /** Rings within this distance are set `step` apart (m), and within `reach`, `bendStep` apart. */
+  fine: number;
+  step: number;
+  bendStep: number;
+}
+
+/** Sides of the tube of a stem at a join (role 0 or 1): enough for the bark closing over it to be drawn as a curve. Drawing detail only. */
+export const JOIN_SIDES = 48;
+
+/** The value of `aJoin` for a ring at `c`: the nearest join it lies within reach of, or 0. */
+function joinCode(c: THREE.Vector3, zones: readonly JoinZone[]): number {
+  let best = 0;
+  let bestD = Infinity;
+  for (const z of zones) {
+    const d = c.distanceTo(z.centre);
+    if (d <= z.reach && d < bestD) [bestD, best] = [d, 1 + z.slot * 4 + z.role];
+  }
+  return best;
+}
+
+/** Distance from `p` to the segment a-b. */
+function toSegment(p: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3): number {
+  const ab = new V3().subVectors(b, a);
+  const len2 = ab.lengthSq();
+  const f = len2 > 1e-18 ? Math.min(1, Math.max(0, new V3().subVectors(p, a).dot(ab) / len2)) : 0;
+  return a.clone().addScaledVector(ab, f).distanceTo(p);
+}
+
+/** Rings put between a stem's own near a join it is under or over, so that its bend and the bark over the join are drawn smooth. */
+function refineNearJoins(rings: Ring[], zones: readonly JoinZone[]): Ring[] {
+  const own = zones.filter((z) => z.role !== 2);
+  if (!own.length) return rings;
+  const out: Ring[] = [];
+  for (let k = 0; k < rings.length; k++) {
+    const g = rings[k]!;
+    out.push(g);
+    const h = rings[k + 1];
+    if (!h || g.w <= 0 || h.w <= 0) continue;
+    let step = Infinity;
+    for (const z of own) {
+      const d = toSegment(z.centre, g.c, h.c);
+      if (d < z.fine) step = Math.min(step, z.step);
+      else if (d < z.reach) step = Math.min(step, z.bendStep);
+    }
+    const len = g.c.distanceTo(h.c);
+    if (!Number.isFinite(step) || len <= step) continue;
+    const n = Math.ceil(len / step);
+    for (let i = 1; i < n; i++) out.push(lerpRing(g, h, i / n, g.w + ((h.w - g.w) * i) / n));
+  }
+  return out;
 }
 
 export interface WoodGeometry {
@@ -220,13 +288,14 @@ function withCutFaces(rings: Ring[]): Ring[] {
  * collar is drawn where its bearer is among the stems given; a plant's stems
  * are always given together.
  */
-export function buildWoodGeometry(stems: readonly RenderStem[], indexOf: (at: number) => number = (at) => at): WoodGeometry {
+export function buildWoodGeometry(stems: readonly RenderStem[], indexOf: (at: number) => number = (at) => at, joins?: ReadonlyMap<string, readonly JoinZone[]>): WoodGeometry {
   const pos: number[] = [];
   const nor: number[] = [];
   const uv: number[] = [];
   const life: number[] = [];
   const sup: number[] = [];
   const anc: number[] = [];
+  const join: number[] = [];
   const idx: number[] = [];
   let vcount = 0;
   let points = 0;
@@ -261,11 +330,14 @@ export function buildWoodGeometry(stems: readonly RenderStem[], indexOf: (at: nu
     const bearer = !piece && stem.parentId !== null ? byId.get(stem.parentId) : undefined;
     let rings = piece ? own : bearer && bearer.bornDay.length > 0 ? withCollar(own, ringsOfBearer(bearer)) : [copy(own[0]!, 0), ...own];
     if (!piece) rings = withCutFaces(rings);
+    // near a join between stems, close-set rings and more sides
+    const zones = joins?.get(stem.id) ?? [];
+    if (zones.length) rings = refineNearJoins(rings, zones);
     // and a last ring drawn shut, so the tube has no open end
     rings.push(copy(own[n - 1]!, 0));
     const m = rings.length;
     const centre = rings.map(centreOf);
-    const radial = radialSegments(rMax, stem.role);
+    const radial = zones.some((z) => z.role !== 2) ? Math.max(JOIN_SIDES, radialSegments(rMax, stem.role)) : radialSegments(rMax, stem.role);
     const ringSize = radial + 1;
     const base = vcount;
     const anchor = centreOf(own[0]!);
@@ -302,6 +374,7 @@ export function buildWoodGeometry(stems: readonly RenderStem[], indexOf: (at: nu
         s += ds;
         v += ds / (TAU * Math.max(g.r, 0.004));
       }
+      const code = zones.length ? joinCode(g.c, zones) : 0;
       for (let j = 0; j < ringSize; j++) {
         const th = ((j % radial) / radial) * TAU;
         const cx = Math.cos(th);
@@ -314,6 +387,7 @@ export function buildWoodGeometry(stems: readonly RenderStem[], indexOf: (at: nu
         life.push(g.born, g.removed, g.r, flute * 0.22 * ridge);
         sup.push(g.a.x, g.a.y, g.a.z, g.w);
         anc.push(anchor.x, anchor.y, anchor.z, phase);
+        join.push(code);
       }
     }
     for (let k = 0; k < m - 1; k++) {
@@ -332,6 +406,7 @@ export function buildWoodGeometry(stems: readonly RenderStem[], indexOf: (at: nu
   g.setAttribute('aLife', new THREE.Float32BufferAttribute(life, 4));
   g.setAttribute('aSup', new THREE.Float32BufferAttribute(sup, 4));
   g.setAttribute('aAnchor', new THREE.Float32BufferAttribute(anc, 4));
+  g.setAttribute('aJoin', new THREE.Float32BufferAttribute(join, 1));
   g.setIndex(idx);
   if (!box.isEmpty()) {
     g.boundingBox = box.clone().expandByScalar(0.3);

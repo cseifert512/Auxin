@@ -10,7 +10,7 @@
 // its own wood. A plant whose taxon has no models gets the stand-in, and what
 // could not be drawn is listed here so that the caption can say so.
 import * as THREE from 'three';
-import type { AppendageKind, RenderAppendage, RenderData, RenderFlower, RenderFruit, RenderLeaf, RenderStem } from '@horti/core';
+import type { AppendageKind, Block, RenderAppendage, RenderData, RenderFlower, RenderFruit, RenderLeaf, RenderStem } from '@horti/core';
 import type { TexturePair } from '../textures.ts';
 import { clamp, hash2, lerp } from '../util.ts';
 import { RenderTimeline, agedShare } from './adapter.ts';
@@ -20,6 +20,7 @@ import { type Keep, LEAF_CLEARANCE, type LeafSolids, type ReachPoint, checkPoint
 import { type AppendageAsset, DEFAULT_LEAF_POSE, type FlowerAsset, type FruitAsset, type LeafAsset, type LeafTexture, type OrganModel, type Poise, type TaxonLook, type WoodLook, formOf } from './look.ts';
 import { lookFor } from './registry.ts';
 import { depthMaterial, patch } from './shaders.ts';
+import { JoinRig } from './joins.ts';
 import { buildWoodGeometry } from './wood.ts';
 
 const V3 = THREE.Vector3;
@@ -50,6 +51,21 @@ function tangentAt(s: RenderStem, i: number, out: THREE.Vector3): THREE.Vector3 
   const b = Math.min(n - 1, i + 1);
   out.set(s.contact[3 * b]! - s.contact[3 * a]!, s.contact[3 * b + 2]! - s.contact[3 * a + 2]!, -(s.contact[3 * b + 1]! - s.contact[3 * a + 1]!));
   return out.lengthSq() > 1e-18 ? out.normalize() : out.set(0, 1, 0);
+}
+
+/**
+ * What holds a join: a tree tie of rubber or woven fabric, matt and near black, and a steel screw head. The look of
+ * a common product, not a measurement; the same for every taxon.
+ */
+let JOIN_MATERIALS: { tie: THREE.Material; screw: THREE.Material; depth: THREE.Material } | null = null;
+function joinMaterials(): { tie: THREE.Material; screw: THREE.Material; depth: THREE.Material } {
+  JOIN_MATERIALS ??= {
+    // a thin closed band: its shadow is drawn from its back faces, so that it does not shade itself in speckles
+    tie: patch(new THREE.MeshStandardMaterial({ color: new THREE.Color(0.075, 0.085, 0.07), roughness: 0.8, metalness: 0, shadowSide: THREE.BackSide }), 'band'),
+    screw: patch(new THREE.MeshStandardMaterial({ color: new THREE.Color(0.55, 0.56, 0.57), roughness: 0.38, metalness: 0.85 }), 'band'),
+    depth: depthMaterial('band'),
+  };
+  return JOIN_MATERIALS;
 }
 
 /** Materials are made once and kept: one set per organ model and one bark per taxon, since each carries its taxon's colours. */
@@ -209,6 +225,8 @@ export class PlantView {
   private readonly appendagePools: { asset: AppendageAsset; look: TaxonLook; pool: LodPool<AppendageRecord> }[] = [];
   /** Day the base of each stem was laid down and day it was removed (-1: never). */
   private readonly stemSpans: [number, number][];
+  /** The joins between stems, where the run has any: their ties and screws, and how their wood is drawn. */
+  readonly joins: JoinRig | null;
   private day = 0;
   private open = 0;
 
@@ -248,6 +266,10 @@ export class PlantView {
       if (form !== undefined && form !== 'default' && forms && !(form in forms)) unknown.add(`${labels.get(plantId)}: ${organ} form "${form}"`);
     };
 
+    // ---- joins between stems: where they are, so that their wood is drawn for them -----
+    this.joins = data.joins?.length ? new JoinRig(data, joinMaterials(), (plantId) => (looks.get(plantId) ?? lookFor('')).wood.stiffDays, timber && 'blocks' in timber ? (timber as { blocks: readonly Block[] }).blocks : []) : null;
+    if (this.joins) this.group.add(this.joins.group);
+
     // ---- wood: the stems of each taxon in its own bark ---------------------------
     const stemsByLook = new Map<TaxonLook, { stems: RenderStem[]; index: number[] }>();
     const orphan = lookFor('');
@@ -259,7 +281,7 @@ export class PlantView {
       group.index.push(index);
     });
     for (const [look, { stems, index }] of stemsByLook) {
-      const { geometry } = buildWoodGeometry(stems, (at) => index[at]!);
+      const { geometry } = buildWoodGeometry(stems, (at) => index[at]!, this.joins?.zones);
       const { material, depth } = mats.wood(look);
       const wood = new THREE.Mesh(geometry, material);
       wood.name = `stems:${look.taxonId}`;
@@ -576,6 +598,7 @@ export class PlantView {
     const k = lerp(0.4, 1.25, detail);
     const density = lerp(0.45, 1, clamp(detail / 0.6, 0, 1));
     const fine = clamp((detail - 0.4) / 0.6, 0, 1);
+    this.joins?.update(t, day);
     /** Writes what an organ takes from the stem it stands on: how freely that stem still sways (aSup.w) and the way out to its surface (aSeat). */
     const seatOn = (r: Seat & LodRecord, stiffDays: readonly [number, number]) => {
       if (!r.stem) return;
@@ -667,6 +690,7 @@ export class PlantView {
 
   dispose(): void {
     for (const w of this.wood) w.geometry.dispose();
+    this.joins?.dispose();
     for (const { pool } of [...this.leafPools, ...this.flowerPools, ...this.fruitPools, ...this.appendagePools]) pool.dispose();
   }
 }

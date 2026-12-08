@@ -34,8 +34,11 @@ export * from './sim/stem-path.ts';
 export { Simulation } from './sim/engine.ts';
 export { toRenderData } from './sim/render-data.ts';
 // the timber and cables as solids: what a stem rests on the outside of, and what the viewer keeps leaves out of
-export { Timber } from './sim/timber.ts';
+export { Timber, type Block, blockDistance } from './sim/timber.ts';
 export * from './sim/presses.ts';
+// joins between stems, and the provisional figures they run on (docs/LIVING_STRUCTURE_JOINS.md, step 2)
+export * from './sim/joins.ts';
+export * from './sim/join-model.ts';
 export * from './sim/scenarios.ts';
 export * from './sim/planting.ts';
 export * from './sim/view.ts';

@@ -17,7 +17,7 @@
  * three.js (x, y, z) = (x, z, -y).
  * Time: whole days since `start`.
  */
-import type { AppendageKind, EvidenceStatus, LeafHabit } from '../vocab.ts';
+import type { AppendageKind, EvidenceStatus, JoinBark, JoinHeldBy, JoinMethod, JoinState, LeafHabit } from '../vocab.ts';
 
 /**
  * 2: adds fruit, appendages (tendrils, coiled leaf stalks, clinging rootlets, prickles), and the optional
@@ -28,6 +28,8 @@ import type { AppendageKind, EvidenceStatus, LeafHabit } from '../vocab.ts';
  *    year; `evergreen` is said leaf by leaf, so that a plant which keeps part of its foliage has both kinds; and
  *    one place may bear several flowers in a season, one after another. A reader that asks `presence.ts` needs
  *    no change for any of them.
+ *    Still 2: a run in which a gardener bound stems together carries `joins` (docs/LIVING_STRUCTURE_JOINS.md, step 2).
+ *    A run with no join has no `joins` key at all, and its data is as it was.
  */
 export const RENDER_CONTRACT = 2;
 
@@ -232,6 +234,60 @@ export interface RenderSeason {
   leafFlushAfter?: [number, number];
 }
 
+/** One end of a join: the point of a stem it stands on. */
+export interface RenderJoinEnd {
+  plantId: string;
+  /** The stem (`RenderStem.id`). */
+  stemId: string;
+  /**
+   * Index of the point of that stem the join stands on. Its centre on a day is the stem's, as for any point. Where a
+   * cut took the point, its `removedDay` is the day the join parted.
+   */
+  stemPoint: number;
+}
+
+/**
+ * Two stems a gardener bound together so that they may grow into one piece of wood. Nothing conducts through it yet
+ * (docs/LIVING_STRUCTURE_JOINS.md, step 2): it changes no stem, and a cut below it still takes what is above.
+ *
+ * What to draw, by the day `t` of the viewer's clock, from `states`, each state lasting until the next begins:
+ *   held         the stems pressed together where they cross or lie side by side, and the tie (or screw) holding them
+ *   grown_over   the bark closed over the join: the two stems' surfaces running into one another there
+ *   merged_wood  as grown over from outside; the wood within runs together, which only a cut section shows
+ *   shared_ring  as grown over from outside; a year's ring runs round both stems, which only a cut section shows
+ *   parted       the join came apart, or a stem at it was cut away or died: a split, the two stems apart again
+ * The tie is drawn from `tie.onDay` until `tie.offDay`, round the stems at the join (and the member behind them, where
+ * they lie on one), its loop the size in force on the day (`tie.holds`: the diameter of stem it holds without pressing,
+ * not the width of the band). Where the stems are thicker than that it is cutting in, and the design report warns of it.
+ */
+export interface RenderJoin {
+  /** The bind it was made by, as the planting plan names it. */
+  id: string;
+  /** Between the two stems' centre lines where they were bound, on the day it was made. */
+  position: Triple;
+  ends: [RenderJoinEnd, RenderJoinEnd];
+  /** The day it was made. */
+  day: number;
+  /** How, in the plant library's three words. */
+  how: JoinMethod;
+  heldBy: JoinHeldBy;
+  bark: JoinBark;
+  /**
+   * Each state and the day it begins, in order, as far as the run goes: `held` first, from `day`. A state whose day is
+   * after `lastDay` is not listed. `parted` is last where the join parts; after it the join is gone.
+   */
+  states: { state: JoinState; day: number }[];
+  /** Why it parted, where it did: it did not take, or a cut (or the death of a plant) took a stem at it. */
+  partedBy?: 'did_not_take' | 'cut';
+  /**
+   * For a tied join: when the tie went on and came off (-1: still on at the end of the run), and from each day the
+   * diameter of stem it holds without pressing, mm (the size of its loop, not the band's width).
+   */
+  tie: { onDay: number; offDay: number; holds: { day: number; holdsMm: number }[] } | null;
+  /** Every day in `states` rests on provisional figures for the method, not on observation: say so wherever it is shown. */
+  timings: 'provisional';
+}
+
 export interface RenderEvent {
   day: number;
   date: string;
@@ -254,6 +310,8 @@ export interface RenderData {
   flowers: RenderFlower[];
   fruits: RenderFruit[];
   appendages: RenderAppendage[];
+  /** Joins between stems, where a gardener bound any. Absent from a run with none. */
+  joins?: RenderJoin[];
   seasons: RenderSeason[];
   /** The gardener's log, for a timeline. */
   events: RenderEvent[];

@@ -317,6 +317,21 @@ export const GARDENER_EVENT = [
    * Not `remove_problem_growth`, which names no rule the engine can act on.
    */
   'trim_to_bounds',
+  /**
+   * Two living stems of one taxon brought together at a place and fixed there, so that they may grow into one piece
+   * of wood. How, in the plant library's three words (`JOIN_METHOD`, `JOIN_HELD_BY`, `JOIN_BARK`): crossed or side by
+   * side, tied or screwed, the bark left or cut. Maps docs/LIVING_STRUCTURE_JOINS.md, "The gardener's acts", **bind**;
+   * the Baubotanik test fields crossed or bent shoots together and held them with thin rope or a screw (Mylo and others
+   * 2023, in species/salix-alba/observations.json). Done in the dormant season, once both stems reach the place.
+   * The join it makes is `Join` in sim/joins.ts.
+   */
+  'bind',
+  /**
+   * The tie of a bound join loosened, or taken off. Maps docs/LIVING_STRUCTURE_JOINS.md, "The gardener's acts",
+   * **loosen or remove a binding**: "a tie left on a stem that thickens cuts into the bark and can strangle it". How:
+   * `TIE_RELEASE`.
+   */
+  'loosen_tie',
   'thin_canopy',
   'deadhead_or_select_flowers',
   'water',
@@ -398,6 +413,14 @@ export type JoinBark = (typeof JOIN_BARK)[number];
  */
 export const JOIN_STATE = ['held', 'grown_over', 'merged_wood', 'shared_ring', 'parted'] as const;
 export type JoinState = (typeof JOIN_STATE)[number];
+
+/**
+ * What a gardener does to the tie of a join (`loosen_tie`).
+ *   loosen  the tie is undone and put back with room in it, so that the stems can thicken under it again
+ *   remove  the tie is taken off, and the join is held by nothing but itself
+ */
+export const TIE_RELEASE = ['loosen', 'remove'] as const;
+export type TieRelease = (typeof TIE_RELEASE)[number];
 
 /**
  * What a stem that goes on thickening where it lies against the structure does to it, as the design report names it

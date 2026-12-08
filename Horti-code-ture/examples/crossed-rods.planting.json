@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "name": "Two white willow rods crossed and bound",
+  "plants": [
+    { "plantId": "rod.a", "taxonId": "salix-alba", "stationId": "foot.a" },
+    { "plantId": "rod.b", "taxonId": "salix-alba", "stationId": "foot.b" }
+  ],
+  "binds": [
+    {
+      "id": "crossing",
+      "plants": ["rod.a", "rod.b"],
+      "at": [0.8, 0, 1.25],
+      "how": "crossed",
+      "heldBy": "tied",
+      "bark": "left",
+      "year": 2028,
+      "reachM": 0.12,
+      "tie": { "holdsMm": 22, "loosen": { "afterSeasons": 2, "release": "remove" } }
+    }
+  ]
+}

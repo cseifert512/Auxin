@@ -1,8 +1,9 @@
 /** Turn the state of a simulation into the render-data contract. */
 import type { Vec3 } from '../math/vec3.ts';
 import { summariseProvenance } from '../provenance.ts';
-import { RENDER_CONTRACT, type RenderAppendage, type RenderData, type RenderFlower, type RenderFruit, type RenderLeaf, type RenderSeason, type RenderStem, type Triple } from '../render/contract.ts';
+import { RENDER_CONTRACT, type RenderAppendage, type RenderData, type RenderFlower, type RenderFruit, type RenderJoin, type RenderLeaf, type RenderSeason, type RenderStem, type Triple } from '../render/contract.ts';
 import type { Simulation } from './engine.ts';
+import { joinProvenance, statesOf } from './joins.ts';
 import type { OnCutPiece } from './types.ts';
 import { modelProvenance, param } from './model.ts';
 import { throughNewYear, windowFrom, windowTo } from './windows.ts';
@@ -171,6 +172,32 @@ export function toRenderData(sim: Simulation): RenderData {
     const out: RenderAppendage = { plantId: a.plantId, stemId: stemOf(a), kind: a.kind, position: point(a.position), direction: unit(a.direction), lengthM: round(a.lengthM, 4), holding: a.holding, stemPoint: pointOf(a), bornDay: a.bornDay, removedDay: a.removedDay ?? -1 };
     if (a.heldDiameterMm !== null) out.heldDiameterMm = round(a.heldDiameterMm, 1);
     data.appendages.push(out);
+  }
+
+  // joins only where there are any, so that a run with none is exactly as it was
+  if (sim.joins.joins.length) {
+    data.joins = sim.joins.joins.map((j): RenderJoin => {
+      const states = statesOf(j, lastDay);
+      const out: RenderJoin = {
+        id: j.id,
+        position: point(j.position),
+        ends: [
+          { plantId: j.ends[0].plantId, stemId: j.ends[0].axisId, stemPoint: j.ends[0].pointIndex },
+          { plantId: j.ends[1].plantId, stemId: j.ends[1].axisId, stemPoint: j.ends[1].pointIndex },
+        ],
+        day: j.day,
+        how: j.way.how,
+        heldBy: j.way.heldBy,
+        bark: j.way.bark,
+        states,
+        tie: j.tie ? { onDay: j.tie.onDay, offDay: j.tie.offDay !== null && j.tie.offDay <= lastDay ? j.tie.offDay : -1, holds: j.tie.holds.filter((w) => w.day <= lastDay).map((w) => ({ day: w.day, holdsMm: round(w.holdsMm, 1) })) } : null,
+        timings: 'provisional',
+      };
+      const parted = states.find((s) => s.state === 'parted');
+      if (parted) out.partedBy = parted.day === j.partedDay ? 'cut' : 'did_not_take';
+      return out;
+    });
+    provenance.push(...joinProvenance(sim.joins.joins));
   }
 
   data.assumptions = summariseProvenance(provenance);

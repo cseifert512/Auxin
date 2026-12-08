@@ -46,6 +46,7 @@ import type { AppendageKind, GardenerEventType, MemberTier, OrganHeld } from '..
 import { FEEL_EVERY_M, type FreeShoot, GRAVITY, LIGHT_EVERY_M, PLUMB_RAD, ROD_SEGMENT_M, SOLVE_EVERY_M, type Rod, Surroundings, directionAt, inclineOf, modulusPa, replane, secondMomentM4, seekDirection, solveRod, startFreeShoot, steer } from './free-shoot.ts';
 import { type LightFrom, openSkyLight } from './light-from.ts';
 import { LightField } from './light.ts';
+import { JoinBook, liesOnMember, visitAfterSeasons } from './joins.ts';
 import { type GrowthModel, type OptionalParamKey, genericLeafKeys, genericShootKeys, genericSideShootKeys, known, leafParam, listAt, param, shootParam, sideShootParam } from './model.ts';
 import { Rng, placeRng } from './rng.ts';
 import { chooseFace, faceToward, liePath, pathAt, pathLength, twinePath } from './stem-path.ts';
@@ -101,6 +102,11 @@ export class Simulation {
   readonly events: EventRecord[] = [];
   readonly decisions: Decision[] = [];
   readonly summaries: YearSummary[] = [];
+  /**
+   * Joins a gardener has bound between stems, and planned binds not made yet (`joins.ts`). Beside the plants, never
+   * inside them: nothing conducts yet, so a join changes no growth, thickening or lineage.
+   */
+  readonly joins = new JoinBook();
   /** The light each plant gets on this site, and what its profile makes of it: see `light.ts`. */
   readonly light: LightField;
 
@@ -2515,6 +2521,10 @@ export class Simulation {
   }
 
   private applyEvent(e: GardenerEvent, date: CalendarDate): void {
+    if (e.type === 'bind' || e.type === 'loosen_tie') {
+      this.joinEvent(e, date);
+      return;
+    }
     const plant = this.plants.get(e.plantId);
     if (plant && (e.type === 'annual_replant' || e.type === 'replace_failed_perennial')) {
       this.replant(plant, e, date);
@@ -2664,6 +2674,40 @@ export class Simulation {
       }
     }
     this.events.push(this.record(e, date, 'nothing done: the target does not exist or has already gone', true));
+  }
+
+  /**
+   * A bind, or a tie loosened (`joins.ts`). A bind whose stems do not both reach its place yet is tried again on the
+   * same day next year; once made, the loosening it plans is set for the first visit after its seasons. Neither draws
+   * from a plant's streams, nor changes a stem.
+   */
+  private joinEvent(e: Extract<GardenerEvent, { type: 'bind' | 'loosen_tie' }>, date: CalendarDate): void {
+    if (e.type === 'loosen_tie') {
+      this.events.push(this.record(e, date, this.joins.loosen(this, e.joinId, e.release, e.holdsMm), true));
+      return;
+    }
+    const plan = e.bind;
+    const join = this.joins.attempt(this, plan, e.id);
+    if (!join) {
+      const w = this.joins.waiting.get(plan.id)!;
+      const near = (id: string, m: number | null) => (m === null ? `${id} has no stem standing` : `${id}'s nearest stem is ${m.toFixed(2)} m away`);
+      const plant = this.plants.get(e.plantId);
+      if (plant) this.note('not_yet_bound', plant, null, `bind "${plan.id}" not made: ${near(plan.plants[0], w.nearestM[0])}, ${near(plan.plants[1], w.nearestM[1])}, and the reach is ${plan.reachM.toFixed(2)} m. Tried again in a year`);
+      const next = this.calendar.dayOf(`${String(date.year + 1).padStart(4, '0')}${date.iso.slice(4)}`);
+      this.push(this.eventsByDay, next, e);
+      return;
+    }
+    const { model, profile } = this.scenario.taxa.get(join.taxonId)!;
+    // the tie goes round the support behind the stems too, where they lie on one: wording only
+    const framed = liesOnMember(this, join) ? `, round the stems and the member they lie on, so that it also holds the ${join.way.how === 'crossed' ? 'crossing' : 'pair'} to the frame` : '';
+    const tie = join.tie ? `, tied with a tie that holds stems up to ${join.tie.holds[0]!.holdsMm.toFixed(0)} mm${framed}` : '';
+    const [a, b] = join.ends;
+    this.events.push(this.record(e, date, `bound ${a.axisId} to ${b.axisId} (${profile.names.label}), ${join.way.how.replace('_', ' ')}, ${join.way.heldBy}, bark ${join.way.bark}, over stems of ${join.bindMm.map((d) => d.toFixed(0)).join(' and ')} mm${tie}`, true));
+    if (plan.loosen && join.tie) {
+      const day = visitAfterSeasons(this.calendar, model, this.day, plan.loosen.afterSeasons);
+      const loosen: GardenerEvent = { id: `${e.id}:loosen`, date: this.calendar.dateOf(day).iso, type: 'loosen_tie', plantId: e.plantId, joinId: plan.id, release: plan.loosen.release, ...(plan.loosen.holdsMm !== undefined ? { holdsMm: plan.loosen.holdsMm } : {}) };
+      this.push(this.eventsByDay, day, loosen);
+    }
   }
 
   /**
@@ -3010,6 +3054,8 @@ export class Simulation {
     fx.stemRemovedM += axis.lengthAt[axis.alive - 1]! - axis.lengthAt[keep - 1]!;
     for (let i = keep; i < axis.alive; i++) axis.removedDayAt[i] = this.day;
     axis.alive = keep;
+    // nothing conducts yet: a join whose point on this stem went is parted, and what was above it goes as before
+    this.joins.part(axis.id, keep, this.day, eventId);
     // let go of every stretch of route beyond the cut
     for (const run of axis.runs) {
       if (run.status === 'detached') continue;
@@ -3140,6 +3186,7 @@ export class Simulation {
     for (let i = 0; i < axis.alive; i++) axis.removedDayAt[i] = this.day;
     axis.alive = 0;
     axis.removedDay = this.day;
+    this.joins.part(axis.id, 0, this.day, eventId);
     axis.tip = { state: 'stopped', reason: 'removed' };
     for (const run of axis.runs) if (run.status !== 'detached') this.release(axis, run);
     for (const id of axis.children) this.removeAxis(this.axes.get(id)!, eventId, fx);
@@ -3167,6 +3214,8 @@ export class Simulation {
       this.summaries.push(this.summarise(plant, date.year));
       this.yearStats.set(plant.id, { initiated: 0, opened: 0, lost: 0, fruits: 0 });
     }
+    // how thick the stems are at each join, now that they have thickened: what the tie and the report read
+    this.joins.yearEnd(this, date.year);
   }
 
   /**

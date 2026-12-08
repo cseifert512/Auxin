@@ -1,13 +1,17 @@
 // Bower viewer: renders a Bower from @horti/core, a design overlay that
 // answers reach and material questions from the core, the plants the engine
 // grows on it, and (as a renderer test) a hand-made plant. It can also show one
-// plant of one taxon closely, on a small standard frame (?specimen=<taxonId>).
+// plant of one taxon closely, on a small standard frame (?specimen=<taxonId>), or
+// the planting of one of the examples (&example=<name>: examples/<name>.bower.json
+// and examples/<name>.planting.json), for stills of what a design grows into.
 // The viewer holds no growth logic: it reads core data and calls core functions.
 import * as THREE from 'three';
 import { type Bower, Calendar, Timber, DEFAULT_SITE, type DesignReport, type ExposureField, HEMISPHERE_VIEWPOINTS, type RenderData, type Site, type SupportEdge, VAULT_VIEWPOINTS, type Viewpoint, compassWords, exposureField, foliageFromRenderData, makeHemisphereBower, makeVaultBower, sunAt } from '@horti/core';
 import yardBower from '../../../examples/arbour-in-a-yard.bower.json?raw';
 import arbourPlanting from '../../../examples/arbour.planting.json?raw';
 import specimenFrame from '../../../examples/specimen-frame.bower.json?raw';
+/** Every example's files, by path, for ?specimen=<taxonId>&example=<name>. */
+const EXAMPLE_FILES = import.meta.glob('../../../examples/*.json', { eager: true, query: '?raw', import: 'default' }) as Record<string, string>;
 import { ARBOUR_EXAMPLE, DesignDesk, type DesignFile, type OpenedDesign } from './design/open.ts';
 import { MAX_YEARS, MIN_YEARS, type PickerChoice, encodePicks, pickerShell, planFromPicks, plantingFileName, plantingFileText, readPickerAddress, stationsOf, structureFileName, structureFileText, taxaOffered, writePickerAddress } from './design/picker.ts';
 import { type ReachView, type StationField, materials, reachView, routeInfo, stationField } from './overlay/model.ts';
@@ -79,6 +83,8 @@ interface SpecimenRequest {
   bare: boolean;
   /** Draw the final frame and stop: for a screenshot taken by a script. */
   still: boolean;
+  /** An example's planting on its own structure in place of the specimen frame: the name its two files share. */
+  example: string | null;
 }
 const specimen: SpecimenRequest | null = url.has('specimen')
   ? {
@@ -89,6 +95,7 @@ const specimen: SpecimenRequest | null = url.has('specimen')
       view: SPECIMEN_VIEWS.find((v) => v === url.get('view')) ?? 'whole',
       bare: url.get('bare') === '1',
       still: url.get('still') === '1',
+      example: url.get('example'),
     }
   : null;
 
@@ -1437,11 +1444,20 @@ function openSpecimen(request: SpecimenRequest): void {
   const id = request.taxonId;
   if (!SPECIES_IDS.includes(id)) return refuseSpecimen(`There is no taxon "${id}" under species/.\n\nThe taxa are:\n${SPECIES_IDS.join('\n')}`);
   if (lookFault(id)) return refuseSpecimen(`The look of ${id} could not be loaded.\n\npackages/viewer/src/plant/taxa/${id}.ts:\n${lookFault(id)}`);
-  const files = [
-    { name: 'specimen-frame.bower.json', text: specimenFrame },
-    { name: `${id}.planting.json`, text: JSON.stringify(specimenPlan(id)) },
-  ];
-  if (!desk.open(files)) return refuseSpecimen(`${id} cannot be grown on the specimen frame.\n\n${growFault(id) ?? desk.error ?? ''}`);
+  const example = request.example;
+  const exampleText = (kind: 'bower' | 'planting') => EXAMPLE_FILES[`../../../examples/${example}.${kind}.json`];
+  if (example !== null && (!exampleText('bower') || !exampleText('planting'))) return refuseSpecimen(`There is no example "${example}" with both files under examples/ (${example}.bower.json and ${example}.planting.json).`);
+  const files =
+    example !== null
+      ? [
+          { name: `${example}.bower.json`, text: exampleText('bower')! },
+          { name: `${example}.planting.json`, text: exampleText('planting')! },
+        ]
+      : [
+          { name: 'specimen-frame.bower.json', text: specimenFrame },
+          { name: `${id}.planting.json`, text: JSON.stringify(specimenPlan(id)) },
+        ];
+  if (!desk.open(files)) return refuseSpecimen(`${id} cannot be grown ${example !== null ? `as examples/${example} plants it` : 'on the specimen frame'}.\n\n${growFault(id) ?? desk.error ?? ''}`);
   state.bowerKey = 'design';
   state.plants = request.care;
   state.years = request.years;
@@ -1470,7 +1486,7 @@ function openSpecimen(request: SpecimenRequest): void {
   showDay(day);
 
   const label = t.data.plants[0]?.label ?? id;
-  const about = `${label} on the specimen frame, ${request.care}, in year ${t.yearOf(day) - t.yearOf(0) + 1} of ${request.years} · ${t.dateLabel(day)}`;
+  const about = `${example !== null ? (desk.current?.bower.name ?? example) : `${label} on the specimen frame`}, ${request.care}, in year ${t.yearOf(day) - t.yearOf(0) + 1} of ${request.years} · ${t.dateLabel(day)}`;
   el('specimen-caption').hidden = false;
   el('specimen-caption').textContent = subject.kind === 'none' ? `${about} · the whole plant` : `${about} · ${describeSubject(t.data, subject, day)}`;
   const note = el('specimen-note');

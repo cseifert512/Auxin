@@ -51,7 +51,7 @@ The wood is the first relation plus the second. That can loop (two stems joined 
 - when it was made, and by which gardener's act;
 - how: the three library words (crossed or side by side; tied or screwed; bark left or cut);
 - its state by day: `held`, then `grown_over`, then `merged_wood`, then `shared_ring`; or `parted`. These are the library's words and the building side's, so a predicted state and a recorded one can be set side by side;
-- the tie, while there is one: when it went on, how wide it is, whether it has been loosened.
+- the tie, while there is one: when it went on, the size of stem it holds without pressing (`holdsMm`, its loop, not the band's width), whether it has been loosened.
 
 Whether a join takes, and how many seasons each state takes, is drawn from the place the join stands (`placeRng` in `sim/rng.ts`), as fruit is. Adding or moving one join then changes nothing else in a run.
 

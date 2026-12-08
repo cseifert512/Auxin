@@ -1,0 +1,374 @@
+/**
+ * Joins between living stems: step 2 of docs/LIVING_STRUCTURE_JOINS.md, "The join as a thing".
+ *
+ * A gardener binds two stems of one taxon at a place (`bind`, a `BindPlan`); the join it makes is held here, beside
+ * the plants and never inside them. The plant's own graph is not touched: every stem keeps exactly one parent, and
+ * a join is a second relation, "what it is joined to", that names a point on each of two stems.
+ *
+ * **Nothing conducts yet.** A join changes no growth, no thickening and no lineage: a cut below a join still kills
+ * what is above it on that stem, as CLAUDE.md's "Pruning removes lineage" says, and the join is parted that day.
+ * Step 3 of the note makes a join conduct from `merged_wood`; until then it is drawn and reported, nothing more.
+ *
+ * What happens to a join is fixed on the day it is made, from the place it stands (`placeRng`), as fruit is: whether
+ * it takes, and how many growing seasons it takes to each state, from the provisional figures for its method
+ * (`join-model.ts`). Its state on any day is then worked out from those days, and the engine does no daily work for
+ * it. Adding or moving a join moves nothing else in a run: it draws from none of a plant's streams.
+ */
+import type { Calendar } from '../calendar.ts';
+import { type Vec3, addScaled, distance, lerp } from '../math/vec3.ts';
+import { type ProvenanceEntry, collectProvenance } from '../provenance.ts';
+import type { JoinState, TieRelease } from '../vocab.ts';
+import { JOIN_STATES_AHEAD, type JoinStateAhead, type JoinWay, joinTiming, joinWayKey } from './join-model.ts';
+import type { GrowthModel } from './model.ts';
+import { param } from './model.ts';
+import { placeRng } from './rng.ts';
+import type { Axis, BindPlan, Plant } from './types.ts';
+
+/** What tells a join's draws from every other decision made at the same place. */
+const JOIN_SALT = 2003;
+
+/**
+ * One end of a join: a point on a framework stem. A cut that takes the point marks it removed where it stands, and
+ * the stem grows on, if at all, as new shoots from the stub: so the point stays where it is named.
+ */
+export interface JoinEnd {
+  plantId: string;
+  axisId: string;
+  pointIndex: number;
+}
+
+/** The tie of a tied join, while there is one. */
+export interface Tie {
+  onDay: number;
+  /**
+   * The size of its loop, as put on and at each change: the diameter of stem it holds without pressing, mm, from each
+   * day. Not the width of the band.
+   */
+  holds: { day: number; holdsMm: number }[];
+  /** The day it was taken off; null while it is on. */
+  offDay: number | null;
+}
+
+export interface Join {
+  /** The bind it was made by: `BindPlan.id`. */
+  id: string;
+  /** The gardener's event that made it. */
+  eventId: string;
+  taxonId: string;
+  ends: [JoinEnd, JoinEnd];
+  /** Between the two stems' centre lines where they were bound, on the day. */
+  position: Vec3;
+  /** The place the bind was planned at: what its draws were made from. */
+  plannedAt: Vec3;
+  day: number;
+  way: JoinWay;
+  /** Drawn on the day it was made. */
+  takes: boolean;
+  /** Growing seasons from the bind to each state, as drawn; one that does not take parts after `grown_over`'s. */
+  seasons: Record<JoinStateAhead, number>;
+  /** The day each state would begin, from those seasons; for one that does not take, the day it parts. */
+  stateDays: Record<JoinStateAhead, number>;
+  /** Set where a cut, or a plant's death, took either stem at the join. */
+  partedDay: number | null;
+  partedBy: string | null;
+  tie: Tie | null;
+  /** Diameter of each stem at the join on the day it was made, mm. */
+  bindMm: [number, number];
+  /** Diameter of each stem at the join at each year's end while it stands, mm: what the tie and the report read. */
+  girth: { year: number; mm: [number, number] }[];
+}
+
+/** A planned bind not made yet: when it was first tried, and how near each stem came on the last visit. */
+export interface WaitingBind {
+  plan: BindPlan;
+  firstDay: number;
+  visits: number;
+  lastDay: number;
+  /** Distance from the place to the nearest point of each plant's stems on the last visit, m; null where it had none. */
+  nearestM: [number | null, number | null];
+}
+
+/** A state and the day it begins. */
+export interface StateFrom {
+  state: JoinState;
+  day: number;
+}
+
+/** What the simulation shows the join book: its plants, stems and clock. */
+export interface JoinWorld {
+  readonly day: number;
+  readonly calendar: Calendar;
+  readonly plants: ReadonlyMap<string, Plant>;
+  readonly axes: ReadonlyMap<string, Axis>;
+  readonly scenario: { readonly seed: number; readonly taxa: ReadonlyMap<string, { model: GrowthModel }> };
+}
+
+const FRAMEWORK = new Set(['leader', 'lateral']);
+
+/** Where a stem point's centre line is: on its contact, out along `away` by its radius. */
+const centreOf = (axis: Axis, i: number): Vec3 => addScaled(axis.contact[i]!, axis.away[i]!, axis.radiusMm[i]! / 1000);
+
+/** The nearest standing point of a stem to a place. */
+function nearestPoint(axis: Axis, at: Vec3): { i: number; m: number } {
+  let best = { i: -1, m: Infinity };
+  for (let i = 0; i < axis.alive; i++) {
+    const m = distance(centreOf(axis, i), at);
+    if (m < best.m) best = { i, m };
+  }
+  return best;
+}
+
+/**
+ * The day a state reached `n` growing seasons after a bind on `day` begins: the end of that season's growth. A bind
+ * made before the year's budburst counts that year's season as its first; one made after it, the next year's.
+ */
+function seasonEndDay(cal: Calendar, model: GrowthModel, day: number, n: number): number {
+  const d = cal.dateOf(day);
+  const first = d.dayOfYear < param(model, 'phenology.budburstDoy') ? d.year : d.year + 1;
+  return cal.dayOfYearDay(first + n - 1, param(model, 'phenology.growthEndDoy'));
+}
+
+/** The first day with this day of the year that comes after the end of the `n`th growing season from a bind on `day`. */
+export function visitAfterSeasons(cal: Calendar, model: GrowthModel, day: number, n: number): number {
+  const end = seasonEndDay(cal, model, day, n);
+  const at = cal.dateOf(day);
+  const year = cal.dateOf(end).year;
+  const iso = (y: number) => `${String(y).padStart(4, '0')}-${String(at.month).padStart(2, '0')}-${String(at.dayOfMonth).padStart(2, '0')}`;
+  const same = cal.dayOf(iso(year));
+  return same > end ? same : cal.dayOf(iso(year + 1));
+}
+
+/** Refused at first: whether two species knit is a question the library holds no figure for. */
+export function refuseAcrossTaxa(bindId: string, a: { plantId: string; taxonId: string }, b: { plantId: string; taxonId: string }): void {
+  if (a.taxonId === b.taxonId) return;
+  throw new Error(
+    `bind "${bindId}": ${a.plantId} (${a.taxonId}) and ${b.plantId} (${b.taxonId}) are different taxa, and a join between two taxa is refused. Whether two species will knit is a question of how closely related they are, and the plant library holds no figure for it (docs/LIVING_STRUCTURE_JOINS.md, "Whether a join takes, and how soon"). Bind stems of one taxon.`,
+  );
+}
+
+export class JoinBook {
+  readonly joins: Join[] = [];
+  readonly waiting = new Map<string, WaitingBind>();
+  private readonly endsByAxis = new Map<string, JoinEnd[]>();
+
+  get size(): number {
+    return this.joins.length + this.waiting.size;
+  }
+
+  /**
+   * A visit to make a planned bind. Where each plant has a stem within reach of the place, the join is made and
+   * returned; otherwise the bind is left waiting, with how near each came, and null is returned.
+   */
+  attempt(world: JoinWorld, plan: BindPlan, eventId: string): Join | null {
+    if (this.joins.some((j) => j.id === plan.id)) throw new Error(`bind "${plan.id}" is made twice`);
+    const [pa, pb] = plan.plants.map((id) => world.plants.get(id));
+    if (pa && pb) refuseAcrossTaxa(plan.id, { plantId: pa.id, taxonId: pa.taxonId }, { plantId: pb.id, taxonId: pb.taxonId });
+    const stems = (p: Plant | undefined) =>
+      p && p.status === 'alive'
+        ? p.axisIds
+            .map((id) => world.axes.get(id)!)
+            .filter((a) => a.removedDay === null && a.alive > 0 && FRAMEWORK.has(a.role))
+            .map((a) => ({ axis: a, ...nearestPoint(a, plan.at) }))
+            .sort((x, y) => x.m - y.m)
+        : [];
+    const sa = stems(pa);
+    const sb = pa === pb ? sa : stems(pb);
+    // two different stems; of one plant, not a stem and the branch it bears where that branch leaves it near the place
+    const meetAnyway = (x: Axis, y: Axis) => y.parent?.axisId === x.id && distance(centreOf(x, y.parent.pointIndex), plan.at) <= plan.reachM;
+    let pair: [(typeof sa)[number], (typeof sa)[number]] | null = null;
+    for (const a of sa) {
+      if (a.m > plan.reachM) break;
+      const b = sb.find((c) => c.axis !== a.axis && c.m <= plan.reachM && !meetAnyway(a.axis, c.axis) && !meetAnyway(c.axis, a.axis));
+      if (b) {
+        pair = [a, b];
+        break;
+      }
+    }
+    if (!pair) {
+      const w = this.waiting.get(plan.id) ?? { plan, firstDay: world.day, visits: 0, lastDay: world.day, nearestM: [null, null] };
+      w.visits++;
+      w.lastDay = world.day;
+      const nearB = pa === pb ? sa[1] : sb[0];
+      w.nearestM = [sa[0]?.m ?? null, nearB?.m ?? null];
+      this.waiting.set(plan.id, w);
+      return null;
+    }
+    this.waiting.delete(plan.id);
+    const [a, b] = pair;
+    const taxonId = pa!.taxonId;
+    const { model } = world.scenario.taxa.get(taxonId)!;
+    const timing = joinTiming(plan.way, taxonId);
+    // drawn in a fixed order from the planned place, whether it takes or not, so that the same bind always gives the same join
+    const rng = placeRng(world.scenario.seed, plan.at.x, plan.at.y, plan.at.z, JOIN_SALT);
+    const takes = rng.chance(timing.shareTaken.value!);
+    const seasons = {} as Record<JoinStateAhead, number>;
+    let last = 0;
+    for (const s of JOIN_STATES_AHEAD) {
+      const [lo, hi] = timing.seasonsTo[s].value!;
+      // each state after the one before it, so that a join passes through every state in order
+      last = Math.max(last + 1, rng.int(lo, hi));
+      seasons[s] = last;
+    }
+    const stateDays = {} as Record<JoinStateAhead, number>;
+    for (const s of JOIN_STATES_AHEAD) stateDays[s] = seasonEndDay(world.calendar, model, world.day, seasons[s]);
+    const diameterAt = (x: typeof a) => 2 * x.axis.radiusMm[x.i]!;
+    const tie: Tie | null =
+      plan.way.heldBy === 'tied' ? { onDay: world.day, holds: [{ day: world.day, holdsMm: plan.tieHoldsMm ?? Math.max(diameterAt(a), diameterAt(b)) }], offDay: null } : null;
+    const join: Join = {
+      id: plan.id,
+      eventId,
+      taxonId,
+      ends: [
+        { plantId: a.axis.plantId, axisId: a.axis.id, pointIndex: a.i },
+        { plantId: b.axis.plantId, axisId: b.axis.id, pointIndex: b.i },
+      ],
+      position: lerp(centreOf(a.axis, a.i), centreOf(b.axis, b.i), 0.5),
+      plannedAt: plan.at,
+      day: world.day,
+      way: plan.way,
+      takes,
+      seasons,
+      stateDays,
+      partedDay: null,
+      partedBy: null,
+      tie,
+      bindMm: [diameterAt(a), diameterAt(b)],
+      girth: [],
+    };
+    this.joins.push(join);
+    for (const end of join.ends) {
+      const list = this.endsByAxis.get(end.axisId);
+      if (list) list.push(end);
+      else this.endsByAxis.set(end.axisId, [end]);
+    }
+    return join;
+  }
+
+  /**
+   * A cut kept the first `keep` points of an axis (0: the whole axis went). A join with an end at a point that went
+   * is parted that day: nothing conducts yet, so the wood above it goes as any cut wood goes, and the join with it.
+   */
+  part(axisId: string, keep: number, day: number, causeId: string): void {
+    for (const end of this.endsByAxis.get(axisId) ?? []) {
+      if (end.pointIndex < keep) continue;
+      const join = this.joins.find((j) => j.ends.includes(end))!;
+      if (join.partedDay !== null) continue;
+      join.partedDay = day;
+      join.partedBy = causeId;
+      // the tie goes with the wood: there is nothing left to hold together
+      if (join.tie && join.tie.offDay === null) join.tie.offDay = day;
+    }
+  }
+
+  /** Loosen or take off the tie of a join. Returns what the log says of it. */
+  loosen(world: JoinWorld, joinId: string, release: TieRelease, holdsMm: number | undefined): string {
+    const join = this.joins.find((j) => j.id === joinId);
+    if (!join) return `nothing done: the join "${joinId}" has not been made`;
+    const tie = join.tie;
+    if (!tie) return `nothing done: the join "${joinId}" is ${join.way.heldBy}, not tied`;
+    if (tie.offDay !== null) return `nothing done: the tie of "${joinId}" is already off`;
+    if (release === 'remove') {
+      tie.offDay = world.day;
+      return `the tie of "${joinId}" taken off`;
+    }
+    const now = this.diameters(world, join);
+    const was = tie.holds[tie.holds.length - 1]!.holdsMm;
+    // the room the tie was first given over the thicker stem; none where it went on snug
+    const room = tie.holds[0]!.holdsMm - Math.max(...join.bindMm);
+    const to = holdsMm ?? (now ? Math.max(...now) + Math.max(0, room) : was);
+    tie.holds.push({ day: world.day, holdsMm: to });
+    return `the tie of "${joinId}" loosened to hold stems up to ${to.toFixed(0)} mm (it held up to ${was.toFixed(0)} mm)${now ? `, over stems of ${now.map((d) => d.toFixed(0)).join(' and ')} mm` : ''}`;
+  }
+
+  /** At a year's end, after the stems have thickened: each standing join's two diameters. */
+  yearEnd(world: JoinWorld, year: number): void {
+    for (const join of this.joins) {
+      if (join.partedDay !== null) continue;
+      const mm = this.diameters(world, join);
+      if (mm) join.girth.push({ year, mm });
+    }
+  }
+
+  /** The diameters of the two stems at a join now, mm; null where either point is gone. */
+  private diameters(world: JoinWorld, join: Join): [number, number] | null {
+    const out: number[] = [];
+    for (const end of join.ends) {
+      const axis = world.axes.get(end.axisId)!;
+      if (end.pointIndex >= axis.alive) return null;
+      out.push(2 * axis.radiusMm[end.pointIndex]!);
+    }
+    return [out[0]!, out[1]!];
+  }
+}
+
+/**
+ * A join's states, each with the day it begins, up to `lastDay`: held from the bind; then grown over, merged wood and
+ * a shared ring on the drawn days if it takes, or parted on the day it would have grown over if it does not; and
+ * parted on the day a cut took either stem, with every state after that day dropped.
+ */
+export function statesOf(join: Join, lastDay = Infinity): StateFrom[] {
+  const out: StateFrom[] = [{ state: 'held', day: join.day }];
+  if (join.takes) for (const s of JOIN_STATES_AHEAD) out.push({ state: s, day: join.stateDays[s] });
+  else out.push({ state: 'parted', day: join.stateDays.grown_over });
+  let kept = out;
+  if (join.partedDay !== null) {
+    kept = out.filter((s) => s.day < join.partedDay! || (s.state === 'held' && s.day <= join.partedDay!));
+    if (!kept.some((s) => s.state === 'parted')) kept.push({ state: 'parted', day: join.partedDay });
+  }
+  return kept.filter((s) => s.day <= lastDay);
+}
+
+/** The state of a join on a day; null before it was made. */
+export function stateOn(join: Join, day: number): JoinState | null {
+  let at: JoinState | null = null;
+  for (const s of statesOf(join)) if (s.day <= day) at = s.state;
+  return at;
+}
+
+/** The diameter of stem the tie holds without pressing on a day, mm; null where it is off or not yet on. */
+export function tieHoldsOn(tie: Tie, day: number): number | null {
+  if (day < tie.onDay || (tie.offDay !== null && day >= tie.offDay)) return null;
+  let w: number | null = null;
+  for (const c of tie.holds) if (c.day <= day) w = c.holdsMm;
+  return w;
+}
+
+/**
+ * Both stems lie on a member or cable at the join: a tie there goes round the support behind them too, as a gardener
+ * ties a crossing to the frame, since nothing can pass between a stem and the face it is pressed on. Wording only:
+ * nothing in the growth depends on it.
+ */
+export function liesOnMember(world: { readonly axes: ReadonlyMap<string, Axis> }, join: Join): boolean {
+  return join.ends.every((e) => {
+    const away = world.axes.get(e.axisId)?.away[e.pointIndex];
+    return !!away && Math.hypot(away.x, away.y, away.z) > 0.5;
+  });
+}
+
+/**
+ * Where a tie bites: each year's end at which a stem at the join is thicker than the tie holding it, the first of
+ * each stretch the tie stood at one size. The tie is not modelled as harming the stem; this is a warning only.
+ */
+export function tieBites(join: Join, cal: Calendar): { year: number; stemMm: number; holdsMm: number }[] {
+  const tie = join.tie;
+  if (!tie) return [];
+  const out: { year: number; stemMm: number; holdsMm: number; since: number }[] = [];
+  for (const g of join.girth) {
+    const day = cal.dayOfYearDay(g.year + 1, 1) - 1;
+    const w = tieHoldsOn(tie, day);
+    if (w === null) continue;
+    const stem = Math.max(...g.mm);
+    if (stem <= w) continue;
+    const since = tie.holds.filter((c) => c.day <= day).length;
+    if (out.some((b) => b.since === since)) continue;
+    out.push({ year: g.year, stemMm: stem, holdsMm: w, since });
+  }
+  return out.map(({ year, stemMm, holdsMm }) => ({ year, stemMm, holdsMm }));
+}
+
+/** The provisional figures the joins of a run rest on: each method's row once, for each taxon it was used on. */
+export function joinProvenance(joins: readonly Join[]): ProvenanceEntry[] {
+  const seen = new Map<string, Join>();
+  for (const j of joins) seen.set(`${j.taxonId} ${joinWayKey(j.way)}`, j);
+  return [...seen].flatMap(([key, j]) => collectProvenance(`joins ${key}`, joinTiming(j.way, j.taxonId)));
+}

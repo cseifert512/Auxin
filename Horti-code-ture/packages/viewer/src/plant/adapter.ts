@@ -17,22 +17,28 @@
 //            on the CPU
 //   ages     how old a point of a stem or a tendril is, in days, for the looks
 //            that change with age (a shoot turning woody, a tendril browning)
+//   joins    where a gardener bound two stems together: whether the tie is on
+//            and how wide, how far the bark has closed over, whether it parted
 //
 // Nothing else in the viewer knows what a day is. If the contract changes,
 // this is the file that changes with it. It adds no dates of its own.
 import {
   Calendar,
+  type Sourced,
   type RenderAppendage,
   type RenderData,
   type RenderFlower,
   type RenderFruit,
+  type RenderJoin,
   type RenderLeaf,
   type RenderSeason,
   type RenderStem,
   appendagePresent,
   flowerState,
   fruitState,
+  joinOn,
   leafState,
+  provisional,
   seasonsOf,
   stemPointAlive,
   stemRadiusM,
@@ -128,6 +134,42 @@ export interface AppendageDraw {
   /** Days since it formed. */
   ageDays: number;
 }
+
+export interface JoinDraw {
+  /** The join has been made and has not parted. */
+  held: boolean;
+  /** The diameter of stem the tie holds without pressing on the day (the size of its loop, not the band's width), m; null where no tie is on. */
+  tieHoldsM: number | null;
+  /** A screw holds it: drawn from the day it is made until it parts. */
+  screw: boolean;
+  /**
+   * How far the bark has closed over the crease between the two stems: 0 before `grown_over`, rising to
+   * `JOIN_BARK_CLOSING.atMergedWood` by `merged_wood` and to 1 by `shared_ring`; 0 again once it has parted.
+   */
+  closed: number;
+  /** It parted on or before the day: the two stems are drawn apart. */
+  parted: boolean;
+}
+
+const NO_JOIN: JoinDraw = { held: false, tieHoldsM: null, screw: false, closed: 0, parted: false };
+
+/**
+ * How the bark closing over a join is paced between the days of its states. The core gives the day each state
+ * begins (contract: RenderJoin.states) and nothing about the shape of the wood in between; these two are the
+ * drawing's, so that the swelling grows rather than jumps.
+ */
+export const JOIN_BARK_CLOSING: { atMergedWood: Sourced<number>; unlistedDays: Sourced<number> } = {
+  atMergedWood: provisional(
+    0.6,
+    'How far the bark has closed over the crease between two joined stems by the day their wood merges, as a share of how far it has closed by their first shared ring. Chosen so the closing is mostly done by merged wood, which the one section read (Mylo and others 2023, white willow, sample 18) shows before the shared ring; it gives no shape. A drawing assumption.',
+    { range: [0.4, 0.8] },
+  ),
+  unlistedDays: provisional(
+    365,
+    'Days over which the closing is drawn to grow when the run ends before the next state begins, so that it is not held still: one growing season, the step the provisional timings move in (packages/core/src/sim/join-model.ts). A drawing assumption.',
+    { unit: 'day' },
+  ),
+};
 
 const HIDDEN_LEAF: LeafDraw = { visible: false, expansion: 0, colour: 0 };
 const HIDDEN_FLOWER: FlowerDraw = { visible: false, open: false, elongation: 0, bloom: 0, shed: 0 };
@@ -232,6 +274,18 @@ export class RenderTimeline {
   /** A tendril, coiled stalk, patch of rootlets or prickle: there or not, and how old. */
   appendageDraw(appendage: RenderAppendage, day: number): AppendageDraw {
     return appendagePresent(appendage, day) ? { visible: true, ageDays: day - appendage.bornDay } : HIDDEN_APPENDAGE;
+  }
+
+  /** A join between stems as it is drawn on `day`: the tie, the screw, the bark closed over it, a split. */
+  joinDraw(join: RenderJoin, day: number): JoinDraw {
+    const on = joinOn(join, day);
+    if (on.state === null) return NO_JOIN;
+    if (on.state === 'parted') return { ...NO_JOIN, parted: true };
+    const span = (on.next >= 0 ? on.next : on.since + JOIN_BARK_CLOSING.unlistedDays.value!) - on.since;
+    const through = clamp01((day - on.since) / Math.max(1, span));
+    const merged = JOIN_BARK_CLOSING.atMergedWood.value!;
+    const closed = on.state === 'grown_over' ? merged * through : on.state === 'merged_wood' ? merged + (1 - merged) * through : on.state === 'shared_ring' ? 1 : 0;
+    return { held: true, tieHoldsM: on.tieHoldsMm === null ? null : on.tieHoldsMm / 1000, screw: join.heldBy === 'screwed', closed, parted: false };
   }
 
   /** How long ago point `i` of a stem was laid down, in days. */

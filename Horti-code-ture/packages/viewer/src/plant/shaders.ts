@@ -45,6 +45,7 @@
 import * as THREE from 'three';
 import { CLOCK_GLSL, clock } from './adapter.ts';
 import type { LeafPalette, Triple, WoodLook } from './look.ts';
+import { JOIN_FRAGMENT_GLSL, JOIN_GLSL, JOIN_VERTEX_GLSL, joinUniforms } from './joins.ts';
 import { RING_GLSL } from './wood.ts';
 
 export const shared = {
@@ -101,9 +102,11 @@ interface Program {
   fragColor?: string;
   /** Spliced in after three.js has worked out the normal at a pixel (bump map included). */
   fragNormal?: string;
+  /** Spliced in at the start of the fragment stage, where a pixel may still be thrown away. */
+  fragBegin?: string;
 }
 
-export type ProgramKind = 'wood' | 'leaf' | 'flower' | 'fruit' | 'appendage' | 'litter';
+export type ProgramKind = 'wood' | 'leaf' | 'flower' | 'fruit' | 'appendage' | 'litter' | 'band';
 
 const PROGRAMS: Record<ProgramKind, Program> = {
   // ---- stems: there or not, and how thick, by the adapter's clock -------------
@@ -112,34 +115,60 @@ const PROGRAMS: Record<ProgramKind, Program> = {
       attribute vec4 aLife;    // day born, day removed, radius at the end of the run (m), furrow depth
       attribute vec4 aSup;     // direction away from the support (zero if unsupported), how the ring is drawn (wood.ts, ring)
       attribute vec4 aAnchor;  // base of the stem, phase
+      attribute float aJoin;   // 0, or the join a ring is near and the stem's part in it (wood.ts, joins.ts)
       uniform vec2 uFurrowDays, uSwayDays;  // the taxon's: ages over which furrows deepen and a stem stiffens
       uniform float uFurrow;                // the taxon's: how deep its furrows get
       varying float vAge;
       varying float vContact;               // 1 on the side of the stem that lies against its support
       varying float vCut;                   // 1 on a cut face that shows
+      flat varying float vJoin;             // aJoin, for the fragment stage
+      varying vec3 vJoinP;                  // where the bark is drawn, before the wind: a join's closing is decided there
       ${RING_GLSL}
+      ${JOIN_GLSL}
+      ${JOIN_VERTEX_GLSL}
+      // where a ring vertex is drawn on the day, and its normal
+      vec3 hortiWood( out vec3 n ) {
+        float age = uDay - aLife.x;
+        float alive = stemPresent( aLife.x, aLife.y );
+        float r = stemRadius( aLife.x, aLife.z );
+        vec3 centre = position + aSup.xyz * r;
+        // bark furrows deepen with age and only ever cut inwards
+        float furrow = max( 0.1, 1.0 - aLife.w * uFurrow * smoothstep( uFurrowDays.x, uFurrowDays.y, age ) );
+        // its collar, where it joins its bearer, is a ring drawn wider than the stem (wood.ts)
+        float scale = woodRingScale( aSup.w );
+        n = normal;
+        if ( aJoin > 0.5 ) return hortiJoined( aJoin, centre, r, scale, furrow, alive, n );
+        return centre + normal * ( r * scale * furrow * alive );
+      }
     `,
     // position is where the stem TOUCHES its support. The centre stands one
     // radius out from there, so the stem thickens away from the structure,
     // never into it.
+    // (worked out once, in hortiWood, where the normal is: a depth material has no normal and works it out here)
     begin: /* glsl */ `
+      #ifndef HORTI_WOOD_DONE
+      vec3 hortiN;
+      vec3 hortiP = hortiWood( hortiN );
+      #endif
       float age = uDay - aLife.x;
       float alive = stemPresent( aLife.x, aLife.y );
-      float r = stemRadius( aLife.x, aLife.z );
-      vec3 centre = position + aSup.xyz * r;
-      // bark furrows deepen with age and only ever cut inwards
-      // its collar, where it joins its bearer, is a ring drawn wider than the stem (wood.ts)
-      float skin = r * woodRingScale( aSup.w ) * max( 0.1, 1.0 - aLife.w * uFurrow * smoothstep( uFurrowDays.x, uFurrowDays.y, age ) );
-      vec3 transformed = centre + normal * ( skin * alive );
+      vec3 transformed = hortiP;
+      vJoin = aJoin;
+      vJoinP = hortiP;
       vCut = woodRingCut( aSup.w, alive );
       vAge = age;
       vContact = max( 0.0, -dot( normal, aSup.xyz ) );
     `,
     world: /* glsl */ `
       float flex = 1.0 - smoothstep( uSwayDays.x, uSwayDays.y, uDay - aLife.x );
-      vec3 wOff = offSupport( hostOffset( position, aAnchor.xyz, aAnchor.w, flex ), aSup.xyz );
+      vec3 hortiSway = hostOffset( position, aAnchor.xyz, aAnchor.w, flex );
+      if ( aJoin > 0.5 ) hortiSway = hortiJoinSway( aJoin, hortiSway, flex );
+      vec3 wOff = offSupport( hortiSway, aSup.xyz );
     `,
-    fragHead: /* glsl */ `varying float vAge; varying float vContact; varying float vCut; uniform vec2 uGreenDays, uBrownDays; uniform vec3 uWoodYoung, uWoodMature, uWoodOld;`,
+    fragHead: /* glsl */ `varying float vAge; varying float vContact; varying float vCut; flat varying float vJoin; varying vec3 vJoinP; uniform vec2 uGreenDays, uBrownDays; uniform vec3 uWoodYoung, uWoodMature, uWoodOld;
+      ${CLOCK_GLSL}
+      ${JOIN_GLSL}`,
+    fragBegin: JOIN_FRAGMENT_GLSL,
     // young shoot -> smooth mature bark -> old bark, in the taxon's colours (WoodLook)
     fragColor: /* glsl */ `
       {
@@ -306,6 +335,19 @@ const PROGRAMS: Record<ProgramKind, Program> = {
     `,
   },
 
+  // ---- what holds a join between stems: a tie, a screw (joins.ts) ---------------------
+  // built for the day on the CPU; it moves in the wind with the stem it is fixed to
+  band: {
+    head: /* glsl */ `
+      attribute vec4 aHost;   // anchor of the stem it moves with, its phase
+      attribute vec4 aSup;    // that stem's way out from its support, how freely it sways
+    `,
+    begin: /* glsl */ `vec3 transformed = position;`,
+    world: /* glsl */ `
+      vec3 wOff = offSupport( hostOffset( position, aHost.xyz, aHost.w, aSup.w ), aSup.xyz );
+    `,
+  },
+
   // ---- ground litter: each scrap shows once the amount lying passes its threshold ----
   litter: {
     head: /* glsl */ `
@@ -432,6 +474,17 @@ const LEAF_GLOSS = /* glsl */ `
 }
 `;
 
+/** A stem's normal, as hortiWood draws it; its place is worked out with it and kept for begin_vertex. */
+const WOOD_NORMAL = /* glsl */ `
+vec3 hortiN;
+vec3 hortiP = hortiWood( hortiN );
+#define HORTI_WOOD_DONE
+vec3 objectNormal = hortiN;
+#ifdef USE_TANGENT
+  vec3 objectTangent = vec3( tangent.xyz );
+#endif
+`;
+
 /** A leaf's normal, turned with its blade (aBlade) where the vertex is the blade's. */
 const LEAF_NORMAL = /* glsl */ `
 #include <beginnormal_vertex>
@@ -485,13 +538,14 @@ export function patch<M extends THREE.Material>(
       ...clock,
     });
     if (kind === 'litter') shader.uniforms['uLitter'] = litter.uLitter;
+    if (kind === 'wood') shader.uniforms['uJoins'] = joinUniforms.uJoins;
     Object.assign(shader.uniforms, own);
     shader.uniforms['uSunDirWorld'] = shared.uSunDirWorld;
     let vs = shader.vertexShader
       .replace('#include <common>', '#include <common>\n' + COMMON + prog.head)
       .replace('#include <begin_vertex>', prog.begin)
       // a leaf's blade turns with its hold: its normals with it
-      .replace('#include <beginnormal_vertex>', kind === 'leaf' ? LEAF_NORMAL : '#include <beginnormal_vertex>')
+      .replace('#include <beginnormal_vertex>', kind === 'leaf' ? LEAF_NORMAL : kind === 'wood' ? WOOD_NORMAL : '#include <beginnormal_vertex>')
       .replace('#include <project_vertex>', PROJECT(prog.world))
       .replace('#include <worldpos_vertex>', WORLDPOS);
     // A leaf or a petal is lit from either side. three.js looks its shadow up a little way off the surface along the
@@ -508,6 +562,7 @@ export function patch<M extends THREE.Material>(
     let head = prog.fragHead ?? '';
     if (prog.fragColor) fs = fs.replace('#include <color_fragment>', '#include <color_fragment>\n' + prog.fragColor);
     if (prog.fragNormal) fs = fs.replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + prog.fragNormal);
+    if (prog.fragBegin) fs = fs.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n' + prog.fragBegin);
     if (thin) {
       // how much of the sun's light the tissue holds when it is shaded by more of its own kind
       shader.uniforms['uHeld'] = { value: Math.min(0.85, Math.max(0, translucency)) };

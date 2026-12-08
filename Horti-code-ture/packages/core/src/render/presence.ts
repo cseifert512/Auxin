@@ -7,7 +7,8 @@
  * one place so that a picture and a number computed from the same run agree.
  * Nothing here knows any dates of its own: they all come from the data.
  */
-import type { RenderAppendage, RenderData, RenderFlower, RenderFruit, RenderLeaf, RenderSeason, RenderStem } from './contract.ts';
+import type { JoinState } from '../vocab.ts';
+import type { RenderAppendage, RenderData, RenderFlower, RenderFruit, RenderJoin, RenderLeaf, RenderSeason, RenderStem } from './contract.ts';
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 
@@ -135,4 +136,29 @@ export function stemRadiusM(data: RenderData, stem: RenderStem, i: number, day: 
 /** The seasons of one calendar year, by plant. */
 export function seasonsOf(data: RenderData, year: number): Map<string, RenderSeason> {
   return new Map(data.seasons.filter((s) => s.year === year).map((s) => [s.plantId, s]));
+}
+
+/** A join as it stands on a day: its state, when that began and when the next listed state begins, and the tie. */
+export interface JoinOnDay {
+  /** Null before the join was made. After `parted`, the join is gone. */
+  state: JoinState | null;
+  /** The day the state began (-1 before the join was made). */
+  since: number;
+  /** The day the next listed state begins; -1 where none is listed (the last state, or the run ends first). */
+  next: number;
+  /** The tie's width on the day, mm; null where none is on: not yet on, taken off, or the join is screwed. */
+  tieHoldsMm: number | null;
+}
+
+/** What the render contract says of a join on `day` (`RenderJoin`): each state lasts until the next begins. */
+export function joinOn(join: RenderJoin, day: number): JoinOnDay {
+  let at = -1;
+  for (let k = 0; k < join.states.length; k++) if (join.states[k]!.day <= day) at = k;
+  const state = at < 0 ? null : join.states[at]!.state;
+  const since = at < 0 ? -1 : join.states[at]!.day;
+  const next = at + 1 < join.states.length ? join.states[at + 1]!.day : -1;
+  let tieHoldsMm: number | null = null;
+  const tie = join.tie;
+  if (tie && day >= tie.onDay && (tie.offDay < 0 || day < tie.offDay)) for (const w of tie.holds) if (w.day <= day) tieHoldsMm = w.holdsMm;
+  return { state, since, next, tieHoldsMm };
 }

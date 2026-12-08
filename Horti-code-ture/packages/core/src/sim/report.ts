@@ -14,6 +14,8 @@ import { flowerState, fruitState, leafState, seasonsOf } from '../render/presenc
 import { WINTER_EVERGREEN_COVER, WINTER_MONTH } from '../targets.ts';
 import type { EvidenceStatus, GardenerEventType } from '../vocab.ts';
 import type { Simulation } from './engine.ts';
+import { type JoinAccount, type UnmadeBind, formatJoins, joinReport } from './join-report.ts';
+import { joinProvenance } from './joins.ts';
 import { type LightReport, formatLight, lightReport } from './light-report.ts';
 import { modelProvenance } from './model.ts';
 import { type Press, findPresses } from './presses.ts';
@@ -80,6 +82,10 @@ export type AlertKind =
   // its stems, thickening where they lie, would go into timber or a cable: where it will grow round, be pinched or take it in (presses.ts)
   | 'presses_structure'
   | 'joints_reached'
+  // a tie on a join is narrower than a stem it holds, and is not loosened in time (join-report.ts)
+  | 'tie_girdles'
+  // a bind the planting plan names was never made: the stems did not both reach its place
+  | 'bind_not_made'
   | 'crown_not_reached'
   | 'not_modelled'
   | 'part_not_modelled'
@@ -172,6 +178,11 @@ export interface DesignReport {
    * (presses.ts): host, first day, depth, and whether a cable is engulfed. For a viewer to show; not drawn yet.
    */
   presses: Press[];
+  /**
+   * Joins a gardener bound between stems, with their states by year on provisional timings, and planned binds never
+   * made (join-report.ts). Absent where the run planned no bind.
+   */
+  joins?: { made: JoinAccount[]; unmade: UnmadeBind[] };
   assumptions: Record<string, Record<EvidenceStatus, number>>;
   proxyNote: string;
   statement: string;
@@ -428,6 +439,10 @@ export function designReport(sim: Simulation, options: ReportOptions = {}): Desi
     }
   }
 
+  // ---- joins between stems, where the plan binds any ---------------------------------
+  const joined = joinReport(sim);
+  if (joined) alerts.push(...joined.alerts);
+
   // ---- light, and each plant's place against its profile ---------------------------
   const lit = lightReport(sim, year);
   alerts.push(...lit.alerts);
@@ -441,6 +456,7 @@ export function designReport(sim: Simulation, options: ReportOptions = {}): Desi
     for (const e of entries) if (e.basis?.startsWith('Varied for this scenario')) variations.push({ taxonId, parameter: e.path, value: e.value, basis: e.basis });
   }
   assumptions['light model'] = lit.light.assumptions;
+  if (sim.joins.joins.length) assumptions['joins between stems'] = summariseProvenance(joinProvenance(sim.joins.joins));
 
   return {
     scenario: sim.scenario.name,
@@ -462,6 +478,7 @@ export function designReport(sim: Simulation, options: ReportOptions = {}): Desi
     gardeningHours: null,
     alerts,
     presses,
+    ...(joined ? { joins: { made: joined.joins, unmade: joined.unmade } } : {}),
     assumptions,
     proxyNote: 'Stem volume is a bookkeeping proxy from modelled stem lengths and radii. It is not a mass, a load or an engineering quantity, and must not be used to size anything.',
     statement: data.statement,
@@ -568,6 +585,10 @@ export function formatDesignReport(r: DesignReport): string {
       : '  no stem presses into timber or a cable',
   );
   line();
+  if (r.joins) {
+    for (const l of formatJoins({ joins: r.joins.made, unmade: r.joins.unmade })) line(l);
+    line();
+  }
   line('TO KEEP IN VIEW');
   if (!r.alerts.length) line('  nothing flagged');
   for (const a of r.alerts) line(`  ${a.plantId ?? 'all plants'}: ${a.text}`);

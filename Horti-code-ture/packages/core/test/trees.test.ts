@@ -131,12 +131,19 @@ describe('a tree with a growth model is grown as a leader led and tied by the ga
   });
 
   // taxa.test.ts: a candidate for living structure stays `conditional` in the palette and in no planting. A growth
-  // model lets a tree be grown on its own (a portrait, a test); it puts it in no planting
-  it('is in no planting: not the reference palette, not an example plan', () => {
+  // model lets a tree be grown on its own (a portrait, a test); it puts it in no planting of climbers. Since step 2 of
+  // docs/LIVING_STRUCTURE_JOINS.md (8 December 2026) a tree may stand in an example plan that binds its stems
+  // together, which is living structure and what the tree is there for (examples/crossed-rods.planting.json)
+  it('is in no planting of climbers: not the reference palette, not an example plan that binds no stems', () => {
     const trees = new Set([...profiles.values()].filter((t) => t.lifeForm === 'tree').map((t) => t.id));
     for (const p of REFERENCE_PALETTE) expect(trees.has(p.taxonId), p.plantId).toBe(false);
     for (const name of readdirSync(examplesDir).filter((n) => n.endsWith('.planting.json'))) {
-      const plan = JSON.parse(readFileSync(`${examplesDir}/${name}`, 'utf8')) as { plants: { taxonId: string }[] };
+      const plan = JSON.parse(readFileSync(`${examplesDir}/${name}`, 'utf8')) as { plants: { taxonId: string }[]; binds?: unknown[] };
+      if (plan.binds?.length) {
+        // living structure: trees only
+        for (const p of plan.plants) expect(trees.has(p.taxonId), `${name}: ${p.taxonId}`).toBe(true);
+        continue;
+      }
       for (const p of plan.plants) expect(trees.has(p.taxonId), `${name}: ${p.taxonId}`).toBe(false);
     }
     for (const id of GROWN) expect(profiles.get(id)!.palette.standing, id).toBe('conditional');

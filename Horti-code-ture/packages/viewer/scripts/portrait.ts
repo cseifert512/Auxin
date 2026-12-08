@@ -3,6 +3,10 @@
 //
 //   npm run portrait -- <taxonId> [--years 6] [--care trained|untended] [--out out/portraits] [--port 5197]
 //                       [--only whole,leaf,flower,fruit,stem,hold] [--size 1600x1000] [--budget 15000] [--jobs 3]
+//   npm run portrait -- <taxonId> --example <name> --date <YYYY-MM-DD> [--cam x,y,z,tx,ty,tz] [--name <file>] [--out out/joins]
+//                       one still of an example's planting (examples/<name>.bower.json and .planting.json) on a day,
+//                       from a camera (three.js frame) or framing the whole planting; the taxon is the one whose look
+//                       the viewer loads
 //   npm run portrait -- --index        write the contact sheet again from what is there
 //   npm run portrait -- --stop-server  stop the viewer this script started on that port
 //
@@ -55,6 +59,10 @@ const only = option('only', SPECIMEN_VIEWS.join(','))
   .split(',')
   .map((v) => v.trim())
   .filter((v): v is SpecimenView => (SPECIMEN_VIEWS as readonly string[]).includes(v));
+const example = option('example', '');
+const exampleDate = option('date', '');
+const exampleCam = option('cam', '');
+const exampleName = option('name', '');
 const indexOnly = flag('index');
 const stopServer = flag('stop-server');
 const taxonId = args.find((a) => !a.startsWith('--'));
@@ -317,6 +325,27 @@ if (indexOnly) {
 if (!taxonId) {
   console.error(`usage: npm run portrait -- <taxonId> [--years ${SPECIMEN_YEARS}] [--care trained|untended] [--out out/portraits] [--port 5197] [--only ${SPECIMEN_VIEWS.join(',')}]\n\ntaxa: ${readdirSync(join(ROOT, 'species')).join(', ')}`);
   process.exit(2);
+}
+
+// one still of an example's planting: no contact sheet, nothing grown here (the viewer grows it)
+if (example) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(exampleDate)) throw new Error('--example needs --date YYYY-MM-DD');
+  if (exampleCam && exampleCam.split(',').map(Number).filter(Number.isFinite).length !== 6) throw new Error('--cam needs six numbers: x,y,z,tx,ty,tz (three.js frame)');
+  const browser = [process.env['PORTRAIT_BROWSER'], ...BROWSERS].find((path): path is string => !!path && existsSync(path));
+  if (!browser) throw new Error(`no browser found to take the still with. Set PORTRAIT_BROWSER to the path of Edge or Chrome.`);
+  await ensureViewer();
+  discardStale();
+  mkdirSync(out, { recursive: true });
+  const file = join(out, `${exampleName || `${example}-${exampleDate}`}.png`);
+  const url = `http://localhost:${port}/?specimen=${taxonId}&example=${example}&years=${years}&date=${exampleDate}&view=whole&bare=1&still=1${exampleCam ? `&cam=${exampleCam}` : ''}${care === 'untended' ? '&care=untended' : ''}`;
+  const why = (await shoot(browser, url, file, budgetMs)) && (await shoot(browser, url, file, budgetMs * 3));
+  for (const profile of leftBehind) await discard(profile, 40);
+  if (why) {
+    console.error(`FAILED ${file}\n  ${why}\n  look at it in a browser: ${url.replace('&still=1', '')}`);
+    process.exit(1);
+  }
+  console.log(file);
+  process.exit(0);
 }
 
 // the one taxon's own files, read here so that a fault in another taxon's file does not stop this portrait
