@@ -1417,6 +1417,8 @@ const YARD_EXAMPLE: readonly DesignFile[] = [
 // ---- a specimen: one plant on the small standard frame, seen whole or close ---------------
 /** The specimen on show, and whether its picture is final yet (the frames drawn since it was set up are counted). */
 let specimenShown: { subject: Subject; frames: number; ready: boolean } | null = null;
+/** Put the camera where the specimen on show is seen from, for the window's present shape. */
+let frameSpecimen: (() => void) | null = null;
 
 /** Tell a script that waits on the page how it stands: true once the frame shown is final, 'error' if there will be none. */
 function markReady(value: true | 'error'): void {
@@ -1476,12 +1478,17 @@ function openSpecimen(request: SpecimenRequest): void {
 
   // what to look at: a real organ of the run that is there on that day, or the reason there is none
   const subject = findSubject(t.data, request.view, day);
-  const close = viewFromUrl() ?? frameSubject(t.data, subject, day, lookFor(id), FIELD_OF_VIEW);
   stage.controls.minDistance = 0.03;
   stage.camera.fov = FIELD_OF_VIEW;
   stage.camera.updateProjectionMatrix();
-  // shadows drawn in a box that fits this small frame, so that they are sharp enough to be seen close
-  stage.frame(structure.bounds, close ?? frameWhole(t.data, FIELD_OF_VIEW, stage.camera.aspect), 2.4);
+  // framed for the window's present shape; a still frames again if the window changes shape under it (after the loop)
+  const shown = structure;
+  frameSpecimen = () => {
+    const close = viewFromUrl() ?? frameSubject(t.data, subject, day, lookFor(id), FIELD_OF_VIEW);
+    // shadows drawn in a box that fits this small frame, so that they are sharp enough to be seen close
+    stage.frame(shown.bounds, close ?? frameWhole(t.data, FIELD_OF_VIEW, stage.camera.aspect), 2.4);
+  };
+  frameSpecimen();
   // the level of detail follows the camera: show the day once the camera stands where it will
   showDay(day);
 
@@ -1537,7 +1544,7 @@ if (structure) {
 const timer = new THREE.Timer();
 const sunView = new THREE.Vector3();
 let frameNo = 0;
-stage.renderer.setAnimationLoop(() => {
+function tick(): void {
   // a still is being drawn, tile by tile: leave the camera and the targets to it
   if (exporting) return;
   timer.update();
@@ -1585,6 +1592,24 @@ stage.renderer.setAnimationLoop(() => {
     markReady(true);
     if (specimen?.still) stage.renderer.setAnimationLoop(null);
   }
+}
+stage.renderer.setAnimationLoop(tick);
+
+// A still's window can change size after its picture is final: Edge, run headless with --window-size=1600,1000, opens
+// the page at 1576 x 908 and is set to 1600 x 1000 only as it takes the screenshot. The loop had stopped by then, so the
+// last frame, drawn for the old shape, was stretched to the new one, and one camera gave two framings depending on
+// whether the picture was final before the resize. A still whose window changes size is framed for the new shape and
+// drawn at once at the new size, then counts its frames to final again.
+window.addEventListener('resize', () => {
+  if (!specimen?.still || !specimenShown || !stage.syncSize()) return;
+  clearTimeline();
+  frameSpecimen?.();
+  plant?.update(stage.camera, state.day, plantDetail);
+  const stopped = specimenShown.ready;
+  specimenShown.frames = 0;
+  specimenShown.ready = false;
+  render();
+  if (stopped) stage.renderer.setAnimationLoop(tick);
 });
 
 // handy for debugging and screenshots
