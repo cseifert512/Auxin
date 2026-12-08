@@ -1,0 +1,1523 @@
+{
+ "about": "What can be heard and smelt in the garden, as points with a reach. Positions in metres; months 1 to 12. Every entry is provisional, from general horticultural descriptions, unchecked.",
+ "senses": [
+  {
+   "kind": "sound",
+   "what": "seep_trickle",
+   "position_m": [
+    -2.834,
+    2.378,
+    0.23
+   ],
+   "radius_m": 4.0,
+   "months": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12
+   ],
+   "time_of_day": "all day",
+   "source": "water off the seep's lip into the basin",
+   "note": "a thin fall of about 0.25 m; steady, quiet, louder after rain",
+   "name": "SENSE_sound_seep_trickle_01"
+  },
+  {
+   "kind": "sound",
+   "what": "runnel_step",
+   "position_m": [
+    -1.946,
+    1.905,
+    0.194
+   ],
+   "radius_m": 2.5,
+   "months": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12
+   ],
+   "time_of_day": "all day",
+   "source": "water over the stones of step 1",
+   "note": "a small chatter over a 5 to 8 cm drop",
+   "name": "SENSE_sound_runnel_step_01"
+  },
+  {
+   "kind": "sound",
+   "what": "runnel_step",
+   "position_m": [
+    -1.654,
+    1.299,
+    -0.019
+   ],
+   "radius_m": 2.5,
+   "months": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12
+   ],
+   "time_of_day": "all day",
+   "source": "water over the stones of step 2",
+   "note": "a small chatter over a 5 to 8 cm drop",
+   "name": "SENSE_sound_runnel_step_02"
+  },
+  {
+   "kind": "sound",
+   "what": "runnel_step",
+   "position_m": [
+    -1.322,
+    0.721,
+    -0.113
+   ],
+   "radius_m": 2.5,
+   "months": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12
+   ],
+   "time_of_day": "all day",
+   "source": "water over the stones of step 3",
+   "note": "a small chatter over a 5 to 8 cm drop",
+   "name": "SENSE_sound_runnel_step_03"
+  },
+  {
+   "kind": "sound",
+   "what": "overflow",
+   "position_m": [
+    -2.644,
+    -2.636,
+    -0.118
+   ],
+   "radius_m": 3.0,
+   "months": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12
+   ],
+   "time_of_day": "all day, louder after rain",
+   "source": "the pool's overflow through bay B8",
+   "note": "a low gurgle when the pool is full",
+   "name": "SENSE_sound_overflow_01"
+  },
+  {
+   "kind": "sound",
+   "what": "frogs",
+   "position_m": [
+    -9.159,
+    -5.723,
+    0.057
+   ],
+   "radius_m": 12.0,
+   "months": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "time_of_day": "evening and night",
+   "source": "common frogs and toads in the bog pools",
+   "note": "spawning chorus in early spring",
+   "name": "SENSE_sound_frogs_01"
+  },
+  {
+   "kind": "sound",
+   "what": "reeds_and_rushes",
+   "position_m": [
+    -10.431,
+    -6.518,
+    0.147
+   ],
+   "radius_m": 5.0,
+   "months": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12
+   ],
+   "time_of_day": "when windy",
+   "source": "Juncus and Carex in the bog",
+   "note": "dry rattle in winter",
+   "name": "SENSE_sound_reeds_and_rushes_01"
+  },
+  {
+   "kind": "sound",
+   "what": "wind_in_tall_grass",
+   "position_m": [
+    13.244,
+    -7.042,
+    0.364
+   ],
+   "radius_m": 6.0,
+   "months": [
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    1,
+    2
+   ],
+   "time_of_day": "when windy",
+   "source": "Molinia, Panicum and Calamagrostis",
+   "note": "a long hiss that moves across the zone; strongest from late summer through winter",
+   "name": "SENSE_sound_wind_in_tall_grass_01"
+  },
+  {
+   "kind": "sound",
+   "what": "wind_in_tall_grass",
+   "position_m": [
+    14.918,
+    -1.568,
+    0.35
+   ],
+   "radius_m": 6.0,
+   "months": [
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    1,
+    2
+   ],
+   "time_of_day": "when windy",
+   "source": "Molinia, Panicum and Calamagrostis",
+   "note": "a long hiss that moves across the zone; strongest from late summer through winter",
+   "name": "SENSE_sound_wind_in_tall_grass_02"
+  },
+  {
+   "kind": "sound",
+   "what": "wind_in_tall_grass",
+   "position_m": [
+    14.419,
+    4.135,
+    0.354
+   ],
+   "radius_m": 6.0,
+   "months": [
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    1,
+    2
+   ],
+   "time_of_day": "when windy",
+   "source": "Molinia, Panicum and Calamagrostis",
+   "note": "a long hiss that moves across the zone; strongest from late summer through winter",
+   "name": "SENSE_sound_wind_in_tall_grass_03"
+  },
+  {
+   "kind": "sound",
+   "what": "wind_in_tall_grass",
+   "position_m": [
+    12.721,
+    7.949,
+    0.453
+   ],
+   "radius_m": 6.0,
+   "months": [
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    1,
+    2
+   ],
+   "time_of_day": "when windy",
+   "source": "Molinia, Panicum and Calamagrostis",
+   "note": "a long hiss that moves across the zone; strongest from late summer through winter",
+   "name": "SENSE_sound_wind_in_tall_grass_04"
+  },
+  {
+   "kind": "sound",
+   "what": "bees",
+   "position_m": [
+    -2.806,
+    -15.906,
+    0.233
+   ],
+   "radius_m": 3.0,
+   "months": [
+    7,
+    8,
+    9,
+    10
+   ],
+   "time_of_day": "sunny days, midday",
+   "source": "bees on lesser calamint",
+   "note": "a steady hum close to the flowers",
+   "name": "SENSE_sound_bees_01"
+  },
+  {
+   "kind": "sound",
+   "what": "bees",
+   "position_m": [
+    -8.581,
+    -18.843,
+    0.137
+   ],
+   "radius_m": 2.2,
+   "months": [
+    7,
+    8,
+    9
+   ],
+   "time_of_day": "sunny days, midday",
+   "source": "bees on giant hyssop",
+   "note": "a steady hum close to the flowers",
+   "name": "SENSE_sound_bees_02"
+  },
+  {
+   "kind": "sound",
+   "what": "bees",
+   "position_m": [
+    -16.837,
+    -15.208,
+    0.224
+   ],
+   "radius_m": 2.1,
+   "months": [
+    7,
+    8,
+    9
+   ],
+   "time_of_day": "sunny days, midday",
+   "source": "bees on giant hyssop",
+   "note": "a steady hum close to the flowers",
+   "name": "SENSE_sound_bees_03"
+  },
+  {
+   "kind": "sound",
+   "what": "bees",
+   "position_m": [
+    19.606,
+    -4.287,
+    0.389
+   ],
+   "radius_m": 3.3,
+   "months": [
+    7,
+    8
+   ],
+   "time_of_day": "sunny days, midday",
+   "source": "bees on bergamot",
+   "note": "a steady hum close to the flowers",
+   "name": "SENSE_sound_bees_04"
+  },
+  {
+   "kind": "sound",
+   "what": "bees",
+   "position_m": [
+    13.983,
+    11.543,
+    0.607
+   ],
+   "radius_m": 3.1,
+   "months": [
+    7,
+    8
+   ],
+   "time_of_day": "sunny days, midday",
+   "source": "bees on bergamot",
+   "note": "a steady hum close to the flowers",
+   "name": "SENSE_sound_bees_05"
+  },
+  {
+   "kind": "sound",
+   "what": "birds",
+   "position_m": [
+    6.246,
+    12.08,
+    0.651
+   ],
+   "radius_m": 8.0,
+   "months": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12
+   ],
+   "time_of_day": "dawn and evening",
+   "source": "wrens, robins, blackbirds in the guelder rose",
+   "note": "song in spring, alarm calls when walked past",
+   "name": "SENSE_sound_birds_01"
+  },
+  {
+   "kind": "sound",
+   "what": "quaking_birch_leaves",
+   "position_m": [
+    1.07,
+    21.114,
+    0.465
+   ],
+   "radius_m": 5.0,
+   "months": [
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+   ],
+   "time_of_day": "when breezy",
+   "source": "silver birch leaves",
+   "note": "a soft patter even in light wind",
+   "name": "SENSE_sound_quaking_birch_leaves_01"
+  },
+  {
+   "kind": "sound",
+   "what": "quaking_birch_leaves",
+   "position_m": [
+    4.503,
+    14.669,
+    0.758
+   ],
+   "radius_m": 5.0,
+   "months": [
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+   ],
+   "time_of_day": "when breezy",
+   "source": "silver birch leaves",
+   "note": "a soft patter even in light wind",
+   "name": "SENSE_sound_quaking_birch_leaves_02"
+  },
+  {
+   "kind": "sound",
+   "what": "quaking_birch_leaves",
+   "position_m": [
+    -6.847,
+    13.197,
+    0.586
+   ],
+   "radius_m": 5.0,
+   "months": [
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+   ],
+   "time_of_day": "when breezy",
+   "source": "silver birch leaves",
+   "note": "a soft patter even in light wind",
+   "name": "SENSE_sound_quaking_birch_leaves_03"
+  },
+  {
+   "kind": "sound",
+   "what": "quaking_birch_leaves",
+   "position_m": [
+    -14.136,
+    13.348,
+    0.589
+   ],
+   "radius_m": 5.0,
+   "months": [
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+   ],
+   "time_of_day": "when breezy",
+   "source": "silver birch leaves",
+   "note": "a soft patter even in light wind",
+   "name": "SENSE_sound_quaking_birch_leaves_04"
+  },
+  {
+   "kind": "sound",
+   "what": "quaking_birch_leaves",
+   "position_m": [
+    11.905,
+    16.977,
+    0.693
+   ],
+   "radius_m": 5.0,
+   "months": [
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+   ],
+   "time_of_day": "when breezy",
+   "source": "silver birch leaves",
+   "note": "a soft patter even in light wind",
+   "name": "SENSE_sound_quaking_birch_leaves_05"
+  },
+  {
+   "kind": "sound",
+   "what": "quaking_birch_leaves",
+   "position_m": [
+    -9.91,
+    9.837,
+    0.596
+   ],
+   "radius_m": 5.0,
+   "months": [
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+   ],
+   "time_of_day": "when breezy",
+   "source": "silver birch leaves",
+   "note": "a soft patter even in light wind",
+   "name": "SENSE_sound_quaking_birch_leaves_06"
+  },
+  {
+   "kind": "sound",
+   "what": "quaking_birch_leaves",
+   "position_m": [
+    8.883,
+    14.407,
+    0.655
+   ],
+   "radius_m": 5.0,
+   "months": [
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+   ],
+   "time_of_day": "when breezy",
+   "source": "silver birch leaves",
+   "note": "a soft patter even in light wind",
+   "name": "SENSE_sound_quaking_birch_leaves_07"
+  },
+  {
+   "kind": "sound",
+   "what": "quaking_birch_leaves",
+   "position_m": [
+    -25.463,
+    -4.243,
+    0.252
+   ],
+   "radius_m": 5.0,
+   "months": [
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+   ],
+   "time_of_day": "when breezy",
+   "source": "silver birch leaves",
+   "note": "a soft patter even in light wind",
+   "name": "SENSE_sound_quaking_birch_leaves_08"
+  },
+  {
+   "kind": "sound",
+   "what": "quaking_birch_leaves",
+   "position_m": [
+    -25.735,
+    7.129,
+    0.233
+   ],
+   "radius_m": 5.0,
+   "months": [
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+   ],
+   "time_of_day": "when breezy",
+   "source": "silver birch leaves",
+   "note": "a soft patter even in light wind",
+   "name": "SENSE_sound_quaking_birch_leaves_09"
+  },
+  {
+   "kind": "sound",
+   "what": "quaking_birch_leaves",
+   "position_m": [
+    -23.23,
+    12.005,
+    0.343
+   ],
+   "radius_m": 5.0,
+   "months": [
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+   ],
+   "time_of_day": "when breezy",
+   "source": "silver birch leaves",
+   "note": "a soft patter even in light wind",
+   "name": "SENSE_sound_quaking_birch_leaves_10"
+  },
+  {
+   "kind": "sound",
+   "what": "quaking_birch_leaves",
+   "position_m": [
+    -13.65,
+    19.879,
+    0.444
+   ],
+   "radius_m": 5.0,
+   "months": [
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+   ],
+   "time_of_day": "when breezy",
+   "source": "silver birch leaves",
+   "note": "a soft patter even in light wind",
+   "name": "SENSE_sound_quaking_birch_leaves_11"
+  },
+  {
+   "kind": "sound",
+   "what": "quaking_birch_leaves",
+   "position_m": [
+    -9.111,
+    19.189,
+    0.627
+   ],
+   "radius_m": 5.0,
+   "months": [
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+   ],
+   "time_of_day": "when breezy",
+   "source": "silver birch leaves",
+   "note": "a soft patter even in light wind",
+   "name": "SENSE_sound_quaking_birch_leaves_12"
+  },
+  {
+   "kind": "sound",
+   "what": "quaking_birch_leaves",
+   "position_m": [
+    8.184,
+    20.759,
+    0.602
+   ],
+   "radius_m": 5.0,
+   "months": [
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+   ],
+   "time_of_day": "when breezy",
+   "source": "silver birch leaves",
+   "note": "a soft patter even in light wind",
+   "name": "SENSE_sound_quaking_birch_leaves_13"
+  },
+  {
+   "kind": "sound",
+   "what": "quaking_birch_leaves",
+   "position_m": [
+    16.775,
+    16.204,
+    0.485
+   ],
+   "radius_m": 5.0,
+   "months": [
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+   ],
+   "time_of_day": "when breezy",
+   "source": "silver birch leaves",
+   "note": "a soft patter even in light wind",
+   "name": "SENSE_sound_quaking_birch_leaves_14"
+  },
+  {
+   "kind": "sound",
+   "what": "gravel_underfoot",
+   "position_m": [
+    -1.146,
+    -16.194,
+    0.242
+   ],
+   "radius_m": 1.0,
+   "months": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12
+   ],
+   "time_of_day": "when walked",
+   "source": "bound gravel on the centre path",
+   "note": "property of the path surface: crunch under each step",
+   "name": "SENSE_sound_gravel_underfoot_01"
+  },
+  {
+   "kind": "sound",
+   "what": "gravel_underfoot",
+   "position_m": [
+    -1.198,
+    14.852,
+    0.65
+   ],
+   "radius_m": 1.0,
+   "months": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12
+   ],
+   "time_of_day": "when walked",
+   "source": "bound gravel on the north path",
+   "note": "property of the path surface: crunch under each step",
+   "name": "SENSE_sound_gravel_underfoot_02"
+  },
+  {
+   "kind": "sound",
+   "what": "gravel_underfoot",
+   "position_m": [
+    -13.466,
+    -0.488,
+    0.409
+   ],
+   "radius_m": 1.0,
+   "months": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12
+   ],
+   "time_of_day": "when walked",
+   "source": "bound gravel on the west path",
+   "note": "property of the path surface: crunch under each step",
+   "name": "SENSE_sound_gravel_underfoot_03"
+  },
+  {
+   "kind": "sound",
+   "what": "boardwalk_knock",
+   "position_m": [
+    -10.414,
+    -5.956,
+    0.091
+   ],
+   "radius_m": 1.0,
+   "months": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12
+   ],
+   "time_of_day": "when walked",
+   "source": "timber boardwalk on the west path",
+   "note": "property of the path surface: hollow knock of boards over wet ground",
+   "name": "SENSE_sound_boardwalk_knock_01"
+  },
+  {
+   "kind": "sound",
+   "what": "gravel_underfoot",
+   "position_m": [
+    10.012,
+    -0.823,
+    0.344
+   ],
+   "radius_m": 1.0,
+   "months": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12
+   ],
+   "time_of_day": "when walked",
+   "source": "bound gravel on the east path",
+   "note": "property of the path surface: crunch under each step",
+   "name": "SENSE_sound_gravel_underfoot_04"
+  },
+  {
+   "kind": "sound",
+   "what": "gravel_underfoot",
+   "position_m": [
+    9.248,
+    0.942,
+    0.382
+   ],
+   "radius_m": 1.0,
+   "months": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12
+   ],
+   "time_of_day": "when walked",
+   "source": "bound gravel on the link path",
+   "note": "property of the path surface: crunch under each step",
+   "name": "SENSE_sound_gravel_underfoot_05"
+  },
+  {
+   "kind": "sound",
+   "what": "boardwalk_knock",
+   "position_m": [
+    3.455,
+    -0.234,
+    -0.024
+   ],
+   "radius_m": 1.0,
+   "months": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12
+   ],
+   "time_of_day": "when walked",
+   "source": "the deck by the pool",
+   "note": "property of the deck surface: hollow knock of boards over water",
+   "name": "SENSE_sound_boardwalk_knock_02"
+  },
+  {
+   "kind": "scent",
+   "what": "actaea_simplex",
+   "position_m": [
+    3.119,
+    21.674,
+    0.428
+   ],
+   "radius_m": 2.1,
+   "months": [
+    9,
+    10
+   ],
+   "time_of_day": "warm days",
+   "source": "bugbane",
+   "note": "sweet, honey-like, in autumn",
+   "name": "SENSE_scent_actaea_simplex_01"
+  },
+  {
+   "kind": "scent",
+   "what": "actaea_simplex",
+   "position_m": [
+    8.078,
+    11.629,
+    0.708
+   ],
+   "radius_m": 2.0,
+   "months": [
+    9,
+    10
+   ],
+   "time_of_day": "warm days",
+   "source": "bugbane",
+   "note": "sweet, honey-like, in autumn",
+   "name": "SENSE_scent_actaea_simplex_02"
+  },
+  {
+   "kind": "scent",
+   "what": "agastache_blue_fortune",
+   "position_m": [
+    -8.581,
+    -18.843,
+    0.137
+   ],
+   "radius_m": 2.2,
+   "months": [
+    7,
+    8,
+    9
+   ],
+   "time_of_day": "warm days",
+   "source": "giant hyssop",
+   "note": "anise from leaves and flowers",
+   "name": "SENSE_scent_agastache_blue_fortune_01"
+  },
+  {
+   "kind": "scent",
+   "what": "agastache_blue_fortune",
+   "position_m": [
+    -16.837,
+    -15.208,
+    0.224
+   ],
+   "radius_m": 2.1,
+   "months": [
+    7,
+    8,
+    9
+   ],
+   "time_of_day": "warm days",
+   "source": "giant hyssop",
+   "note": "anise from leaves and flowers",
+   "name": "SENSE_scent_agastache_blue_fortune_02"
+  },
+  {
+   "kind": "scent",
+   "what": "allium_summer_beauty",
+   "position_m": [
+    2.396,
+    -11.371,
+    0.258
+   ],
+   "radius_m": 2.1,
+   "months": [
+    6,
+    7,
+    8
+   ],
+   "time_of_day": "when brushed or trodden",
+   "source": "summer beauty onion",
+   "note": "onion when crushed",
+   "name": "SENSE_scent_allium_summer_beauty_01"
+  },
+  {
+   "kind": "scent",
+   "what": "allium_summer_beauty",
+   "position_m": [
+    6.616,
+    -12.659,
+    0.336
+   ],
+   "radius_m": 2.0,
+   "months": [
+    6,
+    7,
+    8
+   ],
+   "time_of_day": "when brushed or trodden",
+   "source": "summer beauty onion",
+   "note": "onion when crushed",
+   "name": "SENSE_scent_allium_summer_beauty_02"
+  },
+  {
+   "kind": "scent",
+   "what": "calamintha_nepeta",
+   "position_m": [
+    -2.806,
+    -15.906,
+    0.233
+   ],
+   "radius_m": 3.0,
+   "months": [
+    7,
+    8,
+    9,
+    10
+   ],
+   "time_of_day": "when brushed or trodden",
+   "source": "lesser calamint",
+   "note": "mint when brushed",
+   "name": "SENSE_scent_calamintha_nepeta_01"
+  },
+  {
+   "kind": "scent",
+   "what": "eutrochium_maculatum",
+   "position_m": [
+    -23.095,
+    13.004,
+    0.364
+   ],
+   "radius_m": 2.0,
+   "months": [
+    7,
+    8,
+    9
+   ],
+   "time_of_day": "warm days",
+   "source": "Joe Pye weed",
+   "note": "faint vanilla",
+   "name": "SENSE_scent_eutrochium_maculatum_01"
+  },
+  {
+   "kind": "scent",
+   "what": "eutrochium_maculatum",
+   "position_m": [
+    -17.117,
+    -1.524,
+    0.205
+   ],
+   "radius_m": 2.0,
+   "months": [
+    7,
+    8,
+    9
+   ],
+   "time_of_day": "warm days",
+   "source": "Joe Pye weed",
+   "note": "faint vanilla",
+   "name": "SENSE_scent_eutrochium_maculatum_02"
+  },
+  {
+   "kind": "scent",
+   "what": "filipendula_ulmaria",
+   "position_m": [
+    -5.815,
+    -7.718,
+    0.213
+   ],
+   "radius_m": 3.1,
+   "months": [
+    6,
+    7,
+    8
+   ],
+   "time_of_day": "warm days",
+   "source": "meadowsweet",
+   "note": "sweet, almond and honey",
+   "name": "SENSE_scent_filipendula_ulmaria_01"
+  },
+  {
+   "kind": "scent",
+   "what": "filipendula_ulmaria",
+   "position_m": [
+    -19.228,
+    -3.723,
+    0.173
+   ],
+   "radius_m": 3.0,
+   "months": [
+    6,
+    7,
+    8
+   ],
+   "time_of_day": "warm days",
+   "source": "meadowsweet",
+   "note": "sweet, almond and honey",
+   "name": "SENSE_scent_filipendula_ulmaria_02"
+  },
+  {
+   "kind": "scent",
+   "what": "mentha_aquatica",
+   "position_m": [
+    -19.074,
+    -0.076,
+    0.228
+   ],
+   "radius_m": 3.0,
+   "months": [
+    7,
+    8,
+    9
+   ],
+   "time_of_day": "when brushed or trodden",
+   "source": "water mint",
+   "note": "strong mint, rising when trodden or brushed",
+   "name": "SENSE_scent_mentha_aquatica_01"
+  },
+  {
+   "kind": "scent",
+   "what": "monarda_scorpion",
+   "position_m": [
+    19.606,
+    -4.287,
+    0.389
+   ],
+   "radius_m": 3.3,
+   "months": [
+    7,
+    8
+   ],
+   "time_of_day": "warm days",
+   "source": "bergamot",
+   "note": "bergamot from leaves",
+   "name": "SENSE_scent_monarda_scorpion_01"
+  },
+  {
+   "kind": "scent",
+   "what": "monarda_scorpion",
+   "position_m": [
+    13.983,
+    11.543,
+    0.607
+   ],
+   "radius_m": 3.1,
+   "months": [
+    7,
+    8
+   ],
+   "time_of_day": "warm days",
+   "source": "bergamot",
+   "note": "bergamot from leaves",
+   "name": "SENSE_scent_monarda_scorpion_02"
+  },
+  {
+   "kind": "scent",
+   "what": "nymphaea_alba",
+   "position_m": [
+    0.592,
+    -0.333,
+    -0.65
+   ],
+   "radius_m": 3.3,
+   "months": [
+    6,
+    7,
+    8,
+    9
+   ],
+   "time_of_day": "warm days",
+   "source": "water lily",
+   "note": "faint, sweet, mornings",
+   "name": "SENSE_scent_nymphaea_alba_01"
+  },
+  {
+   "kind": "scent",
+   "what": "phlox_paniculata",
+   "position_m": [
+    19.383,
+    13.326,
+    0.421
+   ],
+   "radius_m": 2.0,
+   "months": [
+    7,
+    8,
+    9
+   ],
+   "time_of_day": "dusk",
+   "source": "border phlox",
+   "note": "sweet, strongest at dusk",
+   "name": "SENSE_scent_phlox_paniculata_01"
+  },
+  {
+   "kind": "scent",
+   "what": "phlox_paniculata",
+   "position_m": [
+    19.416,
+    1.917,
+    0.396
+   ],
+   "radius_m": 2.0,
+   "months": [
+    7,
+    8,
+    9
+   ],
+   "time_of_day": "dusk",
+   "source": "border phlox",
+   "note": "sweet, strongest at dusk",
+   "name": "SENSE_scent_phlox_paniculata_02"
+  },
+  {
+   "kind": "scent",
+   "what": "salvia_caradonna",
+   "position_m": [
+    8.002,
+    -21.218,
+    0.381
+   ],
+   "radius_m": 3.3,
+   "months": [
+    5,
+    6,
+    7,
+    8,
+    9
+   ],
+   "time_of_day": "when brushed or trodden",
+   "source": "Caradonna sage",
+   "note": "sage-scented leaves when brushed",
+   "name": "SENSE_scent_salvia_caradonna_01"
+  },
+  {
+   "kind": "scent",
+   "what": "salvia_caradonna",
+   "position_m": [
+    -4.617,
+    -21.855,
+    0.215
+   ],
+   "radius_m": 2.8,
+   "months": [
+    5,
+    6,
+    7,
+    8,
+    9
+   ],
+   "time_of_day": "when brushed or trodden",
+   "source": "Caradonna sage",
+   "note": "sage-scented leaves when brushed",
+   "name": "SENSE_scent_salvia_caradonna_02"
+  },
+  {
+   "kind": "scent",
+   "what": "sporobolus_heterolepis",
+   "position_m": [
+    -8.356,
+    -9.959,
+    0.242
+   ],
+   "radius_m": 6.0,
+   "months": [
+    8,
+    9
+   ],
+   "time_of_day": "warm afternoons",
+   "source": "prairie dropseed",
+   "note": "coriander or popcorn scent from the flower heads in late summer",
+   "name": "SENSE_scent_sporobolus_heterolepis_01"
+  },
+  {
+   "kind": "scent",
+   "what": "sporobolus_heterolepis",
+   "position_m": [
+    -1.133,
+    -12.951,
+    0.273
+   ],
+   "radius_m": 6.0,
+   "months": [
+    8,
+    9
+   ],
+   "time_of_day": "warm afternoons",
+   "source": "prairie dropseed",
+   "note": "coriander or popcorn scent from the flower heads in late summer",
+   "name": "SENSE_scent_sporobolus_heterolepis_02"
+  },
+  {
+   "kind": "scent",
+   "what": "sporobolus_heterolepis",
+   "position_m": [
+    6.5,
+    -11.258,
+    0.284
+   ],
+   "radius_m": 6.0,
+   "months": [
+    8,
+    9
+   ],
+   "time_of_day": "warm afternoons",
+   "source": "prairie dropseed",
+   "note": "coriander or popcorn scent from the flower heads in late summer",
+   "name": "SENSE_scent_sporobolus_heterolepis_03"
+  },
+  {
+   "kind": "scent",
+   "what": "thymus_serpyllum",
+   "position_m": [
+    -0.842,
+    -14.983,
+    0.259
+   ],
+   "radius_m": 3.0,
+   "months": [
+    6,
+    7
+   ],
+   "time_of_day": "when brushed or trodden",
+   "source": "creeping thyme",
+   "note": "thyme when stepped on",
+   "name": "SENSE_scent_thymus_serpyllum_01"
+  },
+  {
+   "kind": "scent",
+   "what": "verbena_bonariensis",
+   "position_m": [
+    -2.851,
+    3.279,
+    0.784
+   ],
+   "radius_m": 3.0,
+   "months": [
+    7,
+    8,
+    9,
+    10
+   ],
+   "time_of_day": "warm days",
+   "source": "purpletop vervain",
+   "note": "faint honey",
+   "name": "SENSE_scent_verbena_bonariensis_01"
+  },
+  {
+   "kind": "scent",
+   "what": "rosa_the_generous_gardener",
+   "position_m": [
+    -3.1,
+    -5.369,
+    0.3
+   ],
+   "radius_m": 4.0,
+   "months": [
+    6,
+    7,
+    8,
+    9
+   ],
+   "time_of_day": "warm days",
+   "source": "climber on pier P1",
+   "note": "old rose, myrrh (provisional)",
+   "name": "SENSE_scent_rosa_the_generous_gardener_01"
+  },
+  {
+   "kind": "scent",
+   "what": "wisteria_sinensis",
+   "position_m": [
+    3.1,
+    -5.369,
+    0.3
+   ],
+   "radius_m": 4.0,
+   "months": [
+    5
+   ],
+   "time_of_day": "warm days",
+   "source": "climber on pier P2",
+   "note": "sweet, heavy (provisional)",
+   "name": "SENSE_scent_wisteria_sinensis_01"
+  },
+  {
+   "kind": "scent",
+   "what": "lonicera_periclymenum_graham_thomas",
+   "position_m": [
+    6.2,
+    0.0,
+    0.3
+   ],
+   "radius_m": 4.0,
+   "months": [
+    6,
+    7,
+    8,
+    9
+   ],
+   "time_of_day": "dusk",
+   "source": "climber on pier P3",
+   "note": "honeysuckle, strongest at dusk (provisional)",
+   "name": "SENSE_scent_lonicera_periclymenum_graham_thomas_01"
+  },
+  {
+   "kind": "scent",
+   "what": "lonicera_periclymenum_graham_thomas",
+   "position_m": [
+    3.1,
+    5.369,
+    0.3
+   ],
+   "radius_m": 4.0,
+   "months": [
+    6,
+    7,
+    8,
+    9
+   ],
+   "time_of_day": "dusk",
+   "source": "climber on pier P4",
+   "note": "honeysuckle, strongest at dusk (provisional)",
+   "name": "SENSE_scent_lonicera_periclymenum_graham_thomas_02"
+  },
+  {
+   "kind": "scent",
+   "what": "lonicera_periclymenum_graham_thomas",
+   "position_m": [
+    -9.592,
+    -8.958,
+    0.209
+   ],
+   "radius_m": 4.0,
+   "months": [
+    6,
+    7,
+    8,
+    9
+   ],
+   "time_of_day": "dusk",
+   "source": "climber at the hide's foot",
+   "note": "honeysuckle, strongest at dusk (provisional)",
+   "name": "SENSE_scent_lonicera_periclymenum_graham_thomas_03"
+  },
+  {
+   "kind": "scent",
+   "what": "damp_moss",
+   "position_m": [
+    -2.834,
+    2.378,
+    0.23
+   ],
+   "radius_m": 3.0,
+   "months": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12
+   ],
+   "time_of_day": "all day, strongest after rain",
+   "source": "moss on the seep's rocks",
+   "note": "cool, green, earthy",
+   "name": "SENSE_scent_damp_moss_01"
+  },
+  {
+   "kind": "scent",
+   "what": "wet_earth",
+   "position_m": [
+    -9.159,
+    -5.723,
+    0.057
+   ],
+   "radius_m": 6.0,
+   "months": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12
+   ],
+   "time_of_day": "after rain and on warm evenings",
+   "source": "the bog's peat and mud",
+   "note": "earthy, a little sulphur in late summer",
+   "name": "SENSE_scent_wet_earth_01"
+  }
+ ]
+}

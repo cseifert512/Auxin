@@ -314,7 +314,7 @@ def deck(site):
     ho = np.array([f[3] for f in fr])
     z = np.array([f[4] for f in fr])
     Nn = _unit(land._ease(Nn, 0.3, 0.05))  # the segment normals, eased
-    s0, s1 = land.DECK_WAVE
+    s0, s1 = site.deck_wave_s
     wave = site.seat_specs["deck_wave"]
     strakes = []
     # the outer band: five strakes along the eased outer edge, left out where they rise into the bench
@@ -668,7 +668,8 @@ def table(els):
 if __name__ == "__main__":
     import time
     t0 = time.time()
-    site = land.Site(land.load_design())
+    import sys
+    site = land.Site(land.load_design(land.design_arg(sys.argv)))
     els = all_elements(site)
     print(f"{len(els)} elements in {time.time() - t0:.1f} s")
     print(table(els))

@@ -186,7 +186,7 @@ def zone_of(site, f):
     z = np.where((b >= 150) | (b < -150), ZONE_IDS["west"], z)
     rmax = np.where(z == ZONE_IDS["north"], 22.0, 20.0)
     rmax = rmax + 2.0 * np.where(z == ZONE_IDS["north"], 0.0, 1.0) * 0.0
-    z = np.where(r > land.GARDEN_R, 0, z)
+    z = np.where(f["d_bound"] < 0, 0, z)  # outside the garden: beyond GARDEN_R, or the boundary polygon
     z = np.where(r < zone_start(b), ZONE_IDS["hollow"], z)
     z = np.where(f["bog_q"] < 1.0, ZONE_IDS["bog"], z)
     return z.astype(np.uint8)
@@ -269,8 +269,9 @@ def fields_at(site, x, y):
 
 
 def _sector(c, b0, b1, r0, r1, step_deg=4.0):
+    """A zone's outline: bearings b0..b1 between r0 and r1 (a number, or a function of the bearing: the garden's edge)."""
     bs = np.arange(b0, b1 + 1e-6, step_deg)
-    outer = [polar(c, b, r1) for b in bs]
+    outer = [polar(c, b, r1(b) if callable(r1) else r1) for b in bs]
     inner = [polar(c, b, r0) for b in bs[::-1]]
     return np.array(outer + inner)
 
@@ -403,13 +404,18 @@ def _groups(site, rng, pts, fz, wz, zn, sid, run=None):
 
 def _candidates(site, rng):
     c = site.c
-    R = land.GARDEN_R
-    xs = np.arange(c[0] - R, c[0] + R, SPACING)
-    ys = np.arange(c[1] - R, c[1] + R, SPACING)
+    if site.boundary is None:
+        R = land.GARDEN_R
+        xs = np.arange(c[0] - R, c[0] + R, SPACING)
+        ys = np.arange(c[1] - R, c[1] + R, SPACING)
+    else:
+        lo, hi = site.boundary.min(0), site.boundary.max(0)
+        xs = np.arange(lo[0], hi[0], SPACING)
+        ys = np.arange(lo[1], hi[1], SPACING)
     X, Y = np.meshgrid(xs, ys)
     x = X.ravel() + rng.uniform(-0.42, 0.42, X.size) * SPACING
     y = Y.ravel() + rng.uniform(-0.42, 0.42, Y.size) * SPACING
-    keep = np.hypot(x - c[0], y - c[1]) <= R
+    keep = site.garden_edge(x, y) >= 0
     return x[keep], y[keep]
 
 
@@ -585,7 +591,7 @@ def _specimens(site, rng):
             b, r = rng.uniform(*b_range), rng.uniform(*r_range)
             p = polar(c, b, r)
             f = fields_at(site, np.array([p[0]]), np.array([p[1]]))
-            if f["d_path"][0] < land.PATH_W / 2 + 1.6 or f["d_pier"][0] < 2.0:
+            if f["d_path"][0] < land.PATH_W / 2 + 1.6 or f["d_pier"][0] < 2.0 or f["d_bound"][0] < 1.0:
                 continue
             if any(np.hypot(*(p - q)) < rq + 1.2 for q, rq in seats):
                 continue
@@ -624,11 +630,64 @@ def _specimens(site, rng):
     return trees, shrubs
 
 
+EDGE_SIDES = ((-26, -9), (-30, -1), (-29, 9), (-20, 22), (14, 24), (23, 14), (21, -6))  # the boundary's west, north and east sides, in order
+EDGE_IN = (2.0, 4.0)  # an edge tree stands this far inside the boundary
+EDGE_PATH_CLEAR = 3.0  # and at least this far from a path's edge
+EDGE_TREES = (("betula_pendula", 0.45), ("amelanchier_lamarckii", 0.3), ("alnus_glutinosa", 0.25))
+
+
+def _edge_trees(site, rng, taken):
+    """Multi-stem trees 2 to 4 m inside the boundary along its west, north and east sides: loose groups of two to four,
+    3.5 to 5 m apart within a group, gaps of 6 to 11 m between groups. None within EDGE_PATH_CLEAR of a path's edge or on a
+    place, seat or the bog; none to the south-west of the sun eddy, where it would shade it; the south side left open, so
+    that the Bower is seen from the street."""
+    side = np.array(EDGE_SIDES, float)
+    line, s = land.resample(side, 0.1)
+    tg = np.gradient(line, axis=0)
+    tg /= np.linalg.norm(tg, axis=1)[:, None]
+    inward = np.stack([-tg[:, 1], tg[:, 0]], -1)
+    mid = line[len(line) // 2]
+    if not land.inside_polygon(np.array([mid[0] + inward[len(line) // 2, 0]]), np.array([mid[1] + inward[len(line) // 2, 1]]), site.boundary)[0]:
+        inward = -inward
+    seats = _seats(site)
+    eddy = site.places["eddy"]["outline"].mean(0)
+    names = [n for n, _ in EDGE_TREES]
+    probs = np.array([p for _, p in EDGE_TREES])
+    out, pos, left = [], float(rng.uniform(1.0, 4.0)), int(rng.integers(2, 5))
+    while pos < s[-1] - 1.0:
+        i = int(np.searchsorted(s, pos))
+        q = line[i] + inward[i] * rng.uniform(*EDGE_IN) + tg[i] * rng.uniform(-0.6, 0.6)
+        f = fields_at(site, np.array([q[0]]), np.array([q[1]]))
+        rel = q - eddy
+        b = math.degrees(math.atan2(rel[1], rel[0]))
+        ok = (f["d_edge"][0] > EDGE_PATH_CLEAR and f["bog_q"][0] > 1.2 and 2.0 <= f["d_bound"][0] <= 4.0
+              and not (-180 <= b <= -90 and np.hypot(*rel) < 16.0)
+              and all(np.hypot(*(q - c0)) > r0 + 1.5 for c0, r0 in seats)
+              and all(np.hypot(*(q - np.asarray(t["position_m"]))) > 3.0 for t in taken + out))
+        if ok:
+            sid = names[int(rng.choice(len(names), p=probs))]
+            out.append({"species": sid, "position_m": np.round(q, 3).tolist(), "height_m": round(float(rng.uniform(5.5, 8.0) if sid != "amelanchier_lamarckii" else rng.uniform(4.5, 6.5)), 2),
+                        "stems": int(rng.integers(3, 6)), "facing_deg": round(float(rng.uniform(0, 360)), 1), "edge": True})
+            left -= 1
+            if left <= 0:
+                pos += float(rng.uniform(6.0, 11.0))
+                left = int(rng.integers(2, 5))
+            else:
+                pos += float(rng.uniform(3.5, 5.0))
+        else:
+            pos += 0.7
+    return out
+
+
 def plan(site, seed=SEED):
     """planting.json: species, zones with their mixes and groups, every plant, specimens, climbers."""
     rng = np.random.default_rng(seed)
     c = site.c
     trees, shrubs = _specimens(site, rng)
+    if site.boundary is not None:  # a city pocket: an edge of trees along its west, north and east sides
+        trees += _edge_trees(site, np.random.default_rng(seed + 1), trees)
+        for t in trees:
+            t["crown_width_m"] = round(SPECIES[t["species"]]["spread_m"] * (0.9 if t.get("edge") else 1.0) * t["height_m"] / 6.5, 2)
     P = plant_all(site, rng, (trees, shrubs))
     names = P["names"]
     zones = {}
@@ -640,7 +699,7 @@ def plan(site, seed=SEED):
             outline = np.array([polar(c, b, float(zone_start(np.array([b]))[0])) for b in bs])
         else:
             b0, b1 = spec["bearings"]
-            outline = _sector(c, b0, b1, float(zone_start(np.array([(b0 + b1) / 2]))[0]), land.GARDEN_R)
+            outline = _sector(c, b0, b1, float(zone_start(np.array([(b0 + b1) / 2]))[0]), land.GARDEN_R if site.boundary is None else site.edge_r)
         zid = ZONE_IDS[zn]
         here = P["zone"] == zid
         counts = np.bincount(P["species"][here], minlength=len(names))

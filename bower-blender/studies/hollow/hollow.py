@@ -2,7 +2,11 @@
 
     blender --background --factory-startup --python studies/hollow/hollow.py -- --render=<folder>   build, write the data, render the views
     blender --python studies/hollow/hollow.py                                                       build and leave a window
-    add --full for the Bower's full detail (draft otherwise); --views=a,b to render only some; --no-export to skip the data files
+    add --full for the Bower's full detail (draft otherwise); --views=a,b to render only some; --no-export to skip the data files;
+    --design=<design.json> and --out=<folder> to set the garden out round another Bower and write its data elsewhere, e.g.
+    --design=../releases/six-bay-radial-v3/design.json --out=studies/hollow/web/six-bay-radial-v3   (the website's six-bay
+    radial in its city pocket: land.SETTINGS["six"]; that run also writes garden-timber.glb and garden.json for three.js, and
+    no hollow.glb). Relative paths are from bower-blender.
 
 Inside the piers the ground falls to a pool with no edge. Water seeps from a ledge of mossy rocks on a hummock to the
 north-west, falls thinly from a lip into a small basin, runs down a stepped runnel lying in its own shallow valley, and
@@ -77,10 +81,12 @@ except ImportError:  # the land and the garden can be checked without Blender
 
 REPO = HERE.parents[1]
 DESIGN = REPO / "design.json"
+OUT = HERE  # where the data files are written; --out sets another folder
 ASSETS = HERE.parent / "inhabited-room" / "assets"
 MODELS = ASSETS / "polyhaven" / "models"
 TEXTURES = ASSETS / "polyhaven" / "textures"
 ROCKETBOX = ASSETS / "rocketbox"
+POCKET_VIEWS = ["garden_plan", "plan_bare", "aerial", "approach", "under", "deck_bench", "eddy", "hide_form", "serpentine"]
 SCRATCH_VIEWS = ["garden_plan", "plan_bare", "aerial", "approach", "parting", "west_wide", "confluence", "deck_bench", "tongue", "eddy",
                  "hide_form", "serpentine", "seat_ramp", "back_foot", "in_the_planting", "under"]
 
@@ -559,7 +565,7 @@ def build_bower(detail):
 
     scene = bpy.context.scene
     F.clear_startup_scene()
-    design = topology.load(DESIGN)
+    design = topology.load(Path(DESIGN))
     build_design(scene, design, detail)
     if "timber" in design:
         from bower.blender_ground import build_ground
@@ -642,6 +648,8 @@ GRAVEL_IMAGE = {"half": 24.5, "spacing": 0.05}  # the gravel's signed distance, 
 
 def gravel_image(site):
     """The signed distance to the bound gravel's edge (negative inside), on a world grid about c, as a float image."""
+    if site.boundary is not None:  # the whole pocket, about c
+        GRAVEL_IMAGE["half"] = float(np.ceil(np.abs(site.boundary - site.c).max())) + 1.0
     half, step = GRAVEL_IMAGE["half"], GRAVEL_IMAGE["spacing"]
     n = int(round(2 * half / step))
     xs = site.c[0] - half + step * (np.arange(n) + 0.5)
@@ -742,14 +750,15 @@ def terrain(site, col, mat):
     """One polar mesh about c: fine (0.07 m) out to r 6.8, 0.1 m through the garden to r 24 (so that the berms under the
     seats rise behind their kicks), then coarsening to 45 m."""
     radii, r = [], 0.07
+    r_fine = 24.0 if site.boundary is None else float(np.abs(site.boundary - site.c).max()) + 1.5
     while r < 45.0:
         radii.append(r)
         if r < 6.8:
             r += 0.07
-        elif r < 24.0:
+        elif r < r_fine:
             r += min(0.07 + 0.03 * (r - 6.8), 0.1)
         else:
-            r += min(0.1 + 0.1 * (r - 24.0), 2.0)
+            r += min(0.1 + 0.1 * (r - r_fine), 2.0)
     radii = np.array(radii)
     N = 1080
     a = np.linspace(0, 2 * np.pi, N, endpoint=False)
@@ -789,6 +798,29 @@ def terrain(site, col, mat):
                     "metres the land is lifted under and behind a seat.")
     print(f"terrain: {len(verts)} vertices, {len(faces)} faces")
     return obj
+
+
+def pocket_edge(site, col):
+    """The city pocket's edge, for the renders only (not exported): pale paving from the boundary outward at the
+    pavement's level, and a dark kerb line along the boundary itself, so that the plans show the polygon."""
+    ring, _ = land.resample(np.vstack([site.boundary, site.boundary[:1]]), 0.5)
+    ring = ring[:-1]
+    outer = site.c + (ring - site.c) / np.linalg.norm(ring - site.c, axis=1)[:, None] * 70.0
+    n = len(ring)
+    z = land.EDGE_LEVEL + 0.006
+    verts = [(p[0], p[1], z) for p in ring] + [(p[0], p[1], z) for p in outer]
+    faces = [(i, (i + 1) % n, n + (i + 1) % n, n + i) for i in range(n)]
+    pave = F._principled("HOL_paving", (0.13, 0.125, 0.12), roughness=0.85, bump=0.05, bump_scale=6.0)
+    mesh_object("HOL_pavement", verts, faces, col, pave, kind="context")
+    tg = np.gradient(ring, axis=0)
+    tg /= np.linalg.norm(tg, axis=1)[:, None]
+    nl = np.stack([-tg[:, 1], tg[:, 0]], -1)
+    a, b = ring + nl * 0.09, ring - nl * 0.09
+    zk = land.EDGE_LEVEL + 0.03
+    verts = [(p[0], p[1], zk) for p in a] + [(p[0], p[1], zk) for p in b]
+    faces = [(i, (i + 1) % n, n + (i + 1) % n, n + i) for i in range(n)]
+    kerb = F._principled("HOL_kerb", (0.06, 0.06, 0.06), roughness=0.7)
+    mesh_object("HOL_kerb", verts, faces, col, kerb, kind="context")
 
 
 def fan(name, outline, z, col, mat, kind="water"):
@@ -1605,7 +1637,7 @@ def people(site, col):
         tb = site.timber
         # (seat, where along it in metres or None for its middle, how far across from the back edge, what they do)
         wv = site.seat_specs["deck_wave"]
-        dip = wv["dip"]
+        dip = wv["dip"] or (0.6 * float(wv["s"][-1]), 0.25 * float(wv["s"][-1]))  # one hump: two sitters along it
         sits = [("deck_wave", 0.5 * dip[0], SIT_U, "sits on the first crest of the deck's bench, its back to the ribs, looking over the pool"),
                 ("deck_wave", 0.5 * (dip[1] + float(wv["s"][-1])), SIT_U, "sits on the second crest of the deck's bench"),
                 ("eddy", 4.4, SIT_U, "sits in the eddy's tall bay, its back to the ribs, facing into the pocket and the Bower beyond"),
@@ -1668,12 +1700,17 @@ def compact_json(obj):
     return re.sub(r"\[(?:\s*-?[\d.eE+-]+,)*\s*-?[\d.eE+-]+\s*\]", lambda mm: re.sub(r"\s+", "", mm.group(0)), text)
 
 
-def write_layout(site, path):
+def write_layout(site, path, planting=None):
     c = site.c
     spacing, half = 0.25, 24.0
+    origin = np.array([c[0] - half, c[1] - half])
+    if site.boundary is not None:  # a square grid over the boundary polygon and 2 m beyond it
+        lo, hi = site.boundary.min(0) - 2.0, site.boundary.max(0) + 2.0
+        side = float(np.ceil(max(hi - lo) / spacing)) * spacing
+        origin, half = lo, side / 2
     n = int(round(2 * half / spacing)) + 1
-    xs = c[0] - half + spacing * np.arange(n)
-    ys = c[1] - half + spacing * np.arange(n)
+    xs = origin[0] + spacing * np.arange(n)
+    ys = origin[1] + spacing * np.arange(n)
     X, Y = np.meshgrid(xs, ys)
     f = site.fields(X, Y)
     z = site.zones(f)
@@ -1741,7 +1778,7 @@ def write_layout(site, path):
         "about": "The hollow and its garden as data: plan coordinates in metres (design.json's frame), z up. Heights and masks "
                  "are row-major grids, rows along +y, columns along +x, starting at origin. Written by hollow.py.",
         "c": rnd(c), "crown_z_m": site.crown_z, "piers": {k: rnd(v) for k, v in site.piers.items()},
-        "grid": {"origin_m": rnd([c[0] - half, c[1] - half]), "spacing_m": spacing, "size": [n, n],
+        "grid": {"origin_m": rnd(origin), "spacing_m": spacing, "size": [n, n],
                  "heights": {"file": "layout_heights.bin", "type": "float32 little-endian", "count": n * n},
                  "masks": {"file": "layout_masks.bin", "type": "uint8", "channels": ["moss", "pebble", "mud", "mown_meadow", "wet", "garden_zone", "gravel", "berm"],
                            "scale": "0..255 for 0..1, except garden_zone: 1 south, 2 east, 3 north, 4 west, 5 bog, 6 hollow, 0 outside; "
@@ -1758,6 +1795,13 @@ def write_layout(site, path):
                    "elements": elements},
         "seats": seats, "stones": RECORD["stones"], "people": RECORD["people"],
     }
+    if site.boundary is not None:  # the city pocket: its boundary, the trees and the setting
+        data["setting"] = site.S["name"]
+        data["boundary"] = {"polygon": rnd(site.boundary), "level_m": land.EDGE_LEVEL,
+                            "note": "the park's edge (the website's, y = -z); the ground meets it at level_m, flat for the last metre, and holds that level outside it"}
+        data["trees"] = [{"species": t["species"], "position_m": t["position_m"], "height_m": t["height_m"], "crown_width_m": t["crown_width_m"],
+                          "stems": t.get("stems", 3), "edge": bool(t.get("edge"))} for t in planting["zones"]["north"]["specimens"]["trees"]]
+        data["fitted"] = site.moved
     path.write_text(compact_json(data), encoding="utf-8")
     return n
 
@@ -1814,18 +1858,31 @@ def cameras(site):
         return np.array([q[0], q[1], lev + up]), d
     cp = site.paths["centre"]
     r_c = np.hypot(*(cp["points"] - c).T)
-    cam("under", (c[0] + 2.6, c[1] - 4.4, 1.55), (c[0] - 0.2, c[1] + 0.6, 0.6), 18)
+    pocket = site.boundary is not None
+    if pocket:  # standing on the deck under the crown, looking up and across the pool to the far piers
+        sd = float(site.walk_s[int(np.argmin(np.hypot(*(site.walk - c).T)))])
+        p, nn, hi, ho, z = site.deck_frame(sd)
+        cam("under", (p[0], p[1], z + 1.6), (c[0] - 5.5, c[1] + 0.6, 3.2), 16)
+    else:
+        cam("under", (c[0] + 2.6, c[1] - 4.4, 1.55), (c[0] - 0.2, c[1] + 0.6, 0.6), 18)
+    centre_xy, scale = (c, 48.0) if not pocket else ((site.boundary.min(0) + site.boundary.max(0)) / 2, float(max(np.ptp(site.boundary, axis=0))) + 3.0)
     for key in ("garden_plan", "plan_bare"):
-        cm = F.camera(f"HOL_cam_{key}", (c[0], c[1], 40.0), (c[0], c[1] + 1.0, 0.0), 50)
+        cm = F.camera(f"HOL_cam_{key}", (centre_xy[0], centre_xy[1], 40.0), (centre_xy[0], centre_xy[1] + 1.0, 0.0), 50)
         cm.rotation_euler = (0.0, 0.0, 0.0)
-        cm.data.type, cm.data.ortho_scale = "ORTHO", 48.0
+        cm.data.type, cm.data.ortho_scale = "ORTHO", scale
         cm.data.clip_start, cm.data.clip_end = 40.0 - 3.0, 80.0
         cams[key] = cm
-    eye = polar(c, 225, 24.0)
-    cam("aerial", (eye[0], eye[1], 20.0), (c[0] + 1.0, c[1] + 1.0, 0.0), 26)
-    k = int(np.argmin(np.abs(r_c - 19.0)))
-    e, _ = on("centre", float(cp["s"][k]))
-    cam("approach", e, (c[0], c[1], 2.2), 30)
+    if pocket:  # from above the street, the way the website's camera comes
+        eye = polar(c, 255, 32.0)
+        cam("aerial", (eye[0], eye[1], 22.0), (c[0] - 1.0, c[1] + 1.5, 0.0), 30)
+        g = site.h1(-1.3, -17.5)
+        cam("approach", (-1.3, -17.5, g + 1.65), (c[0], c[1], 2.4), 30)  # the website's threshold view
+    else:
+        eye = polar(c, 225, 24.0)
+        cam("aerial", (eye[0], eye[1], 20.0), (c[0] + 1.0, c[1] + 1.0, 0.0), 26)
+        k = int(np.argmin(np.abs(r_c - 19.0)))
+        e, _ = on("centre", float(cp["s"][k]))
+        cam("approach", e, (c[0], c[1], 2.2), 30)
     # the parting: on the stem, looking up the channels as they part round the first island
     tip = np.array(next(j["tip"] for j in site.joins if j["channel"] == "west" and j["at"] == "start"))
     e, _ = on("centre", site._s_near("centre", tip) - 7.0, up=1.65)
@@ -1907,7 +1964,7 @@ def cameras(site):
 def build(detail="draft", export=True):
     t0 = time.time()
     build_bower(detail)
-    site = land.Site(land.load_design())
+    site = land.Site(land.load_design(DESIGN))
     planting = garden.plan(site)
     senses = garden.senses(site, planting)
     print(f"site and planting plan: {time.time() - t0:.1f} s")
@@ -1916,6 +1973,8 @@ def build(detail="draft", export=True):
     gravel_image(site)
     m = materials()
     terrain(site, cols["land"], m["ground"])
+    if site.boundary is not None:
+        pocket_edge(site, cols["land"])
     waters(site, cols["water"], m)
     print(f"land and water: {time.time() - t0:.1f} s")
     rng = np.random.default_rng(7)
@@ -1944,11 +2003,17 @@ def build(detail="draft", export=True):
     bpy.context.scene.camera = cams["under"]
     F.light_the_scene(bpy.context.scene)
     if export:
-        (HERE / "planting.json").write_text(compact_json(planting), encoding="utf-8")
-        (HERE / "senses.json").write_text(json.dumps(senses, indent=1), encoding="utf-8")
-        report["grid"] = write_layout(site, HERE / "layout.json")
-        report["glb_objects"] = export_glb(HERE / "hollow.glb")
-        report["glb"] = read_glb(HERE / "hollow.glb")
+        OUT.mkdir(parents=True, exist_ok=True)
+        (OUT / "planting.json").write_text(compact_json(planting), encoding="utf-8")
+        (OUT / "senses.json").write_text(json.dumps(senses, indent=1), encoding="utf-8")
+        report["grid"] = write_layout(site, OUT / "layout.json", planting)
+        if site.boundary is None:
+            report["glb_objects"] = export_glb(OUT / "hollow.glb")
+            report["glb"] = read_glb(OUT / "hollow.glb")
+        else:  # for the website: the garden's timber and stones, lean, and a small summary of the layout
+            import web
+            report["garden_timber_glb"] = web.write_timber_glb(site, OUT / "garden-timber.glb", RECORD["stones"])
+            report["garden_json"] = web.write_garden_json(site, OUT / "garden.json", planting, RECORD["stones"])
         print(f"data written: {time.time() - t0:.1f} s")
     report["planting_check"] = garden.check(planting)
     return site, cams, report
@@ -2045,14 +2110,28 @@ def render_sitters(cams, folder, size=(640, 480)):
     return [out.filepath_raw]
 
 
+def set_paths(args):
+    """--design and --out (relative to bower-blender, or absolute)."""
+    global DESIGN, OUT
+    d = next((a.split("=", 1)[1] for a in args if a.startswith("--design=")), None)
+    o = next((a.split("=", 1)[1] for a in args if a.startswith("--out=")), None)
+    if d:
+        DESIGN = Path(d) if Path(d).is_absolute() else (REPO / d).resolve()
+    if o:
+        OUT = Path(o) if Path(o).is_absolute() else (REPO / o).resolve()
+
+
 def main():
     args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    set_paths(args)
     t0 = time.time()
     site, cams, report = build("full" if "--full" in args else "draft", export="--no-export" not in args)
     print(f"built in {time.time() - t0:.1f} s")
     folder = next((a.split("=", 1)[1] for a in args if a.startswith("--render=")), None)
     only = next((a.split("=", 1)[1].split(",") for a in args if a.startswith("--views=")), None)
     if folder:
+        if only is None and site.boundary is not None:
+            only = POCKET_VIEWS
         render_all(cams, folder if Path(folder).is_absolute() else REPO / folder, only=only)
     if not bpy.app.background:
         bpy.app.timers.register(_set_viewport, first_interval=0.5)
@@ -2063,6 +2142,7 @@ def main():
 if bpy is not None and __name__ == "__main__":
     main()
 elif __name__ == "__main__":  # outside Blender: plan the garden and check it
-    site = land.Site(land.load_design())
+    set_paths(sys.argv[1:])
+    site = land.Site(land.load_design(DESIGN))
     planting = garden.plan(site)
     print(garden.check(planting))
