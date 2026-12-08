@@ -2532,6 +2532,24 @@
     "why": "not turned: the centre channel arrives from due south"
    },
    {
+    "what": "the deck's swell",
+    "used": {
+     "outer_swell_m": 1.0,
+     "widest_m": 2.79
+    },
+    "why": "1.0 m instead of 1.8 m outward, so that its outer edge (and the bench along it) stands about 1 m clear of pier P3, which stands where the swell is widest; the deck is 2.8 m at its widest instead of 3.6"
+   },
+   {
+    "what": "the deck's bench",
+    "used": {
+     "along_the_deck_m": [6.7,12.1],
+     "bays": [
+      [0.5,6.0]
+     ]
+    },
+    "why": "one hump with one bay of back, from just past where the link leaves (through B2, before the bench) to short of pier P4; two humps would leave the first too short to rise to seat height"
+   },
+   {
     "what": "the seep, hummock and ridge",
     "used": {
      "bearing_deg": 140.0,
@@ -10446,59 +10464,63 @@
  ],
  "stones": [
   {
-   "kind": "seep lip stone",
-   "position_m": [-3.156,2.648,0.22],
-   "size_m": 0.62
+   "kind": "seep rock",
+   "position_m": [-3.635,2.202,0.094],
+   "size_m": 0.95,
+   "top_m": 0.82
   },
   {
    "kind": "seep rock",
-   "position_m": [0.0,0.0,0.0],
-   "size_m": 2.11
+   "position_m": [-3.256,2.732,-0.066],
+   "size_m": 1.05,
+   "top_m": 0.9
   },
   {
    "kind": "seep rock",
-   "position_m": [0.0,0.0,0.0],
-   "size_m": 1.21
+   "position_m": [-2.765,3.208,0.07],
+   "size_m": 0.9,
+   "top_m": 0.76
   },
   {
    "kind": "seep rock",
-   "position_m": [0.0,0.0,0.0],
-   "size_m": 2.09
+   "position_m": [-3.615,1.728,0.071],
+   "size_m": 0.7,
+   "top_m": 0.36
   },
   {
    "kind": "seep rock",
-   "position_m": [0.0,0.0,0.0],
-   "size_m": 3.0
+   "position_m": [-3.258,2.185,-0.006],
+   "size_m": 0.55,
+   "top_m": 0.4
   },
   {
    "kind": "seep rock",
-   "position_m": [0.0,0.0,0.0],
-   "size_m": 2.2
+   "position_m": [-2.714,2.864,-0.001],
+   "size_m": 0.55,
+   "top_m": 0.38
   },
   {
    "kind": "seep rock",
-   "position_m": [0.0,0.0,0.0],
-   "size_m": 3.26
+   "position_m": [-2.329,3.26,0.069],
+   "size_m": 0.7,
+   "top_m": 0.3
   },
   {
    "kind": "seep rock",
-   "position_m": [0.0,0.0,0.0],
-   "size_m": 2.49
-  },
-  {
-   "kind": "seep rock",
-   "position_m": [0.0,0.0,0.0],
-   "size_m": 1.58
-  },
-  {
-   "kind": "seep rock",
-   "position_m": [0.0,0.0,0.0],
-   "size_m": 2.2
+   "position_m": [-3.064,2.649,-0.056],
+   "size_m": 0.48,
+   "top_m": 0.5
   },
   {
    "kind": "sitting boulder",
-   "position_m": [0.0,0.0,0.0],
-   "size_m": 1.83
+   "position_m": [-2.046,2.697,0.018],
+   "size_m": 1.01,
+   "top_m": 0.418
+  },
+  {
+   "kind": "seep lip stone",
+   "position_m": [-3.156,2.648,0.22],
+   "size_m": 0.62
   },
   {
    "kind": "stepping stone",
@@ -11135,7 +11157,7 @@
   },
   {
    "what": "the deck's first metre at B1",
-   "used": [-0.0,-6.77],
+   "used": [0.0,-6.77],
    "why": "not turned: the centre channel arrives from due south"
   },
   {

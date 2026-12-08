@@ -289,9 +289,9 @@
    "kind": "sound",
    "what": "bees",
    "position_m": [
-    -0.105,
-    -14.164,
-    0.079
+    2.943,
+    -8.325,
+    0.289
    ],
    "radius_m": 3.0,
    "months": [
@@ -309,9 +309,9 @@
    "kind": "sound",
    "what": "bees",
    "position_m": [
-    -12.43,
-    -15.643,
-    -0.179
+    10.763,
+    -16.703,
+    0.247
    ],
    "radius_m": 2.0,
    "months": [
@@ -328,11 +328,11 @@
    "kind": "sound",
    "what": "bees",
    "position_m": [
-    6.917,
-    -6.211,
-    0.372
+    -7.773,
+    -17.942,
+    -0.069
    ],
-   "radius_m": 2.0,
+   "radius_m": 2.2,
    "months": [
     7,
     8,
@@ -347,11 +347,11 @@
    "kind": "sound",
    "what": "bees",
    "position_m": [
-    14.796,
-    -5.634,
-    0.442
+    17.338,
+    9.413,
+    0.543
    ],
-   "radius_m": 3.1,
+   "radius_m": 2.8,
    "months": [
     7,
     8
@@ -365,11 +365,11 @@
    "kind": "sound",
    "what": "bees",
    "position_m": [
-    13.457,
-    9.962,
-    0.629
+    19.983,
+    -7.85,
+    0.416
    ],
-   "radius_m": 2.9,
+   "radius_m": 2.6,
    "months": [
     7,
     8
@@ -789,11 +789,11 @@
    "kind": "scent",
    "what": "actaea_simplex",
    "position_m": [
-    -9.518,
-    18.29,
-    0.76
+    -16.48,
+    13.455,
+    0.509
    ],
-   "radius_m": 2.1,
+   "radius_m": 2.0,
    "months": [
     9,
     10
@@ -807,9 +807,9 @@
    "kind": "scent",
    "what": "actaea_simplex",
    "position_m": [
-    -6.755,
-    18.582,
-    0.898
+    13.24,
+    15.642,
+    0.82
    ],
    "radius_m": 2.0,
    "months": [
@@ -825,9 +825,9 @@
    "kind": "scent",
    "what": "agastache_blue_fortune",
    "position_m": [
-    -12.43,
-    -15.643,
-    -0.179
+    10.763,
+    -16.703,
+    0.247
    ],
    "radius_m": 2.0,
    "months": [
@@ -844,11 +844,11 @@
    "kind": "scent",
    "what": "agastache_blue_fortune",
    "position_m": [
-    6.917,
-    -6.211,
-    0.372
+    -7.773,
+    -17.942,
+    -0.069
    ],
-   "radius_m": 2.0,
+   "radius_m": 2.2,
    "months": [
     7,
     8,
@@ -863,11 +863,11 @@
    "kind": "scent",
    "what": "allium_summer_beauty",
    "position_m": [
-    -16.186,
-    -13.011,
-    -0.238
+    10.199,
+    -18.636,
+    0.154
    ],
-   "radius_m": 2.0,
+   "radius_m": 2.1,
    "months": [
     6,
     7,
@@ -882,11 +882,11 @@
    "kind": "scent",
    "what": "allium_summer_beauty",
    "position_m": [
-    -3.874,
-    -14.516,
-    0.086
+    -9.683,
+    -16.71,
+    -0.047
    ],
-   "radius_m": 2.1,
+   "radius_m": 2.2,
    "months": [
     6,
     7,
@@ -901,9 +901,9 @@
    "kind": "scent",
    "what": "calamintha_nepeta",
    "position_m": [
-    -0.105,
-    -14.164,
-    0.079
+    2.943,
+    -8.325,
+    0.289
    ],
    "radius_m": 3.0,
    "months": [
@@ -921,9 +921,9 @@
    "kind": "scent",
    "what": "eutrochium_maculatum",
    "position_m": [
-    -17.483,
-    4.284,
-    0.143
+    -17.408,
+    -8.172,
+    -0.061
    ],
    "radius_m": 2.0,
    "months": [
@@ -940,9 +940,9 @@
    "kind": "scent",
    "what": "eutrochium_maculatum",
    "position_m": [
-    -14.069,
-    -4.2,
-    0.083
+    -19.752,
+    -2.14,
+    -0.036
    ],
    "radius_m": 2.0,
    "months": [
@@ -959,11 +959,11 @@
    "kind": "scent",
    "what": "filipendula_ulmaria",
    "position_m": [
-    -16.161,
-    -5.073,
-    -0.027
+    -18.731,
+    3.096,
+    0.08
    ],
-   "radius_m": 3.3,
+   "radius_m": 3.4,
    "months": [
     6,
     7,
@@ -978,11 +978,11 @@
    "kind": "scent",
    "what": "filipendula_ulmaria",
    "position_m": [
-    -14.896,
-    6.186,
-    0.224
+    -17.853,
+    7.112,
+    0.22
    ],
-   "radius_m": 3.2,
+   "radius_m": 2.7,
    "months": [
     6,
     7,
@@ -997,9 +997,9 @@
    "kind": "scent",
    "what": "mentha_aquatica",
    "position_m": [
-    -14.051,
-    -1.171,
-    0.197
+    -13.108,
+    -1.267,
+    0.204
    ],
    "radius_m": 3.0,
    "months": [
@@ -1016,11 +1016,11 @@
    "kind": "scent",
    "what": "monarda_scorpion",
    "position_m": [
-    14.796,
-    -5.634,
-    0.442
+    17.338,
+    9.413,
+    0.543
    ],
-   "radius_m": 3.1,
+   "radius_m": 2.8,
    "months": [
     7,
     8
@@ -1034,11 +1034,11 @@
    "kind": "scent",
    "what": "monarda_scorpion",
    "position_m": [
-    13.457,
-    9.962,
-    0.629
+    19.983,
+    -7.85,
+    0.416
    ],
-   "radius_m": 2.9,
+   "radius_m": 2.6,
    "months": [
     7,
     8
@@ -1052,11 +1052,11 @@
    "kind": "scent",
    "what": "nymphaea_alba",
    "position_m": [
-    0.529,
-    -0.197,
-    -0.677
+    0.667,
+    -0.195,
+    -0.65
    ],
-   "radius_m": 3.4,
+   "radius_m": 3.0,
    "months": [
     6,
     7,
@@ -1072,11 +1072,11 @@
    "kind": "scent",
    "what": "phlox_paniculata",
    "position_m": [
-    17.824,
-    11.618,
-    0.585
+    15.594,
+    -10.566,
+    0.353
    ],
-   "radius_m": 2.2,
+   "radius_m": 2.0,
    "months": [
     7,
     8,
@@ -1091,9 +1091,9 @@
    "kind": "scent",
    "what": "phlox_paniculata",
    "position_m": [
-    18.066,
-    -10.488,
-    0.367
+    19.385,
+    9.185,
+    0.451
    ],
    "radius_m": 2.0,
    "months": [
@@ -1110,11 +1110,11 @@
    "kind": "scent",
    "what": "salvia_caradonna",
    "position_m": [
-    5.179,
-    -9.827,
-    0.273
+    12.769,
+    -12.371,
+    0.327
    ],
-   "radius_m": 2.8,
+   "radius_m": 3.4,
    "months": [
     5,
     6,
@@ -1131,11 +1131,11 @@
    "kind": "scent",
    "what": "salvia_caradonna",
    "position_m": [
-    -8.177,
-    -13.878,
-    0.017
+    -5.903,
+    -20.173,
+    -0.109
    ],
-   "radius_m": 2.8,
+   "radius_m": 3.0,
    "months": [
     5,
     6,
@@ -1206,9 +1206,9 @@
    "kind": "scent",
    "what": "thymus_serpyllum",
    "position_m": [
-    2.647,
-    -13.743,
-    0.138
+    1.027,
+    -14.408,
+    0.024
    ],
    "radius_m": 3.0,
    "months": [
@@ -1224,9 +1224,9 @@
    "kind": "scent",
    "what": "verbena_bonariensis",
    "position_m": [
-    -0.15,
-    0.327,
-    -0.317
+    -0.315,
+    -9.605,
+    0.254
    ],
    "radius_m": 3.0,
    "months": [

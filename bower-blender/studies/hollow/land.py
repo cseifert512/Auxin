@@ -87,6 +87,7 @@ SETTINGS = {
     },
     "six": {
         "name": "six-bay radial in its city pocket", "bays": {"in": "B1", "out": "B4", "link": "B2", "overflow": "B6", "stones": "B5"},
+        "threshold_eye": (-0.55, -22.8),  # the website's threshold camera, in plan: the view to the front bay is kept open from here
         # the website's park boundary, converted from its x, z by y = -z
         "boundary": [(-29, 9), (-20, 22), (14, 24), (23, 14), (21, -6), (12, -19), (5, -27), (-14, -23), (-26, -9), (-30, -1)],
         "hummock_b": 140.0, "ridge_b": 146.0, "bog_b": 212.0, "bog_r": 10.8, "swale": [(212, 13.0), (215, 15.8), (220, 18.4)],

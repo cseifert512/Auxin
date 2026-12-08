@@ -505,11 +505,16 @@ def seep(site, col, m, keep):
         yaw = (a_lat if var["dims"][0] >= var["dims"][1] else a_lat - math.pi / 2) + rng.uniform(-0.25, 0.25)
         place("seep_rock", var, col, (p[0], p[1], top - var["hi"][2] * s[2]), yaw, s)
         keep.add(p[0], p[1], width * 0.55)
+        # recorded from where it was put, not read back from Blender (an object's matrix is only set at the next update)
+        RECORD["stones"].append({"kind": "seep rock", "position_m": [round(float(p[0]), 3), round(float(p[1]), 3), round(float(foot + 0.12), 3)],
+                                 "size_m": round(width, 2), "top_m": round(top, 3)})
     # the sitting boulder beside the basin, broad and low
     var = boulder[0]
     bp = site.basin + np.array([math.cos(math.radians(22)), math.sin(math.radians(22))]) * 0.85
     s = (0.62, 0.55, 0.42)
     place("sitting_boulder", var, col, (bp[0], bp[1], site.h1(*bp) + 0.40 - var["hi"][2] * s[2]), math.radians(30), s)
+    RECORD["stones"].append({"kind": "sitting boulder", "position_m": [round(float(bp[0]), 3), round(float(bp[1]), 3), round(float(site.h1(*bp)), 3)],
+                             "size_m": round(float(max(var["dims"][0] * s[0], var["dims"][1] * s[1])), 2), "top_m": round(float(site.h1(*bp) + 0.40), 3)})
     keep.add(bp[0], bp[1], 0.6)
     site.seat = bp
     keep.add(site.basin[0], site.basin[1], 0.35)
@@ -1944,6 +1949,11 @@ def cameras(site):
     k = int(np.argmin(np.abs(ep["s"] - (ed["peel"][0] - 14.0))))
     eye = ep["points"][k]
     cam("in_the_planting", (eye[0], eye[1], ep["level"][k] + 1.5), (c[0] + 1.5, c[1] + 0.5, 1.6), 28)
+    if site.boundary is not None:  # in a pocket: at eye level on the west channel, looking along it between its planting
+        s0 = float(wp["s"][-1]) * 0.3
+        e, d = on("west", s0, up=1.6)
+        a, _ = on("west", s0 + 9.0, up=0.9)
+        cam("in_the_planting", e, a, 26)
     # one close view of each seated figure, from in front and a little to one side, low enough to see the back behind
     for k, sit in enumerate(SITTERS):
         o = bpy.data.objects.get(sit["name"])
@@ -1981,10 +1991,6 @@ def build(detail="draft", export=True):
     keep = Keep()
     seep(site, cols["seep"], m, keep)
     lip_stone(site, cols["seep"], keep)
-    for o in [o for o in bpy.data.objects if o.name.startswith("HOL_seep_rock") or o.name.startswith("HOL_sitting_boulder")]:
-        p = o.matrix_world.translation
-        RECORD["stones"].append({"kind": "seep rock" if "seep" in o.name else "sitting boulder", "position_m": [round(p[0], 3), round(p[1], 3), round(p[2], 3)],
-                                 "size_m": round(max(o.dimensions[0], o.dimensions[1]), 2)})
     report = {"timber_elements": made_things(site, cols["deck"], m)}
     report["paths_m"] = {k: round(float(p["s"][-1]), 1) for k, p in site.paths.items()}
     report["stepping_stones"] = stepping_stones(site, cols["seep"], keep)

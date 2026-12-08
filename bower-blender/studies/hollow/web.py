@@ -220,6 +220,11 @@ def stones_and_logs(site, stones, ms, ml):
             continue
         flat = {"stepping stone": 0.3, "step stone": 0.35, "seep rock": 0.7, "sitting boulder": 0.75}.get(kind, 0.55)
         zc = z - size * flat * 0.5 if kind == "stepping stone" else z + size * flat * 0.15
+        if s.get("top_m") is not None:  # from its foot (z, sunk 0.12 into the ground) up to its top
+            foot = z - 0.12
+            hgt = max(float(s["top_m"]) - foot, 0.1)
+            flat = hgt / 0.8 / size  # half-height above centre is size/2*flat; the underside is cut at 0.6 of it
+            zc = foot + 0.6 * size / 2 * flat
         stone(ms, (x, y, zc), size, flat, rng)
     if not stones:  # on its own: the stepping stones land.py sets out
         for q, size, _ in site.stones:
@@ -367,7 +372,8 @@ def write_garden_json(site, path, planting, stones=None):
         "trees": [{"species": t["species"], "position_m": t["position_m"], "height_m": t["height_m"],
                    "crown_width_m": t.get("crown_width_m", round(4.0 * t["height_m"] / 6.5, 2)), "stems": t.get("stems", 3), "edge": bool(t.get("edge"))} for t in trees],
         "seats": seats,
-        "stones": [{"kind": s["kind"], "position_m": s["position_m"], "size_m": s.get("size_m")} for s in (stones or [])],
+        "stones": [dict({"kind": s["kind"], "position_m": s["position_m"], "size_m": s.get("size_m")}, **({"top_m": s["top_m"]} if "top_m" in s else {}))
+                   for s in (stones or [])],
         "viewpoints": {"eye_height_m": 1.6, "note": "each 'at' is [x, y, ground level]; add the eye height", "points": viewpoints(site)},
         "files": {"timber": "garden-timber.glb", "heights_and_masks": "layout.json (grid), layout_heights.bin, layout_masks.bin",
                   "planting": "planting.json", "senses": "senses.json"},

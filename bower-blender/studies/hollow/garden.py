@@ -20,7 +20,7 @@ SEED = 20261207
 BASIS = "provisional, from general horticultural descriptions, unchecked"
 CLEAR_PIER = 0.5  # nothing within this of a pier's foot (measured from its centre plus 0.15 for the pier itself)
 EDGE_CLEAR = 0.4  # nothing over EDGE_TALL within this of a path's edge
-EDGE_TALL = 0.5
+EDGE_TALL = 0.6  # ankle to knee: sage and betony may spill over the gravel
 
 # --- species -------------------------------------------------------------------------------------------------------------
 # id: latin, common, form, height [min, max], spread, colours (summer, autumn, winter), flowering months, scent, sound, wildlife
@@ -425,12 +425,53 @@ def _woodland_run(site):
     return [land.along(line, t)[0] for t in np.linspace(0, 1, 7)]
 
 
-def plant_all(site, rng, specimens):
-    """Every plant: x, y, species, size factor, turn, layer. Also the groups and zone mixes behind them."""
-    x, y = _candidates(site, rng)
-    f = fields_at(site, x, y)
-    pts = np.stack([x, y], -1)
-    # ground no plant takes: the seep face, works, trunks and shrub stems
+# --- the walk band: a path cut through planting ---------------------------------------------------------------------------
+#
+# Along every path, place and the deck, 0 to BAND_W from the gravel's (or the deck's) edge, the planting is denser and
+# graded: ankle to knee at the edge, spilling over it; knee to chest behind; emergents beyond 2 m; now and then a
+# see-through plant right at the edge, a veil to look through. A third of it is matrix; the rest structure plants in
+# groups of 3 to 9 (by sociability) and a scatter, all from the zone's own community. Tall on one side answers low on
+# the other, the sides swapping every 4 to 8 m. Islands between braids stay knee height or lower; the sight lines stay
+# under 1 m.
+
+BAND_W = 4.0
+BAND_SPACING = 0.262  # candidate sites in the band: about 14.6 per m², about 10 per m² once big plants have cleared their neighbours
+BAND_MATRIX = 0.33
+BAND_SCATTER = 0.06
+ANKLE, KNEE = 0.7, 1.45  # height classes by the species' top height: ankle to knee, knee to chest, emergent
+ISLAND_TOP = 0.7  # nothing taller on an island between braids
+SIGHT_TOP = 1.0  # nothing taller within a sight line
+STRETCH = (4.0, 8.0)  # tall on one side, low on the other, for this long
+PLANT_CAP = 16000  # the whole garden; over it, the far planting without a path is thinned
+# each zone's community for the band; the class each species falls in follows from its height
+BAND_PALETTE = {
+    "south": ["sesleria_autumnalis", "calamintha_nepeta", "thymus_serpyllum", "salvia_caradonna", "stachys_hummelo", "allium_summer_beauty",
+              "sporobolus_heterolepis", "echinacea_pallida", "agastache_blue_fortune", "eryngium_yuccifolium", "sanguisorba_red_thunder",
+              "molinia_transparent", "verbena_bonariensis", "digitalis_ferruginea"],
+    "east": ["sesleria_autumnalis", "calamintha_nepeta", "salvia_caradonna", "allium_summer_beauty", "echinacea_pallida", "agastache_blue_fortune",
+             "helenium_moerheim_beauty", "monarda_scorpion", "phlox_paniculata", "panicum_shenandoah", "sanguisorba_red_thunder",
+             "molinia_transparent", "calamagrostis_karl_foerster", "veronicastrum_fascination", "thalictrum_elin"],
+    "north": ["hakonechloa_macra", "luzula_sylvatica", "epimedium_rubrum", "geranium_rozanne", "astrantia_major", "dryopteris_filix_mas",
+              "matteuccia_struthiopteris", "actaea_simplex", "thalictrum_elin", "digitalis_ferruginea"],
+    "west": ["mentha_aquatica", "carex_elata", "geranium_rozanne", "iris_sibirica", "molinia_caerulea", "filipendula_ulmaria", "sanguisorba_officinalis",
+             "persicaria_firetail", "lythrum_salicaria", "eutrochium_maculatum", "thalictrum_elin"],
+    "bog": ["caltha_palustris", "mentha_aquatica", "carex_elata", "juncus_effusus", "iris_pseudacorus", "filipendula_ulmaria", "lythrum_salicaria",
+            "eutrochium_maculatum"],
+    "hollow": ["epimedium_rubrum", "luzula_sylvatica", "carex_elata", "astrantia_major", "dryopteris_filix_mas", "matteuccia_struthiopteris",
+               "darmera_peltata", "rodgersia_podophylla", "iris_pseudacorus", "nymphaea_alba"],
+}
+VEILS = {"south": ["verbena_bonariensis", "molinia_transparent", "sanguisorba_red_thunder"], "east": ["molinia_transparent", "verbena_bonariensis", "thalictrum_elin", "sanguisorba_red_thunder"],
+         "north": ["thalictrum_elin"], "west": ["thalictrum_elin", "sanguisorba_officinalis"], "bog": ["sanguisorba_officinalis"], "hollow": []}
+GROUP_SIZE = {1: (1, 3), 2: (3, 5), 3: (4, 8), 4: (6, 9)}  # plants in a group, by sociability
+
+
+def height_class(sid):
+    top = SPECIES[sid]["height_m"][1]
+    return 0 if top <= ANKLE else (1 if top <= KNEE else 2)
+
+
+def _free(site, f, x, y, specimens):
+    """Ground no plant takes: the seep face, works, trunks and shrub stems."""
     free = ~((f["d_basin"] < 0.5) | ((f["d_hum"] < 1.9) & (f["front"] > 0.3)))
     for centre, rad in works(site):
         free &= np.hypot(x - centre[0], y - centre[1]) > rad
@@ -438,23 +479,304 @@ def plant_all(site, rng, specimens):
         free &= np.hypot(x - t["position_m"][0], y - t["position_m"][1]) > 0.55
     for t in specimens[1]:
         free &= np.hypot(x - t["position_m"][0], y - t["position_m"][1]) > 0.45 * SPECIES[t["species"]]["spread_m"]
-    x, y, pts = x[free], y[free], pts[free]
-    f = {k: (v[free] if isinstance(v, np.ndarray) and v.shape == free.shape else v) for k, v in f.items()}
-    wz = zone_weights(site, f)
-    zone_ids = zone_of(site, f)
-    names = sorted({s for z in ZONES.values() for s in list(z["matrix"]) + z["structure"] + z["edge"]} | set(SCATTER))
-    index = {s: i for i, s in enumerate(names)}
-    ok = {s: allowed(site, f, s) for s in names}
-    for s in SCATTER:  # an occasional tall see-through plant may stand right at a path's edge
-        ok[s] = habitat(site, f, s) & (f["d_path"] > land.PATH_W / 2 + 0.12) & np.where(np.isfinite(f["deck_out"]), f["deck_out"] > 0.15, True) & (f["d_pier"] > 0.15 + CLEAR_PIER)
-        for centre, rad in _seats(site):
-            ok[s] &= np.hypot(x - centre[0], y - centre[1]) > rad
-    # matrix shares, drifting on a slow noise, blended across zones
+    return free
+
+
+def _take(f, keep):
+    return {k: (v[keep] if isinstance(v, np.ndarray) and v.shape == keep.shape else v) for k, v in f.items()}
+
+
+def walk_edges(site, x, y):
+    """For each point: distance from the nearest walking edge (a path's gravel or boardwalk, a place, the deck), which
+    edge (a key), how far along it, which side of it (+1/-1; places and the deck +1), and its direction there."""
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    d = np.full(x.shape, np.inf)
+    key = np.full(x.shape, -1)
+    s = np.zeros(x.shape)
+    side = np.ones(x.shape)
+    tx, ty = np.ones(x.shape), np.zeros(x.shape)
+    keys = []
+
+    def take(e, ss, sd, tg):
+        m = e < d
+        d[m], s[m], side[m], key[m] = e[m], ss[m], sd[m], len(keys) - 1
+        tx[m], ty[m] = tg[0][m], tg[1][m]
+
+    for name, path in site.paths.items():
+        keys.append(name)
+        pts = path["points"]
+        dp, tp, sd = land.to_polyline(x, y, pts, reach=BAND_W + 2.0)
+        if not np.isfinite(dp).any():
+            continue
+        ss = tp * path["s"][-1]
+        hw = np.interp(ss, path["s"], path["width"]) / 2
+        tg = np.gradient(pts, axis=0)
+        tg /= np.maximum(np.linalg.norm(tg, axis=1)[:, None], 1e-9)
+        i = np.clip(np.searchsorted(path["s"], ss), 0, len(pts) - 1)
+        take(dp - hw, ss, np.where(sd >= 0, 1.0, -1.0), (tg[i, 0], tg[i, 1]))
+    for name, pl in getattr(site, "places", {}).items():
+        keys.append(name)
+        ol = np.asarray(pl["outline"])
+        loop = np.vstack([ol, ol[:1]])
+        dp, tp, _ = land.to_polyline(x, y, loop, reach=BAND_W + 2.0)
+        per = float(np.hypot(*np.diff(loop, axis=0).T).sum())
+        dp = np.where(inside_polygon(x, y, ol), -np.where(np.isfinite(dp), dp, 1.0), dp)
+        vx, vy = x - ol.mean(0)[0], y - ol.mean(0)[1]
+        r = np.maximum(np.hypot(vx, vy), 1e-6)
+        take(dp, tp * per, np.ones(x.shape), (-vy / r, vx / r))
+    keys.append("deck")
+    dout = site.deck_out(x, y)[0] if hasattr(site, "deck_out") else np.full(x.shape, np.inf)
+    dout = np.where(np.isfinite(dout), dout, np.inf)
+    vx, vy = x - site.c[0], y - site.c[1]
+    r = np.maximum(np.hypot(vx, vy), 1e-6)
+    take(dout, np.arctan2(vy, vx) * 6.0, np.ones(x.shape), (-vy / r, vx / r))
+    return {"d": d, "key": key, "s": s, "side": side, "tangent": np.stack([tx, ty], -1), "keys": keys}
+
+
+def rhythm(edges, rng):
+    """Tall (+1) or low (-1) on this side here: along each edge stretches of 4 to 8 m, the two sides opposite, eased
+    over half a metre at each change."""
+    out = np.zeros(edges["d"].shape)
+    for k in range(len(edges["keys"])):
+        m = edges["key"] == k
+        if not m.any():
+            continue
+        ss = edges["s"][m]
+        lo, hi = float(ss.min()) - 1.0, float(ss.max()) + 1.0
+        b, sign = [lo - rng.uniform(0, STRETCH[1])], float(rng.choice([-1.0, 1.0]))
+        while b[-1] < hi:
+            b.append(b[-1] + rng.uniform(*STRETCH))
+        b = np.array(b)
+        j = np.clip(np.searchsorted(b, ss) - 1, 0, len(b) - 2)
+        val = sign * np.where(j % 2 == 0, 1.0, -1.0)
+        to_change = np.minimum(ss - b[j], b[j + 1] - ss)
+        out[m] = val * np.clip(to_change / 0.5, 0.0, 1.0) * edges["side"][m]
+    return out
+
+
+def sight_lines(site):
+    """The views kept open (nothing over SIGHT_TOP), as plan polygons: from the threshold toward the Bower's front bay,
+    a cone 6 m wide at the Bower; from the east channel into the sun eddy's opening; from the hide out over the bog."""
+    out = {}
+    eye = np.asarray(site.S.get("threshold_eye", land.along(site.paths["centre"]["points"], min(3.0 / site.paths["centre"]["s"][-1], 0.3))[0]), float)
+    bay = np.asarray(site.bay["in"], float)
+    d = (bay - eye) / np.linalg.norm(bay - eye)
+    n = np.array([-d[1], d[0]])
+    out["threshold to the front bay"] = np.array([eye - n * 0.4, eye + n * 0.4, bay + n * 3.0, bay - n * 3.0])
+    if "eddy" in getattr(site, "places", {}) and "east" in site.paths:
+        ol = np.asarray(site.places["eddy"]["outline"])
+        ec = ol.mean(0)
+        dp, tp, _ = land.to_polyline(np.array([ec[0]]), np.array([ec[1]]), site.paths["east"]["points"])
+        L = site.paths["east"]["s"][-1]
+        ch = [land.along(site.paths["east"]["points"], float(np.clip(tp[0] + k / L, 0, 1)))[0] for k in (-3.0, 0.0, 3.0)]
+        out["east channel into the eddy"] = _hull(np.vstack([ol, np.array(ch)]))
+    if getattr(site, "hide", None) is not None:
+        hc = np.asarray(site.hide["outline"]).mean(0)
+        bo = _bog_outline(site, 24)
+        b = site.bog
+        d = (b - hc) / np.linalg.norm(b - hc)
+        n = np.array([-d[1], d[0]])
+        w = float(np.max(np.abs((bo - b) @ n)))
+        out["hide over the bog"] = np.array([hc - n * 0.5, hc + n * 0.5, b + n * w, b - n * w])
+    return out
+
+
+def _hull(p):
+    p = sorted(map(tuple, np.asarray(p, float)))
+    def half(pts):
+        h = []
+        for q in pts:
+            while len(h) >= 2 and (h[-1][0] - h[-2][0]) * (q[1] - h[-2][1]) - (h[-1][1] - h[-2][1]) * (q[0] - h[-2][0]) <= 0:
+                h.pop()
+            h.append(q)
+        return h
+    lo, hi = half(p), half(p[::-1])
+    return np.array(lo[:-1] + hi[:-1])
+
+
+def caps(site, f, x, y, lines=None):
+    """The tallest a plant may grow at each point: ISLAND_TOP on an island between braids, SIGHT_TOP in a sight line."""
+    cap = np.full(np.shape(x), np.inf)
+    cap = np.where(island(f), ISLAND_TOP, cap)
+    for poly in (lines if lines is not None else sight_lines(site)).values():
+        cap = np.where(inside_polygon(x, y, poly), np.minimum(cap, SIGHT_TOP), cap)
+    return cap
+
+
+def _matrix(site, x, y, wz, names, index):
+    """Matrix shares, drifting on a slow noise, blended across zones."""
     M = np.zeros((len(x), len(names)))
     for zn, z in ZONES.items():
         for k, (s, share) in enumerate(z["matrix"].items()):
             drift = np.exp(0.9 * land.ripple(x, y, 5.5, 3.1 * index[s] + k))
             M[:, index[s]] += wz[zn] * share * drift
+    return M
+
+
+def _pick(rng, W):
+    tot = W.sum(1)
+    out = np.full(len(W), -1)
+    good = tot > 0
+    if good.any():
+        cum = np.cumsum(W[good], 1) / tot[good, None]
+        out[good] = (cum < rng.uniform(0, 1, good.sum())[:, None]).sum(1)
+    return np.minimum(out, W.shape[1] - 1)
+
+
+def walk_band(site, rng, specimens, names, index):
+    """The band's plants: x, y, species index, layer code, zone id, height cap; and its groups."""
+    if site.boundary is None:
+        R = land.GARDEN_R
+        lo, hi = site.c - R, site.c + R
+    else:
+        lo, hi = site.boundary.min(0), site.boundary.max(0)
+    X, Y = np.meshgrid(np.arange(lo[0], hi[0], BAND_SPACING), np.arange(lo[1], hi[1], BAND_SPACING))
+    x = X.ravel() + rng.uniform(-0.42, 0.42, X.size) * BAND_SPACING
+    y = Y.ravel() + rng.uniform(-0.42, 0.42, Y.size) * BAND_SPACING
+    keep = site.garden_edge(x, y) >= 0
+    x, y = x[keep], y[keep]
+    e = walk_edges(site, x, y)
+    keep = (e["d"] > 0) & (e["d"] < BAND_W)
+    x, y = x[keep], y[keep]
+    e = {k: (v[keep] if isinstance(v, np.ndarray) and len(v) == len(keep) else v) for k, v in e.items()}
+    f = fields_at(site, x, y)
+    keep = _free(site, f, x, y, specimens)
+    x, y, f = x[keep], y[keep], _take(f, keep)
+    e = {k: (v[keep] if isinstance(v, np.ndarray) and len(v) == len(keep) else v) for k, v in e.items()}
+    n, S = len(x), len(names)
+    d = e["d"]
+    tau = rhythm(e, rng)
+    dd = d + 1.0 * tau  # the tall side brings everything nearer the walk, the low side holds it back
+    cap = caps(site, f, x, y)
+    wz = zone_weights(site, f)
+    zone_ids = zone_of(site, f)
+    # where each species may stand here, and how much it is wanted at this distance from the edge
+    ok = np.zeros((n, S), bool)
+    want = np.zeros((n, S))
+    w_cls = [(1 - smooth(0.45, 1.0, dd)) * 1.0 + 0.12,                              # ankle to knee: at the edge, and a little throughout
+             (smooth(0.35, 0.8, dd) * (1 - 0.65 * smooth(2.2, 3.2, dd)) + 0.03) * (0.4 + 0.6 * smooth(-0.6, 0.6, tau)),  # knee to chest: behind
+             smooth(1.6, 2.6, dd) * (0.12 + 0.88 * smooth(-0.5, 0.5, tau))]          # emergents: beyond 2 m, mostly on the tall side
+    seats = _seats(site)
+    for zn, pal in BAND_PALETTE.items():
+        for sid in pal:
+            j = index[sid]
+            top = SPECIES[sid]["height_m"][1]
+            a = allowed(site, f, sid) & (top <= cap)
+            ok[:, j] |= a
+            w = w_cls[height_class(sid)] * wz[zn]
+            if sid == "thymus_serpyllum":
+                w = w * (1 - smooth(0.2, 0.5, d)) * 2.0  # trodden at the very edge
+            want[:, j] += np.where(a, w, 0.0)
+    veil_ok = np.zeros((n, S), bool)
+    for zn, vs in VEILS.items():
+        for sid in vs:
+            j = index[sid]
+            a = habitat(site, f, sid) & (f["d_path"] > land.PATH_W / 2 + 0.1) & np.where(np.isfinite(f["deck_out"]), f["deck_out"] > 0.12, True)
+            a &= (f["d_pier"] > 0.15 + CLEAR_PIER) & (SPECIES[sid]["height_m"][1] <= cap)
+            for centre, rad in seats:
+                a &= np.hypot(x - centre[0], y - centre[1]) > rad
+            veil_ok[:, j] |= a & (wz[zn] > 0.3)
+    M = _matrix(site, x, y, wz, names, index)
+    # the matrix in the band: only what is not too tall for where it stands
+    hmax = np.where(dd < 0.6, ANKLE, np.where(dd < 2.0, KNEE, 9.0))
+    tops = np.array([SPECIES[s]["height_m"][1] for s in names])
+    okm = np.zeros((n, S), bool)
+    for s in {s for z in ZONES.values() for s in z["matrix"]}:
+        j = index[s]
+        okm[:, j] = allowed(site, f, s) & (tops[j] <= np.minimum(hmax, cap))
+    M = M * okm
+    # groups: seeds through the band, each a species drawn from what is wanted at the seed, sized by its sociability
+    groups = []
+    member = np.full(n, -1)
+    gsp = []
+    order = rng.permutation(n)
+    claimed = np.zeros(n, bool)
+    cell = 1.0
+    grid = {}
+    for i, (a, b) in enumerate(zip(x, y)):
+        grid.setdefault((int(a // cell), int(b // cell)), []).append(i)
+    target = (1 - BAND_MATRIX - BAND_SCATTER) * n
+    got = 0
+    for i in order:
+        if got >= target:
+            break
+        if claimed[i] or want[i].sum() <= 0:
+            continue
+        j = int(_pick(rng, want[i:i + 1])[0])
+        if j < 0:
+            continue
+        sid = names[j]
+        k0, k1 = GROUP_SIZE[SOCIABILITY.get(sid, 2)]
+        size = int(rng.integers(k0, k1 + 1))
+        t = e["tangent"][i]
+        nb = [m for di in (-1, 0, 1) for dj in (-1, 0, 1) for m in grid.get((int(x[i] // cell) + di, int(y[i] // cell) + dj), ())]
+        nb = np.array([m for m in nb if not claimed[m] and ok[m, j]], int)
+        if not len(nb):
+            continue
+        vx, vy = x[nb] - x[i], y[nb] - y[i]
+        along = vx * t[0] + vy * t[1]
+        across = -vx * t[1] + vy * t[0]
+        dist = np.hypot(along / 1.5, across / 0.75)  # drifts along the walk
+        take = nb[np.argsort(dist)[:size]]
+        take = take[dist[np.argsort(dist)[:size]] < 1.2]
+        if not len(take):
+            continue
+        claimed[take] = True
+        member[take] = len(groups)
+        gsp.append(j)
+        got += len(take)
+        zn = [z for z, zid in ZONE_IDS.items() if zid == zone_ids[i]]
+        groups.append({"zone": zn[0] if zn else "edge", "kind": "walk group", "species": sid, "centre": [round(float(x[i]), 3), round(float(y[i]), 3)],
+                       "plants": int(len(take)), "direction_deg": round(math.degrees(math.atan2(t[1], t[0])), 1)})
+    choice = np.full(n, -1)
+    code = np.full(n, LAYER_CODES["matrix"])
+    g = member >= 0
+    choice[g] = np.array(gsp, int)[member[g]] if len(gsp) else -1
+    code[g] = LAYER_CODES["structure"]
+    rest = np.where(~g)[0]
+    u = rng.uniform(0, 1, len(rest))
+    p_scat = BAND_SCATTER / max(1 - got / max(n, 1), 1e-6)
+    veil_here = (1 - smooth(0.3, 1.2, d[rest])) * 1.0 + 0.25  # the veil plants most often right at the edge
+    sc = rest[(u < p_scat * veil_here) & veil_ok[rest].any(1)]
+    if len(sc):
+        choice[sc] = _pick(rng, veil_ok[sc].astype(float))
+        code[sc] = LAYER_CODES["scatter"]
+    mr = np.where(choice < 0)[0]
+    if len(mr):
+        # the matrix, and at the very edge the low spillers mixed in with it
+        Wm = M[mr] + 0.8 * want[mr] * (np.array([height_class(s) == 0 for s in names])[None, :])
+        choice[mr] = _pick(rng, Wm)
+        code[mr] = LAYER_CODES["matrix"]
+    miss = np.where(choice < 0)[0]
+    if len(miss):
+        choice[miss] = _pick(rng, want[miss])
+    keep = choice >= 0
+    return {"x": x[keep], "y": y[keep], "species": choice[keep], "layer": code[keep], "zone": zone_ids[keep], "cap": cap[keep],
+            "d": d[keep], "groups": groups}
+
+
+def plant_all(site, rng, specimens):
+    """Every plant: x, y, species, size factor, turn, layer. Also the groups and zone mixes behind them."""
+    names = sorted({s for z in ZONES.values() for s in list(z["matrix"]) + z["structure"] + z["edge"]} | set(SCATTER)
+                   | {s for p in BAND_PALETTE.values() for s in p})
+    index = {s: i for i, s in enumerate(names)}
+    wb = walk_band(site, np.random.default_rng(rng.integers(1 << 31)), specimens, names, index)
+    x, y = _candidates(site, rng)
+    keep = walk_edges(site, x, y)["d"] >= BAND_W  # the open beds: beyond the band
+    x, y = x[keep], y[keep]
+    f = fields_at(site, x, y)
+    pts = np.stack([x, y], -1)
+    free = _free(site, f, x, y, specimens)
+    x, y, pts = x[free], y[free], pts[free]
+    f = _take(f, free)
+    wz = zone_weights(site, f)
+    zone_ids = zone_of(site, f)
+    ok = {s: allowed(site, f, s) for s in names}
+    for s in SCATTER:  # an occasional tall see-through plant may stand right at a path's edge
+        ok[s] = habitat(site, f, s) & (f["d_path"] > land.PATH_W / 2 + 0.12) & np.where(np.isfinite(f["deck_out"]), f["deck_out"] > 0.15, True) & (f["d_pier"] > 0.15 + CLEAR_PIER)
+        for centre, rad in _seats(site):
+            ok[s] &= np.hypot(x - centre[0], y - centre[1]) > rad
+    M = _matrix(site, x, y, wz, names, index)
     edge_d = f["d_path"] - land.PATH_W / 2
     edge = 1 - smooth(0.6, 2.0, edge_d)
     E = np.zeros_like(M)
@@ -491,6 +813,8 @@ def plant_all(site, rng, specimens):
         wet = s == "thalictrum_elin"
         C[:, index[s]] = (0.4 + 1.6 * f["wet_hint"]) if wet else 1.0
     okm = np.stack([ok[s] for s in names], -1)
+    cap_open = caps(site, f, x, y)
+    okm &= np.array([SPECIES[s]["height_m"][1] for s in names])[None, :] <= cap_open[:, None]
     M, E, S, ST, C = M * okm, E * okm, S * okm, ST * okm, C * okm
     T = (S + ST).sum(1)
     lo, hi = 0.0, 50.0
@@ -543,7 +867,17 @@ def plant_all(site, rng, specimens):
             choice[miss] = g2
             code[miss] = LAYER_CODES["matrix"]
     keep = choice >= 0
-    x, y, choice, code, zone_ids = x[keep], y[keep], choice[keep], code[keep], zone_ids[keep]
+    x, y, choice, code, zone_ids, cap_open = x[keep], y[keep], choice[keep], code[keep], zone_ids[keep], cap_open[keep]
+    n_open = len(x)
+    x = np.concatenate([x, wb["x"]])
+    y = np.concatenate([y, wb["y"]])
+    choice = np.concatenate([choice, wb["species"]])
+    code = np.concatenate([code, wb["layer"]])
+    zone_ids = np.concatenate([zone_ids, wb["zone"]]).astype(np.uint8)
+    cap = np.concatenate([cap_open, wb["cap"]])
+    in_band = np.concatenate([np.zeros(n_open, bool), np.ones(len(wb["x"]), bool)])
+    for g in wb["groups"]:
+        groups.setdefault(g["species"], []).append(g)
     # big plants push smaller neighbours away
     spread = np.array([SPECIES[names[i]]["spread_m"] for i in choice])
     alive = np.ones(len(x), bool)
@@ -562,10 +896,21 @@ def plant_all(site, rng, specimens):
                 for j in grid.get((ci + di, cj + dj), ()):
                     if j != i and alive[j] and spread[j] < spread[i] and (x[j] - x[i]) ** 2 + (y[j] - y[i]) ** 2 < reach * reach:
                         alive[j] = False
-    x, y, choice, code, zone_ids = x[alive], y[alive], choice[alive], code[alive], zone_ids[alive]
+    x, y, choice, code, zone_ids, cap, in_band = x[alive], y[alive], choice[alive], code[alive], zone_ids[alive], cap[alive], in_band[alive]
+    # too many: thin the open beds furthest from any walk (the far quarters without a path)
+    thinned = max(len(x) - PLANT_CAP, 0)
+    if thinned:
+        far = smooth(BAND_W, BAND_W + 5.0, walk_edges(site, x, y)["d"]) * ~in_band
+        go = rng.choice(len(x), thinned, replace=False, p=far / far.sum())
+        live = np.ones(len(x), bool)
+        live[go] = False
+        x, y, choice, code, zone_ids, cap, in_band = x[live], y[live], choice[live], code[live], zone_ids[live], cap[live], in_band[live]
     size = rng.uniform(0.75, 1.3, len(x))
+    tops = np.array([SPECIES[names[i]]["height_m"][1] for i in choice])
+    size = np.where(np.isfinite(cap), np.minimum(size, cap / np.maximum(tops, 1e-3)), size)  # under an island's or a sight line's cap, at full size too
     turn = rng.uniform(0, 360, len(x))
-    return {"names": names, "x": x, "y": y, "species": choice, "size": size, "turn": turn, "layer": code, "zone": zone_ids, "groups": groups}
+    return {"names": names, "x": x, "y": y, "species": choice, "size": size, "turn": turn, "layer": code, "zone": zone_ids, "groups": groups,
+            "in_band": in_band, "thinned": thinned}
 
 
 def _bog_outline(site, n=64):
@@ -728,6 +1073,10 @@ def plan(site, seed=SEED):
         d["sociability"] = SOCIABILITY.get(sid, 1)
         species[sid] = d
     per = np.bincount(P["species"], minlength=len(names))
+    nb = int(P["in_band"].sum())
+    band_note = {"plants": nb, "plants_in_open_beds": int(len(P["x"]) - nb), "open_bed_plants_thinned": P["thinned"], "width_m": BAND_W,
+                 "matrix_share_intended": BAND_MATRIX, "classes_m": {"ankle to knee": [0, ANKLE], "knee to chest": [ANKLE, KNEE], "emergent": [KNEE, None]},
+                 "rhythm_stretch_m": list(STRETCH), "plant_cap": PLANT_CAP}
     per_layer = {k: int((P["layer"] == v).sum()) for k, v in LAYER_CODES.items()}
     plants = {
         "about": {"count": int(len(P["x"])), "per_species": {names[i]: int(n) for i, n in sorted(enumerate(per), key=lambda t: -t[1])},
@@ -735,9 +1084,15 @@ def plan(site, seed=SEED):
                   "format": "parallel arrays, one entry per plant: x_m, y_m (plan coordinates), species (index into species_order), "
                             "size (factor 0.75-1.3 on the species' height and spread), turn_deg (about z), layer (index into layers), zone (zone id). "
                             "Ground level is not given: read it from layout.json's height grid.",
-                  "how": "candidate sites on a jittered grid at about 7.7 per m², each given a layer and then a species by weighted chance "
-                         "from the matrix shares, structure fields, edge band and scatter rate there; big plants then clear smaller neighbours "
-                         "within 0.38 of their spread."},
+                  "how": "Two kinds of ground. The walk band, 0 to 4 m from every path's, place's and the deck's edge: sites at about 14.6 per m², "
+                         "a third of them matrix, the rest structure plants in groups of 1 to 9 drifting along the walk (by sociability) and a few "
+                         "see-through veils right at the edge, all from the zone's own community; graded ankle to knee at the edge, knee to chest "
+                         "behind, emergents beyond 2 m, with tall on one side of the walk answering low on the other in stretches of 4 to 8 m; "
+                         "islands between braids no taller than 0.7 m and the sight lines no taller than 1.0 m. The open beds beyond: sites "
+                         "on a jittered grid at about 7.7 per m², each given a layer and then a species by weighted chance from the matrix "
+                         "shares, structure fields, edge band and scatter rate there. Then big plants clear smaller neighbours within 0.38 of "
+                         "their spread.",
+                  "walk_band": band_note},
         "species_order": names, "layers": list(LAYER_CODES),
         "x_m": np.round(P["x"], 2).tolist(), "y_m": np.round(P["y"], 2).tolist(), "species": P["species"].astype(int).tolist(),
         "size": np.round(P["size"], 2).tolist(), "turn_deg": np.round(P["turn"]).astype(int).tolist(),
@@ -748,7 +1103,9 @@ def plan(site, seed=SEED):
                  "Plan coordinates in metres. Every species number is " + BASIS + ".",
         "seed": seed, "c": np.round(c, 3).tolist(),
         "rules": {"pier_clear_m": CLEAR_PIER, "path_edge_clear_m": EDGE_CLEAR, "path_edge_tall_m": EDGE_TALL,
-                  "exception": "scatter plants (tall, see-through) may stand at a path's edge", "zone_blend_m": 2 * BLEND},
+                  "exception": "scatter plants (tall, see-through) may stand at a path's edge", "zone_blend_m": 2 * BLEND,
+                  "walk_band_m": BAND_W, "island_top_m": ISLAND_TOP, "sight_line_top_m": SIGHT_TOP,
+                  "sight_lines": {k: np.round(v, 2).tolist() for k, v in sight_lines(site).items()}},
         "species": species, "zones": zones, "plants": plants, "climbers": climbers,
     }
 
