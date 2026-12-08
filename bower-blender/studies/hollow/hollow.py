@@ -14,12 +14,16 @@ deck crosses from bay B1 to bay B5 and swells beside the pool, with a tongue of 
 water and dipping at its tip; its outer five strakes lift along the swell into a bench.
 
 About it lies a garden of radius 22 m, its paths one flow of buff bound gravel that parts round the Bower like water round
-a boulder: the stem comes in from the south-south-east and parts at shallow angles, leaving pointed islands of low
-planting; the west channel swings out over the bog on a boardwalk, with a hide grown off it like a leaf (a hood of
+a boulder: the stem (1.8 m) comes in from the south-south-east and parts twice at about 34 degrees, leaving pointed
+islands of low planting; the centre (1.55 m, the accessible route) runs on to the deck and the west and east (1.3 m)
+part from it decisively; the west channel swings out over the bog on a boardwalk, with a hide grown off it like a leaf (a hood of
 leaning arches from two bundled feet); the centre crosses the deck; the east runs close past the Bower, out to the eddy
-(a ribbon of seat that peels off its bank and spirals in round a pocket of gravel) and back; a link joins deck and east;
-and all gather under the north trees, where a serpentine seat stands on the bank. Every seat is the same thing: a ribbon
-of five strakes rising out of the floor over two arcs, tilted back, on cradles, with a lattice back where it has one.
+(a ribbon of seat that peels off its bank and spirals in round a teardrop of gravel) and back; a link joins deck and
+east; the east runs into the north channel first, the west at the confluence K, and one path leaves north past a
+serpentine seat on the bank. The gravel is one surface, drawn on the land from a signed distance to its edge. Every seat is
+the same thing: a ribbon of five strakes rising out of the floor over two arcs, tilted back, over a berm of the land
+itself (no legs), its front edge floating over a dark kick; where it has a back, a shell of slender ribs fanning from
+tapered shoes in bays about 5 m long, a row of low arches in the hide hood's language.
 Stepping stones cross the ridge. The planting is communities, not blocks: a matrix, structure plants in sociable groups,
 tall see-through plants scattered across zone edges, and strays (garden.py).
 
@@ -32,7 +36,7 @@ This study is mostly a source of data. The plants are meant to be grown elsewher
     layout.json     c and the piers, a height grid and ground masks (layout_heights.bin, layout_masks.bin),
                     water bodies, paths with width profiles and surfaces, every timber element as strake curves
                     with its makeability, seats with their height profiles, stones, people
-    hollow.glb      the land and the made things: terrain (with its zone colours), water, the timber, gravel,
+    hollow.glb      the land and the made things: terrain (with its zone colours and gravel), water, the timber,
                     rocks and logs; no plants, no Bower, no people (git-ignored, remade by this script)
 
 The plants drawn in Blender are stand-ins that show the layout: every plant in planting.json, one merged mesh per
@@ -207,21 +211,40 @@ def terrain_material():
     link(wet_sep.outputs[0], darken.inputs[0])
     link(colour, darken.inputs[6])
     darken.inputs[7].default_value = (0.5, 0.5, 0.48, 1.0)
+    # the bound gravel: one surface over every channel and place, from a signed distance to its edge sampled on a
+    # world-space grid (GRAVEL_IMAGE), its texture mapped in world space so that it runs on unbroken along and across
+    gmask = gravel_mask(n, link, geo)
+    gcol = gravel_colour(n, nt.links, geo)
+    withg = n.new("ShaderNodeMix")
+    withg.data_type = "RGBA"
+    link(gmask, withg.inputs[0])
+    link(darken.outputs[2], withg.inputs[6])
+    link(gcol, withg.inputs[7])
     cut = n.new("ShaderNodeMix")  # seen from below (in the section) the ground reads as soil
     cut.data_type = "RGBA"
     link(geo.outputs["Backfacing"], cut.inputs[0])
-    link(darken.outputs[2], cut.inputs[6])
+    link(withg.outputs[2], cut.inputs[6])
     cut.inputs[7].default_value = (0.10, 0.07, 0.045, 1.0)
     link(cut.outputs[2], p.inputs["Base Color"])
     rough = n.new("ShaderNodeMapRange")
     link(wet_sep.outputs[0], rough.inputs["Value"])
     rough.inputs["To Min"].default_value, rough.inputs["To Max"].default_value = 0.95, 0.3
-    link(rough.outputs["Result"], p.inputs["Roughness"])
+    rmix = n.new("ShaderNodeMix")
+    link(gmask, rmix.inputs[0])
+    link(rough.outputs["Result"], rmix.inputs[2])
+    rmix.inputs[3].default_value = 0.92
+    link(rmix.outputs[0], p.inputs["Roughness"])
     p.inputs["Specular IOR Level"].default_value = 0.3
     bump = n.new("ShaderNodeBump")
     bump.inputs["Strength"].default_value = 0.25
     link(fine.outputs["Fac"], bump.inputs["Height"])
-    link(bump.outputs["Normal"], p.inputs["Normal"])
+    gnorm = gravel_normal(n, link, geo)
+    nmix = n.new("ShaderNodeMix")
+    nmix.data_type = "VECTOR"
+    link(gmask, nmix.inputs[0])
+    link(bump.outputs["Normal"], nmix.inputs[4])
+    link(gnorm, nmix.inputs[5])
+    link(nmix.outputs[1], p.inputs["Normal"])
     link(p.outputs["BSDF"], out.inputs["Surface"])
     mat.diffuse_color = (0.3, 0.3, 0.2, 1.0)
     return mat
@@ -607,35 +630,81 @@ def materials():
         "fall": F._principled("HOL_fall", (0.6, 0.7, 0.75), roughness=0.02, transmission=0.5, ior=1.33, alpha=0.55, emission=((0.85, 0.92, 0.95), 0.08), streaks=True),
         "timber": F._principled("HOL_timber", wood, roughness=0.7, bump=0.15, bump_scale=30.0),
         "post": F._principled("HOL_timber_post", tuple(c * 0.75 for c in wood), roughness=0.8),
-        "gravel": gravel_material(),
+        "kick": F._principled("HOL_timber_kick", tuple(c * 0.22 for c in wood), roughness=0.9),
         "lily": F._principled("HOL_lily_pad", (0.03, 0.07, 0.018), roughness=0.5, bump=0.1, bump_scale=25.0),
         "moss": F._principled("HOL_moss", (0.07, 0.17, 0.02), roughness=1.0, bump=1.0, bump_scale=90.0),
         "standin": standin_material(),
     }
 
 
-def gravel_material():
-    """Buff bound gravel: Poly Haven's gravel_ground_01 tinted warm and light, with its normal map, rough."""
-    mat = bpy.data.materials.new("HOL_bound_gravel")
-    mat.use_nodes = True
-    nt = mat.node_tree
-    n, link = nt.nodes, nt.links.new
-    n.clear()
-    out, p = n.new("ShaderNodeOutputMaterial"), n.new("ShaderNodeBsdfPrincipled")
-    geo = n.new("ShaderNodeNewGeometry")
-    colour = _image(n, nt.links, geo.outputs["Position"], "gravel_ground_01", 0.75, (1.25, 1.1, 0.82), rot=0.53)
-    # break the texture's repeat with a second, larger and turned copy, mixed by noise
-    colour2 = _image(n, nt.links, geo.outputs["Position"], "gravel_ground_01", 1.9, (1.2, 1.06, 0.8), rot=1.37)
+GRAVEL_IMAGE = {"half": 24.5, "spacing": 0.05}  # the gravel's signed distance, sampled on a world grid about c
+
+
+def gravel_image(site):
+    """The signed distance to the bound gravel's edge (negative inside), on a world grid about c, as a float image."""
+    half, step = GRAVEL_IMAGE["half"], GRAVEL_IMAGE["spacing"]
+    n = int(round(2 * half / step))
+    xs = site.c[0] - half + step * (np.arange(n) + 0.5)
+    ys = site.c[1] - half + step * (np.arange(n) + 0.5)
+    sdf = np.full((n, n), 1.0, np.float32)
+    for j0 in range(0, n, 128):  # in bands, to keep the memory down
+        X, Y = np.meshgrid(xs, ys[j0:j0 + 128])
+        sdf[j0:j0 + 128] = np.clip(site.gravel_sdf(X, Y), -1.0, 1.0)
+    img = bpy.data.images.new("HOL_gravel_sdf", n, n, alpha=False, float_buffer=True)
+    img.colorspace_settings.name = "Non-Color"
+    px = np.zeros((n, n, 4), np.float32)
+    px[..., 0] = px[..., 1] = px[..., 2] = sdf
+    px[..., 3] = 1.0
+    img.pixels.foreach_set(px.ravel())
+    img.pack()
+    GRAVEL_IMAGE.update(origin=(float(site.c[0] - half), float(site.c[1] - half)), size=2 * half, image=img, sdf=sdf)
+    return img
+
+
+def gravel_mask(n, link, geo):
+    """1 on the gravel, 0 off it, from the distance image: a crisp edge, very slightly broken by fine noise."""
+    mp = n.new("ShaderNodeMapping")
+    ox, oy = GRAVEL_IMAGE["origin"]
+    size = GRAVEL_IMAGE["size"]
+    mp.inputs["Location"].default_value = (-ox / size, -oy / size, 0.0)
+    mp.inputs["Scale"].default_value = (1.0 / size, 1.0 / size, 1.0)
+    mp.vector_type = "POINT"
+    link(geo.outputs["Position"], mp.inputs["Vector"])
+    # Mapping applies scale before location: (p * s) + loc
+    tex = n.new("ShaderNodeTexImage")
+    tex.image = GRAVEL_IMAGE["image"]
+    tex.interpolation, tex.extension = "Linear", "EXTEND"
+    link(mp.outputs["Vector"], tex.inputs["Vector"])
     nz = n.new("ShaderNodeTexNoise")
-    nz.inputs["Scale"].default_value = 0.35
+    nz.inputs["Scale"].default_value = 9.0
     link(geo.outputs["Position"], nz.inputs["Vector"])
+    jit = n.new("ShaderNodeMath")
+    jit.operation = "MULTIPLY_ADD"
+    link(nz.outputs["Fac"], jit.inputs[0])
+    jit.inputs[1].default_value = 0.03
+    link(tex.outputs["Color"], jit.inputs[2])
+    rng = n.new("ShaderNodeMapRange")
+    rng.interpolation_type, rng.clamp = "SMOOTHSTEP", True
+    rng.inputs["From Min"].default_value, rng.inputs["From Max"].default_value = 0.0, 0.04  # noise 0.5 * 0.03 sits on the edge
+    rng.inputs["To Min"].default_value, rng.inputs["To Max"].default_value = 1.0, 0.0
+    link(jit.outputs[0], rng.inputs["Value"])
+    return rng.outputs["Result"]
+
+
+def gravel_colour(n, links, geo):
+    """Buff bound gravel: Poly Haven's gravel_ground_01 tinted warm and light, mapped in world space; a second, larger and
+    turned copy mixed half and half breaks the repeat without patches of tone."""
+    c1 = _image(n, links, geo.outputs["Position"], "gravel_ground_01", 0.75, (1.22, 1.08, 0.81), rot=0.53)
+    c2 = _image(n, links, geo.outputs["Position"], "gravel_ground_01", 1.9, (1.22, 1.08, 0.81), rot=1.37)
     mixc = n.new("ShaderNodeMix")
     mixc.data_type = "RGBA"
-    link(nz.outputs["Fac"], mixc.inputs[0])
-    link(colour, mixc.inputs[6])
-    link(colour2, mixc.inputs[7])
-    colour = mixc.outputs[2]
-    link(colour, p.inputs["Base Color"])
+    mixc.inputs[0].default_value = 0.5
+    links.new(c1, mixc.inputs[6])
+    links.new(c2, mixc.inputs[7])
+    return mixc.outputs[2]
+
+
+def gravel_normal(n, link, geo):
     mapping = n.new("ShaderNodeMapping")
     mapping.inputs["Scale"].default_value = (1 / 0.75, 1 / 0.75, 1.0)
     mapping.inputs["Rotation"].default_value = (0.0, 0.0, 0.53)
@@ -647,11 +716,7 @@ def gravel_material():
     nm = n.new("ShaderNodeNormalMap")
     nm.inputs["Strength"].default_value = 0.8
     link(nimg.outputs["Color"], nm.inputs["Color"])
-    link(nm.outputs["Normal"], p.inputs["Normal"])
-    p.inputs["Roughness"].default_value = 0.95
-    link(p.outputs["BSDF"], out.inputs["Surface"])
-    mat.diffuse_color = (0.62, 0.52, 0.36, 1.0)
-    return mat
+    return nm.outputs["Normal"]
 
 
 def standin_material():
@@ -674,18 +739,19 @@ def standin_material():
 
 
 def terrain(site, col, mat):
-    """One polar mesh about c: fine (0.07 m) out to r 6.8, 0.2 m through the garden to r 24, then coarsening to 45 m."""
+    """One polar mesh about c: fine (0.07 m) out to r 6.8, 0.1 m through the garden to r 24 (so that the berms under the
+    seats rise behind their kicks), then coarsening to 45 m."""
     radii, r = [], 0.07
     while r < 45.0:
         radii.append(r)
         if r < 6.8:
             r += 0.07
         elif r < 24.0:
-            r += min(0.07 + 0.06 * (r - 6.8), 0.2)
+            r += min(0.07 + 0.03 * (r - 6.8), 0.1)
         else:
-            r += min(0.2 + 0.1 * (r - 24.0), 2.0)
+            r += min(0.1 + 0.1 * (r - 24.0), 2.0)
     radii = np.array(radii)
-    N = 720
+    N = 1080
     a = np.linspace(0, 2 * np.pi, N, endpoint=False)
     X = (site.c[0] + radii[:, None] * np.cos(a)[None, :]).ravel()
     Y = (site.c[1] + radii[:, None] * np.sin(a)[None, :]).ravel()
@@ -711,10 +777,16 @@ def terrain(site, col, mat):
     wet.data.foreach_set("color", np.stack([w, w, w, np.ones_like(w)], -1).ravel())
     pz = obj.data.attributes.new("garden_zone", "FLOAT", "POINT")
     pz.data.foreach_set("value", gz * 10.0)
+    ga = obj.data.attributes.new("gravel", "FLOAT", "POINT")
+    ga.data.foreach_set("value", (f["d_gravel"] < 0).astype(np.float32))
+    ba = obj.data.attributes.new("berm", "FLOAT", "POINT")
+    ba.data.foreach_set("value", f["berm"].astype(np.float32))
     obj.data.color_attributes.active_color = zones
     obj.data.color_attributes.render_color_index = obj.data.color_attributes.find("zones")
     obj["zones"] = ("colour attribute zones: R moss, G pebbles, B mud, A mown meadow (outside the garden only); leaf litter and soil where all are 0. "
-                    "Colour attribute wet: wetness in R, G, B. Float attribute garden_zone: 1 south, 2 east, 3 north, 4 west, 5 bog, 6 hollow, 0 outside.")
+                    "Colour attribute wet: wetness in R, G, B. Float attribute garden_zone: 1 south, 2 east, 3 north, 4 west, 5 bog, 6 hollow, 0 outside. "
+                    "Float attribute gravel: 1 on the bound gravel (drawn in the material from a world-space distance image). Float attribute berm: "
+                    "metres the land is lifted under and behind a seat.")
     print(f"terrain: {len(verts)} vertices, {len(faces)} faces")
     return obj
 
@@ -867,11 +939,11 @@ def moss(site, col, m, keep, rng):
     return made, sheets
 
 
-# --- made things: timber, gravel, stepping stones ---------------------------------------------------------------
+# --- made things: timber, stepping stones ------------------------------------------------------------------------
 #
-# All the timber comes from timber.py as pieces: strakes (90 x 35 mm, 8 mm gaps) laid along the way people move, lattice
-# ribs, the hide's arches, and the cradles and feet that carry them. Here each element becomes one mesh with every piece
-# a separate solid in it, so the lines of the timber read.
+# All the timber comes from timber.py as pieces: strakes (90 x 35 mm, 8 mm gaps) laid along the way people move, the
+# backs' ribs and the hide's arches, the shoes they spring from, and the dark kicks under the seats. Here each element
+# becomes one mesh with every piece a separate solid in it, so the lines of the timber read.
 
 
 def strake_mesh(name, strakes, col, mat, kind, solids=()):
@@ -947,66 +1019,28 @@ class _Frames:
         return self.fn(s)
 
 
-def gravel(name, pts, lev, hw, col, mat):
-    """A strand of bound gravel with its breathing width: slightly crowned (12 mm at the middle), its edge rolling down
-    into the planting with no kerb."""
-    verts, faces = [], []
-    t = np.gradient(pts, axis=0)
-    t /= np.maximum(np.linalg.norm(t, axis=1), 1e-9)[:, None]
-    nrm = np.stack([-t[:, 1], t[:, 0]], -1)
-    prof = [(-1.0, 0.06, -0.05), (-1.0, 0.0, 0.004), (-0.6, 0.0, 0.010), (0.0, 0.0, 0.016), (0.6, 0.0, 0.010), (1.0, 0.0, 0.004), (1.0, 0.06, -0.05)]
-    k = len(prof)
-    for i in range(len(pts)):
-        for side, extra, dz in prof:
-            off = side * hw[i] + np.sign(side) * extra
-            verts.append((pts[i, 0] + nrm[i, 0] * off, pts[i, 1] + nrm[i, 1] * off, lev[i] + dz))
-        if i:
-            b = k * (i - 1)
-            faces += [(b + j, b + k + j, b + k + j + 1, b + j + 1) for j in range(k - 1)]
-    return mesh_object(name, verts, faces, col, mat, kind="path")
-
-
-def gravel_place(name, outline, lev, col, mat):
-    """A place of bound gravel (the eddy's pocket, the serpentine's lobes): its outline filled, with a skirt rolling
-    down into the planting."""
-    from mathutils.geometry import tessellate_polygon
-    o = np.asarray(outline, float)
-    tri = tessellate_polygon([[Vector((float(p[0]), float(p[1]), 0.0)) for p in o]])
-    c = o.mean(0)
-    n = len(o)
-    out = o + (o - c) / np.maximum(np.linalg.norm(o - c, axis=1), 1e-6)[:, None] * 0.06
-    verts = [(p[0], p[1], lev + 0.006) for p in o] + [(p[0], p[1], lev - 0.05) for p in out]
-    faces = [tuple(t[::-1]) for t in tri] + [(i, (i + 1) % n, n + (i + 1) % n, n + i) for i in range(n)]
-    return mesh_object(name, verts, faces, col, mat, kind="path")
-
-
-KIND_OF = {"edging": "edging", "seat": "seat", "back": "seat", "upstand": "deck", "tongue": "deck", "platform": "hide", "hood": "hide"}
+KIND_OF = {"edging": "edging", "seat": "seat", "back": "seat", "kick": "seat", "upstand": "deck", "tongue": "deck", "platform": "hide", "hood": "hide"}
 
 
 def made_things(site, col, m):
-    """The timber (deck, tongue, the four seats with their backs and cradles, the hide's leaf and hood, boardwalk, the
-    short runs of edging), the gravel strands and places, with bearers and posts under the floors."""
+    """The timber (deck, tongue, the four seats with their kicks and backs, the hide's leaf and hood, boardwalk, the
+    short runs of edging), with bearers and posts under the floors. The gravel is not a mesh: it is drawn on the terrain."""
     t0 = time.time()
     els = timber.all_elements(site)
     site.timber = {e["name"]: e for e in els}
     made = {}
     for e in els:
         kind = KIND_OF.get(e["kind"], e["kind"])
-        o = strake_mesh(f"HOL_{e['name']}", e["strakes"], col, m["timber"], kind, e.get("solids", ()))
+        mat = m["kick"] if e["kind"] == "kick" else (m["post"] if e["kind"] == "edging" else m["timber"])
+        o = strake_mesh(f"HOL_{e['name']}", e["strakes"], col, mat, kind, e.get("solids", ()))
         made[e["name"]] = len(e["strakes"])
         if o is not None:
             o["element"] = e["name"]
-    for name, path in site.paths.items():
-        ground = path["boardwalk"] <= 0.01
-        for r in timber.runs(ground):
-            gravel(f"HOL_gravel_{name}_{r[0]}", path["points"][r], path["level"][r], path["width"][r] / 2, col, m["gravel"])
-    for name, pl in site.places.items():
-        gravel_place(f"HOL_gravel_{name}", pl["outline"], pl["level"], col, m["gravel"])
     bearers(site, "HOL_deck", _Frames(lambda s: site.deck_frame(s), float(site.walk_s[-1])), col, m, "deck")
     for name, path in site.paths.items():
         for r in timber.runs(path["boardwalk"] > 0.01):
             s0, s1 = float(path["s"][r[0]]), float(path["s"][r[-1]])
-            hw = round(1.5 / timber.PITCH) * timber.PITCH / 2
+            hw = round(float(np.median(path["width"][r])) / timber.PITCH) * timber.PITCH / 2
 
             def fr(s, name=name, s0=s0, hw=hw):
                 p, d, nl, _, lev = site.path_frame(name, s0 + s)
@@ -1423,6 +1457,11 @@ def figure(col, avatar, pose, at, facing_deg, name, does):
     new = [o for o in bpy.data.objects if o not in before]
     arm = next(o for o in new if o.type == "ARMATURE")
     body = [o for o in new if o.type == "MESH"]
+    # the fbx brings its take as an action, which would put back its own pose at the next frame change (and at render
+    # time), lifting a seated figure some 0.37 m off its seat: the pose here is made by hand, so drop the action
+    for o in new:
+        if o.animation_data is not None:
+            o.animation_data_clear()
     for o in new:
         for c in list(o.users_collection):
             c.objects.unlink(o)
@@ -1498,7 +1537,7 @@ def _body_points(name):
     return np.array(pts)
 
 
-def seat_person(col, avatar, el, i, name, does, u=0.3, pose="sit"):
+def seat_person(col, avatar, el, i, name, does, u=0.5, pose="sit"):
     """A seated figure on a seat ribbon: placed with its hips over the seat point, lowered or raised until the underside
     of its thighs and seat just touches the strakes' top face; then, if its feet would sink below the floor, its lower
     legs are swung forward a little at a time until they rest on it. Returns the figure, how far it was moved to touch,
@@ -1552,25 +1591,36 @@ def stand_person(col, avatar, at, facing_deg, name, does):
     return root
 
 
+SIT_U = 0.5  # sitters' hips on the ribbon's centreline, halfway across from the back edge
+SITTERS = []
+
+
 def people(site, col):
-    """Sitters on every seat (two on the deck's bench, one in the eddy, one in each bay of the serpentine, one in the
-    hide), a walker on each channel, and one standing at the tongue's tip."""
+    """Sitters on every seat (one on each crest of the deck's bench, one in the eddy, one in each bay of the
+    serpentine, one in the hide), each on the ribbon's centreline facing away from the back; a walker on each channel,
+    and one standing at the tongue's tip."""
     made = {}
     av = ["Female_Adult_01", "Male_Adult_04", "Female_Adult_08"]
     try:
         tb = site.timber
-        sits = [("deck_wave", 0.42, 0.3, "sits on the deck's bench under its lattice, looking over the pool"),
-                ("deck_wave", 0.72, 0.35, "sits further along the deck's bench"),
-                ("eddy", 0.45, 0.3, "sits in the eddy, its back to the lattice, facing the Bower"),
-                ("serpentine", 0.25, 0.3, "sits in the serpentine's west bay, facing the Bower"),
-                ("serpentine", 0.77, 0.3, "sits in the serpentine's east bay, facing out to the north"),
-                ("hide", 0.5, 0.35, "sits in the hide under the low arches, looking over the bog")]
-        for k, (el_name, f, u, does) in enumerate(sits):
+        # (seat, where along it in metres or None for its middle, how far across from the back edge, what they do)
+        wv = site.seat_specs["deck_wave"]
+        dip = wv["dip"]
+        sits = [("deck_wave", 0.5 * dip[0], SIT_U, "sits on the first crest of the deck's bench, its back to the ribs, looking over the pool"),
+                ("deck_wave", 0.5 * (dip[1] + float(wv["s"][-1])), SIT_U, "sits on the second crest of the deck's bench"),
+                ("eddy", 4.4, SIT_U, "sits in the eddy's tall bay, its back to the ribs, facing into the pocket and the Bower beyond"),
+                ("serpentine", 2.9, SIT_U, "sits in the serpentine's west bay, facing the Bower"),
+                ("serpentine", float(site.seat_specs["serpentine"]["s"][-1]) - 2.9, SIT_U, "sits in the serpentine's east bay, facing out to the north"),
+                ("hide", None, SIT_U, "sits in the hide under the low arches, looking over the bog")]
+        for k, (el_name, s_at, u, does) in enumerate(sits):
             el = tb[el_name]
+            sv = np.asarray(el["spec"]["s"])
             z = np.asarray(el["spec"]["z"])
+            s_at = 0.5 * float(sv[-1]) if s_at is None else s_at
             ok = np.where(z > land.SEAT_H - 0.01)[0]
-            i = int(ok[np.argmin(np.abs(ok - f * len(z)))]) if len(ok) else int(f * len(z))
+            i = int(ok[np.argmin(np.abs(sv[ok] - s_at))]) if len(ok) else int(np.argmin(np.abs(sv - s_at)))
             made[f"{el_name}_{k}"] = seat_person(col, av[k % 3], el, i, f"HOL_person_sit_{k}", does, u=u)[1:]
+            SITTERS.append({"name": f"HOL_person_sit_{k}", "seat": el_name, "sample": i})
         for k, (name, f) in enumerate((("centre", 0.35), ("west", 0.62), ("east", 0.3), ("north", 0.55), ("link", 0.5))):
             hp = site.paths[name]
             j = int(f * (len(hp["s"]) - 1))
@@ -1631,7 +1681,9 @@ def write_layout(site, path):
     h = f["h"].astype("<f4")
     (path.parent / "layout_heights.bin").write_bytes(h.tobytes())
     masks = np.stack([z["moss"], z["pebble"], z["mud"], z["grass"], z["wet"]], -1)
-    masks = np.concatenate([np.clip(np.round(masks * 255), 0, 255).astype(np.uint8), zone[..., None]], -1)
+    masks = np.concatenate([np.clip(np.round(masks * 255), 0, 255).astype(np.uint8), zone[..., None],
+                            (f["d_gravel"] < 0).astype(np.uint8)[..., None] * 255,
+                            np.clip(np.round(f["berm"] * 500), 0, 255).astype(np.uint8)[..., None]], -1)
     (path.parent / "layout_masks.bin").write_bytes(masks.tobytes())
     rnd = lambda a: np.round(np.asarray(a, float), 3).tolist()  # noqa: E731
     runnel_t = np.linspace(0.0, site.runnel_main, 60)
@@ -1656,7 +1708,7 @@ def write_layout(site, path):
     places["hide"] = {"outline": rnd(hd["outline"]), "feet": rnd(hd["feet"]), "tip": rnd(hd["tip"]), "level_m": round(float(hd["level"]), 3),
                       "surface": "timber", "arches": {"radius_m": round(hd["arch_R"], 3), "rise_m": hd["arch_rise"], "lean_deg": rnd(hd["arch_phi_deg"])},
                       "note": "the hide: a leaf of platform grown off the west channel's boardwalk into the bog, a hood of arches from two bundled feet"}
-    sections = {"edging": [timber.RIB_W, timber.RIB_H], "back": [timber.LAT_W, timber.LAT_D], "hood": [timber.ARCH_W, timber.ARCH_D]}
+    sections = {"edging": [timber.RIB_W, timber.RIB_H], "back": [timber.RIB_T, timber.RIB_D], "hood": [timber.ARCH_W, timber.ARCH_D], "kick": [timber.KICK_T, 0.40]}
     elements, seats = [], []
     for name, e in site.timber.items():
         mk = e["makeability"]
@@ -1666,16 +1718,20 @@ def write_layout(site, path):
               "strakes": [{"centre_top_m": rnd(st["P"][::max(1, len(st["P"]) // max(2, int(np.linalg.norm(np.diff(st["P"], axis=0), axis=1).sum() / 0.25)))]),
                            "width_m": round(float(np.max(st["width"])), 3)} for st in e["strakes"]]}
         if e["kind"] == "back":
-            el["lattice"] = [{k: (rnd(v) if k == "feet" else v) for k, v in lat.items()} for lat in e["lattice"]]
+            el["bays"] = [{k: (rnd(v) if k == "feet" else v) for k, v in sh.items()} for sh in e["shell"]]
         if e["kind"] == "hood":
             el["arches"] = [{"lean_deg": round(a, 1), "reach_back_m": round(r, 2), "crown_above_leaf_m": round(z, 2)} for a, r, z in e["arch_clear"]]
         if e["kind"] == "seat":
             sp = e["spec"]
             k = max(1, len(sp["s"]) // 120)
-            el["cradles"] = len(e.get("solids", []))
             seats.append({"name": name, "line": rnd(sp["line"][::k]), "across": rnd(sp["across"][::k]), "floor_m": rnd(sp["base_z"][::k]),
                           "seat_height_m": rnd(sp["z"][::k]), "tilt_deg": rnd(sp["tilt_deg"][::k]), "back_side": rnd(sp["back"][::k]),
-                          "note": "line is the ribbon's centreline in plan; across points to the side the seat falls toward (+tilt) and its back stands on (back_side +1), -1 the other side, 0 no back"})
+                          "front_side": rnd(sp["front"][::k]), "on": sp.get("on", "berm"),
+                          "back_bays": [{"from_m": round(float(b[0]), 2), "to_m": round(float(b[1]), 2), "side": b[2], "top_m": b[3]} for b in sp.get("bays", [])],
+                          "kick_in_m": land.KICK_IN,
+                          "note": "line is the ribbon's centreline in plan; across points to the side the seat falls toward (+tilt) and its back stands on "
+                                  "(back_side +1), -1 the other side, 0 no back; front_side is where its kick is (0: both sides, at a backless crossover). "
+                                  "Under a seat 'on' the berm the land rises to its underside (the masks' berm channel); back_bays run from foot to foot, metres along the line"})
         if e["kind"] == "tongue":
             el["tip"], el["tip_level_m"] = rnd(e["tip"]), round(e["tip_z"], 3)
         elements.append(el)
@@ -1687,12 +1743,14 @@ def write_layout(site, path):
         "c": rnd(c), "crown_z_m": site.crown_z, "piers": {k: rnd(v) for k, v in site.piers.items()},
         "grid": {"origin_m": rnd([c[0] - half, c[1] - half]), "spacing_m": spacing, "size": [n, n],
                  "heights": {"file": "layout_heights.bin", "type": "float32 little-endian", "count": n * n},
-                 "masks": {"file": "layout_masks.bin", "type": "uint8", "channels": ["moss", "pebble", "mud", "mown_meadow", "wet", "garden_zone"],
-                           "scale": "0..255 for 0..1, except garden_zone: 1 south, 2 east, 3 north, 4 west, 5 bog, 6 hollow, 0 outside"}},
+                 "masks": {"file": "layout_masks.bin", "type": "uint8", "channels": ["moss", "pebble", "mud", "mown_meadow", "wet", "garden_zone", "gravel", "berm"],
+                           "scale": "0..255 for 0..1, except garden_zone: 1 south, 2 east, 3 north, 4 west, 5 bog, 6 hollow, 0 outside; "
+                                    "gravel 255 on the bound gravel; berm: the land's lift under and behind a seat, 2 mm per step (255 = 0.51 m)"}},
         "waters": waters, "streams": streams, "paths": paths, "places": places, "flow": flow,
         "timber": {"about": "Every timber element as pieces: each piece's centre line on its top face, sampled about every 0.25 m. "
-                            "Deck, tongue, boardwalk and leaf strakes lie flat; seats are ribbons of five strakes risen on cradles; lattice ribs "
-                            "(40 x 80 mm, cut from board, one flush layer with half laps) and the hide's arches (45 x 120 mm, laminated) stand in "
+                            "Deck, tongue, boardwalk and leaf strakes lie flat; seats are ribbons of five strakes over a berm of the land, on hidden "
+                            "bearers, with a dark kick (30 mm) set 0.2 m back under the front edge; backs are shells of slender ribs (35 x 70 mm on "
+                            "edge, laminated) fanning from tapered shoes in bays about 5 m long; the hide's arches (45 x 120 mm, laminated) stand in "
                             "their own planes; edging ribs stand on edge (45 x 90 mm). Makeability per element: edgewise is a bend in the plane "
                             "of the piece's face (for a flat strake, its bend in plan), flatwise a bend through its thickness, both measured "
                             "on the uncut line; twist in degrees per metre; pieces jointed at no more than 12 m with joints staggered 3 m; the "
@@ -1812,23 +1870,35 @@ def cameras(site):
     lob = site.places["confluence"]["outline"].mean(0)
     eye = lob - (smid - lob) * 0.6
     cam("serpentine", (eye[0], eye[1], site.K_level + 1.55), (smid[0], smid[1], site.K_level + 0.4), 24)
-    # close: a ramp rising out of the gravel (the serpentine's west end), and a lattice foot (the eddy's back)
+    # close: a ramp rising out of the gravel (the serpentine's west end), and a foot of the eddy's back
     a0 = sp["line"][int(len(sp["line"]) * 0.12)]
     t0 = sp["line"][int(len(sp["line"]) * 0.15)] - sp["line"][int(len(sp["line"]) * 0.09)]
     t0 /= np.linalg.norm(t0)
     side = -sp["across"][int(len(sp["line"]) * 0.12)]
     eye = a0 + side * 2.6 - t0 * 0.6
     cam("seat_ramp", (eye[0], eye[1], site.K_level + 0.75), (a0[0], a0[1], site.K_level + 0.2), 30)
-    eb = tb["eddy_back"]["lattice"][0]
+    eb = tb["eddy_back"]["shell"][0]
     ft = eb["feet"][1]
     ii = int(np.argmin(np.hypot(*(ed["line"] - ft).T)))
-    outw = ed["across"][ii] * ed["back"][ii]
+    outw = ed["across"][ii] * timber.seat_back_side(ed, ii)
     eye = ft - outw * 2.3 + np.array([-outw[1], outw[0]]) * 0.8  # from inside the pocket, in front of the seat
     cam("back_foot", (eye[0], eye[1], site.eddy_level + 0.75), (ft[0], ft[1], site.eddy_level + 0.35), 30)
     ep = site.paths["east"]
     k = int(np.argmin(np.abs(ep["s"] - (ed["peel"][0] - 14.0))))
     eye = ep["points"][k]
     cam("in_the_planting", (eye[0], eye[1], ep["level"][k] + 1.5), (c[0] + 1.5, c[1] + 0.5, 1.6), 28)
+    # one close view of each seated figure, from in front and a little to one side, low enough to see the back behind
+    for k, sit in enumerate(SITTERS):
+        o = bpy.data.objects.get(sit["name"])
+        if o is None:
+            continue
+        sp = site.seat_specs[sit["seat"]]
+        i = sit["sample"]
+        q, fwd = timber.seat_point(tb[sit["seat"]], i, SIT_U)
+        side = np.array([-fwd[1], fwd[0]])
+        floor = float(sp["base_z"][i])
+        eye = q[:2] + fwd * 1.7 + side * 1.1
+        cam(f"sit_{k}", (eye[0], eye[1], floor + 1.05), (q[0] - fwd[0] * 0.1, q[1] - fwd[1] * 0.1, floor + 0.55), 30)
     for cm in cams.values():
         cm["hollow_kind"] = "camera"
     return cams
@@ -1843,6 +1913,7 @@ def build(detail="draft", export=True):
     print(f"site and planting plan: {time.time() - t0:.1f} s")
     root = collection("HOL_hollow")
     cols = {k: collection(f"HOL_{k}", root) for k in ("land", "water", "seep", "deck", "paths", "planting", "people", "senses")}
+    gravel_image(site)
     m = materials()
     terrain(site, cols["land"], m["ground"])
     waters(site, cols["water"], m)
@@ -1934,7 +2005,44 @@ def render_all(cams, folder, size=(1280, 800), only=None):
         scene.render.film_transparent = False
         written.append(scene.render.filepath)
         print(f"rendered {key} in {time.time() - t:.1f} s")
+    if not only or "sitters" in only:
+        written += render_sitters(cams, folder)
     return written
+
+
+def render_sitters(cams, folder, size=(640, 480)):
+    """A close view of every seated figure, tiled three across into sitters.jpg."""
+    scene = bpy.context.scene
+    keys = sorted(k for k in cams if k.startswith("sit_"))
+    if not keys:
+        return []
+    plan_mode("sitters")
+    scene.render.resolution_x, scene.render.resolution_y = size
+    scene.render.image_settings.file_format, scene.render.image_settings.color_mode = "JPEG", "RGB"
+    parts = Path(folder) / "sitters_parts"
+    parts.mkdir(parents=True, exist_ok=True)
+    tiles = []
+    for key in keys:
+        scene.camera = cams[key]
+        scene.render.filepath = str(parts / f"{key}.jpg")
+        bpy.ops.render.render(write_still=True)
+        im = bpy.data.images.load(scene.render.filepath)
+        px = np.array(im.pixels[:], np.float32).reshape(size[1], size[0], 4)
+        tiles.append(px)
+        bpy.data.images.remove(im)
+    cols = 3
+    rows = (len(tiles) + cols - 1) // cols
+    sheet = np.ones((rows * size[1], cols * size[0], 4), np.float32)
+    for j, px in enumerate(tiles):
+        r, c_ = rows - 1 - j // cols, j % cols  # pixel rows run from the bottom
+        sheet[r * size[1]:(r + 1) * size[1], c_ * size[0]:(c_ + 1) * size[0]] = px
+    out = bpy.data.images.new("HOL_sitters", cols * size[0], rows * size[1])
+    out.pixels.foreach_set(sheet.ravel())
+    out.filepath_raw = str(Path(folder) / "sitters.jpg")
+    out.file_format = "JPEG"
+    out.save()
+    print(f"rendered {len(tiles)} sitters")
+    return [out.filepath_raw]
 
 
 def main():

@@ -33,16 +33,25 @@ SEAT_H = 0.435  # seat height at the ribbon's middle: the front edge is 0.45 wit
 RAMP_L = 2.5  # a ribbon rises over two opposite arcs this long: radius 3.70 m (its inner strakes on a 3.3 m curve, 3.3 m)
 TILT = 4.0  # degrees the seat falls toward its back
 EDDY_R_IN = 3.3  # the eddy ribbon's centreline at its tightest (front edge 3.06 m)
-EDDY_TURN = 245.0  # degrees the eddy ribbon turns from the path to its tip
-SERP_R = 3.3  # the serpentine's tightest centreline radius
+EDDY_R_OUT = 7.0  # and where it peels off the channel
+EDDY_L1 = 9.0  # metres over which its plan radius tightens from EDDY_R_OUT to EDDY_R_IN
+EDDY_TURN = 290.0  # degrees the eddy ribbon turns from the path to its tip
+SERP_R = 5.0  # the serpentine's tightest centreline radius
+SERP_L = 11.5  # its length
+BACK_TOP = 0.90  # a back's top above the floor at the crown of its tallest bay
+KICK_IN = 0.20  # a seat's front edge overhangs its dark kick by this much
+BERM_RUN = 1.1  # metres behind a seat's back edge over which its berm falls back into the planting
+STRAKE_T = 0.035
+GRAVEL_FILLET = 0.8  # the radius-like reach of the fillet where a place's gravel swells off a channel's
 LEAF_L = 6.0  # the hide's leaf, tip to tip
 ARCH_RISE = 2.0  # the hide's arches rise this far in their own planes
 ARCH_PHI = (15.0, 70.0)  # their planes' tilt above the deck, lowest (behind the seat) to the brow
 ARCH_N = 8
 DECK_MORE = (0.3, 0.7, 1.1, 0.5)  # metres the deck's guides stand further back from the pool than 0.5 m, so that easing does not carry it over the water
 DECK_EASE = 60  # samples (0.05 m) of the Gaussian that eases the deck's centreline
-DECK_WAVE = (4.55, 13.35)
-LEAD_K = 4.3  # a parting's lead, in multiples of its end offset
+DECK_WAVE = (2.6, 13.35)  # the deck bench along the deck's outer edge, metres along its centreline
+LEAD_K = 2.86  # a parting's lead, in multiples of its end offset: the two lines part at atan(2 / LEAD_K), 35 degrees
+CEN_W, SIDE_W, LINK_W = 1.55, 1.3, 1.05  # gravel widths: the centre and north (the accessible route), west and east, the link
 RUN_ON = 1.5  # metres a channel runs straight on past its lead before turning its own way
 LEAD_PAST = 0.3  # the lead runs on this far past where the two channels' gravel parts
 DECK_IN_TURN = 30.0
@@ -462,41 +471,44 @@ class Site:
         self.paths, self.places, self.joins, self.moved, self.seat_specs, self.edging_spots = {}, {}, [], [], {}, []
         w0, wN = self.walk[0], self.walk[-1]
         d0, d1 = _unit(self.walk[1] - self.walk[0]), _unit(self.walk[-1] - self.walk[-2])
-        # the centre channel: the stem from the site's edge, carrying on past both partings to the deck at B1
-        cen = self._line([G(5.6, -28.0), G(5.25, -25.6), G(4.95, -23.0), G(4.75, -20.0), G(4.8, -17.0), G(4.55, -14.6), G(2.6, -11.9),
+        # the centre channel: the stem (1.8 m) from the site's edge; the west channel parts from it first, the east
+        # second, each at about 34 degrees, and the centre (1.55 m, the accessible route) runs on to the deck at B1
+        cen = self._line([G(5.6, -28.0), G(5.3, -25.0), G(4.95, -21.5), G(4.75, -18.5), G(4.6, -15.6), G(3.4, -12.6),
                           w0 - d0 * 3.2, w0], sigma=1.1)
-        s_e = float(np.argmin(np.hypot(*(cen - G(4.9, -16.0)).T))) * STEP
+        s_w = float(np.argmin(np.hypot(*(cen - G(5.3, -25.4)).T))) * STEP
 
         def cen_w(s, L):
-            return 2.0 + (1.7 - 2.0) * smooth(s_e, s_e + 5.0, s) + (1.6 - 1.7) * smooth(L - 3.0, L, s)
+            return 1.8 + (CEN_W - 1.8) * smooth(s_w + 4.0, s_w + 7.0, s)
         self._path("centre", cen, end_level=float(self.deck_level[0]), width=cen_w)
         self.edging_spots.append(("centre", "end", "deck"))
-        # the north channel: from the deck's end at B5 in one soft S to the confluence, then out by the outflow
+        # the north channel: from the deck's end at B5 in one soft S north; the east channel runs into it first, the
+        # west at the confluence K, and one path (1.8 m) leaves to the north
         nor = self._line([wN, wN + d1 * 0.9, wN + d1 * 2.6, G(1.75, 9.9), G(0.75, 12.6), G(-0.9, 15.2), G(-2.35, 17.9),
-                          G(-3.55, 20.6), G(-5.0, 23.5)], sigma=1.2)
-        self.K = G(-1.3, 15.6)
+                          G(-3.55, 20.6), G(-5.0, 23.5), G(-6.3, 27.0)], sigma=1.2)
+        self.K = G(-2.3, 17.8)
         sk = float(np.argmin(np.hypot(*(nor - self.K).T))) * STEP
+        self.s_K = sk
 
         def nor_w(s, L):
-            return 1.6 + 0.1 * smooth(0.0, 3.0, s) + 0.1 * smooth(sk + 2.0, sk + 6.0, s)
+            return CEN_W + (1.8 - CEN_W) * smooth(sk + 4.0, sk + 7.0, s)
         self._path("north", nor, start_level=float(self.deck_level[-1]), width=nor_w)
         self.edging_spots.append(("north", "start", "deck"))
         # the west channel: peels off the stem, runs along the bog's edge on a boardwalk, swings wide to the west for the
-        # long view back over the wet ground, comes in close at the seep ridge and runs north into the confluence
-        self._branch("west", "centre", G(5.3, -26.0), [G(-0.2, -14.2), G(-4.4, -11.9), G(-7.4, -9.4), G(-9.6, -6.6),
-                     G(-11.6, -3.6), G(-13.7, -0.2), G(-14.4, 2.6), G(-12.6, 5.6), G(-9.4, 7.0), G(-6.6, 7.0), G(-4.9, 8.0)],
-                     "north", G(-4.2, 22.0), width=1.5)
-        # the east channel: leaves the centre, passes close by the Bower's south-east side, swings out through the tall
-        # grasses past the sun eddy, comes back in and runs beside the north channel into the confluence
-        self._branch("east", "centre", G(4.95, -23.0), [G(7.1, -7.4), G(8.7, -4.4), G(10.6, -1.9), G(11.9, 0.9), G(11.8, 4.0),
-                     G(10.2, 6.6), G(7.6, 8.0), G(5.0, 9.3)], "north", G(-2.3, 18.0), width=1.5)
+        # long view back over the wet ground, comes in close at the seep ridge and meets the north channel at K
+        self._branch("west", "centre", G(5.3, -25.4), [G(0.9, -17.2), G(-3.6, -13.0), G(-7.4, -9.4), G(-9.6, -6.6),
+                     G(-11.6, -3.6), G(-13.7, -0.2), G(-14.4, 2.6), G(-12.6, 5.6), G(-9.4, 7.0), G(-6.6, 7.6), G(-4.6, 9.4)],
+                     "north", None, width=SIDE_W, into_s=sk + LEAD_K * (CEN_W / 2 + SIDE_W / 2 + LEAD_PAST))
+        # the east channel: parts from the centre, passes close by the Bower's south-east side, swings out through the
+        # tall grasses past the sun eddy, comes back in and runs into the north channel before K
+        self._branch("east", "centre", G(4.9, -20.4), [G(8.1, -9.6), G(8.9, -6.4), G(10.0, -3.6), G(11.5, -1.0), G(12.2, 1.6),
+                     G(11.9, 4.0), G(10.4, 6.6), G(7.8, 8.8)], "north", None, width=SIDE_W, into_s=sk - 0.5)
         # the cross link: from the deck out through bay B3, curving north into the east channel like a tributary
         b3 = self.bay_mid["B3"]
         rad = _unit(b3 - self.c)
         a = math.radians(LINK_TURN)  # it leaves the deck's edge turned north of B3's radial, already on its way to the east channel
         out_dir = np.array([rad[0] * math.cos(a) - rad[1] * math.sin(a), rad[0] * math.sin(a) + rad[1] * math.cos(a)])
         head = np.array([self.spur_at - out_dir * 0.25, self.spur_at + out_dir * 0.6])
-        self._branch("link", None, head, [G(8.0, -0.5)], "east", G(11.3, 5.2), width=1.15, start_level=float(DECK_Z), lead=(None, 6.0), run=(0.5, 0.5))
+        self._branch("link", None, head, [G(7.6, -1.2)], "east", G(11.6, 6.0), width=LINK_W, start_level=float(DECK_Z), lead=(None, 6.0), run=(0.5, 0.5))
         self.edging_spots.append(("link", "start", "deck"))
         self._eddy()
         self._confluence()
@@ -506,19 +518,25 @@ class Site:
         tip = lambda ch, at: next((j["tip"] for j in self.joins if j["channel"] == ch and j["at"] == at), None)  # noqa: E731
         self.moved = [
             {"what": "the stem's start", "brief": [5.0, -23.4], "used": [5.6, -28.0],
-             "why": "run on to the garden's edge, so that the west channel can peel off it with the 9 m lead a parting under 25 degrees needs"},
-            {"what": "where the west channel peels off", "brief": [4.5, -19.0], "used": {"leaves_the_stem": [5.3, -26.0], "island_tip": tip("west", "start")},
-             "why": "a tangential parting at 25 degrees: the gravel separates (the island's tip) about 9 m after the lines part"},
-            {"what": "west channel guide", "brief": [0.0, -15.5], "used": [-0.2, -14.2], "why": "the long lead off the stem arrives further north; moved to keep the bend at 4 m or more"},
-            {"what": "west channel guide", "brief": [-5.0, -12.5], "used": [-4.4, -11.9], "why": "the same: an even curve onto the bog's edge"},
+             "why": "run on to the garden's edge, so that the west channel can peel off it with the 5 m lead a 34 degree parting needs"},
+            {"what": "where the west channel peels off", "brief": [4.5, -19.0], "used": {"leaves_the_stem": [5.3, -25.4], "island_tip": tip("west", "start")},
+             "why": "a tangential parting at about 34 degrees: the gravel separates (the island's tip) about 5 m after the lines part, and the west "
+                    "channel then heads away north-west, clear of the centre by 2 m within about 3 m"},
+            {"what": "west channel guides", "brief": [[0.0, -15.5], [-5.0, -12.5]], "used": [[0.9, -17.2], [-3.6, -13.0]],
+             "why": "on the line of the steeper parting, an even curve onto the bog's edge (its bends 4 m or more)"},
             {"what": "west channel's far swing", "brief": [-14.0, 1.5], "used": [[-13.7, -0.2], [-14.4, 2.6]], "why": "two guides, so the far swing is a long even curve at r 14"},
+            {"what": "where the east channel parts", "brief": None, "used": {"leaves_the_centre": [4.9, -20.4], "island_tip": tip("east", "start")},
+             "why": "the second parting, starting where the first island begins, at about 34 degrees"},
             {"what": "the deck's first metre at B1", "brief": [-1.7, -6.6], "used": np.round(self.walk[0], 2).tolist(),
              "why": "turned 30 degrees to the south-south-east so that the centre channel runs into it without a hook (its tightest bend 4.3 m)"},
             {"what": "the cross link", "brief": "from B3 (5.7, -0.9) east, curving north into the east channel just upstream of the eddy",
              "used": {"leaves_the_deck": np.round(self.spur_at, 2).tolist(), "turned_deg": LINK_TURN, "island_tip": tip("link", "east")},
-             "why": "it leaves the deck's outer edge turned 25 degrees north of B3's radial; its gravel merges with the east channel's opposite the eddy's peel"},
-            {"what": "the confluence", "brief": [-1.5, 15.0], "used": np.round(self.K, 2).tolist(),
-             "why": "the channels gather over 8 m: west and east run in beside the north channel as braids and merge with it at (-4.2, 22.0) and (-2.3, 18.0)"},
+             "why": "it leaves the deck's outer edge turned 25 degrees north of B3's radial, where the deck's bench dips back to the deck to let it through"},
+            {"what": "the confluence K", "brief": [-1.5, 15.0], "used": np.round(self.K, 2).tolist(),
+             "why": "moved 2.9 m down the north channel so that the east channel can run into it first (merged by 0.5 m before K) and the west "
+                    "meet it at K, both at about 34 degrees; one path (1.8 m) leaves north"},
+            {"what": "the eddy's peel", "brief": [12.15, 0.2], "used": np.round(self.paths["east"]["points"][int(np.argmin(np.abs(self.paths["east"]["s"] - self.seat_specs["eddy"]["peel"][0])))], 2).tolist(),
+             "why": "0.8 m upstream, so that the wider spiral (7 m tightening to 3.3 m, 290 degrees) curls its tip back toward the channel"},
             {"what": "the third bog pool", "brief": None, "used": np.round(self.bog_pools[2]["centre"], 2).tolist(), "why": "moved 0.9 m north-west, clear of the hide's leaf"},
         ]
         for name, p in self.paths.items():  # timber edging rises out of the ground before every boardwalk
@@ -581,7 +599,7 @@ class Site:
         hp = self.paths[name]
         return float(hp["s"][int(np.argmin(np.hypot(*(hp["points"] - p).T)))])
 
-    def _branch(self, name, host, near, guides, into, into_near, width=1.5, start_level=None, share=1.5, lead=(None, None), run=(RUN_ON, RUN_ON)):
+    def _branch(self, name, host, near, guides, into, into_near, width=1.5, start_level=None, share=1.5, lead=(None, None), run=(RUN_ON, RUN_ON), into_s=None):
         """A channel that leaves `host` (sharing its centreline for `share` metres) and runs into `into` the same way.
         Over a lead either end it draws away from (or in to) the other line as a parabola in that line's own frame, out
         to just past where their gravel parts, so that the two lines part (or meet) at about 23 degrees and leave a
@@ -606,14 +624,14 @@ class Site:
             head = hp["points"][(hp["s"] >= s0 - share) & (hp["s"] <= s0)]
             start_level = self.level_at(host, head[-1])
             head = np.vstack([head, lead_pts(host, s0, 1.0, guides[0], lead[0], run[0])])
-        s1 = self._s_near(into, into_near)
+        s1 = self._s_near(into, into_near) if into_s is None else float(into_s)
         ip = self.paths[into]
         tail = ip["points"][(ip["s"] >= s1) & (ip["s"] <= s1 + share)]
         tail = np.vstack([lead_pts(into, s1, -1.0, guides[-1], lead[1], run[1])[::-1], tail])
         pts = self._line(list(guides), sigma=1.0, head=head, tail=tail, run=max(run[0], 0.5))
 
         def w(s, L):
-            return width + 0.08 * np.sin(2 * np.pi * s / 11.0 + len(name))
+            return width + 0.05 * np.sin(2 * np.pi * s / 11.0 + len(name))
         self._path(name, pts, start_level=start_level, end_level=self.level_at(into, tail[0]), width=w)
         for end, other in (("start", host), ("end", into)):
             if other is not None:
@@ -716,17 +734,16 @@ class Site:
 
     def _eddy(self):
         """The sun eddy on the east channel's outer bank: the ribbon peels off the path's edge going downstream and spirals
-        inward, its curvature growing from 1/6 to 1/EDDY_R_IN, then narrows by taper cuts to a point and sinks. The gravel
-        pocket it holds opens to the south-west."""
-        ep = self.paths["east"]
-        sp = self._s_near("east", np.array([12.15, 0.2]))
+        inward, its plan radius tightening from EDDY_R_OUT to EDDY_R_IN, then narrows by taper cuts to a point and sinks.
+        Its back stands on the open outer sweep, tallest there, lower as the spiral tightens and gone before the tip. The
+        gravel pocket it holds is a swelling of the channel, a teardrop open to the south-west."""
+        sp = self._s_near("east", np.array([12.0, -0.6]))
         p, d, nl, hw, lev = self.path_frame("east", sp)
         right = -nl
-        # curvature growing from 1/6 to 1/EDDY_R_IN over L1, then held until the ribbon has turned EDDY_TURN degrees
-        L1 = 7.0
-        L2 = (math.radians(EDDY_TURN) - L1 * (1 / 6.0 + 1 / EDDY_R_IN) / 2) * EDDY_R_IN
+        L1 = EDDY_L1
+        L2 = (math.radians(EDDY_TURN) - L1 * (1 / EDDY_R_OUT + 1 / EDDY_R_IN) / 2) * EDDY_R_IN
         ss = np.arange(0.0, L1 + L2 + 1e-9, 0.04)
-        kap = np.where(ss < L1, 1 / 6.0 + (1 / EDDY_R_IN - 1 / 6.0) * ss / L1, 1 / EDDY_R_IN)
+        kap = np.where(ss < L1, 1 / EDDY_R_OUT + (1 / EDDY_R_IN - 1 / EDDY_R_OUT) * ss / L1, 1 / EDDY_R_IN)
         th0 = math.atan2(d[1], d[0])
         th = th0 - np.concatenate([[0.0], np.cumsum((kap[1:] + kap[:-1]) / 2 * np.diff(ss))])  # turning right
         start = p + right * (hw + SEAT_W / 2)
@@ -734,30 +751,37 @@ class Site:
                                         np.concatenate([[0.0], np.cumsum(np.sin(th[:-1]) * np.diff(ss))])])
         across = np.column_stack([-np.sin(th), np.cos(th)])  # left of the way it runs: the outside of the spiral
         Ltot = float(ss[-1])
-        g = self.fields(line[:, 0], line[:, 1], upto="deck")["h"]
         self.eddy_level = lev
         z = seat_profile(ss, 0.0, Ltot - 0.3, sink_end=0.06, L_down=3.0)
         ends = [Ltot - 0.3 - 0.75 * k for k in range(SEAT_N)][::-1]  # the outer strakes end first, the front one last
-        full = (z > SEAT_H - 0.03)
-        back = np.where(full & (ss > 1.6) & (ss < ends[0] - 1.6), 1.0, 0.0)
+        # two bays of back on the outer sweep: the first at full height, the second lower, ending where the plan
+        # radius has come down to about 3.6 m
+        bays = [(2.3, 6.6, 1.0, BACK_TOP), (6.6, 9.6, 1.0, 0.70)]
+        back = np.zeros(len(ss))
+        for s0_, s1_, sg, _ in bays:
+            back[(ss >= s0_) & (ss <= s1_)] = sg
         self._ribbon("eddy", line, across, np.full(len(ss), lev), z, TILT * z / SEAT_H, back,
-                     strake_ends=ends, taper_len=0.9, peel=(float(sp), "east", "right"))
-        front = line - across * (SEAT_W / 2)
-        tip = front[-1]
-        # the pocket: inside the front edge, closed back along the path's east edge
-        k_close = self._s_near("east", tip)
-        q, dq, nq, hq, _ = self.path_frame("east", min(k_close, sp))
-        edge_back = [self.path_frame("east", s_)[0] - self.path_frame("east", s_)[2] * (self.path_frame("east", s_)[3] - 0.05)
-                     for s_ in np.linspace(min(k_close, sp - 1.0), sp, 8)]
-        # the open side: not a straight cut but a soft curve drawn in toward the pocket, from the tip to the path's edge
-        a_, b_ = front[-1], np.array(edge_back[0])
-        ctrl = (a_ + b_) / 2 + (front.mean(0) - (a_ + b_) / 2) * 0.35
-        u_ = np.linspace(0, 1, 12)[1:-1, None]
-        mouth = (1 - u_) ** 2 * a_ + 2 * u_ * (1 - u_) * ctrl + u_ ** 2 * b_
-        outline = np.vstack([front[::5], mouth, np.array(edge_back)])
+                     strake_ends=ends, taper_len=0.9, peel=(float(sp), "east", "right"), bays=bays, front=np.full(len(ss), -1.0))
+        # the pocket: the gravel runs in under the seat's front edge to its kick, and closes round from the tip to the
+        # channel's far edge in one convex curve; the channel's own gravel covers the rest
+        kick = line - across * (SEAT_W / 2 - KICK_IN - 0.02)
+        tip = kick[-1]
+        # from the tip the edge runs on as the ribbon ran, turning a little further the same way, into the channel's
+        # gravel; where it meets the channel's edge the union with the channel fillets it (see GRAVEL_FILLET)
+        s_far = min(self._s_near("east", tip), sp - 0.5)
+        far, d_far, _, _, _ = self.path_frame("east", s_far)
+        D = float(np.linalg.norm(far - tip))
+        t_tip = _unit(kick[-1] - kick[-8])
+        ca, sa = math.cos(math.radians(-30)), math.sin(math.radians(-30))
+        t_arr = np.array([t_tip[0] * ca - t_tip[1] * sa, t_tip[0] * sa + t_tip[1] * ca])
+        u_ = np.linspace(0.0, 1.0, 16)[:, None]
+        P1, P2 = tip + t_tip * 0.4 * D, far - t_arr * 0.4 * D
+        mouth = (1 - u_) ** 3 * tip + 3 * u_ * (1 - u_) ** 2 * P1 + 3 * u_ ** 2 * (1 - u_) * P2 + u_ ** 3 * far
+        back_in = np.array([self.path_frame("east", s_)[0] for s_ in np.linspace(s_far, sp, 6)])
+        outline = np.vstack([kick[::5], mouth[1:], back_in[1:]])
         self.places["eddy"] = {"outline": outline, "level": lev, "surface": "bound gravel",
-                               "note": "the sun eddy: a pocket held by a ribbon of seat that peels off the east channel's outer edge and spirals in"}
-        self.eddy_c = outline.mean(0)
+                               "note": "the sun eddy: a teardrop swelling of the east channel, held by a ribbon of seat that peels off its outer edge and spirals in"}
+        self.eddy_c = kick.mean(0)
         self.edging_spots.append(("east", float(sp), "seat", "right"))
 
     def _gravel_edge(self, p, dirn, clear=0.15):
@@ -771,21 +795,22 @@ class Site:
         return p
 
     def _confluence(self):
-        """The confluence under the north trees, where the channels have gathered into one wide stream: the serpentine
-        stands on its east bank, a true S of seat whose back changes sides at the middle. Its west bay, back to the north,
-        faces south-south-west to the Bower over a lobe of gravel open to the stream; its east bay, back to the south, faces
-        out to the north-north-east over a lobe of its own. The middle is flat and backless, and is where one steps from one
-        lobe to the other."""
-        L = 11.0
+        """The confluence under the north trees, past K where the channels have gathered into one stream: the serpentine
+        stands on its east bank, an S of seat (plan radius SERP_R at its tightest) whose back changes sides at the middle.
+        Its west bay, back to the north, faces south-south-west to the Bower over a teardrop of gravel swelling off the
+        stream; its east bay, back to the south, faces out to the north-north-east over a leaf of its own. The middle is
+        flat and backless, and is where one steps from one to the other."""
+        L = SERP_L
         kap0 = 1.0 / SERP_R
         chord = _unit(np.array([0.93, -0.37]))
         thc = math.atan2(chord[1], chord[0])
         ss = np.arange(0.0, L + 1e-9, 0.04)
-        th = thc + kap0 * L / (2 * np.pi) - kap0 * L / (2 * np.pi) * (1 - np.cos(2 * np.pi * ss / L))
+        amp = kap0 * L / (2 * np.pi)
+        th = thc + amp - amp * (1 - np.cos(2 * np.pi * ss / L))
         rel = np.column_stack([np.concatenate([[0.0], np.cumsum(np.cos(th[:-1]) * np.diff(ss))]),
                                np.concatenate([[0.0], np.cumsum(np.sin(th[:-1]) * np.diff(ss))])])
         # the west end ramps up out of the stream's east edge, a little past the confluence
-        sw = self._s_near("north", self.K) + 2.4
+        sw = self.s_K + 2.6
         p, d, nl, hw, lev = self.path_frame("north", sw)
         start = self._gravel_edge(p, -nl, clear=-0.05)
         line = start + rel
@@ -795,29 +820,32 @@ class Site:
         z = seat_profile(ss, 0.0, L)
         mid = L / 2
         tilt = TILT * np.clip((mid - ss) / 0.8, -1, 1) * z / SEAT_H  # falls to the north in the west bay, to the south in the east
+        bays = [(0.6, mid - 1.1, 1.0, BACK_TOP), (mid + 1.1, L - 0.6, -1.0, BACK_TOP)]  # the inner feet stand in the berm, clear of the crossover
         backs = np.where(ss < mid - 0.8, 1.0, np.where(ss > mid + 0.8, -1.0, 0.0))
-        self._ribbon("serpentine", line, across, base, z, tilt, backs, crossover=(mid - 0.8, mid + 0.8))
+        self._ribbon("serpentine", line, across, base, z, tilt, backs, crossover=(mid - 0.8, mid + 0.8), bays=bays, front=-backs)
         nrm = np.array([-chord[1], chord[0]])  # north-north-east
         km = int(np.searchsorted(ss, mid))
-        # the west lobe: from the stream's edge along the west bay's front (south side) to the crossover, and back in a
-        # broad curve to the stream's edge further south
-        front_w = (line - across * (SEAT_W / 2 + 0.02))[:km + 1]
-        s_a = sw - 3.6
-        pa, da, na, ha, _ = self.path_frame("north", s_a)
-        a_pt = self._gravel_edge(pa, -na, clear=-0.25)
+        # the west teardrop: in under the west bay's front (south side) to its kick, from the stream to the crossover,
+        # and back to the stream in one convex curve
+        front_w = (line - across * (SEAT_W / 2 - KICK_IN - 0.02))[:km + 1]
+        pa, da, na, ha, _ = self.path_frame("north", sw - 4.2)
+        a_pt = pa - na * (ha - 0.1)
         c_pt = front_w[-1]
-        arc = catmull([c_pt, c_pt - nrm * 1.3 - chord * 1.4, (c_pt + a_pt) / 2 - nrm * 1.5, a_pt], 10)
-        west = np.vstack([front_w[::5], arc[1:], (start - nrm * 0.3)[None, :]])
+        tc = _unit(front_w[-1] - front_w[-6])
+        arc = catmull([c_pt, c_pt + tc * 0.5 - nrm * 0.9, (c_pt + a_pt) / 2 - nrm * 1.6 - chord * 0.3, a_pt + nrm * 0.2 - chord * 0.6, a_pt], 10)
+        west = np.vstack([p[None, :], front_w[::5], arc[1:]])
         self.places["confluence"] = {"outline": west, "level": lev, "surface": "bound gravel",
-                                     "note": "the serpentine's west bay: a lobe of the gathered stream, facing the Bower"}
-        # the east lobe: along the east bay's front (north side) from the crossover to the east end, and round
-        front_e = (line + across * (SEAT_W / 2 + 0.02))[km:]
-        e_end = line[-1]
-        lobe = catmull([e_end + chord * 0.6, e_end + nrm * 2.0 - chord * 0.4, (front_e[0] + e_end) / 2 + nrm * 2.4,
-                        front_e[0] + nrm * 1.0 + chord * 0.2, front_e[0]], 10)
-        east = np.vstack([front_e[::5], lobe[:-1]])
+                                     "note": "the serpentine's west bay: a teardrop swelling off the gathered stream, facing the Bower"}
+        # the east leaf: in under the east bay's front (north side) from the crossover to the east end, and round
+        front_e = (line + across * (SEAT_W / 2 - KICK_IN - 0.02))[km:]
+        e_end = front_e[-1]
+        # its outer edge one convex arc from the east tip back to the crossover: a leaf pointed at both ends
+        u_ = np.linspace(0.0, 1.0, 40)[:, None]
+        ctl = (front_e[0] + e_end) / 2 + nrm * 3.2 + chord * 0.4
+        lobe = (1 - u_) ** 2 * e_end + 2 * u_ * (1 - u_) * ctl + u_ ** 2 * front_e[0]
+        east = np.vstack([front_e[::5], lobe[1:-1]])
         self.places["confluence_out"] = {"outline": east, "level": lev, "surface": "bound gravel",
-                                         "note": "the serpentine's east bay: a lobe facing out to the north-north-east, reached over the flat middle of the seat"}
+                                         "note": "the serpentine's east bay: a leaf of gravel facing out to the north-north-east, reached over the flat middle of the seat"}
 
     def _hide(self):
         """The hide, grown off the west channel's boardwalk out into the bog like a leaf off a stem: a leaf of platform
@@ -853,7 +881,7 @@ class Site:
         across *= np.sign(np.einsum("ij,j->i", across, out))[:, None]
         ss = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(line, axis=0).T))])
         z = seat_profile(ss, 0.0, ss[-1])
-        self._ribbon("hide", line, across, np.full(len(x), lev), z, TILT * z / SEAT_H, np.zeros(len(x)))
+        self._ribbon("hide", line, across, np.full(len(x), lev), z, TILT * z / SEAT_H, np.zeros(len(x)), front=np.full(len(x), -1.0), on="platform")
         # the leaf: its back side reaches past the seat or the lowest arch, its open side about 1.35 m; broad at the
         # base where it meets the boardwalk, pointed at the far tip
         back_edge = line + across * (SEAT_W / 2)
@@ -872,20 +900,49 @@ class Site:
                      "outline": outline, "path": "west", "half_width_path": hw, "tip": f1}
 
     def _deck_wave(self):
-        """The deck's bench: its outer five strakes lifting into a ribbon of seat along the swell, facing the pool."""
+        """The deck's bench: its outer five strakes lifting into a ribbon of seat along the swell, facing the pool. It is a
+        wave of two humps: between them it dips back into the deck where the cross link leaves through bay B3, so that
+        the way out is level. Each hump carries one bay of back, its feet kept clear of the piers."""
         s0, s1 = DECK_WAVE
         sel = (self.walk_s >= s0) & (self.walk_s <= s1)
         line = self.deck_oe[sel] + self.deck_oe_n[sel] * (0.01 + SEAT_W / 2)
         line, sl = resample(line, 0.04)
-        ss = s0 + sl / sl[-1] * (s1 - s0)
+        ss = np.interp(sl, np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(self.deck_oe[sel], axis=0).T))]) /
+                       np.sum(np.hypot(*np.diff(self.deck_oe[sel], axis=0).T)) * sl[-1], self.walk_s[sel])
         nn = np.gradient(line, axis=0)
         nn /= np.linalg.norm(nn, axis=1)[:, None]
         nn = np.stack([-nn[:, 1], nn[:, 0]], -1)
         z0 = np.interp(ss, self.walk_s, self.deck_level)
-        z = seat_profile(sl, 0.0, sl[-1])
-        # the back reaches out over the ramps a little, so that its end feet stand where the seat is still low
-        back = np.where((sl > 1.2) & (sl < sl[-1] - 1.2), 1.0, 0.0)
-        self._ribbon("deck_wave", line, -nn, z0, z, TILT * z / SEAT_H, back, deck_s=ss)
+        L = float(sl[-1])
+        # the dip: centred where the link leaves, wide enough for its gravel and a hand's breadth either side
+        k = int(np.argmin(np.hypot(*(line - self.spur_at).T)))
+        gap = (sl[k] - (LINK_W / 2 + 0.25), sl[k] + (LINK_W / 2 + 0.25))
+        humps = [(0.0, gap[0]), (gap[1], L)]
+        z = np.maximum(seat_profile(sl, *humps[0]), seat_profile(sl, *humps[1]))
+        z = np.maximum(z, 0.0)
+        piers = np.asarray(self.P)
+        bays, clear_min = [], np.inf
+        for hi_, (h0, h1) in enumerate(humps):
+            best = None
+            # the first hump's start lies on the deck's reverse bend by B2: its foot stands past it
+            for a0 in (np.arange(1.4, 1.81, 0.05) if hi_ == 0 else np.arange(0.5, 1.21, 0.05)):
+                for a1 in np.arange(0.5, 1.21, 0.05):
+                    fs = [h0 + a0, h1 - a1]
+                    pts = np.array([line[int(np.clip(np.searchsorted(sl, f_), 0, len(sl) - 1))] for f_ in fs])
+                    clear = float(np.min(np.hypot(*(pts[:, None, :] - piers[None, :, :]).transpose(2, 0, 1))))
+                    score = min(clear, 0.9) * 10 - 0.5 * (a0 + a1)
+                    if best is None or score > best[0]:
+                        best = (score, fs, clear)
+            # a short hump (its seat barely reaching full height) carries a lower back, so that its ribs' arches,
+            # springing from feet down near the deck, bend no tighter than 3 m
+            bays.append((best[1][0], best[1][1], 1.0, BACK_TOP if best[1][1] - best[1][0] > 4.2 else 0.72))
+            clear_min = min(clear_min, best[2])
+        self.deck_wave_pier_clear = clear_min
+        back = np.zeros(len(sl))
+        for f0, f1, _, _ in bays:
+            back[(sl >= f0) & (sl <= f1)] = 1.0
+        self._ribbon("deck_wave", line, -nn, z0, z, TILT * z / SEAT_H, back, deck_s=ss, bays=bays, front=np.full(len(sl), -1.0), on="deck",
+                     dip=(float(gap[0]), float(gap[1])))
 
     def _stones(self):
         rng = np.random.default_rng(12)
@@ -1023,6 +1080,7 @@ class Site:
             nonlocal near_edge, second
             second = np.where(e < near_edge, near_edge, np.minimum(second, e))
             near_edge = np.minimum(near_edge, e)
+        gravel = np.full(x.shape, 9.0)  # signed distance to the edge of the bound gravel, negative inside: one surface
         for path in self.paths.values():
             dpth, tpth, _ = to_polyline(x, y, path["points"], reach=3.5)
             if not np.isfinite(dpth).any():
@@ -1032,23 +1090,83 @@ class Site:
             take(dpth - hw)
             level = np.interp(ss, path["s"], path["level"])
             bw = np.interp(ss, path["s"], path["boardwalk"])
+            gravel = np.where(np.isfinite(dpth) & (bw < 0.05), np.minimum(gravel, dpth - hw), gravel)
             w = (1 - smooth(hw, hw + 1.2, dpth)) * (1 - bw)
             w = np.where(np.isfinite(dpth), w, 0.0)
-            h = h * (1 - w) + (level - 0.025) * w
+            # the gravel's surface is the path's level; just outside it the ground sits 2.5 cm lower
+            h = h * (1 - w) + (level - 0.025 * smooth(hw - 0.02, hw + 0.25, dpth)) * w
         for pl in getattr(self, "places", {}).values():
             ol = np.asarray(pl["outline"])
             de, _, _ = to_polyline(x, y, np.vstack([ol, ol[:1]]), reach=3.0)
             inside = inside_polygon(x, y, ol)
             de = np.where(inside, -np.where(np.isfinite(de), de, 3.0), de)
             take(de)
+            gravel = np.where(np.isfinite(de), smin(gravel, de, GRAVEL_FILLET), gravel)
             w = np.where(np.isfinite(de), 1 - smooth(0.0, 1.2, de), 0.0)
-            h = h * (1 - w) + (pl["level"] - 0.025) * w
-        if hasattr(self, "stones_line"):
-            dst, _, _ = to_polyline(x, y, self.stones_line, reach=1.5)
-            near_edge = np.minimum(near_edge, dst - 0.4)
+            h = h * (1 - w) + (pl["level"] - 0.025 * smooth(-0.02, 0.25, de)) * w
+        out["d_gravel"] = gravel
+        # the berms: under every seat on the ground the land itself swells, rising and falling with the ribbon, from
+        # behind its dark kick (set KICK_IN back under the front edge) to its back edge, and running back from there into
+        # the planting. Along the deck's bench only the part outside the deck's edge.
+        berm = np.zeros(x.shape)
+        for name, sp in getattr(self, "seat_specs", {}).items():
+            if sp.get("on") == "platform":
+                continue
+            line = sp["line"][::6]
+            db, tb, side = to_polyline(x, y, line, reach=2.2)
+            near = np.isfinite(db) & (db < SEAT_W / 2 + BERM_RUN + 0.2)
+            if not near.any():
+                continue
+            L = float(sp["s"][-1])
+            sb = tb * L
+            tg = np.gradient(line, axis=0)
+            left = np.stack([-tg[:, 1], tg[:, 0]], -1)
+            sgn = 1.0 if np.einsum("ij,ij->i", left, sp["across"][::6]).mean() > 0 else -1.0
+            u = side * sgn  # across the seat, toward +across
+            # past either end of the line the berm ends with the ribbon, which is down at the floor there
+            hb = np.clip(np.interp(sb, sp["s"], sp["z"]) - STRAKE_T - 0.03, 0.0, None)
+            fr = np.convolve(np.pad(sp["front"], 6, mode="edge"), np.ones(13) / 13, mode="valid")  # eased over 0.5 m
+            bs = -np.interp(sb, sp["s"], fr)  # +1: the back is toward +across
+            a = np.abs(bs)
+            v = u * np.where(bs >= 0, 1.0, -1.0)  # toward the back
+            k = SEAT_W / 2 - KICK_IN  # the kick's plane, from the centreline
+            behind = np.clip((v - SEAT_W / 2 - 0.03) / BERM_RUN, 0.0, 1.0)
+            fallp = (1 - behind) ** 1.6  # falls quickly from the back edge, then eases into the planting
+            one = smooth(-k + 0.12, -k + 0.26, v) * fallp  # rising a full mesh cell behind the kick, so no facet shows in front of it
+            both = np.zeros_like(u)  # at a backless crossover the two kicks close the space under it
+            prof = a * one + (1 - a) * both
+            if sp.get("on") == "deck":
+                prof = prof * smooth(SEAT_W / 2 - 0.02, SEAT_W / 2 + 0.06, v)
+            ends = smooth(-0.3, 0.0, sb + 0.0) * smooth(L + 0.3, L, sb)
+            H = np.where(near, hb * prof * ends, 0.0)
+            base = np.interp(sb, sp["s"], sp["base_z"])
+            fall = np.where(near, (1 - smooth(SEAT_W / 2 + 0.3, SEAT_W / 2 + BERM_RUN + 0.2, v)) * ends * smooth(-k - 0.3, -k, v), 0.0)
+            lift = np.maximum(base + H - h, 0.0) * fall
+            h = h + np.where(near, lift, 0.0)
+            berm = np.maximum(berm, np.where(near, lift, 0.0))
+        out["berm"] = berm
         out.update(d_path=near_edge + PATH_W / 2, d_edge=near_edge, d_edge2=second)
         out["h"] = h * pier
         return out
+
+    def gravel_sdf(self, x, y):
+        """The signed distance to the edge of the bound gravel (negative inside): every channel off its boardwalk, and
+        every place, filleted where it swells off a channel. The same as fields()'s d_gravel, without the rest."""
+        x, y = np.asarray(x, float), np.asarray(y, float)
+        g = np.full(x.shape, 9.0)
+        with np.errstate(invalid="ignore", over="ignore"):
+            for path in self.paths.values():
+                d, t, _ = to_polyline(x, y, path["points"], reach=3.0)
+                ss = t * path["s"][-1]
+                hw = np.interp(ss, path["s"], path["width"]) / 2
+                bw = np.interp(ss, path["s"], path["boardwalk"])
+                g = np.where(np.isfinite(d) & (bw < 0.05), np.minimum(g, d - hw), g)
+            for pl in self.places.values():
+                ol = np.asarray(pl["outline"])
+                de, _, _ = to_polyline(x, y, np.vstack([ol, ol[:1]]), reach=3.0)
+                de = np.where(inside_polygon(x, y, ol), -np.where(np.isfinite(de), de, 3.0), de)
+                g = np.where(np.isfinite(de), smin(g, de, GRAVEL_FILLET), g)
+        return g
 
     def heights(self, x, y):
         return self.fields(x, y)["h"]

@@ -195,16 +195,17 @@ def zone_of(site, f):
 # --- where a plant may go ------------------------------------------------------------------------------------------------
 
 def _seats(site):
-    """Circles that stand for the timber forms off the paths: every seat ribbon with the lattice behind it, and the
-    hide's leaf: centre, radius."""
+    """Circles that stand for the timber forms off the paths: every seat ribbon with the ribs of its back, the planting
+    coming right up to them on the berm behind; and the hide's leaf: centre, radius."""
     out = []
     for name, sp in site.seat_specs.items():
         if name == "deck_wave":
             continue
         k = max(int(0.25 / max(float(sp["s"][1] - sp["s"][0]), 1e-3)), 1)
+        fr = sp.get("front", -np.asarray(sp["back"]))
         for i in range(0, len(sp["s"]), k):
-            b = sp["back"][i]
-            out.append((sp["line"][i] + sp["across"][i] * 0.12 * b, 0.42 + 0.12 * abs(b)))
+            b = -float(fr[i])  # the back's (or the berm's) side, 0 at a backless crossover
+            out.append((sp["line"][i] + sp["across"][i] * 0.05 * b, land.SEAT_W / 2 + 0.15))
     leaf = site.hide["outline"]
     for q in leaf[::4]:
         out.append((q, 0.35))

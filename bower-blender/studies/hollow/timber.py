@@ -1,6 +1,6 @@
-"""The timber of the garden, as pieces a joiner could make: strakes, ribs, arches, cradles and feet.
+"""The timber of the garden, as pieces a joiner could make: strakes, ribs, arches, kicks and shoes.
 
-Pure numpy, no Blender. Every element (the deck and its tongue, the four seats with their backs and cradles, the hide's
+Pure numpy, no Blender. Every element (the deck and its tongue, the four seats with their kicks and backs, the hide's
 leaf and hood, the boardwalk, the short runs of path edging) is a list of strakes, each a centre curve with, at every
 sample, the direction its width lies in (W), the normal of its top face (N) and its width, plus solids for the blocks and
 plates that carry them. `hollow.py` turns them into meshes and layout.json lists them; `makeability` measures every
@@ -8,10 +8,11 @@ piece: how tightly it bends edgewise (in the plane of its face) and flatwise (th
 and how long its pieces are once jointed at 12 m with staggered joints. `python timber.py` prints that as a table.
 
 One language for all four seats (land.py's seat specs): a ribbon of SEAT_N strakes that leaves the floor and rises to
-seat height over a 2.4 m ramp of two opposite arcs (radius 3.38 m), tilted back 4 degrees, with no riser faces and no
-rolled edges: open underneath, carried on flat-cut cradles about 0.6 m apart. Where a seat has a back it is a lattice:
-slender ribs springing from bundled feet 2.5 to 3 m apart, fanning and crossing in one flush layer (notched half laps),
-each rib a planar curve cut from board.
+seat height over a 2.5 m ramp of two opposite arcs (radius 3.70 m), tilted back 4 degrees, with no riser faces and no
+legs: the land itself swells into a berm under it (land.py), and the ribbon rests on hidden bearers on the berm, its front
+edge overhanging a dark kick set KICK_IN back under it. Where a seat has a back it is a shell in the hide hood's
+language: bays about 5 m long, each a fan of slender laminated ribs on edge springing from one tapered shoe and landing
+in the next, a row of low arches between feet.
 """
 
 import math
@@ -24,15 +25,15 @@ from land import smooth
 STRAKE_W, STRAKE_T, GAP = 0.090, 0.035, 0.008
 PITCH = STRAKE_W + GAP
 RIB_W, RIB_H = 0.045, 0.090  # path edging, on edge
-LAT_W, LAT_D = 0.040, 0.080  # a lattice rib: 40 mm in its own plane, 80 mm deep through the back (cut from 80 mm board)
 ARCH_W, ARCH_D = 0.045, 0.120  # a hide arch: 45 mm thick, 120 mm deep in its plane (laminated, bent)
-CRADLE_T = 0.045
-CRADLE_EVERY = 0.6
-FOOT_UP = 0.12  # a lattice foot block stands this far above the floor; the ribs spring from its top
-BACK_TOP = 0.90  # the lattice's top above the floor
-BAY = 2.75  # the lattice's feet about this far apart (never more than 3.0)
-BACK_LEAN = 12.0  # degrees the lattice leans back from the vertical
-LAT_R = 5.4  # each rib, drawn on the back's surface, is an arc of this radius
+FOOT_UP = 0.12  # the hide's arches spring this far above the leaf
+RIB_T, RIB_D = 0.035, 0.070  # a back's rib: 35 mm thick in the shell's surface, 70 mm deep through it, laminated
+RIB_N = 7  # ribs in a tall bay (one fewer in a low or short one)
+GAP_GROWTH = 1.15  # the crowns' spacing grows toward the top as (k / (n - 1)) ** GAP_GROWTH
+BACK_LEAN = 12.0  # degrees a back leans back from the vertical
+FOOT_BACK = 0.17  # a back's shoe stands this far behind the seat's back edge
+KICK_T = 0.030  # the kick's thickness
+KNEE = 0.35  # how softly the lowest rib leaves its arch to follow the seat up a ramp (metres along it, an easing)
 PIECE_MAX = 12.0
 STAGGER = 3.0
 R_REVIEW, R_FLOOR = 3.0, 1.5  # bend radius for review, and the hard floor
@@ -191,138 +192,112 @@ def ribbon(spec, n=land.SEAT_N):
     return out
 
 
-def cradles(spec, ground=None):
-    """Flat-cut plates under a ribbon, CRADLE_EVERY apart wherever the seat stands more than 8 cm clear of its floor:
-    each in the plane square to the ribbon, its top following the strakes' underside (and so the tilt), set in 12 cm from
-    both edges so that the seat oversails it and the space under it stays open and in shadow."""
+def kicks(spec, ground=None):
+    """The dark kick under a seat: a board on edge set KICK_IN back under the front edge, from just below the floor to the
+    ribbon's underside, wherever the seat stands more than 5 cm clear; at a backless crossover, under both edges. On a
+    platform or the deck (no berm behind) a second board closes the back, set 3 cm in from the back edge. The ribbon
+    rests on hidden bearers on the berm (or the floor's bearers) between them; from outside one sees a pale ribbon over a
+    line of shadow."""
     C, T, W, N, A = ribbon_frames(spec)
-    s, z = spec["s"], spec["z"]
-    solids = []
-    ok = z > 0.08
-    for r in runs(ok):
-        s0, s1 = s[r[0]], s[r[-1]]
-        nb = max(int(round((s1 - s0) / CRADLE_EVERY)), 1)
-        for sc in np.linspace(s0 + 0.15, s1 - 0.15, nb + 1) if s1 - s0 > 0.4 else [0.5 * (s0 + s1)]:
-            i = int(np.clip(np.searchsorted(s, sc), 0, len(s) - 1))
-            half = land.SEAT_W / 2 - 0.12
-            top_a = C[i] + W[i] * half - N[i] * STRAKE_T
-            top_b = C[i] - W[i] * half - N[i] * STRAKE_T
-            floor = float(spec["base_z"][i])
-            if ground is not None:
-                floor = min(floor, float(ground(np.array([C[i, 0]]), np.array([C[i, 1]]))[0]))
-            bot_a = np.array([top_a[0], top_a[1], floor - 0.02])
-            bot_b = np.array([top_b[0], top_b[1], floor - 0.02])
-            ax = _unit(np.array([T[i, 0], T[i, 1], 0.0]))
-            solids.append(prism(np.array([bot_b, bot_a, top_a, top_b]), ax, CRADLE_T))
-    return solids
+    z, base = spec["z"], spec["base_z"]
+    front = spec.get("front", -np.sign(spec["back"]) + (spec["back"] == 0) * -1.0)
+    k = land.SEAT_W / 2 - land.KICK_IN
+    boards = []
+    sides = [(1.0, front >= 0, k), (-1.0, front <= 0, k)]
+    if spec.get("on") in ("platform", "deck"):
+        sides += [(1.0, front < 0, land.SEAT_W / 2 - 0.03), (-1.0, front > 0, land.SEAT_W / 2 - 0.03)]
+    for sg, mask, off in sides:
+        for r in runs(mask & (z > 0.05)):
+            r = np.array(r)
+            top = C[r] + W[r] * (sg * off) - N[r] * STRAKE_T
+            floor = base[r] - 0.03
+            if ground is not None and spec.get("on") is None:
+                floor = np.minimum(floor, ground(top[:, 0], top[:, 1]) - 0.03)
+            mid = np.column_stack([top[:, :2], (top[:, 2] + floor) / 2])
+            hgt = top[:, 2] - floor
+            nrm = np.column_stack([A[r, :2] * sg, np.zeros(len(r))])  # toward the side it closes
+            boards.append({"P": mid, "W": np.tile(UP, (len(r), 1)), "N": nrm, "width": hgt, "thick": KICK_T, "line": mid})
+    return boards
 
 
-# --- the lattice back -----------------------------------------------------------------------------------------------
+# --- the backs: shells of ribs in the hide hood's language ------------------------------------------------------------
 
-def _arc2(p0, p1, R, bulge):
-    """Points along a circular arc of radius R from p0 to p1 in a plane, bulging toward the unit vector `bulge` side."""
-    c = p1 - p0
-    L = float(np.linalg.norm(c))
-    R = max(R, L / 2 + 1e-6)
-    nc = np.array([-c[1], c[0]]) / L
-    if np.dot(nc, bulge) < 0:
-        nc = -nc
-    M = (p0 + p1) / 2
-    O = M - nc * math.sqrt(R * R - L * L / 4)
-    a0 = math.atan2(*(p0 - O)[::-1])
-    a1 = math.atan2(*(p1 - O)[::-1])
-    da = (a1 - a0 + math.pi) % (2 * math.pi) - math.pi
-    k = max(int(abs(da) * R / 0.03), 8)
-    ang = a0 + da * np.linspace(0, 1, k + 1)
-    return O + R * np.column_stack([np.cos(ang), np.sin(ang)])
+def shoe(c, along, across, z0, z1, base=(0.26, 0.20), top=(0.13, 0.10)):
+    """A tapered timber shoe on plan point c: base (along, across) at z0 narrowing to top at z1, like a pier's base."""
+    al, ac = np.append(_unit(np.asarray(along, float)), 0.0), np.append(_unit(np.asarray(across, float)), 0.0)
+    q = []
+    for (l, w), zz in ((base, z0), (top, z1)):
+        p0 = np.array([c[0], c[1], zz])
+        q += [p0 + al * sa * l / 2 + ac * sc * w / 2 for sa, sc in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+    V = np.array(q)
+    F = [(3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
+    return V, F
 
 
-def lattice(spec, sign, ground):
-    """A lattice back along the part of a ribbon whose back stands on side `sign`. Its surface rises from the seat's back
-    edge (offset behind it as it climbs, leaning back BACK_LEAN degrees) to BACK_TOP above the floor; feet
-    stand on that surface's foot, BAY apart. From every foot up to six ribs fan out: to the apexes mid-way across the
-    bays either side, over the next feet, and mid-way across the bays beyond; at each end a rib runs up out of the last foot to meet them.
-    Each rib is drawn on the surface as an arc of LAT_R, then flattened onto its best plane so it can be cut from board:
-    how far that moves it off the surface, and how far apart two crossing ribs then lie, are reported."""
-    back = spec["back"]
-    sel = np.where(back == sign)[0]
-    if len(sel) < 10:
-        return None
-    sel = np.arange(sel[0], sel[-1] + 1)
-    line, A, base = spec["line"][sel], spec["across"][sel] * sign, spec["base_z"][sel]
-    edge = line + A * (land.SEAT_W / 2)
-    sig = _arclen(edge)
-    Lb = float(sig[-1])
-
-    def S(sv, h):
-        sv, h = np.atleast_1d(sv), np.atleast_1d(h)
-        ex, ey = np.interp(sv, sig, edge[:, 0]), np.interp(sv, sig, edge[:, 1])
-        ax, ay = np.interp(sv, sig, A[:, 0]), np.interp(sv, sig, A[:, 1])
-        n = np.hypot(ax, ay)
-        ax, ay = ax / n, ay / n
-        off = 0.03 + h * math.tan(math.radians(BACK_LEAN))
-        return np.column_stack([ex + ax * off, ey + ay * off, np.interp(sv, sig, base) + h])
-    m = max(int(round(Lb / BAY)), 1)
-    D = float(np.clip(Lb / m, 2.5, 3.0)) if Lb >= 2.5 else Lb
-    trim = (Lb - m * D) / 2  # the back is shortened (or run on) equally at both ends to keep its bays 2.5 to 3 m
-    feet = [trim + i * D for i in range(m + 1)]
-    H = BACK_TOP
-    ribs2 = []  # in the development: (sigma, h) polylines
-    for i, f in enumerate(feet):
-        p0 = np.array([f, FOOT_UP])
-        if i < m:
-            ribs2.append(_arc2(p0, np.array([f + D / 2, H]), LAT_R, np.array([-1.0, 1.0])))
-            ribs2.append(_arc2(p0, np.array([f + D, H]), LAT_R, np.array([-1.0, 1.0])))
-        if i > 0:
-            ribs2.append(_arc2(p0, np.array([f - D / 2, H]), LAT_R, np.array([1.0, 1.0])))
-            ribs2.append(_arc2(p0, np.array([f - D, H]), LAT_R, np.array([1.0, 1.0])))
-        # and the longest, fanning out to the middle of the bay beyond the next foot
-        if i + 1 < m:
-            ribs2.append(_arc2(p0, np.array([f + 1.5 * D, H]), LAT_R, np.array([-1.0, 1.0])))
-        if i > 1:
-            ribs2.append(_arc2(p0, np.array([f - 1.5 * D, H]), LAT_R, np.array([1.0, 1.0])))
-    ribs2.append(_arc2(np.array([feet[0], FOOT_UP]), np.array([feet[0], H]), LAT_R, np.array([-1.0, 0.0])))
-    ribs2.append(_arc2(np.array([feet[-1], FOOT_UP]), np.array([feet[-1], H]), LAT_R, np.array([1.0, 0.0])))
-    strakes, dev, planes = [], 0.0, []
-    for r2 in ribs2:
-        Q = S(r2[:, 0], r2[:, 1])
-        c = Q.mean(0)
-        _, _, vt = np.linalg.svd(Q - c)
-        nrm = vt[2]
-        mid = Q[len(Q) // 2]
-        outward = np.append(np.array([np.interp(r2[len(r2) // 2, 0], sig, A[:, 0]), np.interp(r2[len(r2) // 2, 0], sig, A[:, 1])]), 0.0)
-        if np.dot(nrm, outward) < 0:
-            nrm = -nrm  # the plane's normal points away from the sitter
-        Qp = Q - np.outer((Q - c) @ nrm, nrm)
-        dev = max(dev, float(np.max(np.linalg.norm(Qp - Q, axis=1))))
-        t = _unit(np.gradient(Qp, axis=0))
-        Wv = _unit(np.cross(nrm[None, :], t))
-        P = Qp + nrm * (LAT_D / 2)  # the rib's depth centred on the surface
-        strakes.append({"P": P, "W": Wv, "N": np.tile(nrm, (len(P), 1)), "width": np.full(len(P), LAT_W), "thick": LAT_D, "line": Qp,
-                        "dev2": r2})
-        planes.append((c, nrm))
-        _ = mid
-    # crossings: where two ribs cross in the development, how far apart they lie once flattened
-    gaps = []
-    for a in range(len(strakes)):
-        for b in range(a + 1, len(strakes)):
-            ra, rb = strakes[a]["dev2"], strakes[b]["dev2"]
-            d = np.linalg.norm(ra[:, None, :] - rb[None, :, :], axis=2)
-            i, j = np.unravel_index(int(np.argmin(d)), d.shape)
-            if d[i, j] < 0.02 and 0 < i < len(ra) - 1 and 0 < j < len(rb) - 1:
-                gaps.append(float(np.linalg.norm(strakes[a]["line"][i] - strakes[b]["line"][j])))
-    solids = []
-    for f in feet:
-        p = S(f, 0.0)[0]
-        i = int(np.clip(np.searchsorted(sig, f), 0, len(sig) - 1))
-        tg = edge[min(i + 1, len(edge) - 1)] - edge[max(i - 1, 0)]
-        g = float(ground(np.array([p[0]]), np.array([p[1]]))[0]) if ground is not None else p[2]
-        solids.append(block(p[:2] + A[i] * 0.02, tg, A[i], 0.16, 0.12, min(g, p[2]) - 0.10, p[2] + FOOT_UP))
-    for st in strakes:
-        st.pop("dev2", None)
-    return {"strakes": strakes, "solids": solids, "feet_sigma": feet, "bay_m": D, "length_m": Lb,
-            "off_surface_max_m": round(dev, 4), "crossings": len(gaps), "crossing_gap_max_m": round(max(gaps), 4) if gaps else 0.0,
-            "feet": [S(f, 0.0)[0, :2] for f in feet]}
+def shell_back(spec, bay, ground):
+    """One bay of a seat's back: RIB_N slender ribs (RIB_T thick, RIB_D deep, laminated) on edge, each a long shallow
+    arch springing from a bundled foot at one end of the bay and landing in the next. At the crown they fan from just
+    behind the seat's back edge (the lowest) to `top` above the floor (the highest), leaning back BACK_LEAN degrees, the
+    gaps between them widening toward the top. Each foot is a tapered shoe growing out of the berm behind the seat."""
+    s0, s1, sg, top = bay
+    s, line, A, base = spec["s"], spec["line"], spec["across"] * sg, spec["base_z"]
+    C, T, W, N, Af = ribbon_frames(spec)
+    # the seat's back edge, top face, at every sample (its height above the floor)
+    edge3 = C + W * (sg * land.SEAT_W / 2)
+    edge_h = edge3[:, 2] - base
+    ss = np.arange(s0, s1 + 1e-9, 0.04)
+    ip = lambda arr: np.column_stack([np.interp(ss, s, arr[:, j]) for j in range(arr.shape[1])]) if arr.ndim > 1 else np.interp(ss, s, arr)  # noqa: E731
+    E2, Au, B, Eh = ip(edge3[:, :2]), _unit(ip(A)), ip(base), ip(edge_h)
+    half = (s1 - s0) / 2
+    sm = (s0 + s1) / 2
+    a = np.clip(1 - ((ss - sm) / half) ** 2, 0.0, 1.0)  # the arch: 0 at the feet, 1 at the crown
+    # the feet: shoes FOOT_BACK behind the back edge, their tops a little below the edge there
+    feet = []
+    for f in (s0, s1):
+        e = np.array([np.interp(f, s, edge3[:, 0]), np.interp(f, s, edge3[:, 1])])
+        au = _unit(np.array([np.interp(f, s, A[:, 0]), np.interp(f, s, A[:, 1])]))
+        c = e + au * FOOT_BACK
+        g = float(ground(np.array([c[0]]), np.array([c[1]]))[0]) if ground is not None else float(np.interp(f, s, base))
+        zf = max(float(np.interp(f, s, edge3[:, 2])) + RIB_T / 2 + 0.03, g + 0.10)  # the lowest rib's height there
+        feet.append((c, au, g, zf))
+    zfoot = feet[0][3] + (feet[1][3] - feet[0][3]) * (ss - s0) / (s1 - s0)  # absolute
+    zlin = zfoot - B  # above the floor
+    n = RIB_N if top >= 0.85 and (s1 - s0) > 4.0 else RIB_N - 1
+    # the lowest rib runs a hand's breadth of daylight above the seat's back edge (following it up its ramps) and dips
+    # into the shoes at the feet; the highest is an arch reaching `top` at the crown; the rest fan between them
+    zmid = float(np.interp(sm, ss, zlin))
+    lo_c = float(np.interp(sm, ss, Eh)) + RIB_T / 2 + 0.03
+    need = Eh + RIB_T / 2 + 0.03
+    lo = zlin + (lo_c - zmid) * a
+    for _ in range(6):  # the higher of the two, eased so that it bends no tighter than the ramp itself
+        lo = land._ease(np.column_stack([ss, np.maximum(lo, need)]), KNEE, 0.04)[:, 1]
+    lo = np.maximum(lo, need - 0.004)
+    cn = top - RIB_T / 2
+    hi = zlin + (cn - zmid) * a
+    hi = np.maximum(hi, lo)
+    frac = (np.arange(n) / (n - 1)) ** GAP_GROWTH
+    crowns = [float(np.interp(sm, ss, lo + (hi - lo) * f_)) for f_ in frac]
+    lean = math.tan(math.radians(BACK_LEAN))
+    strakes, solids = [], []
+    for k, f_ in enumerate(frac):
+        h = lo + (hi - lo) * f_  # above the floor
+        off_c = 0.03 + RIB_D / 2 + np.maximum(h - lo, 0.0) * lean
+        spread = (k / (n - 1) - 0.5) * 0.08  # where it lands on the shoe's top
+        off = FOOT_BACK + spread + (off_c - FOOT_BACK - spread) * a
+        P = np.column_stack([E2 + Au * off[:, None], B + h])
+        Tt = _unit(np.gradient(P, axis=0))
+        # on edge: its depth lies across the shell, which leans back; its thickness in the shell's surface
+        dirn = _unit(np.column_stack([Au * lean, np.ones(len(ss))]))  # up the shell, leaning back
+        Wd = _unit(np.cross(dirn, Tt))
+        Wd[np.einsum("ij,ij->i", Wd[:, :2], Au) < 0] *= -1
+        Nt = _unit(np.cross(Tt, Wd))
+        Nt[Nt[:, 2] < 0] *= -1
+        strakes.append({"P": P + Nt * (RIB_T / 2), "W": Wd, "N": Nt, "width": np.full(len(ss), RIB_D), "thick": RIB_T, "line": P})
+    for c, au, g, zf in feet:
+        tg = np.array([-au[1], au[0]])
+        solids.append(shoe(c, tg, au, g - 0.15, zf + 0.04 + RIB_T / 2))
+    return {"strakes": strakes, "solids": solids, "feet": [f[0] for f in feet], "crowns_m": [round(float(v), 3) for v in crowns],
+            "bay_m": round(float(np.sum(np.hypot(*np.diff(E2, axis=0).T))), 2), "ribs": n}
 
 
 # --- the elements ---------------------------------------------------------------------------------------------------
@@ -403,21 +378,18 @@ def tongue(site, P, Nn, hi, z, s_all):
 
 
 def seat_elements(site, name, spec, ground):
-    """A seat's ribbon, its cradles and (where it has one) its lattice back."""
+    """A seat's ribbon, its kick and (where it has one) its back of ribs."""
     els = []
     st = ribbon(spec)
-    C, T, W, N, A = ribbon_frames(spec)
-    els.append({"name": name, "kind": "seat", "strakes": st, "spec": spec, "solids": cradles(spec, ground),
-                "why": {"edgewise": "the seat's plan line", "flatwise": "the ramp's two arcs (3.38 m)"}})
-    backs = []
-    for sign in (1.0, -1.0):
-        lat = lattice(spec, sign, ground or site.heights)
-        if lat is not None:
-            backs.append(lat)
+    els.append({"name": name, "kind": "seat", "strakes": st, "spec": spec,
+                "why": {"edgewise": "the seat's plan line", "flatwise": "the ramp's two arcs (3.70 m)"}})
+    els.append({"name": f"{name}_kick", "kind": "kick", "strakes": kicks(spec, ground or site.heights),
+                "why": {"flatwise": "the kick follows the seat's plan line"}})
+    backs = [shell_back(spec, bay, ground or site.heights) for bay in spec.get("bays", [])]
     if backs:
         els.append({"name": f"{name}_back", "kind": "back", "strakes": sum([b["strakes"] for b in backs], []),
-                    "solids": sum([b["solids"] for b in backs], []), "lattice": [{k: v for k, v in b.items() if k not in ("strakes", "solids")} for b in backs],
-                    "why": {"edgewise": "a rib's curve, cut from board", "flatwise": "a rib's curve, cut from board"}})
+                    "solids": sum([b["solids"] for b in backs], []), "shell": [{k: v for k, v in b.items() if k not in ("strakes", "solids")} for b in backs],
+                    "why": {"edgewise": "a rib following the seat round in plan, laminated", "flatwise": "a rib's arch from foot to foot, laminated"}})
     return els
 
 
@@ -432,7 +404,7 @@ def path_timber(site):
         n = np.stack([-t[:, 1], t[:, 0]], -1)
         for r in runs(bw > 0.01):
             r = np.array(r)
-            nb = int(round(1.5 / PITCH))
+            nb = int(round(float(np.median(path["width"][r])) / PITCH))
             strakes = []
             for k in range(nb):
                 o = (k - (nb - 1) / 2) * PITCH
@@ -496,7 +468,7 @@ def path_timber(site):
 
 def hide(site):
     """The hide: the leaf of straight strakes square to the boardwalk, cut by taper cuts to its outline; the hood of
-    arches in their own planes from two bundled feet; the seat ribbon along the back edge on its cradles."""
+    arches in their own planes from two bundled feet, each a tapered shoe; the seat ribbon along the back edge on its kick."""
     hd = site.hide
     lev = hd["level"]
     ax, out = _unit(hd["along"]), _unit(hd["out"])
@@ -535,7 +507,7 @@ def hide(site):
     feet = []
     for f in hd["feet"]:
         g = float(site.heights(np.array([f[0]]), np.array([f[1]]))[0])
-        feet.append(block(f, ax, out, 0.34, 0.30, min(g, lev) - 0.15, foot_z + 0.05))
+        feet.append(shoe(f, ax, out, min(g, lev) - 0.15, foot_z + 0.04, base=(0.40, 0.34), top=(0.20, 0.17)))
     els.append({"name": "hide_hood", "kind": "hood", "strakes": arches, "solids": feet, "arch_clear": clear,
                 "why": {"edgewise": "each arch, laminated", "flatwise": "each arch, laminated"}})
     els += seat_elements(site, "hide", site.seat_specs["hide"], ground=None)
@@ -551,21 +523,30 @@ def all_elements(site):
     return els
 
 
-def seat_point(el, i, u=0.3):
-    """Where a sitter's hips rest on a seat ribbon at sample i: u of the way across from the back edge to the front; the
-    point on the strakes' top face, and the way the seat faces (plan unit vector)."""
+def seat_point(el, i, u=0.5):
+    """Where a sitter's hips rest on a seat ribbon at sample i: u of the way across from the back edge to the front (the
+    centreline at 0.5); the point on the strakes' top face, and the way the seat faces (plan unit vector, away from the
+    back)."""
     spec = el["spec"]
     C, T, W, N, A = ribbon_frames(spec)
-    b = spec["back"]
-    sgn = b[i]
-    if sgn == 0:
-        nz = np.nonzero(b)[0]
-        sgn = b[nz[np.argmin(np.abs(nz - i))]] if len(nz) else 1.0
-        if "crossover" in spec:
-            sgn = 1.0 if spec["s"][i] < 0.5 * sum(spec["crossover"]) else -1.0
+    sgn = seat_back_side(spec, i)
     off = sgn * (land.SEAT_W / 2) * (1 - 2 * u)
     q = C[i] + W[i] * off
     return q, -A[i, :2] * sgn
+
+
+def seat_back_side(spec, i):
+    """+1 if the seat's back (or, where it has none, its berm and planting) lies toward +across at sample i, else -1."""
+    fr = spec.get("front")
+    if fr is not None and fr[i] != 0:
+        return -float(fr[i])
+    b = spec["back"]
+    if b[i] != 0:
+        return float(b[i])
+    if "crossover" in spec:
+        return 1.0 if spec["s"][i] < 0.5 * sum(spec["crossover"]) else -1.0
+    nz = np.nonzero(b)[0]
+    return float(b[nz[np.argmin(np.abs(nz - i))]]) if len(nz) else 1.0
 
 
 # --- makeability ----------------------------------------------------------------------------------------------------
@@ -676,9 +657,8 @@ def table(els):
         for ex in e["makeability"]["exceptions"]:
             lines.append(f"  {e['name']}: {ex['bend']} {ex['radius_m']} m over {ex['length_m']} m at {ex['where']} ({ex['why']})")
         if e["kind"] == "back":
-            for lat in e["lattice"]:
-                lines.append(f"  {e['name']}: {len(lat['feet_sigma'])} feet {lat['bay_m']:.2f} m apart, ribs off the surface by at most "
-                             f"{1000 * lat['off_surface_max_m']:.0f} mm once flattened, {lat['crossings']} crossings, widest gap {1000 * lat['crossing_gap_max_m']:.0f} mm")
+            for sh in e["shell"]:
+                lines.append(f"  {e['name']}: bay {sh['bay_m']:.2f} m, {sh['ribs']} ribs, crowns at {sh['crowns_m']} m above the floor")
         if e["name"] == "hide_hood":
             for phi, reach, hgt in e["arch_clear"]:
                 lines.append(f"  hide_hood: arch at {phi:.0f} deg reaches {reach:.2f} m back, {hgt:.2f} m above the leaf at its crown")
