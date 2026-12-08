@@ -5,6 +5,10 @@
 //       one growth parameter at a time, ranked by how far it moves height by year, route held, tie-ins and timber seen
 //   npm run sensitivity -- band [wisteria|mixed|dome|palette] [trained|untended] [years] [seed]
 //       the low end, as modelled, and the high end of the ranges the growth models give for extension
+//   npm run sensitivity -- joins <bower.json> <planting.json> [trained|untended] [years] [seed]
+//       a planting with binds, as modelled and with each join's seasons at the low and the high end of its range, every
+//       join made to take and to part, and conducting a state earlier and later: each join's states and each planned
+//       cut's earliest safe date, with the stems at the join and at the foot
 // A designed structure in place of a reference scenario, in any of the three:
 //   npm run sensitivity -- [growth|band] design <bower.json> <planting.json> [trained|untended] [years] [seed]
 // Options:
@@ -15,6 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { readBower } from '../src/bower/description.ts';
 import { loadGrowable } from '../src/node/load-taxa.ts';
 import { GROWTH_VARIATIONS, formatGrowthBand, formatGrowthSensitivity, growthBand, growthSensitivity } from '../src/sim/growth-sensitivity.ts';
+import { formatJoinSensitivity, joinSensitivity } from '../src/sim/join-sensitivity.ts';
 import { withParam } from '../src/sim/model.ts';
 import { parsePlantingPlan, plantingOn } from '../src/sim/planting.ts';
 import { type Growable, mixedOnVault, referencePalette, wisteriaOnHemisphere, wisteriaOnVault } from '../src/sim/scenarios.ts';
@@ -22,10 +27,12 @@ import { formatSensitivity, sensitivity } from '../src/sim/sensitivity.ts';
 
 const options = Object.fromEntries(process.argv.slice(2).filter((a) => a.startsWith('--')).map((a) => a.slice(2).split('='))) as Record<string, string | undefined>;
 const args = process.argv.slice(2).filter((a) => !a.startsWith('--'));
-const mode = ['growth', 'band'].includes(args[0] ?? '') ? (args.shift() as 'growth' | 'band') : 'densities';
+const mode = ['growth', 'band', 'joins'].includes(args[0] ?? '') ? (args.shift() as 'growth' | 'band' | 'joins') : 'densities';
+// joins are planned in a planting plan, so a join run is always of a designed structure; the word "design" may be left out
+if (mode === 'joins' && args[0] !== 'design') args.unshift('design');
 const which = ['mixed', 'wisteria', 'dome', 'palette', 'design'].includes(args[0] ?? '') ? args.shift()! : 'palette';
 const files = which === 'design' ? args.splice(0, 2) : [];
-if (which === 'design' && files.length < 2) throw new Error('usage: npm run sensitivity -- [growth|band] design <bower.json> <planting.json> [trained|untended] [years] [seed]');
+if (which === 'design' && files.length < 2) throw new Error('usage: npm run sensitivity -- [growth|band] design <bower.json> <planting.json> [trained|untended] [years] [seed], or joins <bower.json> <planting.json> [trained|untended] [years] [seed]');
 const care = args[0] === 'untended' ? 'untended' : 'trained';
 const years = Number(args[1] ?? 12);
 const seed = Number(args[2] ?? 7);
@@ -76,6 +83,12 @@ if (mode === 'growth') {
   result = r;
   runs = 3;
   kind = 'band';
+} else if (mode === 'joins') {
+  const r = joinSensitivity(make, library, until, undefined, (run) => console.error(`  ${lap()}  ${run.label}`));
+  text = formatJoinSensitivity(r);
+  result = r;
+  runs = r.runs.length;
+  kind = 'joins';
 } else {
   const r = sensitivity(make, library, until);
   text = formatSensitivity(r);

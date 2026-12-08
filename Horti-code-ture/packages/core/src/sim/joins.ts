@@ -19,7 +19,7 @@ import type { Calendar } from '../calendar.ts';
 import { type Vec3, addScaled, distance, lerp } from '../math/vec3.ts';
 import { type ProvenanceEntry, collectProvenance } from '../provenance.ts';
 import type { JoinState, TieRelease } from '../vocab.ts';
-import { JOIN_CONDUCTS_FROM, JOIN_STATES_AHEAD, PIPE_SPLIT_POWER, type JoinStateAhead, type JoinWay, joinTiming, joinWayKey } from './join-model.ts';
+import { JOIN_CONDUCTS_FROM, JOIN_STATES_AHEAD, PIPE_SPLIT_POWER, type JoinSetting, type JoinStateAhead, type JoinWay, joinTiming, joinWayKey, seasonsAtEnd } from './join-model.ts';
 import type { GrowthModel } from './model.ts';
 import { param } from './model.ts';
 import { placeRng } from './rng.ts';
@@ -103,7 +103,7 @@ export interface JoinWorld {
   readonly calendar: Calendar;
   readonly plants: ReadonlyMap<string, Plant>;
   readonly axes: ReadonlyMap<string, Axis>;
-  readonly scenario: { readonly seed: number; readonly taxa: ReadonlyMap<string, { model: GrowthModel }> };
+  readonly scenario: { readonly seed: number; readonly taxa: ReadonlyMap<string, { model: GrowthModel }>; readonly joinSetting?: JoinSetting | undefined };
 }
 
 const FRAMEWORK = new Set(['leader', 'lateral']);
@@ -125,7 +125,7 @@ export function nearestPoint(axis: Axis, at: Vec3): { i: number; m: number } {
  * The day a state reached `n` growing seasons after a bind on `day` begins: the end of that season's growth. A bind
  * made before the year's budburst counts that year's season as its first; one made after it, the next year's.
  */
-function seasonEndDay(cal: Calendar, model: GrowthModel, day: number, n: number): number {
+export function seasonEndDay(cal: Calendar, model: GrowthModel, day: number, n: number): number {
   const d = cal.dateOf(day);
   const first = d.dayOfYear < param(model, 'phenology.budburstDoy') ? d.year : d.year + 1;
   return cal.dayOfYearDay(first + n - 1, param(model, 'phenology.growthEndDoy'));
@@ -203,15 +203,19 @@ export class JoinBook {
     const timing = joinTiming(plan.way, taxonId);
     // drawn in a fixed order from the planned place, whether it takes or not, so that the same bind always gives the same join
     const rng = placeRng(world.scenario.seed, plan.at.x, plan.at.y, plan.at.z, JOIN_SALT);
-    const takes = rng.chance(timing.shareTaken.value!);
-    const seasons = {} as Record<JoinStateAhead, number>;
+    const drawnTakes = rng.chance(timing.shareTaken.value!);
+    const drawn = {} as Record<JoinStateAhead, number>;
     let last = 0;
     for (const s of JOIN_STATES_AHEAD) {
       const [lo, hi] = timing.seasonsTo[s].value!;
       // each state after the one before it, so that a join passes through every state in order
       last = Math.max(last + 1, rng.int(lo, hi));
-      seasons[s] = last;
+      drawn[s] = last;
     }
+    // a join sensitivity run sets these aside; the draws above are made all the same
+    const setting = world.scenario.joinSetting;
+    const takes = setting?.takes ?? drawnTakes;
+    const seasons = setting?.seasonsAt ? seasonsAtEnd(timing, setting.seasonsAt) : drawn;
     const stateDays = {} as Record<JoinStateAhead, number>;
     for (const s of JOIN_STATES_AHEAD) stateDays[s] = seasonEndDay(world.calendar, model, world.day, seasons[s]);
     const diameterAt = (x: typeof a) => 2 * x.axis.radiusMm[x.i]!;

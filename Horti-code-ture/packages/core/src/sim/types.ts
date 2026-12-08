@@ -11,7 +11,7 @@ import type { Site } from '../light/site.ts';
 import type { Vec3 } from '../math/vec3.ts';
 import type { TaxonProfile } from '../taxon.ts';
 import type { AppendageKind, AttachmentStatus, BudEnd, BudStage, CutStub, GardenerEventType, StemsLedUp, TieRelease } from '../vocab.ts';
-import type { JoinStateAhead, JoinWay } from './join-model.ts';
+import type { JoinSetting, JoinStateAhead, JoinWay } from './join-model.ts';
 import type { FreeShoot } from './free-shoot.ts';
 import type { LightFrom } from './light-from.ts';
 import type { GrowthModel } from './model.ts';
@@ -569,6 +569,11 @@ export interface Scenario {
    * `JOIN_CONDUCTS_FROM` (join-model.ts), merged wood.
    */
   joinConductsFrom?: JoinStateAhead;
+  /**
+   * For a join sensitivity run only (`npm run sensitivity -- joins`): every join's seasons at one end of its method's
+   * range, or every join made to take or to part, in place of its draws. Left out in every ordinary run.
+   */
+  joinSetting?: JoinSetting;
 }
 
 // ---------------------------------------------------------------------------

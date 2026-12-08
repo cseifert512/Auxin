@@ -14,7 +14,7 @@ import { flowerState, fruitState, leafState, seasonsOf } from '../render/presenc
 import { WINTER_EVERGREEN_COVER, WINTER_MONTH } from '../targets.ts';
 import type { EvidenceStatus, GardenerEventType } from '../vocab.ts';
 import type { Simulation } from './engine.ts';
-import { type JoinAccount, type UnmadeBind, formatJoins, joinReport } from './join-report.ts';
+import { type CutBand, type JoinAccount, type UnmadeBind, formatJoins, joinReport } from './join-report.ts';
 import { conductsFromState } from './join-model.ts';
 import { joinProvenance } from './joins.ts';
 import { type LightReport, formatLight, lightReport } from './light-report.ts';
@@ -183,9 +183,10 @@ export interface DesignReport {
   presses: Press[];
   /**
    * Joins a gardener bound between stems, with their states by year on provisional timings, and planned binds never
-   * made (join-report.ts). Absent where the run planned no bind.
+   * made, and each planned cut below a join with its band of earliest safe dates (join-report.ts). Absent where the
+   * run planned no bind.
    */
-  joins?: { made: JoinAccount[]; unmade: UnmadeBind[] };
+  joins?: { made: JoinAccount[]; unmade: UnmadeBind[]; cuts: CutBand[] };
   assumptions: Record<string, Record<EvidenceStatus, number>>;
   proxyNote: string;
   statement: string;
@@ -481,7 +482,7 @@ export function designReport(sim: Simulation, options: ReportOptions = {}): Desi
     gardeningHours: null,
     alerts,
     presses,
-    ...(joined ? { joins: { made: joined.joins, unmade: joined.unmade } } : {}),
+    ...(joined ? { joins: { made: joined.joins, unmade: joined.unmade, cuts: joined.cuts } } : {}),
     assumptions,
     proxyNote: 'Stem volume is a bookkeeping proxy from modelled stem lengths and radii. It is not a mass, a load or an engineering quantity, and must not be used to size anything.',
     statement: data.statement,
@@ -589,7 +590,7 @@ export function formatDesignReport(r: DesignReport): string {
   );
   line();
   if (r.joins) {
-    for (const l of formatJoins({ joins: r.joins.made, unmade: r.joins.unmade })) line(l);
+    for (const l of formatJoins({ joins: r.joins.made, unmade: r.joins.unmade, cuts: r.joins.cuts })) line(l);
     line();
   }
   line('TO KEEP IN VIEW');

@@ -3,16 +3,19 @@
  * with its method, the day it was made and its state at the end of each year; where a tie that is not loosened in time
  * is narrower than a stem it holds; each planned bind the gardener never made, with how near the stems came; each cut
  * across a join that conducts, with what lives on through it and how the stems at the join thicken before and after;
- * and each cut that came before its join conducts, with the day it could safely have come.
+ * each cut that came before its join conducts, with the day it could safely have come; and for each planned cut below a
+ * join, the band of earliest safe dates between the low and the high end of the method's seasons (`cutBand`), worked
+ * out from the drawn ranges and the bind day, with no extra run. `npm run sensitivity -- joins` runs the settings.
  *
  * Every state given rests on provisional figures for the method (`join-model.ts`), and the report says so with each.
  */
 import type { Calendar } from '../calendar.ts';
 import type { JoinState } from '../vocab.ts';
 import type { Simulation } from './engine.ts';
-import { JOIN_STATES_AHEAD, conductsFromState, joinTiming } from './join-model.ts';
-import { type Join, conductsFromDay, liesOnMember, stateOn, statesOf, tieBites } from './joins.ts';
+import { JOIN_STATES_AHEAD, type JoinStateAhead, conductsFromState, joinTiming, seasonsAtEnd } from './join-model.ts';
+import { type Join, conductsFromDay, liesOnMember, seasonEndDay, stateOn, statesOf, tieBites } from './joins.ts';
 import type { Alert } from './report.ts';
+import type { GardenerEvent, Scenario } from './types.ts';
 
 export interface JoinAccount {
   id: string;
@@ -66,6 +69,91 @@ export interface UnmadeBind {
   /** How near each plant's nearest stem came to the place on the last visit, m; null where it had none standing. */
   nearestM: [number | null, number | null];
   reachM: number;
+}
+
+/**
+ * A planned cut below a join, and when it could safely come: the first day on the plan's day of the year on which the
+ * join conducts, at the low end of the method's seasons, on the run's draw, and at the high end. The ends are the
+ * method's provisional range, so the band rests on chosen figures, as every state does.
+ */
+export interface CutBand {
+  /** The plan's cut: its id, the plant cut, and the ISO date planned. */
+  cutId: string;
+  plantId: string;
+  planned: string;
+  joinId: string;
+  /** The state the join conducts from in this run. */
+  conductsFrom: JoinStateAhead;
+  /** Null where the bind was never made in the run: there is no bind day to count from. */
+  safe: {
+    /** ISO dates, with the year after planting each falls in. `drawn` is null where on its draw the join does not take. */
+    low: { date: string; year: number };
+    drawn: { date: string; year: number } | null;
+    high: { date: string; year: number };
+    /** Seasons from the bind to the state it conducts from, at each end. */
+    seasons: [number, number];
+  } | null;
+  /** Share of joins made this way taken to take: provisional. */
+  shareTaken: number;
+  timings: 'provisional';
+}
+
+/** The joins a planned cut is below: the one its `stemAt` names, or else every bind of the plan on the plant it cuts. */
+export function joinsOfCut(scenario: Pick<Scenario, 'events'>, cut: Extract<GardenerEvent, { type: 'cut_at' }>): string[] {
+  if (cut.cut.stemAt !== undefined) return [cut.cut.stemAt];
+  return scenario.events.flatMap((e) => (e.type === 'bind' && e.bind.plants.includes(cut.plantId) ? [e.bind.id] : []));
+}
+
+/** The first day, on or after `day`, that falls on the day of the year (MM-DD) of an ISO date. */
+export function firstOnDayOfYear(cal: Calendar, day: number, likeIso: string): number {
+  const mmdd = likeIso.slice(5, 10);
+  const year = cal.dateOf(day).year;
+  const same = cal.dayOf(`${String(year).padStart(4, '0')}-${mmdd}`);
+  return same >= day ? same : cal.dayOf(`${String(year + 1).padStart(4, '0')}-${mmdd}`);
+}
+
+/** Each planned cut below a join, with its band of earliest safe dates. Empty where the plan cuts below no join. */
+export function cutBands(sim: Simulation): CutBand[] {
+  const cal = sim.calendar;
+  const from = conductsFromState(sim.scenario);
+  const out: CutBand[] = [];
+  for (const e of sim.scenario.events) {
+    if (e.type !== 'cut_at') continue;
+    const plant = sim.plants.get(e.plantId);
+    const yearOf = (day: number) => cal.dateOf(day).year - (plant?.firstPlantedYear ?? cal.dateOf(0).year) + 1;
+    const at = (day: number) => ({ date: iso(cal, day), year: yearOf(day) });
+    for (const joinId of joinsOfCut(sim.scenario, e)) {
+      const bind = sim.scenario.events.find((b) => b.type === 'bind' && b.bind.id === joinId);
+      const j = sim.joins.joins.find((x) => x.id === joinId);
+      const way = j?.way ?? (bind?.type === 'bind' ? bind.bind.way : null);
+      if (!way) continue;
+      const taxonId = j?.taxonId ?? sim.plants.get(e.plantId)?.taxonId ?? '';
+      const timing = joinTiming(way, taxonId);
+      let safe: CutBand['safe'] = null;
+      if (j) {
+        const { model } = sim.scenario.taxa.get(j.taxonId)!;
+        const n = (end: 'low' | 'high') => seasonsAtEnd(timing, end)[from];
+        const dayAt = (end: 'low' | 'high') => firstOnDayOfYear(cal, seasonEndDay(cal, model, j.day, n(end)), e.date);
+        const drawn = conductsFromDay(j, from);
+        safe = { low: at(dayAt('low')), drawn: drawn === null ? null : at(firstOnDayOfYear(cal, drawn, e.date)), high: at(dayAt('high')), seasons: [n('low'), n('high')] };
+      }
+      out.push({ cutId: e.cut.id, plantId: e.plantId, planned: e.date, joinId, conductsFrom: from, safe, shareTaken: timing.shareTaken.value!, timings: 'provisional' });
+    }
+  }
+  return out;
+}
+
+/** A cut's band as one line of the report. */
+export function formatCutBand(c: CutBand): string {
+  const head = `cut "${c.cutId}" on ${c.planned} (${c.plantId}, below join "${c.joinId}")`;
+  if (!c.safe) return `${head}: the join was never made in the run, so there is no bind day to count a safe date from`;
+  const { low, drawn, high, seasons } = c.safe;
+  const when = (d: { date: string; year: number }) => `${d.date} (year ${d.year})`;
+  const band = low.date === high.date ? `on ${when(low)} at either end` : `from ${when(low)}, if it reaches ${WORDS[c.conductsFrom]} ${seasons[0]} season${seasons[0] === 1 ? '' : 's'} after the bind, to ${when(high)}, if ${seasons[1]}`;
+  const own = drawn ? `; on this run's draw, ${when(drawn)}` : `; on this run's draw the join does not take, and no date is safe`;
+  const plannedDay = c.planned;
+  const fits = plannedDay < low.date ? 'too early at either end' : plannedDay >= high.date ? 'safe at either end' : 'safe only if the join is quicker than the slow end';
+  return `${head}: earliest safe ${band}${own}. As planned it ${drawn ? `is ${fits}` : `would be ${fits}, were the join to take`}. The band rests on provisional seasons for the method, and on the join taking at all (a provisional ${(100 * c.shareTaken).toFixed(0)}% of joins made this way do)`;
 }
 
 const WORDS: Record<JoinState, string> = { held: 'held', grown_over: 'grown over', merged_wood: 'merged wood', shared_ring: 'a shared ring', parted: 'parted' };
@@ -123,7 +211,7 @@ function accountOf(sim: Simulation, j: Join): JoinAccount {
 }
 
 /** The joins of a run, the binds never made, and what to keep in view about them. Null where the run planned no bind. */
-export function joinReport(sim: Simulation): { joins: JoinAccount[]; unmade: UnmadeBind[]; alerts: Alert[] } | null {
+export function joinReport(sim: Simulation): { joins: JoinAccount[]; unmade: UnmadeBind[]; cuts: CutBand[]; alerts: Alert[] } | null {
   if (!sim.joins.size) return null;
   const cal = sim.calendar;
   const joins = sim.joins.joins.map((j) => accountOf(sim, j));
@@ -152,18 +240,19 @@ export function joinReport(sim: Simulation): { joins: JoinAccount[]; unmade: Unm
     if (when !== null && when <= j.partedDay) continue;
     const state = stateOn(j, j.partedDay - 1) ?? 'held';
     const y = when === null ? 0 : cal.dateOf(when).year;
-    const safe = when === null ? `on its draw this join did not take (it parted on ${iso(cal, j.stateDays.grown_over)}, when it would have grown over), so it never conducts, and no cut below it leaves what is above alive. Bind again, or keep this stem on its roots` : `it is ${WORDS[state]} that day and conducts only from ${iso(cal, when)} (when it is expected to reach merged wood, on provisional figures). Cut no sooner than that, in the dormant season of ${y} to ${y + 1}, and what is above lives on through the join`;
+    const forced = sim.scenario.joinSetting?.takes === false;
+    const safe = when === null ? `${forced ? 'as this sensitivity run sets every join, it does not take' : 'on its draw this join did not take'} (it parted on ${iso(cal, j.stateDays.grown_over)}, when it would have grown over), so it never conducts, and no cut below it leaves what is above alive. Bind again, or keep this stem on its roots` : `it is ${WORDS[state]} that day and conducts only from ${iso(cal, when)} (when it is expected to reach merged wood, on provisional figures). Cut no sooner than that, in the dormant season of ${y} to ${y + 1}, and what is above lives on through the join`;
     alerts.push({ kind: 'cut_before_join_conducts', plantId: ev.plantId, count: 1, text: `the cut "${ev.eventId}" on ${ev.date} took join "${j.id}" with what was above it, which had no way down: ${safe}` });
   }
   for (const u of unmade) {
     const near = (id: string, m: number | null) => (m === null ? `${id} had no stem standing` : `${id}'s nearest stem was ${m.toFixed(2)} m from the place`);
     alerts.push({ kind: 'bind_not_made', plantId: u.plants[0], count: 1, text: `the planned bind "${u.id}" was never made: on ${u.visits} visit${u.visits === 1 ? '' : 's'} from ${u.first} to ${u.last} the stems did not both reach it. On the last, ${near(u.plants[0], u.nearestM[0])} and ${near(u.plants[1], u.nearestM[1])}, and the reach is ${u.reachM.toFixed(2)} m` });
   }
-  return { joins, unmade, alerts };
+  return { joins, unmade, cuts: cutBands(sim), alerts };
 }
 
 /** The joins as lines of the plain-text report. */
-export function formatJoins(r: { joins: JoinAccount[]; unmade: UnmadeBind[] }): string[] {
+export function formatJoins(r: { joins: JoinAccount[]; unmade: UnmadeBind[]; cuts?: CutBand[] }): string[] {
   const out: string[] = [];
   out.push('JOINS between stems: every state below rests on figures chosen for the method, not on observation. Nobody has counted how many seasons a join takes, or how many take. A join is taken to conduct from merged wood, also a choice: from then a cut below it leaves what is above alive, fed through it, and before then the cut takes what is above');
   for (const a of r.joins) {
@@ -188,6 +277,7 @@ export function formatJoins(r: { joins: JoinAccount[]; unmade: UnmadeBind[] }): 
       out.push(`      one point below the join on each: ${c.byYear.map((y) => `${y.year} ${mm(y.belowMm[0])} and ${mm(y.belowMm[1])}${y.after ? '' : ' (before the cut)'}`).join('; ')}`);
     }
   }
+  for (const c of r.cuts ?? []) out.push(`  ${formatCutBand(c)}`);
   for (const u of r.unmade) out.push(`  ${u.id}: planned between ${u.plants[0]} and ${u.plants[1]}, never made (under TO KEEP IN VIEW)`);
   return out;
 }

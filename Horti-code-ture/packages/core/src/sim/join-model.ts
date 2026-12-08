@@ -115,5 +115,31 @@ export const PIPE_SPLIT_POWER: Sourced<number> = provisional(
   { range: [0, 2] },
 );
 
+/**
+ * What a join sensitivity run sets in place of a join's draws (`Scenario.joinSetting`, `npm run sensitivity -- joins`):
+ * every join's seasons to each state at the low or the high end of its method's range, and every join made to take or
+ * to part. The draws are still made, in the same order, so that nothing else in a run moves; only what they decide
+ * for the join is set aside. Never set in an ordinary run.
+ */
+export interface JoinSetting {
+  seasonsAt?: 'low' | 'high';
+  takes?: boolean;
+}
+
+/**
+ * Growing seasons from the bind to each state at one end of a method's range: each state at least a season after the
+ * one before, as a drawn join's are (`JoinBook.attempt`).
+ */
+export function seasonsAtEnd(timing: JoinTiming, end: 'low' | 'high'): Record<JoinStateAhead, number> {
+  const out = {} as Record<JoinStateAhead, number>;
+  let last = 0;
+  for (const s of JOIN_STATES_AHEAD) {
+    const [lo, hi] = timing.seasonsTo[s].value!;
+    last = Math.max(last + 1, end === 'low' ? lo : hi);
+    out[s] = last;
+  }
+  return out;
+}
+
 /** The state a join conducts from, in a run: the scenario's, for a sensitivity run, or `JOIN_CONDUCTS_FROM`. */
 export const conductsFromState = (scenario: { readonly joinConductsFrom?: JoinStateAhead | undefined }): JoinStateAhead => scenario.joinConductsFrom ?? JOIN_CONDUCTS_FROM.value!;

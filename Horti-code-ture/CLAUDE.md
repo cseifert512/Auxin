@@ -22,6 +22,7 @@ npm run simulate -- design examples/arbour.bower.json examples/arbour.planting.j
 npm run sensitivity -- palette  # how far the readings move when unmeasured leaf and shoot densities are multiplied
 npm run sensitivity -- growth palette  # which growth numbers move height by year, route held, tie-ins and timber seen: a ranking
 npm run sensitivity -- band palette    # the low end, as modelled and the high end of what is published for a year's extension
+npm run sensitivity -- joins examples/crossed-rods.bower.json examples/crossed-rods.planting.json   # each join's states and each planned cut's earliest safe date, at the ends of the join assumptions
 npm run viewer:dev              # viewer on http://localhost:5193
 npm run viewer:build            # static build of the viewer
 npm run portrait -- <taxon-id>  # stills of one plant of a taxon on the specimen frame, and a contact sheet, in out/portraits/
