@@ -22,7 +22,7 @@
 import { z } from 'zod';
 import { type Site, describeSite, siteFrom, siteSchema } from '../light/site.ts';
 import { Polyline } from '../math/polyline.ts';
-import { type Vec3, distance, v3 } from '../math/vec3.ts';
+import { type Vec3, distance, length, normalize, v3 } from '../math/vec3.ts';
 import { unknown } from '../provenance.ts';
 import type { Viewpoint } from '../sim/view.ts';
 import { CONTACT_PERMISSION, MEMBER_TIER } from '../vocab.ts';
@@ -62,6 +62,11 @@ export const bowerDescriptionSchema = z.strictObject({
         inspectable: z.boolean().optional(),
         /** The centre line of the section, as points in order. */
         points: z.array(triple).min(2),
+        /**
+         * How the section is turned: the way its depth looks at each of `points`, one for one, as the design gives it
+         * (`StructuralMember.depthAxes`). Left out, the simulator turns it by its own rule (sim/stem-path.ts, `frames`).
+         */
+        depthAxes: z.array(triple).min(2).optional(),
       }),
     )
     .min(1),
@@ -108,6 +113,8 @@ interface Element {
   kind: 'timber' | 'cable';
   curve: Polyline;
   section: Section;
+  /** How the section is turned at each point of `curve`, where the design says. */
+  depthAxes?: readonly Vec3[];
   /** Half the larger dimension of the section, in metres: how far its body reaches from its centre line. */
   reachM: number;
   surface: 'smooth' | 'textured';
@@ -199,13 +206,21 @@ const apart = (a: Box, b: Box, gap: number): boolean =>
  * way from joint to joint where the element had no points between, which put
  * the route along a straight cable up to 75 mm beside the cable as drawn.
  */
-function between(curve: Polyline, s0: number, s1: number, from: Vec3, to: Vec3): { route: Polyline; axis: Polyline } {
+function between(curve: Polyline, s0: number, s1: number, from: Vec3, to: Vec3, depthAxes?: readonly Vec3[]): { route: Polyline; axis: Polyline; axisDepth?: Vec3[] } {
   const c = curve.cumulative;
   const p0 = curve.pointAt(s0);
   const p1 = curve.pointAt(s1);
   const inner: Vec3[] = [];
-  for (let i = 0; i < curve.points.length; i++) if (c[i]! > s0 + 1e-6 && c[i]! < s1 - 1e-6) inner.push(curve.points[i]!);
+  const innerDepth: Vec3[] = [];
+  for (let i = 0; i < curve.points.length; i++) {
+    if (c[i]! > s0 + 1e-6 && c[i]! < s1 - 1e-6) {
+      inner.push(curve.points[i]!);
+      if (depthAxes) innerDepth.push(depthAxes[i]!);
+    }
+  }
   const axis = new Polyline([p0, ...inner, p1]);
+  // the section's turn at each point of the axis: the design's own at its points, and between two of them at the ends
+  const axisDepth = depthAxes ? [normalize(curve.valueAt(depthAxes, s0)), ...innerDepth, normalize(curve.valueAt(depthAxes, s1))] : undefined;
 
   const span = s1 - s0;
   const off0 = distance(from, p0);
@@ -218,7 +233,7 @@ function between(curve: Polyline, s0: number, s1: number, from: Vec3, to: Vec3):
   for (let i = 0; i < curve.points.length; i++) if (c[i]! > s0 + ramp0 + 1e-6 && c[i]! < s1 - ramp1 - 1e-6) pts.push(curve.points[i]!);
   if (ramp1 > 0) pts.push(curve.pointAt(s1 - ramp1));
   pts.push(to);
-  return { route: new Polyline(pts), axis };
+  return { route: new Polyline(pts), axis, ...(axisDepth ? { axisDepth } : {}) };
 }
 
 /**
@@ -247,14 +262,23 @@ export function readBower(input: unknown, source = 'bower description'): ReadBow
   // ---- what is built --------------------------------------------------------------
   const members: StructuralMember[] = d.members.map((m) => {
     once(m.id, 'member');
-    return { id: m.id, tier: m.tier, role: m.role, curve: new Polyline(m.points.map(vec)), section: m.section, material: m.material ?? 'glulam', surface: m.surface ?? 'textured', contact: m.contact ?? 'permitted', inspectable: m.inspectable ?? true };
+    let depthAxes: Vec3[] | undefined;
+    if (m.depthAxes) {
+      if (m.depthAxes.length !== m.points.length) fail(`member "${m.id}" gives ${m.depthAxes.length} depth axes for ${m.points.length} points: one for each point`);
+      depthAxes = m.depthAxes.map((a, i) => {
+        const v = vec(a);
+        if (length(v) < 1e-6) fail(`member "${m.id}" gives no depth axis at its point ${i}`);
+        return normalize(v);
+      });
+    }
+    return { id: m.id, tier: m.tier, role: m.role, curve: new Polyline(m.points.map(vec)), section: m.section, ...(depthAxes ? { depthAxes } : {}), material: m.material ?? 'glulam', surface: m.surface ?? 'textured', contact: m.contact ?? 'permitted', inspectable: m.inspectable ?? true };
   });
   const cables = (d.cables ?? []).map((c) => {
     once(c.id, 'cable');
     return { id: c.id, curve: new Polyline(c.points.map(vec)), diameterMm: c.diameterMm, material: c.material ?? 'stainless steel', contact: c.contact ?? 'permitted' };
   });
   const elements: Element[] = [
-    ...members.map((m): Element => ({ id: m.id, kind: 'timber', curve: m.curve, section: m.section, reachM: halfReach(m.section), surface: m.surface, contact: m.contact })),
+    ...members.map((m): Element => ({ id: m.id, kind: 'timber', curve: m.curve, section: m.section, ...(m.depthAxes ? { depthAxes: m.depthAxes } : {}), reachM: halfReach(m.section), surface: m.surface, contact: m.contact })),
     ...cables.map((c): Element => ({ id: c.id, kind: 'cable', curve: c.curve, section: { shape: 'round', diameterMm: c.diameterMm }, reachM: c.diameterMm / 2000, surface: 'smooth', contact: c.contact })),
   ];
   for (const e of elements) if (e.curve.length < 1e-3) fail(`"${e.id}" has no length`);
@@ -372,7 +396,7 @@ export function readBower(input: unknown, source = 'bower description'): ReadBow
     for (let k = 0; k + 1 < stops.length; k++) {
       const a = stops[k]!;
       const b = stops[k + 1]!;
-      const { route: curve, axis } = between(E.curve, a.s, b.s, graph.nodes.get(a.node)!.position, graph.nodes.get(b.node)!.position);
+      const { route: curve, axis, axisDepth } = between(E.curve, a.s, b.s, graph.nodes.get(a.node)!.position, graph.nodes.get(b.node)!.position, E.depthAxes);
       graph.addEdge({
         id: `${E.id}:${made++}`,
         from: a.node,
@@ -380,6 +404,7 @@ export function readBower(input: unknown, source = 'bower description'): ReadBow
         curve,
         axis,
         section: E.section,
+        ...(axisDepth ? { depthAxes: axisDepth } : {}),
         host: { type: E.kind === 'timber' ? 'member' : 'support', id: E.kind === 'timber' ? E.id : `cable.${E.id}` },
         kind: E.kind,
         gripDiameterMm: equivalentDiameterMm(E.section),
@@ -469,7 +494,7 @@ export function describeBower(bower: Bower, viewpoints: readonly Viewpoint[] = [
     id: bower.id,
     name: bower.name,
     frame: BOWER_FRAME,
-    members: bower.members.map((m) => ({ id: m.id, tier: m.tier, role: m.role, section: m.section, material: m.material, surface: m.surface, contact: m.contact, inspectable: m.inspectable, points: m.curve.points.map(point) })),
+    members: bower.members.map((m) => ({ id: m.id, tier: m.tier, role: m.role, section: m.section, material: m.material, surface: m.surface, contact: m.contact, inspectable: m.inspectable, points: m.curve.points.map(point), ...(m.depthAxes ? { depthAxes: m.depthAxes.map(point) } : {}) })),
     cables: bower.supports.filter((s) => s.kind === 'cable').map((s) => ({ id: s.id.replace(/^cable\./, ''), diameterMm: s.diameterMm, material: s.material, contact: s.contact, points: s.curve.points.map(point) })),
     stations: bower.rootStations.map((s) => ({ id: s.id, position: point(s.position), ...(s.note ? { note: s.note } : {}) })),
     zones: bower.zones.map((z) => ({ id: z.id, kind: z.kind, min: point(z.min), max: point(z.max), ...(z.note ? { note: z.note } : {}) })),

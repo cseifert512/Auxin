@@ -87,7 +87,7 @@ describe('a design read from files', () => {
   // bower/description.ts: "A stem tied along an imported member lies on its upper face."
   it('turns every section so that its upper face is where the core lays a stem', () => {
     const built = buildStructure(design.bower, materials());
-    expect(built.frameSources).toEqual({ hosted_routes: 0, neighbours: 0, own_plane: 0, upright: design.bower.members.length });
+    expect(built.frameSources).toEqual({ given: 0, hosted_routes: 0, neighbours: 0, own_plane: 0, upright: design.bower.members.length });
     for (const id of ['beam.s', 'rafter.2']) for (const n of built.frames.get(id)!.N) expect(n.y).toBeCloseTo(1, 9);
     // what a stem lies on is the element's own centre line, as the description gives it: the ends of every stretch's
     // axis are on its element, and the route between its joints is no shorter

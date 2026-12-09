@@ -1,8 +1,15 @@
 // Section frames for timber members.
 //
 // The core describes a member by its centre line and the size of its section,
-// but not by which way the section is turned. To sweep a rectangle along the
-// line the viewer has to know the depth axis at every point, so it infers it:
+// and, where the design says, by which way the section is turned at each point
+// (`StructuralMember.depthAxes`). To sweep a rectangle along the line the
+// viewer has to know the depth axis at every point:
+//
+//   0. given       Where the design says, as it says, squared to the line: the
+//                  core lays stems on the same faces (frames() in
+//                  sim/stem-path.ts).
+//
+// Where it does not, the viewer infers it:
 //
 //   1. routes      Where a plant route is hosted on the member, the route lies
 //                  on its outer face, so the depth axis points from the centre
@@ -25,8 +32,8 @@
 //                  rule, so that what is drawn is what the stems rest on. A
 //                  member with nothing else to go on is turned this way too.
 //
-// This is an inference. It is reported per member (`source`) so that it can be
-// seen, and replaced when the core carries section orientation itself.
+// Rules 1 to 4 are an inference. How each member was turned is reported
+// (`source`) so that it can be seen.
 import * as THREE from 'three';
 import { type Bower, type Polyline, type StructuralMember, type Vec3, vec } from '@horti/core';
 
@@ -37,8 +44,8 @@ export function toThree(p: Vec3, out: THREE.Vector3 = new V3()): THREE.Vector3 {
   return out.set(p.x, p.z, -p.y);
 }
 
-/** How a member's section was turned: wholly by its routes, with help from its neighbours, by its own plane alone, or upper face up. */
-export type FrameSource = 'hosted_routes' | 'neighbours' | 'own_plane' | 'upright';
+/** How a member's section was turned: as the design gives it, wholly by its routes, with help from its neighbours, by its own plane alone, or upper face up. */
+export type FrameSource = 'given' | 'hosted_routes' | 'neighbours' | 'own_plane' | 'upright';
 
 export interface MemberFrames {
   /** Centre line of the section. */
@@ -188,7 +195,14 @@ export function bowerFrames(bower: Bower): Map<string, MemberFrames> {
     const { member, C, T, known } = w;
     const n = C.length;
     let source: FrameSource = 'hosted_routes';
-    if (w.imported) {
+    const given = member.depthAxes && member.section.shape === 'rect' ? member.depthAxes.map((a, i) => {
+      const v = toThree(a);
+      return v.addScaledVector(T[i]!, -v.dot(T[i]!));
+    }) : null;
+    if (given && given.every((v) => v.length() > 1e-3)) {
+      source = 'given';
+      for (let i = 0; i < n; i++) known[i] = given[i]!.normalize();
+    } else if (w.imported) {
       source = 'upright';
       for (let i = 0; i < n; i++) known[i] = upperFace(T[i]!);
     } else if (w.byRoutes < n) {

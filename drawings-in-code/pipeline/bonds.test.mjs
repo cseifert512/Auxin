@@ -21,6 +21,16 @@ const json = (file) => JSON.parse(readFileSync(file, 'utf8'));
 const original = json(join(willows, 'structure.json'));
 const timing = S.joinModel.joinTiming({ how: 'crossed', heldBy: 'tied', bark: 'left' }, 'salix-alba');
 
+/** How far from each end of a line a stem is not measured against it, m: where it comes up from its bed onto the line, and where the line stops. Geometry of the test, not of a plant. */
+const CLEAR_OF_ENDS_M = 0.2;
+/**
+ * How near a stem's centre must stand to where its face, gap and radius put it, m. The description gives points and
+ * depth axes to a tenth of a millimetre (four places of a metre), and the stem's frames are laid every 20 mm along a
+ * line drawn as 100 mm chords of its curve, so its centre is measured against the chord nearest it and can stand a
+ * fraction of a millimetre off; a millimetre covers both. A section turned a quarter round would put it 70 mm out.
+ */
+const STEM_OFF_LINE_TOLERANCE_M = 0.001;
+
 const scratch = [];
 after(() => scratch.forEach((d) => rmSync(d, { recursive: true, force: true })));
 /** A copy of the crossed willows with its structure changed. */
@@ -104,6 +114,92 @@ test('the stems at BD.1 go in at the girth of their stock and cross one over the
   assert.ok(Math.abs(fromA - (join.bindMm[0] / 2000 + join.bindGapMm / 2000)) < 0.002 && fromA < span);
   // and neither is still said to be left out
   assert.ok(!notes.some((n) => /thick: the simulator takes the stock's length and not its thickness|off its face; the simulator lays a stem on the face/.test(n)));
+});
+
+test('a converted crossed-willows-v1 rib is turned as the structure turns it, and a stem on its depth- face lies its half depth, its gap and its radius off the line (structure.mjs: "a line: a member, its section the line\'s own, turned as the line\'s own depth axes turn it")', async () => {
+  const { Timber } = await import(pathToFileURL(resolve(S.dir, 'packages/core/src/sim/timber.ts')).href);
+  const { bower, plan, read, notes } = await simulatorInputs(willows, { horti: S.planting });
+  const design = S.description.readBower(bower, 'converted');
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const xyz = (p) => [p.x, p.y, p.z];
+  // one of the structure's lines, and the nearest place on it to a point: where, how far along, its direction and the
+  // structure's depth axis there (between the two points either side)
+  const lineOf = (id) => {
+    const m = read.centrelines.members.find((x) => x.id === id);
+    const cum = [0];
+    for (let i = 1; i < m.points_m.length; i++) cum.push(cum[i - 1] + Math.hypot(...m.points_m[i].map((c, k) => c - m.points_m[i - 1][k])));
+    const nearest = (p) => {
+      let best = null;
+      for (let i = 0; i + 1 < m.points_m.length; i++) {
+        const a = m.points_m[i];
+        const ab = m.points_m[i + 1].map((c, k) => c - a[k]);
+        const l2 = dot(ab, ab);
+        const t = l2 > 0 ? Math.min(1, Math.max(0, dot(p.map((c, k) => c - a[k]), ab) / l2)) : 0;
+        const q = a.map((c, k) => c + ab[k] * t);
+        const d = Math.hypot(...p.map((c, k) => c - q[k]));
+        if (!best || d < best.d) {
+          const axis = m.depth_axes[i].map((c, k) => c + (m.depth_axes[i + 1][k] - c) * t);
+          const n = Math.hypot(...axis);
+          best = { d, q, s: cum[i] + t * Math.sqrt(l2), axis: axis.map((c) => c / n), tangent: ab.map((c) => c / Math.sqrt(l2)) };
+        }
+      }
+      return best;
+    };
+    return { m, nearest, length: cum[cum.length - 1] };
+  };
+
+  for (const id of ['R.A', 'R.B']) {
+    const line = lineOf(id);
+    // the description hands the simulator the line's own depth axes, one at each point, and its 80 x 220 mm section
+    const member = bower.members.find((x) => x.id === id);
+    assert.deepEqual(member.section, { shape: 'rect', widthMm: line.m.width_m * 1000, depthMm: line.m.depth_m * 1000 });
+    assert.equal(member.depthAxes.length, member.points.length);
+    member.depthAxes.forEach((a, i) => assert.ok(dot(a, line.m.depth_axes[i]) > 0.9999));
+    // the Timber box of every piece of it (what leaves, the press check and a stem's way round see) has its 220 mm along
+    // the structure's depth axis and its 80 mm across
+    const blocks = new Timber(design.bower).blocks.filter((b) => b.hostId === id);
+    assert.equal(blocks.length, line.m.points_m.length - 1);
+    for (const b of blocks) {
+      const mid = line.nearest(xyz(b.mid));
+      assert.ok(dot(xyz(b.u), mid.axis) > 0.9999, `${id}: a Timber piece has its depth along (${xyz(b.u)}), where the structure has (${mid.axis})`);
+      assert.ok(Math.abs(b.hu - line.m.depth_m / 2) < 1e-9 && Math.abs(b.hv - line.m.width_m / 2) < 1e-9);
+    }
+  }
+  // and nothing is said to be turned otherwise; what is still not taken still is (the spacing of the ties)
+  assert.ok(!notes.some((n) => /turn/.test(n)), notes.join('\n'));
+  for (const lm of read.structure.living_members) assert.ok(notes.some((n) => n.startsWith(`${lm.id} is tied every ${lm.tie_every_m} m`)));
+
+  // grown to the day it is planted: each main stem on the depth- face of its line (the face looking along minus its
+  // depth axis), its centre half the depth, plus its gap off the face, plus its own radius, off the line. Measured
+  // where it lies along its own line, clear of the ends, where it comes up from its bed and where the line stops.
+  const library = S.load.loadGrowable(resolve(S.dir, 'species'), { band: null });
+  const sim = new Simulation(S.planting.plantingOn(design.bower, S.planting.parsePlantingPlan(plan), { taxa: library, plantingYear: PLANTING_YEAR_ASSUMED, years: 1 })).runUntil(`${PLANTING_YEAR_ASSUMED}-${S.planting.PLANTING_DAY}`);
+  for (const lm of read.structure.living_members) {
+    assert.equal(lm.side, 'depth-');
+    const line = lineOf(lm.along);
+    const leader = [...sim.axes.values()].find((a) => a.plantId === lm.plant && a.role === 'leader' && a.parent === null);
+    let measured = 0;
+    let worst = 0;
+    for (const run of leader.runs.filter((r) => design.bower.graph.edges.get(r.edgeId).host.id === lm.along)) {
+      for (let i = run.firstPoint; i <= run.lastPoint; i++) {
+        const r = leader.radiusMm[i] / 1000;
+        const centre = xyz(leader.contact[i]).map((c, k) => c + xyz(leader.away[i])[k] * r);
+        const at = line.nearest(centre);
+        if (at.s < CLEAR_OF_ENDS_M || at.s > line.length - CLEAR_OF_ENDS_M) continue;
+        const off = centre.map((c, k) => c - at.q[k]);
+        const outward = -dot(off, at.axis);
+        const across = dot(off, cross(at.axis, at.tangent));
+        const want = line.m.depth_m / 2 + (lm.gap_m ?? 0) + r;
+        worst = Math.max(worst, Math.abs(outward - want), Math.abs(across));
+        assert.ok(Math.abs(outward - want) < STEM_OFF_LINE_TOLERANCE_M, `${lm.id} at ${at.s.toFixed(2)} m along ${lm.along}: ${(outward * 1000).toFixed(1)} mm off the line on its depth- side, where ${(line.m.depth_m * 500).toFixed(0)} + ${((lm.gap_m ?? 0) * 1000).toFixed(0)} + ${(r * 1000).toFixed(1)} = ${(want * 1000).toFixed(1)} mm`);
+        assert.ok(Math.abs(across) < STEM_OFF_LINE_TOLERANCE_M, `${lm.id} at ${at.s.toFixed(2)} m: ${(across * 1000).toFixed(1)} mm across the face from its middle`);
+        measured++;
+      }
+    }
+    assert.ok(measured > 50, `${lm.id}: only ${measured} points measured along ${lm.along}`);
+    if (process.env.BONDS_VERBOSE) console.log(`${lm.id}: ${measured} points, worst ${(worst * 1000).toFixed(3)} mm`);
+  }
 });
 
 test('the report gives a line for each step of BD.1\'s plan, its predicted state as a band against the plan (step 4: "report each bond\'s predicted state as a band against its plan")', async () => {

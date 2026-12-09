@@ -47,6 +47,8 @@ const members = centrelines.members.map((m) => ({
   role: m.family,
   section: { shape: 'rect', widthMm: round(m.width_m * 1000, 1), depthMm: round(m.depth_m * 1000, 1) },
   points: m.points_m.map((p) => p.map((c) => round(c))),
+  // how the section is turned, as the snapshot has it: without it the simulator turns its depth up, square to the line
+  ...(m.depth_axes?.length === m.points_m.length ? { depthAxes: m.depth_axes.map((a) => a.map((c) => round(c))) } : {}),
 }));
 
 // every place a member comes to the ground

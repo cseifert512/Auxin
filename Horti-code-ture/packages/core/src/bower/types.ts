@@ -40,6 +40,13 @@ export interface StructuralMember {
   /** Centre line of the section. */
   curve: Polyline;
   section: Section;
+  /**
+   * How the section is turned, where the design says: the way its depth looks at each point of `curve`, one for one
+   * (unit, square to the line). A rectangular section has its depth along it and its width across it (width x depth =
+   * the line's direction, as bower-blender's section frame has it). Left out, it is inferred (`frames` in
+   * sim/stem-path.ts).
+   */
+  depthAxes?: readonly Vec3[];
   material: string;
   surface: SurfaceTexture;
   contact: ContactPermission;
@@ -80,6 +87,11 @@ export interface SupportEdge {
   axis: Polyline;
   /** Cross-section of that element. */
   section: Section;
+  /**
+   * How the section is turned, where the design says (`StructuralMember.depthAxes`): the way its depth looks at each
+   * point of `axis`, one for one.
+   */
+  depthAxes?: readonly Vec3[];
   /** The manufactured element this stretch of route lies on. */
   host: { type: 'member' | 'support'; id: string };
   kind: RouteMaterial;

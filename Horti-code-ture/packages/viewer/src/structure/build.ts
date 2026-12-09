@@ -122,7 +122,7 @@ export function buildStructure(bower: Bower, mats: StructureMaterials): BuiltStr
   group.name = `structure:${bower.id}`;
   const bounds = new THREE.Box3();
   const frames = bowerFrames(bower);
-  const frameSources: Record<FrameSource, number> = { hosted_routes: 0, neighbours: 0, own_plane: 0, upright: 0 };
+  const frameSources: Record<FrameSource, number> = { given: 0, hosted_routes: 0, neighbours: 0, own_plane: 0, upright: 0 };
   const drawn = { members: [] as string[], cables: [] as string[] };
   for (const m of bower.members) {
     const f = frames.get(m.id)!;

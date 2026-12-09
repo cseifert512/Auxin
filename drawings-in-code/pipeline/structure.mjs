@@ -8,7 +8,8 @@
 // its bonds (stems meant to grow together). This turns each into the simulator's words and adds nothing to the
 // building:
 //
-//   a line              a member, its section the line's own; every line is primary timber
+//   a line              a member, its section the line's own, turned as the line's own depth axes turn it
+//                       (`depth_axes`, one at each point: the member's `depthAxes`); every line is primary timber
 //   a cable             a cable, its diameter the structure's
 //   a bed               a root station where it stands
 //   a plant             a plant in its bed, going in with the length of stem its stock gives (`stock.lengthM`) and,
@@ -20,6 +21,9 @@
 //   a bond, stem to stem   a bind at the middle of its two ends (`ends_m`), in its own three words, made in the phase
 //                          its plan first holds it, on the day the plants go in for the first phase
 //   a bond, stem to timber    nothing: the simulator has no join between a stem and timber (`notGrown` says why)
+//
+// What the simulator does not take (how far apart a stem is tied, how old its stock is, how big a bed is, a cut it
+// has no way to make) is said in the notes, one for each, so that a report can list it.
 //
 // The structure has no planting date. Phase years count growing seasons after planting, so the calendar year the
 // plants go in is a stated assumption, given by whoever calls this (`plantingYear`), and every output says so.
@@ -77,6 +81,9 @@ export function bondsOf(structure) {
 /** The vertical field of view of a lens on a 35 mm frame (24 mm high), degrees: camera geometry, not a plant figure. */
 const fovOf = (lensMm) => round((2 * Math.atan(12 / lensMm) * 180) / Math.PI, 1);
 
+/** Whether a line says how its section is turned at each of its points (`depth_axes`, one for one). */
+const turnGiven = (m) => Array.isArray(m.depth_axes) && m.depth_axes.length === m.points_m.length;
+
 /** The Bower description: the lines, the cables, the beds and the views. Nothing is added to them. */
 export function bowerOf({ structure, centrelines }) {
   const name = structure.name ?? 'structure';
@@ -92,6 +99,7 @@ export function bowerOf({ structure, centrelines }) {
       section: { shape: 'rect', widthMm: round(m.width_m * 1000, 1), depthMm: round(m.depth_m * 1000, 1) },
       material: 'glulam',
       points: m.points_m.map((p) => p.map((c) => round(c))),
+      ...(turnGiven(m) ? { depthAxes: m.depth_axes.map((a) => a.map((c) => round(c))) } : {}),
     })),
     ...(structure.cables?.length
       ? { cables: structure.cables.map((c) => ({ id: c.id, diameterMm: c.diameter_mm, ...(c.material ? { material: c.material } : {}), points: c.points_m.map((p) => p.map((v) => round(v))) })) }
@@ -140,6 +148,7 @@ export async function plantingOf(read, { plantingYear = PLANTING_YEAR_ASSUMED, h
     for (const m of own) {
       if ((m.from_m ?? 0) > 1e-6 || m.to_m !== null) notes.push(`${m.id} runs from ${m.from_m} m to ${m.to_m ?? 'the end'} along ${m.along}: the simulator leads a stem along whole lines, from the plant's bed to the far end, so it is grown along the whole of ${m.along}`);
       if (m.after) notes.push(`${m.id} grows on from ${m.after}: the simulator leads it on from the plant's bed, as the plant's main stem`);
+      if (m.tie_every_m > 0) notes.push(`${m.id} is tied every ${m.tie_every_m} m: the simulator takes no spacing of ties, and holds a stem it is given to lead along ${m.along} to it all the way, as trained by the gardener`);
     }
     const along = [...new Set(own.map((m) => m.along))];
     // the side and the gap: the simulator holds every main stem of a plant the same way, so a plant's members must agree
@@ -156,6 +165,7 @@ export async function plantingOf(read, { plantingYear = PLANTING_YEAR_ASSUMED, h
     const diameter = p.stock?.diameter_mm;
     if (diameter && p.stock?.standing?.status !== 'given') notes.push(`${p.id} goes in as stock ${diameter} mm thick, but the structure does not give that as given (its standing is ${p.stock?.standing?.status ?? 'not said'}): the simulator is handed only what the design gives, so it starts the stem as thin as a growing tip`);
     const stockDiameter = diameter && p.stock?.standing?.status === 'given' ? { value: diameter, unit: 'mm', status: 'given', source: p.stock.standing.source ?? 'the structure' } : null;
+    if (p.stock?.age_years) notes.push(`${p.id} goes in as stock ${p.stock.age_years} years old: the simulator takes the stock's length and diameter, not its age`);
     if (p.cut && p.cut !== 'not_cut') notes.push(`${p.id} is to be ${p.cut}: the simulator has no such cut yet (Horti-code-ture/docs/LIVING_STRUCTURE_JOINS.md, step 5), so it is grown not cut`);
     return {
       plantId: p.id,
@@ -165,6 +175,10 @@ export async function plantingOf(read, { plantingYear = PLANTING_YEAR_ASSUMED, h
       ...(typeof length === 'number' && length > 0 ? { stock: { lengthM: length, ...(stockDiameter ? { diameterMm: stockDiameter } : {}) } } : {}),
     };
   });
+  for (const b of structure.beds ?? []) {
+    const size = [b.radius_m ? `${round(b.radius_m * 2, 2)} m across` : null, b.depth_m ? `${b.depth_m} m deep` : null].filter(Boolean);
+    if (size.length) notes.push(`${b.id} is ${size.join(' and ')}: the simulator takes where a bed is and not its size, and holds the soil a plant has as unknown`);
+  }
   const day = await plantingDay(horti);
   const binds = bondsOf(structure)
     .filter((b) => b.grown)
@@ -184,32 +198,16 @@ export async function plantingOf(read, { plantingYear = PLANTING_YEAR_ASSUMED, h
 }
 
 /**
- * Lines whose section the simulator turns otherwise than the structure. The simulator's Bower description gives a
- * section its width and depth and no turn: it turns the depth up, square to the line (Horti-code-ture
- * packages/core/src/sim/stem-path.ts, `frames`), where the structure gives each line its own depth axis. Where the
- * two differ at the middle of a line, the faces a stem lies on are not where the structure has them.
+ * Lines the simulator is not told how to turn: a rectangular section that gives no depth axis at each of its points.
+ * The simulator turns such a section by its own rule (Horti-code-ture packages/core/src/sim/stem-path.ts, `frames`):
+ * its depth up, square to the line, for a line read from a file. A line that gives its depth axes is handed them
+ * (`bowerOf`), and is turned as the structure has it.
  */
 export function sectionNotes({ centrelines }) {
-  const notes = [];
-  for (const m of centrelines.members) {
-    if (!m.depth_axes?.length || m.points_m.length < 2 || !m.width_m || !m.depth_m || Math.abs(m.width_m - m.depth_m) < 1e-6) continue;
-    const i = Math.min(m.points_m.length - 2, Math.floor((m.points_m.length - 1) / 2));
-    const t = m.points_m[i + 1].map((c, k) => c - m.points_m[i][k]);
-    const tn = Math.hypot(...t);
-    const tu = t.map((c) => c / tn);
-    // up, squared to the line; for an upright line the simulator takes a side of its own, which is not checked here
-    const up = [-tu[2] * tu[0], -tu[2] * tu[1], 1 - tu[2] * tu[2]];
-    const un = Math.hypot(...up);
-    if (un < 1e-3) continue;
-    const d = m.depth_axes[Math.min(i, m.depth_axes.length - 1)];
-    const along = Math.abs(d[0] * up[0] + d[1] * up[1] + d[2] * up[2]) / un;
-    if (along > 0.95) continue;
-    const mm = (v) => round(v * 1000, 0);
-    notes.push(
-      `${m.id} is ${mm(m.width_m)} by ${mm(m.depth_m)} mm with its depth along (${d.map((c) => round(c, 2)).join(', ')}) at its middle; the simulator is given a section's size and not how it is turned, and turns its depth up, square to the line, so it has ${m.id} turned a quarter round from the structure: its faces stand ${mm(m.width_m / 2)} mm off the line where the structure's stand ${mm(m.depth_m / 2)} mm, and the other way about, and the drawing shows it so. Where stems stand against each other is not moved by it`,
-    );
-  }
-  return notes;
+  const mm = (v) => round(v * 1000, 0);
+  return centrelines.members
+    .filter((m) => m.width_m && m.depth_m && Math.abs(m.width_m - m.depth_m) > 1e-6 && !turnGiven(m))
+    .map((m) => `${m.id} is ${mm(m.width_m)} by ${mm(m.depth_m)} mm and gives no depth axis at each of its points, so the simulator is not told how it is turned, and turns its depth up, square to the line: the faces a stem lies on may not be where the structure has them`);
 }
 
 /** Both of the simulator's inputs for a structure folder. */

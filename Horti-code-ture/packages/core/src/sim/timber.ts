@@ -12,7 +12,8 @@
  *   wrap      takes a stem's contact line round the outside of the timber wherever it would go through it, by the
  *             shortest way over the faces and round the edges of the members in the way
  *
- * The section is turned as the stem paths and the viewer turn it (`sectionAxes` in stem-path.ts). Cables are in the
+ * The section is turned as the design says where it does (`StructuralMember.depthAxes`), and otherwise as the stem
+ * paths and the viewer turn it (`sectionAxes` in stem-path.ts). Cables are in the
  * way of a probe that chooses a face, and of a shoot in the air; a stem's contact line is taken round timber only,
  * since a cable a few millimetres thick is something a stem lies on or winds round, not something it detours round.
  */
@@ -221,9 +222,10 @@ export class Timber implements Solids {
 
   constructor(bower: Bower) {
     const blocks: Block[] = [];
-    // How each stretch of a member is turned, from the routes it carries; the whole member is a solid, also where
-    // no route runs (beyond its last joint, or a member that carries none), and there its section is turned as at its
-    // nearest route, or up, squared to its line, where it carries none.
+    // How each stretch of a member is turned: as the design says, where it does (`StructuralMember.depthAxes`);
+    // otherwise from the routes it carries. The whole member is a solid, also where no route runs (beyond its last
+    // joint, or a member that carries none), and there its section is turned as at its nearest route, or up, squared
+    // to its line, where it carries none.
     const turned = new Map<string, { a: Vec3; b: Vec3; u: Vec3 }[]>();
     for (const edge of bower.graph.edges.values()) {
       const axes = sectionAxes(edge);
@@ -246,8 +248,11 @@ export class Timber implements Solids {
     };
     for (const m of bower.members) {
       const pts = m.curve.points;
+      const given = m.depthAxes;
       for (let i = 0; i + 1 < pts.length; i++) {
-        const b = blockOf(m.id, true, pts[i]!, pts[i + 1]!, m.section, turnAt(m.id, scale(add(pts[i]!, pts[i + 1]!), 0.5)));
+        // where the design says how the section is turned, as it says, at the middle of the piece
+        const turn = given ? add(given[i]!, given[i + 1]!) : null;
+        const b = blockOf(m.id, true, pts[i]!, pts[i + 1]!, m.section, turn && length(turn) > 1e-6 ? turn : turnAt(m.id, scale(add(pts[i]!, pts[i + 1]!), 0.5)));
         if (b) blocks.push(b);
       }
     }

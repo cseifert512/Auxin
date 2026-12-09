@@ -89,7 +89,8 @@ function upright(t: Vec3): Vec3 {
  * ends of the route (a member read from a design file, whose joints sit on the stoutest member, or a cable reached
  * over a node) or from plain up.
  *
- * How the section is turned (`u`, its depth axis) is the same rule the viewer draws it by
+ * How the section is turned (`u`, its depth axis) is, where the design gives it (`SupportEdge.depthAxes`), the
+ * design's own, squared to the line. Where it does not, it is the same rule the viewer draws it by
  * (packages/viewer/src/structure/frames.ts): along a route that lies clear of the centre line, towards it; on a
  * member whose routes run on its centre line, up, squared to the member's line. A round section has no turn of its
  * own, and takes `d`.
@@ -116,7 +117,8 @@ function frames(edge: SupportEdge, n: number): Frame[] {
     else if (byEnds) d = reject(lerp(normalize(end0), normalize(end1), f), t);
     else d = reject(UP, t);
     d = length(d) > 1e-6 ? normalize(d) : anyPerpendicular(t);
-    const u = direct || edge.section.shape === 'round' ? d : upright(t);
+    const given = edge.depthAxes && edge.section.shape !== 'round' ? reject(axis.valueAt(edge.depthAxes, f * axis.length), t) : null;
+    const u = given && length(given) > 1e-3 ? normalize(given) : direct || edge.section.shape === 'round' ? d : upright(t);
     out.push({ c, t, u, v: cross(u, t), d });
   }
   return out;

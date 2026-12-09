@@ -13,6 +13,8 @@ import { param } from '../src/sim/model.ts';
 import { MODELLED_ROUTINE, type PlantingPlan, parsePlantingPlan, plantingOn } from '../src/sim/planting.ts';
 import { designReport } from '../src/sim/report.ts';
 import { HEMISPHERE_VIEWPOINTS } from '../src/sim/scenarios.ts';
+import { liePath } from '../src/sim/stem-path.ts';
+import { Timber } from '../src/sim/timber.ts';
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 const json = (p: string): unknown => JSON.parse(readFileSync(here(p), 'utf8'));
@@ -123,6 +125,47 @@ describe('a description that cannot be a Bower', () => {
       for (const m of d.members) m.points = m.points.map(([x, y, z]) => [x * 1000, y * 1000, z * 1000]);
     });
     expect(mm).toThrow('lengths must be in metres (this looks like millimetres)');
+  });
+});
+
+// SIMULATION_KEY.md section 2, the manufactured graph: the timber is the growing surface, so a stem lies on the face
+// the design has, which is where the design turns the section (`StructuralMember.depthAxes`).
+describe('a member that says how its section is turned', () => {
+  // an arch of 80 x 220 mm rising east, its depth looking north: across the line and level, not up it
+  const pts: [number, number, number][] = [0, 0.25, 0.5, 0.75, 1].map((f) => [3 * f, 0, 2 * Math.sin(Math.PI * f) + 0.1]);
+  const description = (depthAxes?: [number, number, number][]): BowerDescription => ({
+    schemaVersion: 1,
+    id: 'turned',
+    name: 'one turned member',
+    frame: BOWER_FRAME,
+    members: [{ id: 'arch', tier: 'primary', role: 'rib', section: { shape: 'rect', widthMm: 80, depthMm: 220 }, points: pts, ...(depthAxes ? { depthAxes } : {}) }],
+    stations: [{ id: 'bed', position: [0, 0, 0] }],
+  });
+  const north = pts.map((): [number, number, number] => [0, 1, 0]);
+
+  it('carries the turn to every stretch of route, lays a stem on its faces by it, and writes it back out', () => {
+    const { bower } = readBower(description(north), 'turned');
+    expect(bower.members[0]!.depthAxes).toHaveLength(pts.length);
+    for (const e of bower.graph.edges.values()) {
+      expect(e.depthAxes).toHaveLength(e.axis.points.length);
+      // face 1 looks against the depth axis: half the 220 mm off the line, to the south; face 3 half the 80 mm, in the arch's own plane
+      for (const p of liePath(e, { face: 1 }).points) expect(p.y).toBeCloseTo(-0.11, 9);
+      const top = liePath(e, { face: 3 });
+      for (const [i, p] of top.points.entries()) {
+        expect(p.y).toBeCloseTo(0, 9);
+        expect(top.away[i]!.y).toBeCloseTo(0, 9);
+      }
+    }
+    // the solid a stem rests on and the press check sees is the same way round
+    for (const b of new Timber(bower).blocks) expect([b.u.y, b.hu, b.hv]).toEqual([1, 0.11, 0.04]);
+    expect(describeBower(bower).members[0]!.depthAxes).toEqual(north);
+  });
+
+  it('is turned by the simulator\'s own rule where it does not say, and refused where it says it for the wrong number of points', () => {
+    const { bower } = readBower(description(), 'unturned');
+    for (const e of bower.graph.edges.values()) for (const p of liePath(e, { face: 1 }).points) expect(Math.abs(p.y)).toBeLessThan(1e-9);
+    expect(() => readBower(description(north.slice(1)), 'short')).toThrow('member "arch" gives 4 depth axes for 5 points: one for each point');
+    expect(() => readBower(description(north.map((a, i) => (i === 2 ? [0, 0, 0] : a))), 'nothing')).toThrow('member "arch" gives no depth axis at its point 2');
   });
 });
 

@@ -2,7 +2,7 @@ THE DESIGN'S BONDS: crossed-willows-v1
 
 Read this first. How soon a join grows over, merges its wood and shares a ring, and the share of joins that take at all, are provisional design assumptions: nobody has measured them for any tree (Horti-code-ture packages/core/src/sim/join-model.ts). Every predicted state below rests on them. It is given as a band, between every join at the low end of its chosen seasons and every join at the high end, with the join's own draw between; not as a forecast.
 Planted in 2027: assumed (the default of npm run bonds: the structure gives no planting date; change it with --planting-year=). Phase years count growing seasons after planting, and phase year n is read on 03/12 (month/day) of 2027 + n, after that many seasons' growth.
-Grown by the plant simulator (Horti-code-ture, last changed e55d2e0 2026-12-09), seed 7, the gardener's care, to 2036-12-31: seven runs at the ends of the join assumptions and two at the ends of the growth models' extension.
+Grown by the plant simulator (Horti-code-ture, last changed 79ccf79 2026-12-09), seed 7, the gardener's care, to 2036-12-31: seven runs at the ends of the join assumptions and two at the ends of the growth models' extension.
 
 BD.1: LM.A at 2.52 m along it and LM.B at 2.52 m along it; crossed, tied, bark left
   the building side's figures, worked out from the given geometry: 0 mm between the barks, crossing at 74 degrees.
@@ -37,5 +37,9 @@ WHERE THE PLAN AND THE PREDICTION PART
   LM.B, 80 mm by year 10, at BD.1: 41 mm predicted, short in every run.
 
 WHAT THE SIMULATOR WAS NOT GIVEN
-  R.A is 80 by 220 mm with its depth along (0, 1, 0) at its middle; the simulator is given a section's size and not how it is turned, and turns its depth up, square to the line, so it has R.A turned a quarter round from the structure: its faces stand 40 mm off the line where the structure's stand 110 mm, and the other way about, and the drawing shows it so. Where stems stand against each other is not moved by it.
-  R.B is 80 by 220 mm with its depth along (0, 1, 0) at its middle; the simulator is given a section's size and not how it is turned, and turns its depth up, square to the line, so it has R.B turned a quarter round from the structure: its faces stand 40 mm off the line where the structure's stand 110 mm, and the other way about, and the drawing shows it so. Where stems stand against each other is not moved by it.
+  LM.A is tied every 0.5 m: the simulator takes no spacing of ties, and holds a stem it is given to lead along R.A to it all the way, as trained by the gardener.
+  PL.A goes in as stock 3 years old: the simulator takes the stock's length and diameter, not its age.
+  LM.B is tied every 0.5 m: the simulator takes no spacing of ties, and holds a stem it is given to lead along R.B to it all the way, as trained by the gardener.
+  PL.B goes in as stock 3 years old: the simulator takes the stock's length and diameter, not its age.
+  bed.A is 0.6 m across and 0.6 m deep: the simulator takes where a bed is and not its size, and holds the soil a plant has as unknown.
+  bed.B is 0.6 m across and 0.6 m deep: the simulator takes where a bed is and not its size, and holds the soil a plant has as unknown.

@@ -56,6 +56,19 @@ export class Polyline {
     return lerp(this.points[i]!, this.points[i + 1]!, t);
   }
 
+  /**
+   * A quantity given at each point of the curve, one for one (`values`), at distance `s`: straight between the two
+   * points either side, clamped to the ends.
+   */
+  valueAt(values: readonly Vec3[], s: number): Vec3 {
+    if (values.length !== this.points.length) throw new Error(`${values.length} values for a polyline of ${this.points.length} points`);
+    const sc = Math.min(this.length, Math.max(0, s));
+    const i = this.segmentAt(sc);
+    const seg = this.cumulative[i + 1]! - this.cumulative[i]!;
+    const t = seg > 0 ? (sc - this.cumulative[i]!) / seg : 0;
+    return lerp(values[i]!, values[i + 1]!, t);
+  }
+
   /** Unit direction of travel at distance `s`. */
   tangentAt(s: number): Vec3 {
     const i = this.segmentAt(Math.min(this.length, Math.max(0, s)));
