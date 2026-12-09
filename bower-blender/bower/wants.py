@@ -157,15 +157,17 @@ def _faults(s: Structure, want, seen: set = frozenset()) -> list[str]:
     elif by is None and kind is not None and kind.get("by"):
         out.append(f"{what} is measured year by year, so it needs a year (by)" + ("" if years else ", and the structure has no phases"))
     least, most = want.get("least"), want.get("most")
+    unit = kind["unit"] if kind is not None else ""
+    said = lambda v: _fmt(v, "share") if unit == "share" else f"{v:g}"  # noqa: E731 - a share said as a percent
     for word, v in (("least", least), ("most", most)):
         if v is not None and not _num(v):
             out.append(f"its {word} is a number or null, not {v!r}")
     if least is None and most is None:
         out.append("it gives neither a least nor a most, so it asks for nothing")
     elif _num(least) and _num(most) and least > most:
-        out.append(f"its least ({least}) is more than its most ({most})")
-    if what == "shade" and any(_num(v) and not 0.0 <= v <= 1.0 for v in (least, most)):
-        out.append("shade is a share of the afternoon, from 0 to 1")
+        out.append(f"its least ({said(least)}) is more than its most ({said(most)})")
+    if unit == "share" and any(_num(v) and not 0.0 <= v <= 1.0 for v in (least, most)):
+        out.append(f"{what} is a share of the afternoon, from 0% to 100%, not {', '.join(f'{v * 100:g}%' for v in (least, most) if _num(v) and not 0.0 <= v <= 1.0)}")
     if want.get("note") is not None and not isinstance(want.get("note"), str):
         out.append("its note is words, or left out")
     return out

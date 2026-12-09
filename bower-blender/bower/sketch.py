@@ -5,6 +5,11 @@
         [--plain] [--plan]
     python -m bower.sketch <folder> --turn=<n> --out=<stem> [--sheet] [the same choices]
     python -m bower.sketch <folder> --years --out=<stem> [--sheet] [the same choices]   one picture for each year, framed alike
+    python -m bower.sketch <folder> --try=<n>[,<n>...] | --try='<command>' [--try=...] --out=<file or stem> [--sheet] [--years] [--wait=<s>|all] [the same choices]
+        the structure as those moves would leave it, made on a scratch copy and thrown away (the folder is not touched): how it is
+        now as the faint ghost, what the moves change drawn full and the rest quiet (with --plain only the ghost tells them apart),
+        the moves in their own words in the caption and the three weighed figures that moved most under it; --sheet, now and after
+        side by side from one camera; --years (with --sheet), the tried design through its years
 
 It needs Pillow and numpy (Blender's own Python has numpy but not Pillow: run it from the
 machine's Python). It is a sketch, not a rendering: flat faces from one light, painted back
@@ -58,6 +63,7 @@ The year shown is --phase, else the view's year where a phase has it, else the f
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import re
@@ -1228,11 +1234,13 @@ def _about_camera(scene: _Scene, target, keep: set, size, bearing=None, fill: fl
 def sketch(folder, size=(1400, 900), view: str | None = None, bearing: tuple | None = None, about: str | None = None,
            phase: str | None = None, check: str | None = None, marks: bool = False, note: int | None = None,
            s: Structure | None = None, found: dict | None = None, nth: int = 0, stems: str | None = None, plain: bool = False, plan: bool = False,
-           keep: dict | None = None, cover: dict | None = None):
+           keep: dict | None = None, cover: dict | None = None, ghost: Structure | None = None, moved: set | None = None, also: str = ""):
     """One picture of a folder, as the command draws it: (the image, its camera, what was said of the camera). `nth` picks the next least hidden bearing for --about.
 
     `keep`, where given, holds the camera, the figure and the ghosting chosen: given back filled where empty, and used as they are where filled, so that several
-    pictures (one for each year) are framed alike. `cover` is the plants' voice's answer to draw from, where not the one beside the folder."""
+    pictures (one for each year) are framed alike. `cover` is the plants' voice's answer to draw from, where not the one beside the folder.
+    `ghost` is the structure as it was before some moves, drawn as a faint ghost where it differs (`moved`, the ids the moves changed); with `moved`, and
+    not `plain`, what the moves did not change is drawn quiet. `also` is said at the end of the caption."""
     if Image is None:
         raise SketchError("bower.sketch needs Pillow, which this Python does not have: pip install pillow")
     if s is None:
@@ -1255,6 +1263,11 @@ def sketch(folder, size=(1400, 900), view: str | None = None, bearing: tuple | N
     if stems not in STEMS:
         raise SketchError(f"--stems is one of {', '.join(STEMS)}, not {stems!r}")
     scene = build(s, found, year, check, stems, plain=plain, cover=_cover(folder) if cover is None else cover)
+    if moved is not None and not plain:
+        _quiet(scene, moved)
+    if ghost is not None:
+        then_year = year if year in structure.phase_years(ghost) else None
+        _ghost_of(scene, build(ghost, None, then_year, None, stems, plain=True, cover={}), moved if moved is not None else None)
     painted = bool(_paint(found, year, check)) and not plain
     abouts = about.split(",") if about else []
     for one in abouts:
@@ -1324,13 +1337,200 @@ def sketch(folder, size=(1400, 900), view: str | None = None, bearing: tuple | N
     img = draw(scene, cam, s, plan=plan)
     gone = _labels(img, cam, [(n, at, word) for n, at, word, _ in shown])[0] if marks else []
     _caption(img, _caption_text(s, folder, found, year, check, painted, scene, fig is not None, stems, plain, plan) + (f"; {pair[0]} dark, {pair[1]} light" if pair else "")
-             + "".join(f"; seen through {bid} from behind it: {bid} drawn faint" for bid in behind))
+             + "".join(f"; seen through {bid} from behind it: {bid} drawn faint" for bid in behind) + also)
     if painted:
         words = ["fine", "costs", "no", "unknown"] + (["measure"] if any(w == "measure" for _, _, w, _ in shown) else [])
         img = _legend(img, words)
     if marks:
         img = _strip(img, [(n, word, _lead(text, abouts[0] if len(abouts) == 1 else None)) for n, _, word, text in shown] + _placeless(s, found, about, check), gone)
     return img, cam, f"{said}, {('year ' + str(structure.phase_years(s).get(year))) if year else 'no phases'}"
+
+
+# --- a move shown as a shape: the structure as some moves would leave it, against how it is now -----------
+
+QUIET = 0.4  # how much of its own colour a thing the moves did not change keeps, washed towards white: the eye goes to what changed. A choice of this tool
+
+
+def _wash(colour, keep: float = QUIET):
+    return tuple(1.0 - (1.0 - c) * keep for c in colour)
+
+
+def _quiet(scene: _Scene, moved: set) -> None:
+    """Everything the moves did not change drawn quiet: its faces and lines washed towards white, its edges with them."""
+    for k, owners in enumerate(scene.owners):
+        still = ~np.isin(owners, list(moved)) & (owners != "")
+        if still.any():
+            colours = np.array(scene.colours[k], dtype=float)
+            colours[still] = 1.0 - (1.0 - colours[still]) * QUIET
+            scene.colours[k] = colours
+    scene.segments = [seg if seg[3] in moved else (seg[0], seg[1], _wash(seg[2]), *seg[3:]) for seg in scene.segments]
+    scene.over = [x if x[3] in moved else (x[0], x[1], _wash(x[2]), x[3]) for x in scene.over]
+
+
+def _ghost_of(scene: _Scene, then: _Scene, moved: set | None) -> None:
+    """How it was, laid in as a faint ghost: only what the moves changed (everything, where `moved` is None), its cables washed."""
+    for k, owners in enumerate(then.owners):
+        mine = np.ones(len(owners), bool) if moved is None else np.isin(owners, list(moved))
+        if not mine.any():
+            continue
+        scene.quads.append(then.quads[k][mine])
+        scene.colours.append(np.asarray(then.colours[k], dtype=float)[mine])
+        scene.out.append(then.out[k][mine])
+        scene.edged.append(np.zeros(int(mine.sum()), int))
+        scene.ghost.append(np.ones(int(mine.sum()), bool))
+        scene.owners.append(np.full(int(mine.sum()), "", dtype=object))  # never outlined, never found as the thing itself
+    scene.segments += [(a, b, _wash(c, 0.25), "", *rest) for a, b, c, o, *rest in then.segments if moved is None or o in moved]
+    for thing, pts in then.points.items():
+        if moved is None or thing in moved:
+            scene.place(f"{thing} (before)", pts)  # framed in, so a thing moved out of the picture is still seen
+
+
+def _filed_line(m) -> tuple:
+    return (m.width, m.depth, tuple((tuple(a.co), tuple(a.handle_left), tuple(a.handle_right), None if a.depth_axis is None else tuple(a.depth_axis)) for a in m.path.anchors))
+
+
+MOVED_KINDS = ("cables", "living_members", "bonds", "places", "beds", "plants", "sensors", "blocks", "meetings")
+
+
+def moved_by(before: Structure, after: Structure) -> set:
+    """The ids of what differs between two states of a structure: lines whose curve, section or years differ, things written differently, things there in only one,
+    and what hangs on a changed line (a stem or cable along it, a bond on such a stem) with it."""
+    out = set()
+    la, lb = {m.id: m for m in before.lines}, {m.id: m for m in after.lines}
+    for i in set(la) | set(lb):
+        x, y = la.get(i), lb.get(i)
+        if x is None or y is None or _filed_line(x) != _filed_line(y) or before.line_phases.get(i) != after.line_phases.get(i):
+            out.add(i)
+    for kind in MOVED_KINDS:
+        da = {t.get("id"): t for t in getattr(before, kind, None) or [] if isinstance(t, dict)}
+        db = {t.get("id"): t for t in getattr(after, kind, None) or [] if isinstance(t, dict)}
+        for i in set(da) | set(db):
+            if json.dumps(da.get(i), sort_keys=True, default=str) != json.dumps(db.get(i), sort_keys=True, default=str):
+                out.add(i)
+    for s in (before, after):
+        for kind in ("cables", "living_members"):
+            out |= {t["id"] for t in getattr(s, kind) if isinstance(t, dict) and isinstance(t.get("id"), str) and (t.get("along") in out or t.get("line") in out)}
+        out |= {b["id"] for b in s.bonds if isinstance(b, dict) and isinstance(b.get("id"), str) and any(isinstance(j, dict) and (j.get("living") in out or j.get("line") in out) for j in b.get("joins") or [])}
+    out.discard(None)
+    return out
+
+
+def _commands(folder, what: list) -> list:
+    """Moves as commands for this folder: each a number from its last look (the offer's command) or a command as given. Refused in words where a number is not one offered now."""
+    found = N.read(folder)
+    out = []
+    for item in what:
+        if str(item).strip().isdigit():
+            if found is None or not N.fresh(folder, found) or found.get("unnumbered"):
+                raise SketchError("the folder has changed since the look whose numbers these are, so they may no longer be what was offered: look again (python -m bower.table look), and try numbers from that")
+            offers = {o["n"]: o for o in found.get("offers", [])}
+            if int(item) not in offers:
+                raise SketchError(f"no move {item} is offered: {len(offers)} are")
+            out.append(offers[int(item)]["command"])
+        else:
+            out.append(str(item))
+    return out
+
+
+@contextlib.contextmanager
+def tried(folder, what: list, wait_s: float | None = 2.0):
+    """The structure as some moves would leave it, in a scratch copy that is thrown away after: yields (the scratch folder, what the moves did in their own words, those refused, the notes there).
+    Through the table's `trying` where it has one; else the folder's two files copied as `table.try_moves` copies them. Nothing in the folder changes."""
+    from . import table as T
+
+    commands = _commands(folder, what)
+    try:
+        words = [T._command_args(folder, c) for c in commands]  # each refused, in words, before anything is made
+    except (T.TableError, StructureError) as error:
+        raise SketchError(str(error)) from None
+    refused = []
+    if hasattr(T, "trying"):
+        with T.trying(folder, commands) as scratch:
+            scratch = Path(scratch)
+            did = [T.did_words(e) for e in T.journal(scratch)][-len(commands):]
+            found = N.read(scratch)
+            if found is None or not N.fresh(scratch, found):
+                found = T.look(scratch, wait_s=wait_s, numbered=False)
+            yield scratch, did, refused, found
+        return
+    import shutil
+    import tempfile
+    s = structure.read(folder, sound=False)
+    scratch = Path(tempfile.mkdtemp(prefix="bower-sketch-try-")) / s.name
+    try:
+        scratch.mkdir()
+        for name in (structure.STRUCTURE_FILE, structure.TIMBER_FILE):
+            shutil.copyfile(Path(folder) / name, scratch / name)
+        for n, args in enumerate(words, 1):
+            try:
+                T._move([args[0], str(scratch)] + list(args[2:]))
+            except (T.TableError, StructureError) as error:
+                refused.append(f"move {n} was refused, so the rest were tried without it: {error}")
+        did = [T.did_words(e) for e in T.journal(scratch)]
+        found = T.look(scratch, wait_s=wait_s, numbered=False)
+        yield scratch, did, refused, found
+    finally:
+        shutil.rmtree(scratch.parent, ignore_errors=True)
+
+
+def most_moved(before: dict | None, after: dict | None, n: int = 3) -> list:
+    """The figures a try weighs (the table's own, `table._weighed`) that moved most, by how far each moved against its size: lines 'who (check): label before -> after'."""
+    from . import table as T
+
+    def table_of(found):
+        out = {}
+        for note in (found or {}).get("notes", []):
+            for label, value in T._weighed(note.get("figures")).items():
+                out[(note["check"], tuple(note["about"]), note.get("phase"), label)] = value
+        return out
+    was, now = table_of(before), table_of(after)
+    ranked = []
+    for key in set(was) & set(now):
+        a, b = was[key], now[key]
+        if abs(a - b) > 1e-9 * max(1.0, abs(a)):
+            ranked.append((abs(a - b) / max(abs(a), abs(b), 1e-9), key, a, b))
+    ranked.sort(key=lambda r: (-r[0], str(r[1])))
+    fmt = lambda v: f"{v:.3g}" if isinstance(v, float) else str(v)  # noqa: E731
+    out = []
+    for _, (check_id, about, phase, label), a, b in ranked[:n]:
+        who = (", ".join(about[:2]) + (f" and {len(about) - 2} more" if len(about) > 2 else "")) or "the structure"
+        out.append(f"{who} ({check_id}{', ' + phase if phase else ''}): {label}  {fmt(a)} -> {fmt(b)}")
+    return out
+
+
+def _foot(img, lines: list) -> "Image.Image":
+    """Lines of text in a band under a picture."""
+    font = _font(15)
+    out = Image.new("RGB", (img.width, img.height + 10 + 21 * len(lines)), (255, 255, 255))
+    out.paste(img, (0, 0))
+    pen = ImageDraw.Draw(out)
+    for k, line in enumerate(lines):
+        pen.text((10, img.height + 6 + 21 * k), line, fill=(40, 40, 40), font=font)
+    return out
+
+
+def try_pictures(folder, what: list, size=(1400, 900), view: str | None = None, bearing: tuple | None = None, side_by_side: bool = False, in_years: bool = False,
+                 wait_s: float | None = 2.0, **choices) -> list:
+    """Pictures of a folder as some moves would leave it, made on a scratch copy: [(label, image)]. One picture, with how it is now as the ghost; or, `side_by_side`, now and after from
+    one camera; or, `in_years`, the tried design through its years. Under the picture after: the three weighed figures that moved most. Nothing in the folder changes."""
+    before_s, before_found = _read(folder)
+    with tried(folder, what, wait_s) as (scratch, did, refused, after_found):
+        after_s, _ = _read(scratch)
+        moved = moved_by(before_s, after_s)
+        told = "; tried: " + "; ".join("; ".join(d.split("; ")[:2]).rstrip(".;") for d in did) + "".join(f" ({r})" for r in refused)  # each move's own words, to what it did: not every face it now shows
+        key = ("; how it is now: the faint ghost" if not side_by_side else "") + ("" if choices.get("plain") else "; what the moves change drawn full, the rest quiet")
+        weighed = most_moved(before_found, after_found)
+        foot = (["Moved most, before -> after (the try's weighed figures):"] + ["  " + w for w in weighed]) if weighed else ["None of the figures a try weighs moved (or a voice had not answered when the try ended)."]
+        moved_most = ("; moved most: " + "; ".join(w.strip() for w in weighed)) if weighed else "; none of the figures a try weighs moved"
+        if in_years:  # a sheet scales each picture alike, so what moved most is said in the last label, not in a band under it
+            pictures = years(scratch, size, view, bearing, ghost=before_s, moved=moved, also=told + key, **choices)
+            return pictures[:-1] + [(pictures[-1][0] + moved_most, pictures[-1][1])]
+        keep = {}
+        img, _, _ = sketch(scratch, size, view, bearing, s=after_s, found=after_found, keep=keep, ghost=None if side_by_side else before_s, moved=moved, also=told + key, **choices)
+        if not side_by_side:
+            return [("after", _foot(img, foot))]
+        now, _, _ = sketch(folder, size, view, bearing, s=before_s, found=before_found, keep=keep, moved=moved, also="; now, before the moves tried" + key, **choices)
+        return [("now, before the moves tried", now), ("after the moves tried" + moved_most, img)]
 
 
 def changes(s: Structure, phase: str, before: str | None) -> str:
@@ -1471,7 +1671,12 @@ def main(argv) -> int:
         return 1
     args = [a for a in argv if not a.startswith("--")]
     opts = dict((a[2:].split("=", 1) + [""])[:2] for a in argv if a.startswith("--"))
-    known = {"out", "view", "from", "about", "phase", "check", "marks", "size", "turn", "sheet", "note", "stems", "plain", "plan", "years"}
+    trying = []  # --try may be given more than once: numbers (several to one, by commas) or a command, in order
+    for a in argv:
+        if a.startswith("--try="):
+            value = a[len("--try="):].strip()
+            trying += [x.strip() for x in value.split(",")] if re.fullmatch(r"\d+(\s*,\s*\d+)*", value) else [value]
+    known = {"out", "view", "from", "about", "phase", "check", "marks", "size", "turn", "sheet", "note", "stems", "plain", "plan", "years", "try", "wait"}
     wrong = sorted(set(opts) - known)
     if len(args) != 1 or "out" not in opts or wrong:
         print(__doc__.split("\n\n")[1] if not wrong else f"bower.sketch does not know {', '.join('--' + w for w in wrong)}.")
@@ -1493,6 +1698,36 @@ def main(argv) -> int:
             except ValueError:
                 raise SketchError(f"--note is the number of a note as the marks number them, not {opts['note']!r}") from None
         choices = {"about": opts.get("about") or None, "phase": opts.get("phase") or None, "check": opts.get("check") or None, "marks": "marks" in opts, "note": note, "stems": opts.get("stems") or None, "plain": "plain" in opts, "plan": "plan" in opts}
+        if "try" in opts:
+            if not trying or any(not x for x in trying):
+                raise SketchError("--try is the numbers of offered moves from the folder's last look (--try=3,5) or a move's command (--try='python -m bower.table ...'), and may be given more than once")
+            wait = opts.get("wait") or "2"
+            try:
+                wait_s = None if wait == "all" else max(0.0, float(wait))
+            except ValueError:
+                raise SketchError("--wait= is a number of seconds, or all") from None
+            in_years = "years" in opts
+            if in_years:
+                choices.pop("phase")
+            pictures = try_pictures(args[0], trying, size, opts.get("view") or None, bearing, side_by_side="sheet" in opts and not in_years, in_years=in_years, wait_s=wait_s, **choices)
+            stem = Path(opts["out"])
+            stem = stem.with_suffix("") if stem.suffix.lower() == ".png" else stem
+            written = []
+            if len(pictures) == 1:
+                path = stem.with_suffix(".png")
+                pictures[0][1].save(path)
+                written.append(path)
+            else:
+                for k, (_, img) in enumerate(pictures):
+                    path = stem.parent / f"{stem.name}_{k:03d}.png"
+                    img.save(path)
+                    written.append(path)
+                if "sheet" in opts:
+                    path = stem.parent / f"{stem.name}_sheet.png"
+                    sheet(pictures).save(path)
+                    written.append(path)
+            print(f"wrote {len(written)} picture{'s' if len(written) != 1 else ''} in {time.perf_counter() - began:.2f} s: {', '.join(str(p) for p in written)} (the folder is unchanged)")
+            return 0
         if "years" in opts:
             choices.pop("phase")
             pictures = years(args[0], size, opts.get("view") or None, bearing, **choices)

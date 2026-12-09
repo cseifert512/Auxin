@@ -121,8 +121,9 @@ def test_a_want_of_something_not_there_is_refused_in_words():
     assert any(p.startswith("c: no measure gives 'loveliness'") for p in said)
     assert "d: cover is measured year by year, so it needs a year (by)" in said
     assert "e: its least (5) is more than its most (2)" in said
+    assert "s: its least (60%) is more than its most (20%)" in wants.problems(frame(want("s", "shade", "PL.1", least=0.6, most=0.2)))
     assert "f: it gives neither a least nor a most, so it asks for nothing" in said
-    assert "g: shade is a share of the afternoon, from 0 to 1" in said
+    assert "g: shade is a share of the afternoon, from 0% to 100%, not 5000%" in said
     assert any(p.startswith("h: hums is of a bound") for p in said)
     assert wants.problems(frame(want("ok", "shade", "PL.1", least=0.5))) == []
     got = one(s, [SUN])

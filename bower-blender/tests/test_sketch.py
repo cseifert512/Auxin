@@ -13,6 +13,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
 from bower import sketch  # noqa: E402
+from bower import structure  # noqa: E402
 
 RELEASES = REPO.parent / "releases"
 WILLOWS, GROVE = RELEASES / "crossed-willows-v1", RELEASES / "trial-grove-stop1"
@@ -291,6 +292,51 @@ def test_years_are_framed_alike_and_a_line_taken_away_is_a_ghost_from_that_year(
             sketch.draw = real
         sheet = sketch.sheet(pictures)
         assert sheet.size[0] > 500
+
+
+def test_a_tried_nudge_shows_the_line_in_two_places_and_leaves_the_folder_as_it_was_to_the_byte():
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp) / WILLOWS.name
+        shutil.copytree(WILLOWS, folder)
+        files = {p.name: p.read_bytes() for p in folder.iterdir() if p.is_file()}
+        seen, real = [], sketch.draw
+
+        def watched(scene, cam, s, **kw):
+            quads, _, _, _, ghost, owners = scene.arrays()
+            full = quads[(owners == "R.B") & ~ghost].reshape(-1, 3)
+            then = quads[ghost & (owners == "")].reshape(-1, 3)
+            seen.append((full.mean(axis=0) if len(full) else None, then.mean(axis=0) if len(then) else None, tuple(cam.location)))
+            return real(scene, cam, s, **kw)
+        sketch.draw = watched
+        try:
+            nudge = f"python -m bower.table nudge {folder} R.B -1 0 0 0.4"
+            for choices in ({}, {"plain": True}):
+                seen.clear()
+                (label, img), = sketch.try_pictures(folder, [nudge], (500, 320), wait_s=0.0, **choices)
+                full, then, _ = seen[-1]
+                assert full is not None and then is not None, seen  # drawn full where it would be, and as a ghost where it is
+                assert 0.05 < full[2] - then[2] < 0.4, (full, then)  # the end raised 0.4 m: the line as a whole rises by part of that
+            seen.clear()
+            pictures = sketch.try_pictures(folder, [nudge], (500, 320), side_by_side=True, wait_s=0.0, plain=True)
+            assert [p[0].split(";")[0] for p in pictures] == ["now, before the moves tried", "after the moves tried"]
+            assert len({f[2] for f in seen}) == 1  # now and after from one camera
+        finally:
+            sketch.draw = real
+        assert {p.name: p.read_bytes() for p in folder.iterdir() if p.is_file()} == files  # nothing in the folder changed, nor came
+
+
+def test_what_moves_with_a_line_is_found_moved():
+    s = structure.read(WILLOWS, sound=False)
+    assert sketch.moved_by(s, s) == set()
+    from dataclasses import replace
+    line = s.lines[0]
+    a = line.path.anchors[-1]
+    from bower.centreline import Anchor, BezierPath
+    raised = Anchor(tuple(a.co[:2]) + (a.co[2] + 0.3,), a.handle_left, a.handle_right, a.depth_axis)
+    after = replace(s, lines=[replace(line, path=BezierPath(list(line.path.anchors[:-1]) + [raised]))] + list(s.lines[1:]))
+    moved = sketch.moved_by(s, after)
+    assert line.id in moved and not ({m.id for m in s.lines[1:]} & moved)
+    assert {m["id"] for m in s.living_members if isinstance(m, dict) and m.get("along") == line.id} <= moved
 
 
 if __name__ == "__main__":
