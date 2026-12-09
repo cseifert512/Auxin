@@ -211,8 +211,14 @@ def _stated_meetings(s: Structure, found: list, line_id: str) -> tuple[list, set
             feature.update(_face_towards(s, line_id, at, towards))
             feature["length_mm"] = round(lap["slot_m"][which] * 1000.0, 1)
             feature["overlap_mm"] = round(-match["gap_m"] * 1000.0, 1)
-            feature["depth_mm"] = None
-            feature["depth"] = "unknown: the structure fixes how far the two pass into each other, not how that is shared between them; the cut faces face each other, and which is cut from which side is not stated"
+            share = st.get("cut_share")
+            if isinstance(share, (int, float)) and not isinstance(share, bool) and 0.0 <= share <= 1.0 and feature["overlap_mm"] > 0:
+                mine_share = float(share) if mine == 0 else 1.0 - float(share)  # the share is of the first timber the meeting names
+                feature["depth_mm"] = round(mine_share * feature["overlap_mm"], 1)
+                feature["depth"] = f"stated: {mine_share:.0%} of the {feature['overlap_mm']:.0f} mm pass is cut from this piece, the rest ({feature['overlap_mm'] - feature['depth_mm']:.0f} mm) from {other_id}"
+            else:
+                feature["depth_mm"] = None
+                feature["depth"] = "unknown: the structure fixes how far the two pass into each other, not how that is shared between them; the cut faces face each other, and which is cut from which side is not stated"
         else:
             feature.update(_face_towards(s, line_id, at, pb - pa if np.linalg.norm(pb - pa) > 1e-6 else filed[line_id].path.station_at(at).depth_axis))
             feature["length_mm"] = round(st["over_m"] * 1000.0, 1) if st.get("over_m") else None
@@ -221,6 +227,18 @@ def _stated_meetings(s: Structure, found: list, line_id: str) -> tuple[list, set
                 feature["depth"] = "unknown: the meetings check finds no crossing here to lap"
         out.append(feature)
     return out, claimed
+
+
+def foot_stated(foot: dict) -> bool:
+    """Whether a foot states its detail: `{"holds": "stiff" | "pin", "what": words}`."""
+    d = foot.get("detail") if isinstance(foot, dict) else None
+    return isinstance(d, dict) and d.get("holds") in ("stiff", "pin") and isinstance(d.get("what"), str) and bool(d["what"].strip())
+
+
+def _detail_words(d) -> str:
+    if isinstance(d, dict):
+        return f"holds {'stiff' if d.get('holds') == 'stiff' else 'as a pin'}: {d.get('what')}"
+    return f"its detail {d}"
 
 
 def _features(s: Structure, found: list, line) -> tuple[list, list, list]:
@@ -233,7 +251,7 @@ def _features(s: Structure, found: list, line) -> tuple[list, list, list]:
         if isinstance(foot, dict) and foot.get("line") == lid:
             at = 0.0 if foot.get("end") == "start" else length
             feats.append({"kind": "foot", "id": foot.get("id"), "at_m": round(at, 4), "face": f"its {foot.get('end')} end", "looks": None,
-                          "detail": foot.get("detail") if foot.get("detail") is not None else "not stated"})
+                          "detail": foot.get("detail") if foot_stated(foot) else "not stated"})
     for cable in s.cables:
         if not isinstance(cable, dict):
             continue
@@ -337,13 +355,16 @@ def _feature_words(f: dict) -> str:
     face = f" on {f['face']} ({f['looks']})" if f.get("face") and f.get("looks") else (f" on {f['face']}" if f.get("face") else "")
     if f["kind"] == "foot":
         face = f" at {f['face']}"
-    what = {"meeting": lambda: f"{f['what']} with {f['with']} ({f['id']})", "foot": lambda: f"foot ({f['id']}, its detail {f.get('detail')})", "cable run": lambda: f"cable {f['id']} along it, {f.get('off_mm')} mm off",
+    what = {"meeting": lambda: f"{f['what']} with {f['with']} ({f['id']})", "foot": lambda: f"foot ({f['id']}, {_detail_words(f.get('detail'))})", "cable run": lambda: f"cable {f['id']} along it, {f.get('off_mm')} mm off",
             "cable fixing": lambda: f"fixing of cable {f['id']}", "tie": lambda: f"tie of {f['of']}", "bond": lambda: f"bond {f['id']} ({f.get('held_by')})", "sensor": lambda: f"sensor {f['id']} ({f.get('reads')})"}[f["kind"]]()
     size = []
     if f.get("length_mm") is not None:
         size.append(f"{f['length_mm']:.0f} mm long")
     if f["kind"] == "meeting" and f.get("what") == "lap":
-        size.append(f"passing {f['overlap_mm']:.0f} mm into the other, depth of cut unknown" if f.get("overlap_mm") is not None else "depth unknown")
+        if f.get("depth_mm") is not None:
+            size.append(f"passing {f['overlap_mm']:.0f} mm into the other, cut {f['depth_mm']:.0f} mm deep on this piece, {f['overlap_mm'] - f['depth_mm']:.0f} mm on {f['with']}")
+        else:
+            size.append(f"passing {f['overlap_mm']:.0f} mm into the other, depth of cut not stated" if f.get("overlap_mm") is not None else "depth of cut not stated")
     return f"{where}: {what}{face}" + (f", {', '.join(size)}" if size else "")
 
 
@@ -474,7 +495,7 @@ def schedule(s: Structure, pieces: list, folder=None) -> dict:
         for f in p["features"]:
             if f["kind"] == "meeting" and f.get("what") == "lap" and f.get("depth_mm") is None:
                 add(unknown, "lap whose depth of cut is not stated", [f"{f['id']} on {p['id']}"])
-            elif f["kind"] == "foot" and f.get("detail") in (None, "not stated"):
+            elif f["kind"] == "foot" and not isinstance(f.get("detail"), dict):
                 add(unknown, "foot whose detail is not stated", [f["id"]])
     made = [r["made"] for r in rows]
     masses = [(r["mass_kg"], r["made"]) for r in rows]

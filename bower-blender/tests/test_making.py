@@ -348,6 +348,27 @@ def test_a_made_up_set_with_nothing_unknown_to_a_maker_is_fit_to_make_from():
         assert not any("different lamella thicknesses" in x for x in said)  # both pieces take the same lamellae
 
 
+def test_a_screen_with_every_lap_cut_and_every_foot_stated_is_fit_to_make_from():
+    from test_pieces import crossed
+
+    with tempfile.TemporaryDirectory() as tmp:
+        s = crossed({**LAP, "cut_share": 0.25})
+        s.feet = [{"id": f"{m.id}.foot", "line": m.id, "end": "start", "at_m": list(m.path.anchors[0].co), "detail": {"holds": "pin", "what": "a steel shoe on a pin"}} for m in s.lines]
+        folder = _with_notes(tmp, s, [{"check": "standing.joins", "about": [], "says": "unknown", "text": "no figure"}])
+        ps = pieces.of(s, making=a_book())
+        laps = {p["id"]: next(f for f in p["features"] if f["kind"] == "meeting") for p in ps}
+        assert laps["X"]["depth_mm"] == round(0.25 * laps["X"]["overlap_mm"], 1) and laps["Y"]["depth_mm"] == round(0.75 * laps["Y"]["overlap_mm"], 1)  # the share is of the first timber named
+        sc, said = _verdict(s, folder, a_book())
+        assert sc["verdict"] == "fit to make from" and said[0] == "Fit to make from.", said
+        text = pieces.words(ps)
+        assert "foot (X.foot, holds as a pin: a steel shoe on a pin)" in text and "mm deep on this piece" in text
+        # a foot with nothing stated, or a lap with no share, is a maker's unknown again
+        s.feet[1]["detail"] = None
+        s.meetings = [LAP]
+        sc, said = _verdict(s, folder, a_book())
+        assert sc["verdict"] == "fit to ask a price of, not to make from" and "foot whose detail is not stated (Y.foot)" in said[0] and "depth of cut is not stated" in said[0], said[0]
+
+
 def test_a_set_of_several_lamella_thicknesses_says_why():
     from test_structure import small
 

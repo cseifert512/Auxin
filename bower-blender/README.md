@@ -733,6 +733,13 @@ each plant's route coloured as far as the plants' voice says it has got by then.
 paints nothing, so the look can be judged; `--plan` looks straight down over a one-metre
 grid with north marked.
 
+**A picture of a tried move.** `python -m bower.sketch <folder> --try=<n>[,<n>...]` (or
+`--try='<command>'`) draws the structure as it would be after those moves, with what it is
+now as a faint ghost and what the moves change drawn full; `--sheet` puts now and after
+side by side from one camera. Under it, the three measures that moved most, before and
+after, from the table's own try. Nothing in the folder changes. The look is the person's
+to judge, and this is how a move is judged before it is made.
+
 **Seeing it without Blender.** `python -m bower.sketch <folder> --out=<file.png>` draws the
 folder in about a second from its files alone: every line as its real swept section,
 trained stems, bonds, beds, plants and a standing figure for scale, painted with what the
@@ -857,6 +864,20 @@ carry that; an engineer and a test decide. The same folder always gives the same
 (a fixed order and a count from the model's size; `python bower/standing.py <folder>
 --spare=all` tries every timber). On a seat designed at the table: "No timber here is one
 the trees could take over: each is either spare without them or needed with them."
+
+**In what order it can be put up** (`site.order`, bower/assembly.py; a voice of its own
+since it solves as the sieve does: `python bower/assembly.py <folder>`, and
+`python -m bower.assembly <folder>` for the words). A step is one piece set in place; a
+piece may go up when it has somewhere to bear, its own foot or a stated meeting with a
+piece already up, and pieces joined in the shop go up as one lift. Each step is solved
+twice, with every foot holding stiff and with every foot a pin (a foot that states how it
+holds is taken as stated), and the order is the one that needs the fewest props on pins:
+"1. E.1 on its foot: stands (alone, moves 82 mm) if its foot holds it stiff; on a foot
+that only pins it, falls: prop it until step 3." Timber that comes later goes up in its
+year; timber that goes is a step taken away, asked in that year's bounds. The book has no
+figure for how far a part-built piece may move, so each lean is given and none judged. On
+the seat: no props with stiff feet; on pins two steps need one, and one pair of ribs
+joined only to each other never stands on pins at all.
 
 **The model an engineer is handed.** `python -m bower.engineer <folder> [--phase=<id>]
 [--bound=timber|hoped] [--out=<file.json>]` writes the very model the sieve solves, for one
