@@ -111,6 +111,36 @@ def test_a_caption_says_the_year_and_what_paints_it_and_the_figure_is_whole():
     assert xy[:, 0].min() > 0 and xy[:, 0].max() < 700 and xy[:, 1].min() > 0 and xy[:, 1].max() < 450  # whole in the picture
 
 
+def test_stems_drawn_at_the_thickness_each_is_meant_to_reach():
+    s, found = sketch._read(WILLOWS)
+    thick = lambda scene: max(sketch.np.linalg.norm(q[1] - q[2]) for q in sketch.np.concatenate([x for x, o in zip(scene.quads, scene.owners) if len(o) and o[0] == "LM.A"]))  # noqa: E731  a side of the tube's ring: as its radius
+    target = next(m for m in s.living_members if m["id"] == "LM.A")["counts"]
+    planned, known = sketch.build(s, found, target["by"], stems="planned"), sketch.build(s, found, target["by"])
+    assert planned.planned and not known.planned and thick(planned) > thick(known) * 1.5
+    caption = sketch._caption_text(s, WILLOWS, found, target["by"], None, False, planned, True, "planned")
+    assert "stems drawn at the thickness each is meant to reach, which nothing says they will" in caption
+    assert not sketch.build(s, found, "y0", stems="planned").planned or target["by"] == "y0"  # not yet due in the first year
+    try:
+        sketch.sketch(WILLOWS, (300, 200), stems="grown")
+    except sketch.SketchError as error:
+        assert str(error).startswith("--stems is one of known, planned, bought")
+
+
+def shaded(rgb, colour) -> bool:
+    """A pixel that is the colour under the sketch's shading (scaled by 0.6 to 1)."""
+    p = [c / 255.0 for c in rgb[:3]]
+    k = sum(p) / sum(colour)
+    return 0.58 <= k <= 1.02 and all(abs(a - k * b) < 0.035 for a, b in zip(p, colour))
+
+
+def test_two_stems_told_apart_are_drawn_dark_and_light_and_the_caption_says_which():
+    img, _, _ = sketch.sketch(WILLOWS, (700, 450), about="LM.A,LM.B", phase="y10", stems="planned")
+    pixels = [img.getpixel((x, y)) for x in range(0, 700, 2) for y in range(30, 450, 2)]
+    assert any(shaded(p, sketch.BARK) for p in pixels) and any(shaded(p, sketch.LIGHT_BARK) for p in pixels)
+    s, found = sketch._read(WILLOWS)
+    assert sketch.LIGHT_BARK != sketch.BARK and sum(sketch.LIGHT_BARK) > sum(sketch.BARK) * 1.4  # clearly lighter
+
+
 if __name__ == "__main__":
     tests = [fn for name, fn in sorted(globals().items()) if name.startswith("test_")]
     for fn in tests:

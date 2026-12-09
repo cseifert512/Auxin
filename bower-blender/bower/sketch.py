@@ -1,7 +1,7 @@
 """A sketch of a structure folder in about a second, with no Blender: a picture an agent at the table can look at after any move.
 
     python -m bower.sketch <folder> --out=<file.png> [--view=<id>] [--from=<azimuth,elevation>]
-        [--about=<id>] [--phase=<id>] [--check=<id>] [--marks] [--size=1400x900]
+        [--about=<id>] [--note=<n>] [--phase=<id>] [--check=<id>] [--marks] [--stems=known|planned|bought] [--size=1400x900]
     python -m bower.sketch <folder> --turn=<n> --out=<stem> [--sheet] [the same choices]
 
 It needs Pillow and numpy (Blender's own Python has numpy but not Pillow: run it from the
@@ -15,7 +15,10 @@ there is one):
                  the line as filed, the frames meetings.py measures, so a twist reads
     cables       thin lines
     stems        round tubes at their thickness in the year shown: the notes' `stems` where
-                 they give one, else the stock, as the window draws them
+                 they give one, else the stock, as the window draws them (--stems=known); with
+                 --stems=planned at the target each is meant to reach by then (its counts), the
+                 default with --marks --check=room.stems or a --note on a room note, since that
+                 is the thickness those notes are about; with --stems=bought, as bought
     bonds        bands where their two ends meet, as the window draws them
     beds, plants beds as discs on the ground; each plant a small green mark at its bed
     sensors      small blue marks
@@ -66,6 +69,7 @@ STEM_UNSIZED_MM = 4.0
 
 TIMBER = (0.87, 0.84, 0.77)  # a pale neutral
 BARK = (0.45, 0.31, 0.19)  # a bark brown
+LIGHT_BARK = (0.80, 0.66, 0.48)  # a clearly lighter bark: the second of two stems told apart
 BED = (0.55, 0.45, 0.36)
 PLANT = (0.20, 0.55, 0.22)
 SENSOR = (0.15, 0.40, 0.85)
@@ -76,6 +80,7 @@ SKY = (0.975, 0.975, 0.965)
 GROUND = (0.915, 0.92, 0.895)
 LIGHT = (-0.35, -0.55, 0.76)  # from high in the south-west
 GHOST_ALPHA = 0.22
+RIM = 2  # a face edged only where it turns away from the eye: an outline
 LETTER_WORD = {"f": "fine", "c": "costs", "n": "no", "u": "unknown"}
 STEP_M = 0.1  # how far apart a line's stations are drawn
 STEM_STEP_M = 0.1
@@ -85,6 +90,7 @@ BEARINGS = ((0, "north"), (45, "north-east"), (90, "east"), (135, "south-east"),
 STRIP_ROW_PX = 22
 LABEL_WAYS = (-90, -60, -120, -30, -150, 0, 180, 30, 150, 60, 120, 90, -75, -105, -45, -135)  # where a label is moved to, degrees from the right, the picture's y downward
 TEXT_CHARS = 70
+ROOM_CHECK = "room.stems"  # bower/room.py's check, whose notes judge each stem at the thickness it is meant to reach
 
 
 class SketchError(ValueError):
@@ -100,6 +106,7 @@ class _Scene:
     def __init__(self):
         self.quads, self.colours, self.out, self.edged, self.ghost, self.owners = [], [], [], [], [], []
         self.unsized = []  # stems drawn as bought because nothing gives their thickness in the year shown
+        self.planned = []  # stems drawn at the thickness each is meant to reach
         self.segments = []  # (a, b, colour)
         self.over = []  # (a, b, colour): lines laid over everything, as the window lays one over a painted stem
         self.points = {}  # thing id -> list of points
@@ -113,14 +120,21 @@ class _Scene:
         self.quads.append(corners)
         self.colours.append(np.broadcast_to(np.asarray(colours, dtype=float), (k, 3)))
         self.out.append(outward)
-        self.edged.append(np.full(k, edged))
+        self.edged.append(np.full(k, int(edged)))
         self.ghost.append(np.full(k, ghost))
         self.owners.append(np.full(k, "" if owner is None else str(owner), dtype=object))
 
     def arrays(self):
         if not self.quads:
-            return np.zeros((0, 4, 3)), np.zeros((0, 3)), np.zeros((0, 3)), np.zeros(0, bool), np.zeros(0, bool), np.zeros(0, dtype=object)
+            return np.zeros((0, 4, 3)), np.zeros((0, 3)), np.zeros((0, 3)), np.zeros(0, int), np.zeros(0, bool), np.zeros(0, dtype=object)
         return tuple(np.concatenate(x) for x in (self.quads, self.colours, self.out, self.edged, self.ghost, self.owners))
+
+    def recolour(self, owner: str, colour):
+        """One thing's faces in one colour, with a thin dark edge along its outline."""
+        for k, o in enumerate(self.owners):
+            if len(o) and o[0] == owner:
+                self.colours[k] = np.broadcast_to(np.asarray(colour, dtype=float), (len(o), 3))
+                self.edged[k] = np.full(len(o), RIM)
 
     def fade_all_but(self, keep: set):
         """Everything that is not one of `keep` made a ghost."""
@@ -242,7 +256,23 @@ def _thickness(s: Structure, found: dict | None, phase: str | None, member: dict
     return structure.stock_diameter_mm(s, member), isinstance(said, dict) and said.get("from") == "stock"
 
 
-def build(s: Structure, found: dict | None = None, phase: str | None = None, check: str | None = None) -> _Scene:
+STEMS = ("known", "planned", "bought")  # how thick the stems are drawn: as the notes know them for the year (else as bought), at the target each is meant to reach by then, or as bought
+
+
+def _planned(s: Structure, member: dict, phase: str | None) -> float | None:
+    """The thickness a stem is meant to reach (its counts target), where that is due at or before the year shown; else None."""
+    counts = member.get("counts")
+    d = counts.get("diameter_mm") if isinstance(counts, dict) else None
+    if not isinstance(d, (int, float)) or isinstance(d, bool) or d <= 0:
+        return None
+    years = structure.phase_years(s)
+    by = counts.get("by")
+    if phase in years and by in years and years[by] > years[phase]:
+        return None
+    return float(d)
+
+
+def build(s: Structure, found: dict | None = None, phase: str | None = None, check: str | None = None, stems: str = "known") -> _Scene:
     """Everything the sketch draws, for the year `phase` and the paint of `check` (all checks where None)."""
     scene = _Scene()
     paint = _paint(found, phase, check)
@@ -298,6 +328,12 @@ def build(s: Structure, found: dict | None = None, phase: str | None = None, che
         if not isinstance(member, dict) or not isinstance(member.get("id"), str):
             continue
         d, told = _thickness(s, found, phase, member)
+        planned = _planned(s, member, phase) if stems == "planned" else None
+        if stems == "bought":
+            d, told = structure.stock_diameter_mm(s, member), True
+        elif planned is not None:
+            d, told = planned, True
+            scene.planned.append(member["id"])
         if not told:
             scene.unsized.append(member["id"])
         diameters[member["id"]] = d
@@ -610,6 +646,9 @@ def draw(scene: _Scene, cam: Camera, s: Structure, ground: bool = True) -> "Imag
         light = np.asarray(LIGHT) / np.linalg.norm(LIGHT)
         fills = np.clip(colours * (0.62 + 0.38 * np.clip(normals @ light, 0.0, 1.0))[:, None], 0, 1)
         depth = z.mean(axis=1)
+        eye = (cam.location - centres) if cam.ortho_m is None else -cam.forward[None, :]
+        eye = eye / np.maximum(np.linalg.norm(eye, axis=1, keepdims=True), 1e-12)
+        rim = np.abs(np.einsum("ij,ij->i", normals, eye)) < 0.4  # nearly edge-on: the outline
         f255, e255 = (fills * 255).astype(int), (fills * 0.62 * 255).astype(int)
         ghosts = np.nonzero(keep & ghost)[0]
         if len(ghosts):  # behind everything, faint
@@ -630,9 +669,9 @@ def draw(scene: _Scene, cam: Camera, s: Structure, ground: bool = True) -> "Imag
             if kind == 0:
                 corners = [tuple(p) for p in xy[i]]
                 pen.polygon(corners, fill=tuple(f255[i]))
-                if edged[i]:
-                    pen.line([corners[0], corners[1]], fill=tuple(e255[i]), width=2)
-                    pen.line([corners[2], corners[3]], fill=tuple(e255[i]), width=2)
+                if edged[i] == 1 or (edged[i] == RIM and rim[i]):
+                    pen.line([corners[0], corners[1]], fill=tuple(e255[i]) if edged[i] == 1 else (40, 28, 18), width=2)
+                    pen.line([corners[2], corners[3]], fill=tuple(e255[i]) if edged[i] == 1 else (40, 28, 18), width=2)
             else:
                 pen.line([tuple(sxy[i][0]), tuple(sxy[i][1])], fill=_rgb(scene.segments[i][2]), width=3)
     if scene.over:
@@ -797,7 +836,7 @@ def _marks(found: dict | None, about: str | None, check: str | None = None, whol
     for note in (found or {}).get("notes", []):
         if not isinstance(note, dict) or not isinstance(note.get("at"), list) or len(note["at"]) != 3:
             continue
-        if (about is not None and about not in note.get("about", [])) or (check is not None and note.get("check") != check):
+        if (about is not None and not set(about.split(",")) & set(note.get("about", []))) or (check is not None and note.get("check") != check):
             continue
         word = "measure" if note.get("measure") else note.get("says", "unknown")
         out.append((len(out) + 1, note["at"], word, " ".join(str(note.get("text", "")).split())))
@@ -805,7 +844,7 @@ def _marks(found: dict | None, about: str | None, check: str | None = None, whol
     return notes if whole else out
 
 
-def _caption_text(s: Structure, folder, found: dict | None, year: str | None, check: str | None, painted: bool, scene: _Scene, figure: bool) -> str:
+def _caption_text(s: Structure, folder, found: dict | None, year: str | None, check: str | None, painted: bool, scene: _Scene, figure: bool, stems: str = "known") -> str:
     said = [Path(folder).name if folder else s.name]
     if year:
         phase = next(p for p in s.phases if isinstance(p, dict) and p.get("id") == year)
@@ -817,6 +856,10 @@ def _caption_text(s: Structure, folder, found: dict | None, year: str | None, ch
         said.append(f"painted by: {asks}" + ("" if painted else " (it paints nothing: its notes are the marks)"))
     else:
         said.append("painted by: everything the checks say" if painted else "not painted")
+    if scene.planned:
+        said.append("stems drawn at the thickness each is meant to reach, which nothing says they will")
+    elif stems == "bought" and s.living_members:
+        said.append("stems drawn as bought")
     if scene.unsized and year:
         y = structure.phase_years(s).get(year)
         some = "stems" if len(scene.unsized) == len([m for m in s.living_members if isinstance(m, dict)]) else f"{len(scene.unsized)} stems"
@@ -840,7 +883,7 @@ def _about_camera(scene: _Scene, target, keep: set, size, bearing=None, fill: fl
 
 def sketch(folder, size=(1400, 900), view: str | None = None, bearing: tuple | None = None, about: str | None = None,
            phase: str | None = None, check: str | None = None, marks: bool = False, note: int | None = None,
-           s: Structure | None = None, found: dict | None = None, nth: int = 0):
+           s: Structure | None = None, found: dict | None = None, nth: int = 0, stems: str | None = None):
     """One picture of a folder, as the command draws it: (the image, its camera, what was said of the camera). `nth` picks the next least hidden bearing for --about."""
     if Image is None:
         raise SketchError("bower.sketch needs Pillow, which this Python does not have: pip install pillow")
@@ -855,25 +898,40 @@ def sketch(folder, size=(1400, 900), view: str | None = None, bearing: tuple | N
     elif bearing is None and about is None and views:
         chosen = next(iter(views.values()))
     year = _phase(s, phase, chosen)
-    scene = build(s, found, year, check)
-    painted = bool(_paint(found, year, check))
-    if about is not None and about not in scene.points:
-        raise SketchError(f"Nothing in this structure called {about!r} can be drawn: give the id of a line, cable, stem, bond, bed, plant, sensor or module.")
     shown = _marks(found, about, check) if marks or note is not None else []
     if note is not None and not any(n == note for n, _, _, _ in shown):
         raise SketchError(f"There is no note {note} with a place" + (f" about {about}" if about else "") + (f": the notes are numbered 1 to {len(shown)}." if shown else ": none has one."))
+    if stems is None:  # the room check's notes are about the thickness each stem is meant to reach: drawn at that
+        of_note = _marks(found, about, check, whole=True)[note - 1].get("check") if note is not None else None
+        stems = "planned" if (marks and check == ROOM_CHECK) or of_note == ROOM_CHECK else "known"
+    if stems not in STEMS:
+        raise SketchError(f"--stems is one of {', '.join(STEMS)}, not {stems!r}")
+    scene = build(s, found, year, check, stems)
+    painted = bool(_paint(found, year, check))
+    abouts = about.split(",") if about else []
+    for one in abouts:
+        if one not in scene.points:
+            raise SketchError(f"Nothing in this structure called {one!r} can be drawn: give the id of a line, cable, stem, bond, bed, plant, sensor or module.")
+    stems_of = {m.get("id") for m in s.living_members if isinstance(m, dict)}
+    pair = [x for x in abouts if x in stems_of] if len(abouts) == 2 else []
+    if note is not None:
+        pair = [x for x in _marks(found, about, check, whole=True)[note - 1].get("about", []) if x in stems_of]
+    pair = pair[:2] if len(pair) >= 2 else []
+    if pair:  # two stems told apart: the first in bark, the second lighter, each with its thin dark edge
+        scene.recolour(pair[0], BARK)
+        scene.recolour(pair[1], LIGHT_BARK)
     around = None
     if chosen is not None:
         cam, said = _from_view(chosen, size), f"the view {chosen.get('id')}"
     elif about is not None:
-        keep = _touching(s, found, about) | {about}
-        target = _points(scene, {about})
+        keep = set(abouts).union(*(_touching(s, found, one) for one in abouts))
+        target = _points(scene, set(abouts))
         if note is not None:
             at = np.asarray(next(a for n, a, _, _ in shown if n == note), dtype=float)
             near = target[np.linalg.norm(target - at, axis=1) < 1.0]
             target = np.vstack([near, [at + d for d in np.eye(3) * 0.4], [at - d for d in np.eye(3) * 0.4]])
             keep |= set(_marks(found, about, check, whole=True)[note - 1].get("about", []))  # what the note is about is kept whole too
-        cams = _about_camera(scene, target, keep, size, bearing)
+        cams = _about_camera(scene, target, set(abouts) | set(pair), size, bearing)  # least hidden by anything else, its own timber too
         hidden, b, cam = cams[min(nth, len(cams) - 1)]
         name = min(BEARINGS, key=lambda bn: min(abs(bn[0] - b), 360 - abs(bn[0] - b)))[1]
         said = f"{about}{f' at note {note}' if note is not None else ''} from the {name}"
@@ -896,12 +954,12 @@ def sketch(folder, size=(1400, 900), view: str | None = None, bearing: tuple | N
         scene.merge(fig)
     img = draw(scene, cam, s)
     gone = _labels(img, cam, [(n, at, word) for n, at, word, _ in shown])[0] if marks else []
-    _caption(img, _caption_text(s, folder, found, year, check, painted, scene, fig is not None))
+    _caption(img, _caption_text(s, folder, found, year, check, painted, scene, fig is not None, stems) + (f"; {pair[0]} dark, {pair[1]} light" if pair else ""))
     if painted:
         words = ["fine", "costs", "no", "unknown"] + (["measure"] if any(w == "measure" for _, _, w, _ in shown) else [])
         img = _legend(img, words)
     if marks:
-        img = _strip(img, [(n, word, _lead(text, about)) for n, _, word, text in shown], gone)
+        img = _strip(img, [(n, word, _lead(text, abouts[0] if len(abouts) == 1 else None)) for n, _, word, text in shown], gone)
     return img, cam, f"{said}, {('year ' + str(structure.phase_years(s).get(year))) if year else 'no phases'}"
 
 
@@ -955,7 +1013,7 @@ def main(argv) -> int:
         return 1
     args = [a for a in argv if not a.startswith("--")]
     opts = dict((a[2:].split("=", 1) + [""])[:2] for a in argv if a.startswith("--"))
-    known = {"out", "view", "from", "about", "phase", "check", "marks", "size", "turn", "sheet", "note"}
+    known = {"out", "view", "from", "about", "phase", "check", "marks", "size", "turn", "sheet", "note", "stems"}
     wrong = sorted(set(opts) - known)
     if len(args) != 1 or "out" not in opts or wrong:
         print(__doc__.split("\n\n")[1] if not wrong else f"bower.sketch does not know {', '.join('--' + w for w in wrong)}.")
@@ -976,7 +1034,7 @@ def main(argv) -> int:
                 note = int(opts["note"])
             except ValueError:
                 raise SketchError(f"--note is the number of a note as the marks number them, not {opts['note']!r}") from None
-        choices = {"about": opts.get("about") or None, "phase": opts.get("phase") or None, "check": opts.get("check") or None, "marks": "marks" in opts, "note": note}
+        choices = {"about": opts.get("about") or None, "phase": opts.get("phase") or None, "check": opts.get("check") or None, "marks": "marks" in opts, "note": note, "stems": opts.get("stems") or None}
         if "sheet" in opts and not opts.get("turn") and choices["about"]:
             opts["turn"] = "4"  # four close views of the thing
         if opts.get("turn"):
