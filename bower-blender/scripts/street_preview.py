@@ -51,8 +51,10 @@ def faces_of(members, spacing: float):
     return out
 
 
-def panel(faces, view: str, width: float, height: float, light):
+def panel(faces, view: str, width: float, height: float, light=None):
     toward, right, up = camera(*VIEWS[view])
+    if light is None:  # from over the viewer's left shoulder, so the faces in view are lit in every view
+        light = unit(tuple(0.7 * t + 0.35 * r - 0.6 * u for t, r, u in zip(toward, right, up)))
     drawn = []
     for corners, tone in faces:
         n = cross(sub(corners[1], corners[0]), sub(corners[2], corners[0]))
@@ -93,12 +95,11 @@ def main():
     spec = street.load(args.spec)
     members, joints, report = street.build(spec)
     faces = faces_of(members, args.spacing) + street.preview_faces(spec, members, report)
-    light = unit((0.45, -0.35, -0.82))  # the way the light travels: from upper left, behind the viewer
     views = args.views.split(",")
     w = h = args.size
     body = []
     for k, view in enumerate(views):
-        body.append(f'<g transform="translate({k * w},0)">{panel(faces, view, w, h, light)}</g>')
+        body.append(f'<g transform="translate({k * w},0)">{panel(faces, view, w, h)}</g>')
     families = {}
     for m in members:
         families[m.family] = families.get(m.family, 0) + 1
