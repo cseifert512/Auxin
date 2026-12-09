@@ -199,3 +199,278 @@ test('a structure with no plants gives a valid answer with nothing to say', () =
   assert.deepEqual(e.paint, {});
   for (const c of e.checks) assert.deepEqual(c.plants, { fine: 0, costs: 0, no: 0, unknown: 0 });
 });
+
+// --- trees trained along the timber -------------------------------------------------------------
+//
+// On a copy of releases/crossed-willows-v1 (two white willows, each trained along a rib, one bond where they
+// cross), made in a temp folder: a release is never edited. Each word is checked against the library's own
+// questions asked directly.
+
+const release = resolve(here, '../../releases/crossed-willows-v1');
+const living = await import(pathToFileURL(join(core, 'living', 'questions.ts')).href);
+const { thickFound, thickWord } = await import(pathToFileURL(voice).href);
+const observationsOf = (id) => json(join(horti, 'species', id, 'observations.json')).observations;
+
+function copyOfRelease(change = (s) => s) {
+  const f = mkdtempSync(join(tmpdir(), 'plants-voice-trees-'));
+  copyFileSync(join(release, 'centrelines.json'), join(f, 'centrelines.json'));
+  const s = change(json(join(release, 'structure.json')));
+  writeFileSync(join(f, 'structure.json'), `${JSON.stringify(s, null, 1)}\n`);
+  return f;
+}
+
+let willows;
+let willowsOut;
+const made = [];
+before(() => {
+  willows = copyOfRelease();
+  made.push(willows);
+  willowsOut = run(willows);
+});
+after(() => {
+  for (const f of made) rmSync(f, { recursive: true, force: true });
+});
+
+/** A note's answer and every sentence of what it rests on. */
+const whole = (n) => [n.text, ...(n.more ?? [])].join(' ');
+
+const one = (out, check, about, phase) => {
+  const found = out.notes.filter((n) => n.check === check && n.about.includes(about) && (phase === undefined || n.phase === phase));
+  assert.equal(found.length, 1, `one ${check} note about ${about}`);
+  return found[0];
+};
+
+test('a trained willow is not asked a climber\'s questions, and nothing about it reads fine for holding on or reaching', () => {
+  for (const n of willowsOut.notes) assert.ok(!['plants.hold', 'plants.reach'].includes(n.check), JSON.stringify(n));
+  for (const c of willowsOut.checks.filter((x) => x.plants)) assert.equal(c.plants.fine, 0);
+  assert.deepEqual(willowsOut.checks.map((c) => c.id), ['living.held', 'living.reach', 'living.bend', 'living.thick', 'living.carries', 'bond.join']);
+  for (const c of willowsOut.checks.filter((x) => x.id.startsWith('living.'))) assert.equal(Object.values(c.stems).reduce((a, b) => a + b, 0), 2, c.id);
+  assert.equal(Object.values(willowsOut.checks.at(-1).bonds).reduce((a, b) => a + b, 0), 1);
+});
+
+test('held: each willow is tied in, costs, with its ties counted from the structure', () => {
+  const s = json(join(release, 'structure.json'));
+  for (const mem of s.living_members) {
+    const n = one(willowsOut, 'living.held', mem.id);
+    assert.equal(n.says, 'costs');
+    assert.equal(n.figures.ties, Math.ceil(mem.length_m / mem.tie_every_m - 1e-9));
+    assert.match(n.text, /let out as it thickens/);
+    assert.ok(n.rests_on.some((f) => f.id === `${mem.id}.tie_every_m` && f.value === mem.tie_every_m));
+  }
+});
+
+test('reach: the stock is shorter than the stem to the end of its run, and the library has no leader growth, so unknown', () => {
+  const s = json(join(release, 'structure.json'));
+  const led = living.howFarLed({ taxonId: 'salix-alba' }, observationsOf('salix-alba'));
+  for (const mem of s.living_members) {
+    const plant = s.plants.find((p) => p.id === mem.plant);
+    const bed = s.beds.find((b) => b.id === plant.bed);
+    const toEnd = Math.hypot(...bed.at_m.map((v, i) => v - mem.points_m[0][i])) + mem.length_m;
+    const n = one(willowsOut, 'living.reach', mem.id);
+    assert.ok(Math.abs(n.figures.to_end_m - toEnd) < 1e-3, `${n.figures.to_end_m} against ${toEnd}`);
+    assert.ok(plant.stock.length_m < toEnd);
+    assert.equal(led.known, false);
+    assert.equal(n.says, 'unknown');
+    assert.ok(whole(n).includes(led.why.replace('salix-alba', 'Salix alba')), whole(n));
+  }
+});
+
+test('bend: the library has no least bend for a willow of the stock\'s thickness, so unknown, with the run\'s tightest bend', () => {
+  const a = living.howTightBend({ taxonId: 'salix-alba', stemDiameterMm: 30 }, observationsOf('salix-alba'));
+  assert.equal(a.known, false);
+  const n = one(willowsOut, 'living.bend', 'LM.A');
+  assert.equal(n.says, 'unknown');
+  assert.equal(n.figures.tightest_bend_m, 8.5);
+});
+
+test('thick: one note for each member, at the phase it must count by; a median at the foot gives neither fine nor no', () => {
+  for (const id of ['LM.A', 'LM.B']) {
+    const n = one(willowsOut, 'living.thick', id);
+    assert.equal(n.phase, 'y10');
+    assert.equal(n.says, 'unknown');
+    assert.match(whole(n), /median of 17/);
+    assert.match(whole(n), /neither fine nor no/);
+    assert.match(whole(n), /observed in containers, asked in the ground/);
+    const fromLibrary = n.rests_on.filter((f) => f.id.startsWith('salix-alba.'));
+    assert.ok(fromLibrary.length > 0 && fromLibrary.every((f) => f.status === 'guess'), 'grown otherwise: taken as guesses');
+    assert.equal(n.figures.ends[0].known, true);
+    assert.equal(n.figures.ends[1].known, false, 'up the stem nothing answers');
+  }
+});
+
+test('join: willow has been seen joined to willow, how often a join takes is not known, so unknown, with the building side\'s gap and angle', () => {
+  const n = one(willowsOut, 'bond.join', 'BD.1');
+  const a = living.haveJoined({ taxonA: 'salix-alba', taxonB: 'salix-alba', method: 'crossed', heldBy: 'tied', bark: 'left' }, observationsOf('salix-alba'));
+  assert.equal(a.value.seen, 'yes');
+  assert.equal(a.value.shareTaken, null);
+  assert.equal(n.says, 'unknown');
+  assert.match(whole(n), /0 mm between the barks/);
+  assert.match(whole(n), /74 degrees/);
+  assert.match(whole(n), /"tested by y10" has no measurement behind it/);
+});
+
+test('carries: one unknown note about every living member, with the green wood figures and a relative\'s named as such', () => {
+  const n = one(willowsOut, 'living.carries', 'LM.A');
+  assert.equal(n.says, 'unknown');
+  assert.ok(n.about.includes('LM.B'));
+  const w = n.figures.green_wood['salix-alba'];
+  assert.ok(w.own.length >= 1 && w.own.every((f) => ['measured', 'book', 'given', 'guess'].includes(f.status) && typeof f.read === 'boolean'));
+  assert.ok(w.relatives.length >= 1 && w.relatives.every((f) => typeof f.relative === 'string'));
+});
+
+test('paint, paint by phase and stems: each member painted along its points, each bond one letter, the foot at every phase', () => {
+  const s = json(join(release, 'structure.json'));
+  for (const mem of s.living_members) {
+    assert.equal(willowsOut.paint[mem.id].says.length, mem.points_m.length);
+    assert.equal(willowsOut.paint_by_phase.y10[mem.id].says.length, mem.points_m.length);
+    assert.match(willowsOut.paint[mem.id].says, /^[fcnu]+$/);
+    assert.deepEqual(Object.keys(willowsOut.stems[mem.id]), s.phases.map((p) => p.id));
+    for (const p of s.phases.filter((x) => x.year > 0)) {
+      const a = living.howThick({ taxonId: 'salix-alba', seasonsSincePlanting: p.year, stock: { diameterMm: 30, ageYears: 3 }, grown: { rootedIn: 'ground', support: 'led_and_tied', cut: 'not_cut', joined: 'joined' }, alongM: 0 }, observationsOf('salix-alba'));
+      const st = willowsOut.stems[mem.id][p.id];
+      assert.equal(st.from, a.known ? 'observed' : null);
+      assert.equal(st.low_mm, a.known ? a.value.low.value : null);
+    }
+  }
+  assert.deepEqual(willowsOut.paint['BD.1'], { step_m: 0, says: 'u' });
+  // year 0: the stem is its stock
+  for (const mem of s.living_members) {
+    const plant = s.plants.find((p) => p.id === mem.plant);
+    assert.deepEqual(willowsOut.stems[mem.id].y0, { low_mm: plant.stock.diameter_mm, high_mm: plant.stock.diameter_mm, from: 'stock' });
+  }
+  assert.deepEqual(Object.keys(willowsOut.paint_by_phase), ['y10']);
+});
+
+test('the thickness rule: only the ends of a measured range of stems give fine or no', () => {
+  const foot = observationsOf('salix-alba').find((o) => o.quantity === 'stem_diameter' && o.at.from === 'ground');
+  const ranged = { ...foot, id: 'salix-alba.test.range', statistic: 'range', value: [85, 95], n: 12 };
+  const ask = (observations, targetMm) => thickFound({
+    questions: living, taxonId: 'salix-alba', name: 'Salix alba', observations,
+    stock: { diameterMm: 30, ageYears: 3 }, grown: { rootedIn: 'ground', support: 'led_and_tied', cut: 'not_cut', joined: 'joined' },
+    phase: { id: 'y10', year: 10 }, targetMm, ends: [{ where: 'at the foot', alongM: 0.05 }, { where: 'a little up', alongM: 0.2 }],
+  });
+  assert.equal(ask([ranged], 80).says, 'fine');
+  assert.equal(ask([ranged], 100).says, 'no');
+  assert.equal(ask([ranged], 90).says, 'unknown');
+  assert.equal(ask([foot], 80).says, 'unknown', 'a median above the target');
+  assert.equal(ask([foot], 200).says, 'unknown', 'a median below the target');
+  assert.equal(thickWord([], 80), 'unknown');
+  // one end unknown: never fine
+  const upTheStem = thickFound({ questions: living, taxonId: 'salix-alba', observations: [ranged], stock: { diameterMm: 30, ageYears: 3 }, grown: { rootedIn: 'ground', support: 'led_and_tied', cut: 'not_cut', joined: 'joined' }, phase: { id: 'y10', year: 10 }, targetMm: 80, ends: [{ where: 'at the foot', alongM: 0.05 }, { where: 'up', alongM: 3 }] });
+  assert.equal(upTheStem.says, 'unknown');
+});
+
+test('a plant that does not climb, is given nothing and has nothing trained reads unknown, never fine', () => {
+  const f = copyOfRelease((s) => ({ ...s, living_members: [], bonds: [] }));
+  made.push(f);
+  const out2 = run(f);
+  for (const check of ['plants.hold', 'plants.reach']) {
+    const n = noteFor(out2, check, 'PL.A');
+    assert.equal(n.says, 'unknown');
+    assert.match(n.text, /nothing is asked of it/);
+  }
+  for (const c of out2.checks) assert.deepEqual(c.plants, { fine: 0, costs: 0, no: 0, unknown: 2 });
+});
+
+test('a climber beside trained trees gets the same answers as without them', () => {
+  const climber = { id: 'PL.C', taxon: 'wisteria-sinensis', bed: 'bed.A', climbs: ['R.A'] };
+  const withTrees = copyOfRelease((s) => ({ ...s, plants: [...s.plants, climber] }));
+  const alone = copyOfRelease((s) => ({ ...s, plants: [climber], living_members: [], bonds: [] }));
+  made.push(withTrees, alone);
+  const [a, b] = [run(withTrees), run(alone)];
+  for (const check of ['plants.hold', 'plants.reach']) {
+    const [x, y] = [noteFor(a, check, 'PL.C'), noteFor(b, check, 'PL.C')];
+    assert.equal(x.says, y.says);
+    assert.equal(x.text, y.text);
+  }
+  assert.equal(a.paint['R.A'].says, b.paint['R.A'].says);
+});
+
+// --- a grown run beside the folder (npm run bonds), read only for the state it was grown from ---------------------
+//
+// Developed against the committed scenes/crossed-willows-v1/bonds/bonds.json: a copy of it is stamped with the
+// temp folder's state, which stands in for a run grown from that folder. Nothing is grown here.
+
+const committedRun = resolve(here, '../scenes/crossed-willows-v1/bonds/bonds.json');
+const { speak, state: stateOfFolder, grownWord } = await import(pathToFileURL(voice).href);
+
+function grownBeside(folder, of) {
+  const f = join(folder, 'grown-bonds.json');
+  const r = json(committedRun);
+  if (of === undefined) delete r.of;
+  else r.of = of;
+  writeFileSync(f, JSON.stringify(r));
+  return f;
+}
+
+test('a grown run for this very state adds a second figure, a guess, and gives the word a median could not', async () => {
+  const f = copyOfRelease();
+  made.push(f);
+  const out2 = await speak(f, null, { grown: grownBeside(f, stateOfFolder(f)) });
+  const r = json(committedRun);
+  for (const id of ['LM.A', 'LM.B']) {
+    const n = one(out2, 'living.thick', id);
+    const row = r.members.find((x) => x.id === id).phases.find((p) => p.phase === 'y10');
+    const g = { foot: { low: row.foot.low, high: row.foot.high }, bonds: row.bonds.map((b) => ({ id: b.id, low: b.low, high: b.high })) };
+    assert.equal(n.says, grownWord(g, 80));
+    assert.match(whole(n), /As grown by the simulator for this state of the folder/);
+    assert.match(whole(n), /rests on a guess/);
+    const grownFigures = n.rests_on.filter((x) => x.id.startsWith(`grown.${id}.y10.`));
+    assert.equal(grownFigures.length, 1 + g.bonds.length);
+    assert.ok(grownFigures.every((x) => x.status === 'guess'));
+    for (const p of r.members.find((x) => x.id === id).phases) {
+      if (p.foot) assert.deepEqual(out2.stems[id][p.phase], { low_mm: Math.round(p.foot.low * 10) / 10, high_mm: Math.round(p.foot.high * 10) / 10, from: 'grown' });
+    }
+  }
+  assert.equal(grownWord({ foot: { low: 85, high: 90 }, bonds: [] }, 80), 'fine');
+  assert.equal(grownWord({ foot: { low: 85, high: 90 }, bonds: [{ id: 'b', low: 40, high: 45 }] }, 80), 'no');
+  assert.equal(grownWord({ foot: { low: 75, high: 85 }, bonds: [] }, 80), 'unknown');
+});
+
+test('a grown run for another state, or one that does not say its state, answers nothing and is said to exist', async () => {
+  const f = copyOfRelease();
+  made.push(f);
+  for (const [of, words] of [['0'.repeat(64), /for an earlier state of this folder/], [undefined, /does not say which state/]]) {
+    const out2 = await speak(f, null, { grown: grownBeside(f, of) });
+    const n = one(out2, 'living.thick', 'LM.A');
+    assert.equal(n.says, 'unknown');
+    assert.match(whole(n), words);
+    assert.ok(!n.rests_on.some((x) => x.id.startsWith('grown.')));
+    assert.ok(Object.values(out2.stems['LM.A']).every((st) => st.from !== 'grown'));
+  }
+});
+
+test('a stem is painted by its reach and its bend only: being tied in is upkeep, not a judgement of the shape', () => {
+  for (const id of ['LM.A', 'LM.B']) {
+    const [reach, bend] = [one(willowsOut, 'living.reach', id), one(willowsOut, 'living.bend', id)];
+    assert.equal(reach.says, 'unknown');
+    assert.equal(bend.says, 'unknown');
+    assert.match(willowsOut.paint[id].says, /^u+$/, 'no amber from living.held');
+  }
+  // a stem with no tightest bend and a stock as long as its run reads fine along its whole length
+  const f = copyOfRelease((s) => {
+    s.living_members = s.living_members.map((mem) => ({ ...mem, tightest_bend_m: null }));
+    s.plants = s.plants.map((p) => ({ ...p, stock: { ...p.stock, length_m: 10 } }));
+    return s;
+  });
+  made.push(f);
+  const out2 = run(f);
+  assert.equal(one(out2, 'living.held', 'LM.A').says, 'costs');
+  assert.match(out2.paint['LM.A'].says, /^f+$/);
+});
+
+test('a note says its answer in a sentence or two; what it rests on is in more, nothing dropped', () => {
+  const ours = willowsOut.notes.filter((n) => n.check.startsWith('living.') || n.check === 'bond.join');
+  for (const n of ours) {
+    const sentences = n.text.split(/(?<=[.])\s+(?=[A-Z])/).length;
+    assert.ok(sentences <= 3 && n.text.length <= 260, `${n.check}: ${n.text}`);
+    assert.ok(n.more === undefined || (Array.isArray(n.more) && n.more.every((x) => typeof x === 'string' && x.length)), n.check);
+  }
+  const thick = one(willowsOut, 'living.thick', 'LM.A');
+  assert.match(thick.text, /^By year 10 \(y10\) it must be 80 mm\. Stems of this kind measured 92 to 98 mm at the foot, but those are middle figures from stems grown otherwise \(taken as guesses\), and nothing is known at the far end\.$/);
+  for (const words of [/salix-alba\.mylo2023\.diameter-foot-b/, /median of 17/, /observed in containers, asked in the ground/, /Seen and not answering/]) assert.match(thick.more.join(' '), words);
+  const bond = one(willowsOut, 'bond.join', 'BD.1');
+  assert.match(bond.text, /been seen joined \(17 pairs\), but how often a join takes, and how soon, is not known/);
+  for (const words of [/0 mm between the barks/, /74 degrees/, /no measurement behind it/, /taken as guesses/, /shared-ring-sample-18/]) assert.match(bond.more.join(' '), words);
+  assert.ok(bond.rests_on.some((f) => f.status === 'guess'), 'still marked as resting on a guess');
+});

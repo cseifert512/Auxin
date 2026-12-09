@@ -18,7 +18,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from bower import structure, table, voices  # noqa: E402
+from bower import room, structure, table, voices  # noqa: E402
 from bower import notes as N  # noqa: E402
 from bower.member import Member  # noqa: E402
 from bower.structure import Structure, StructureError  # noqa: E402
@@ -406,6 +406,18 @@ if mode == "hang":
     time.sleep(60)
 if mode == "marker":
     open(folder + "/../ran.txt", "w").write("ran")
+if mode in ("years", "bad-years"):
+    answer["checks"].append({"id": "plants.join", "asks": "Can these two stems join here?", "book": None, "bonds": {"fine": 0, "costs": 0, "no": 0, "unknown": 1}})
+    answer["notes"].append({"check": "plants.thick", "about": ["P.1"], "says": "no", "text": "Too thin by year 10.", "phase": "y10"})
+    answer["notes"].append({"check": "plants.thick", "about": ["P.1"], "says": "unknown", "text": "Nothing known in year 0.", "phase": "y0"})
+    answer["paint_by_phase"] = {"y10": {"P.1": {"step_m": 1.0, "says": "nnn"}, "P.BD": {"step_m": 0, "says": "u"}}, "y0": {"P.BD": {"step_m": 0, "says": "f"}}}
+    answer["paint"]["P.BD"] = {"step_m": 0, "says": "f"}
+    answer["stems"] = {"P.LM": {"y10": {"low_mm": 66, "high_mm": 75, "from": "observed"}, "y0": {"low_mm": 30, "high_mm": 30, "from": "stock"}}, "P.LM2": {"y0": {"low_mm": None, "high_mm": None, "from": None}}}
+    answer["notes"][-1]["more"] = ["The one observation is a median of 17 stems.", "None was measured at year 0."]
+if mode == "bad-years":
+    answer["stems"]["P.LM"]["y10"]["from"] = "hoped"
+if mode == "bad-more":
+    answer["notes"].append({"check": "plants.thick", "about": ["P.1"], "says": "unknown", "text": "Short.", "more": "not a list"})
 print(json.dumps(answer))
 '''
 
@@ -524,6 +536,181 @@ def test_old_answers_go_when_a_table_is_begun_and_are_not_frozen():
         assert sorted(p.name for p in frozen.iterdir()) == [structure.TIMBER_FILE, structure.STRUCTURE_FILE]
         table.start(Path(tmp) / "frozen" / "two-posts", working, replace=True)
         assert not (working / "voice.plants.json").exists() and not (working / N.NOTES_FILE).exists()
+
+
+def test_a_voice_speaks_of_the_years_and_one_that_does_not_is_still_heard():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        table.phase(working, "y0", 0, "Planted")
+        table.phase(working, "y10", 10, "Year 10")
+        found = table.look(working, a_book(), registry=_registry(tmp, "years"))
+        assert found["voices"]["plants"]["answered"] and found["phases"] == [{"id": "y0", "name": "Planted", "year": 0}, {"id": "y10", "name": "Year 10", "year": 10}]
+        assert found["stems"]["P.LM"]["y10"] == {"low_mm": 66, "high_mm": 75, "from": "observed"}
+        assert {n["text"]: n.get("phase") for n in found["notes"] if n["check"] == "plants.thick"} == {"Too thin by year 10.": "y10", "Nothing known in year 0.": "y0"}
+        # what is shown for a year is the paint with that year's merged in, the most pressing kept; a bond is one letter, step 0
+        assert table.paint_for(found)["P.BD"] == {"step_m": 0, "says": "f"}
+        assert table.paint_for(found, "y10")["P.BD"] == {"step_m": 0, "says": "u"} and table.paint_for(found, "y0")["P.BD"] == {"step_m": 0, "says": "f"}
+        assert set(table.paint_for(found, "y10")["P.1"]["says"]) == {"n"} and table.paint_for(found, "y10")["P.1"]["says"] != found["paint"]["P.1"]["says"]
+        assert table.merged_paint({"B": {"step_m": 0, "says": "f"}}, {"B": {"step_m": 0.1, "says": "fcu"}})["B"] == {"step_m": 0.1, "says": "fcu"}
+        words = table.in_words(found)
+        assert "Can these two stems join here?  1 unknown" in words  # a tally under any key
+        assert words.index("About Planted (y0, year 0):") < words.index("Nothing known in year 0.") < words.index("About Year 10 (y10, year 10):") < words.index("Too thin by year 10.")
+        assert "P.LM 66 to 75 mm (observed)" in words and "P.LM 30 mm (stock)" in words and "P.LM2 not known" in words
+        # a note's evidence is carried untouched, and printed only when asked for
+        (zero,) = [n for n in found["notes"] if n["text"] == "Nothing known in year 0."]
+        assert zero["more"] == ["The one observation is a median of 17 stems.", "None was measured at year 0."]
+        assert "median of 17" not in words
+        fuller = table.in_words(found, more=True)
+        assert fuller.index("Nothing known in year 0.") < fuller.index("      The one observation is a median of 17 stems.") < fuller.index("      None was measured at year 0.")
+        assert "median of 17" in table.in_words(found, "y0", more=True) and "median of 17" not in table.in_words(found, "y10", more=True)
+        ten = table.in_words(found, "y10")
+        assert ten.startswith("Showing Year 10 (y10, year 10)") and "Too thin by year 10." in ten and "Nothing known in year 0." not in ten and "It cannot reach P.1 from its bed." in ten
+        _refused(lambda: table.in_words(found, "y7"), "'y7' is not a phase", "y0, y10")
+        # a voice that says nothing of the years is heard as before, and its notes are about no one year
+        found = table.look(working, a_book(), registry=_registry(tmp, "good"))
+        assert found["voices"]["plants"]["answered"] and "stems" not in found and "paint_by_phase" not in found and found["phases"]
+        assert "About no one year:" in table.in_words(found)
+        # one that says it out of shape is not heard, and says why
+        found = table.look(working, a_book(), registry=_registry(tmp, "bad-years"))
+        (note,) = _unknown(found)
+        assert not found["voices"]["plants"]["answered"] and "its stems for P.LM in y10 are not" in note["text"]
+        found = table.look(working, a_book(), registry=_registry(tmp, "bad-more"))
+        (note,) = _unknown(found)
+        assert not found["voices"]["plants"]["answered"] and "a note's more is a list of plain sentences" in note["text"]
+
+
+# --- trees on the copies of a line ---------------------------------------------------------
+
+
+def _with_willow(tmp: str) -> Path:
+    working = _started(tmp)
+    for phase_id, year in (("y0", 0), ("y5", 5), ("y10", 10)):
+        table.phase(working, phase_id, year, f"Year {year}")
+    table.plant(working, "P.willow", "salix-alba", "P.bed", "-", stock={"diameter_mm": 30, "length_m": 3.0, "age_years": 3}, cut="not_cut")
+    return working
+
+
+def _members(folder) -> dict:
+    return {m["id"]: m for m in table.read(folder).living_members}
+
+
+def test_a_tree_trained_on_a_line_is_trained_on_its_copies():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _with_willow(tmp)
+        planted = _files(working)
+        made = table.train(working, "P.LM1", "P.willow", "P.1", side="width+", gap_m=0.0, tie_every_m=0.5, counts=(60, "y10"))
+        assert made == ["P.LM1", "Q.willow", "Q.LM1", "T.willow", "T.LM1"]
+        s = table.read(working)
+        assert structure.faults(s) == []
+        plants, members = {p["id"]: p for p in s.plants}, _members(working)
+        for copy_id, module in (("Q.willow", "Q"), ("T.willow", "T")):  # a plant of the same kind, stock and cut, in the copy's bed
+            assert plants[copy_id]["bed"] == f"{module}.bed" and plants[copy_id]["climbs"] == []
+            assert all(plants[copy_id][k] == plants["P.willow"][k] for k in ("taxon", "stock", "cut"))
+        # the side turned by a cable's rule: across its width a mirrored copy faces the other way, a turned one does not
+        assert (members["Q.LM1"]["side"], members["T.LM1"]["side"]) == ("width-", "width+")
+        assert all(members[i]["counts"] == members["P.LM1"]["counts"] and members[i]["tie_every_m"] == 0.5 for i in ("Q.LM1", "T.LM1"))
+        first = [p for _, p, _ in structure.stem_points(s, members["P.LM1"])]
+        for copy_id, module in (("Q.LM1", "Q"), ("T.LM1", "T")):  # each copy's stem is where the module carries the first's
+            into, _ = structure._into({m["id"]: m for m in s.modules}["P"])
+            out, _ = structure._out_of({m["id"]: m for m in s.modules}[module])
+            got = [p for _, p, _ in structure.stem_points(s, members[copy_id])]
+            assert len(got) == len(first) and max(math.dist(out(into(a)), b) for a, b in zip(first, got)) < 1e-3, copy_id
+        # a second member grows on from the first: each copy grows on from the first's copy, and on T.2, drawn from its other end, it runs against
+        # that line from the same end of the timber in space as the first, so it starts where P.LM2 does and bends at the same distance along
+        assert table.train(working, "P.LM2", "P.willow", "P.2", from_m=0.5, side="depth+", after="P.LM1", counts=(60, "y10"))[0] == "P.LM2"
+        members = _members(working)
+        assert (members["Q.LM2"]["after"], members["T.LM2"]["after"], members["T.LM2"]["plant"]) == ("Q.LM1", "T.LM1", "T.willow")
+        length = next(m for m in table.read(working).lines if m.id == "T.2").path.length
+        assert abs(members["T.LM2"]["from_m"] - (length - 0.5)) < 1e-6 and members["T.LM2"]["to_m"] == 0.0
+        s = table.read(working)
+        modules = {m["id"]: m for m in s.modules}
+        into, _ = structure._into(modules["P"])
+        out, _ = structure._out_of(modules["T"])
+        first, copied = (structure.stem_points(s, members[i]) for i in ("P.LM2", "T.LM2"))
+        assert math.dist(out(into(first[0][1])), copied[0][1]) < 1e-3 and math.dist(out(into(first[-1][1])), copied[-1][1]) < 1e-3
+        filed_members = {m["id"]: m for m in json.loads((working / structure.STRUCTURE_FILE).read_text(encoding="utf-8"))["living_members"]}
+        assert abs(filed_members["T.LM2"]["tightest_bend_at_m"] - filed_members["P.LM2"]["tightest_bend_at_m"]) < 0.03
+        assert structure.faults(s) == []
+        # where a copy starts from the member it grows on from, room does not tell of the two meeting there
+        assert not any(n["check"] == room.CHECK and "T.LM2" in n["about"] and "T.LM1" in n["about"] for n in table.look(working, a_book(), registry={})["notes"])
+        assert len(table.read(working).plants) == 4  # no new plant for a second member
+        # a bond between two members is put between their copies, each end where the module carries it
+        plan = [{"state": "held", "by": "y0"}, {"state": "tested", "by": "y10", "test": {"what": "pulled apart"}}]
+        assert table.bond(working, "P.BD1", [{"living": "P.LM1", "at_m": 1.0}, {"living": "P.LM2", "at_m": 0.8}], "crossed", "tied", "left", plan) == ["P.BD1", "Q.BD1", "T.BD1"]
+        filed = {b["id"]: b for b in json.loads((working / structure.STRUCTURE_FILE).read_text(encoding="utf-8"))["bonds"]}
+        s = table.read(working)
+        for copy_id, module in (("Q.BD1", "Q"), ("T.BD1", "T")):
+            into, _ = structure._into({m["id"]: m for m in s.modules}["P"])
+            out, _ = structure._out_of({m["id"]: m for m in s.modules}[module])
+            assert all(math.dist(out(into(a)), b) < 1e-3 for a, b in zip(filed["P.BD1"]["ends_m"], filed[copy_id]["ends_m"])), copy_id
+            assert abs(filed[copy_id]["angle_deg"] - filed["P.BD1"]["angle_deg"]) < 0.1
+        assert filed["T.BD1"]["joins"][1] == {"living": "T.LM2", "at_m": 0.8}  # the same distance from where each starts
+        assert structure.faults(s) == []
+        # a bond between two modules is in neither, and has no copies
+        assert table.bond(working, "PQ.BD", [{"living": "P.LM1", "at_m": 2.8}, {"living": "Q.LM1", "at_m": 2.8}], "crossed", "tied", "left", plan) == ["PQ.BD"]
+        table.back(working)
+        # a copy changed changes the first and every other, keeping their names
+        table.train(working, "Q.LM1", "Q.willow", "Q.1", side="width-", gap_m=0.01, tie_every_m=0.4, counts=(60, "y10"))
+        members = _members(working)
+        assert len(members) == 6 and all(members[i]["gap_m"] == 0.01 and members[i]["tie_every_m"] == 0.4 for i in ("P.LM1", "Q.LM1", "T.LM1"))
+        assert members["P.LM1"]["side"] == "width+"
+        table.back(working)
+        bonded = _files(working)
+
+        # untrain, unbond and unplant take the copies with them, and back puts them all back
+        table.take(working, "living_members", "T.LM2")  # a copy taken takes the first and the others
+        assert sorted(_members(working)) == ["P.LM1", "Q.LM1", "T.LM1"] and not any(i in table.read(working).made["table"]["copies"] for i in ("P.LM2", "T.LM2"))
+        table.back(working)
+        table.take(working, "bonds", "P.BD1")
+        assert table.read(working).bonds == []
+        table.back(working)
+        assert _files(working) == bonded
+        table.unplant(working, "P.willow")
+        assert [p["id"] for p in table.read(working).plants] == ["P.vine"]
+        table.back(working)
+        assert _files(working) == bonded
+        for undo in range(3):  # the bond, the second member, the first
+            table.back(working)
+        assert _files(working) == planted
+
+
+def test_a_tree_on_copies_is_refused_where_nothing_says_which_bed():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _with_willow(tmp)
+        s = table.read(working)
+        s.beds = [b for b in s.beds if b["id"] != "Q.bed"]
+        next(m for m in s.modules if m["id"] == "Q")["members"].remove("Q.bed")
+        structure.write(s, working, replace=True, sound=False)
+        before = _files(working)
+        _refused(lambda: table.train(working, "P.LM1", "P.willow", "P.1"), "Q has no bed, so the copy of P.willow", "nowhere to be planted")
+        assert _files(working) == before
+        s.beds += [{"id": "Q.bed", "at_m": [3.0, 0.1, 0.0], "radius_m": 0.3, "depth_m": 0.6}, {"id": "Q.bed2", "at_m": [3.5, 0.5, 0.0], "radius_m": 0.3, "depth_m": 0.6}, {"id": "X.bed", "at_m": [9.0, 9.0, 0.0], "radius_m": 0.3}]
+        next(m for m in s.modules if m["id"] == "Q")["members"] += ["Q.bed", "Q.bed2"]
+        structure.write(s, working, replace=True, sound=False)
+        table.train(working, "P.LM1", "P.willow", "P.1")  # two beds in Q, but the copy of P.bed is one of them: that says which
+        assert {p["id"]: p["bed"] for p in table.read(working).plants}["Q.willow"] == "Q.bed"
+        table.back(working)
+        table.plant(working, "X.willow", "salix-alba", "X.bed", "-")
+        _refused(lambda: table.train(working, "P.LM9", "X.willow", "P.1"), "Q has 2 beds (Q.bed, Q.bed2) and nothing says which the copy of X.willow goes in")
+
+
+def test_a_working_copy_begun_from_trees_on_copies_knows_which_is_whose():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _with_willow(tmp)
+        table.train(working, "P.LM1", "P.willow", "P.1", side="width+", counts=(60, "y10"))
+        table.train(working, "P.LM2", "P.willow", "P.2", from_m=0.5, after="P.LM1", counts=(60, "y10"))
+        plan = [{"state": "held", "by": "y0"}]
+        table.bond(working, "P.BD1", [{"living": "P.LM1", "at_m": 1.0}, {"living": "P.LM2", "at_m": 0.8}], "crossed", "tied", "left", plan)
+        table.string(working, "P.2")  # and the vine climbs nothing that is gone
+        frozen = Path(tmp) / "frozen" / "posts-trained"
+        table.freeze(working, frozen)
+        again = Path(tmp) / "working" / "again"
+        table.start(frozen, again)
+        pairs = table.read(again).made["table"]["copies"]
+        assert sorted(o for o, _ in pairs["P.LM1"]) == ["Q.LM1", "T.LM1"] and sorted(pairs["T.LM2"]) == [["P.LM2", -1], ["Q.LM2", -1]]
+        assert sorted(o for o, _ in pairs["P.willow"]) == ["Q.willow", "T.willow"] and sorted(o for o, _ in pairs["Q.BD1"]) == ["P.BD1", "T.BD1"]
+        table.train(again, "P.LM1", "P.willow", "P.1", side="width+", tie_every_m=0.3, counts=(60, "y10"))  # changed, the copies keep their names: none is made twice
+        assert len(_members(again)) == 6 and _members(again)["T.LM1"]["tie_every_m"] == 0.3 and len(table.read(again).plants) == 4
 
 
 if __name__ == "__main__":

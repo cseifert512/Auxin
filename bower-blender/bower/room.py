@@ -20,6 +20,15 @@ It also says where two stems that are to be joined would pass through each other
 they go in (a bond's gap at the stock's thickness below nothing), since then they cannot both
 be put where the design has them.
 
+Where a stem runs into another stem it is not bonded to, the note offers to join them there: a
+move that is the exact command to bond them where they come closest, each end a distance along
+what that member follows from where the member starts, crossed where they meet at SIDE_BY_SIDE_DEG
+or more and side by side where they run closer to parallel. How they are held and the bark are
+given as the plainest method (tied, bark left), and the plan is left for the designer to give.
+
+A note about the thickness a member is to reach by its phase carries that phase (`phase`); one
+about the day the stems go in carries the phase of year nought, where there is one.
+
 Answers in the form every check speaks (bower/notes.py). It says nothing of whether the stem
 will be that thick: that is the plants' to say.
 
@@ -38,6 +47,7 @@ ASKS = "Is there room for each stem at the thickness it is meant to reach?"
 TOUCH_M = 1e-3  # how far two things may run into each other and still be said to touch
 STEP_M = 0.02  # how far apart a stem and the things it might meet are sampled
 LAP_MOVE = "Put it on a face of the lattice (depth+ or depth-): on a flush, one-layer lattice a stem there runs clear over every lap."
+SIDE_BY_SIDE_DEG = 30.0  # two stems that meet at less than this run side by side; at this or more they cross. Geometry, not a plant figure
 
 
 def _segment_distance(p, a, b) -> tuple[float, float]:
@@ -91,8 +101,32 @@ def _diameter(member: dict) -> float | None:
     return d if isinstance(d, (int, float)) and not isinstance(d, bool) and d > 0 else None
 
 
-def check(s: Structure) -> tuple[list, list, dict]:
-    """Every living member's room at the thickness asked of it: the check run, its notes, and no paint (a stem is not a line)."""
+def _angle_deg(s: Structure, a: dict, at_a: float, b: dict, at_b: float) -> float:
+    """The angle two members meet at, 0 to 90 degrees, where each is so far along."""
+    ta, tb = structure._stem(s, a)[0](at_a, 0.0)[1], structure._stem(s, b)[0](at_b, 0.0)[1]
+    return math.degrees(math.acos(min(1.0, abs(sum(x * y for x, y in zip(ta, tb))))))
+
+
+def offered_bond(s: Structure, folder, a: dict, at_a: float, b: dict, at_b: float) -> dict:
+    """A move that would bond two members where they meet: the exact command, with crossed or side_by_side chosen from the angle they meet at."""
+    taken = set(structure.things(s))
+    bond_id = next(f"BD.{n}" for n in range(1, 10_000) if f"BD.{n}" not in taken)
+    angle = _angle_deg(s, a, at_a, b, at_b)
+    how = "crossed" if angle >= SIDE_BY_SIDE_DEG else "side_by_side"
+    command = f"python -m bower.table bond {folder} {bond_id} {a['id']}@{at_a:.4f} {b['id']}@{at_b:.4f} --how={how} --held=tied --bark=left"
+    why = f"they meet at {angle:.0f} degrees, so crossed (side_by_side is for stems that run within {SIDE_BY_SIDE_DEG:g} degrees of each other)" if how == "crossed" else f"they run within {angle:.0f} degrees of each other, so side_by_side (crossed is for stems that meet at {SIDE_BY_SIDE_DEG:g} degrees or more)"
+    words = (f"Join {a['id']} and {b['id']} where they meet, {at_a:.3f} m along {a['id']} and {at_b:.3f} m along {b['id']}: {why}. Tied with the bark left is the plainest method, and is the designer's to change. "
+             f"The plan, the steps it is to climb and by which phases (--plan=held@<phase>,...,tested@<phase> with --test=), is left for the designer to give: the command is refused without it. {command} --plan=")
+    return {"do": "bond", "bond": bond_id, "joins": [{"living": a["id"], "at_m": round(at_a, 4)}, {"living": b["id"], "at_m": round(at_b, 4)}], "how": how, "held_by": "tied", "bark": "left", "angle_deg": round(angle, 1), "command": command, "words": words}
+
+
+def check(s: Structure, folder=None) -> tuple[list, list, dict]:
+    """Every living member's room at the thickness asked of it: the check run, its notes, and no paint (a stem is not a line).
+
+    `folder` is the working folder as it is to be named in a move's command (the structure's name where none is given).
+    """
+    folder = s.name if folder is None else folder
+    planted = next((p for p, year in structure.phase_years(s).items() if year == 0), None)
     counts = {word: 0 for word in N.SAYS}
     notes = []
     lines = {m.id: structure.as_filed(m) for m in s.lines}
@@ -136,7 +170,7 @@ def check(s: Structure) -> tuple[list, list, dict]:
             meets.setdefault(frozenset((a, b)), []).append((bond["id"], {a: at_a, b: at_b}, reach))
         if record["gap_mm"] is not None and record["gap_mm"] < -TOUCH_M * 1000.0:
             about = [bond["id"]] + [end["member"]["id"] if "member" in end else end["line"].id for end in ends]
-            notes.append(N.note(CHECK, about, "no", f"The two it joins would pass {-record['gap_mm']:.0f} mm into each other on the day they go in, at the thickness of their stock, so they cannot both be put where the design has them.", {"gap_mm": record["gap_mm"]}, moves=[{"words": "Stand one of them further off its face (gap_m), by the gap, so that it lies over the other where they cross."}]))
+            notes.append(N.note(CHECK, about, "no", f"The two it joins would pass {-record['gap_mm']:.0f} mm into each other on the day they go in, at the thickness of their stock, so they cannot both be put where the design has them.", {"gap_mm": record["gap_mm"]}, moves=[{"words": "Stand one of them further off its face (gap_m), by the gap, so that it lies over the other where they cross."}], phase=planted))
 
     def excused(mid: str, other: str, at: float, other_at: float) -> bool:
         for _, where, reach in meets.get(frozenset((mid, other)), ()):
@@ -160,7 +194,8 @@ def check(s: Structure) -> tuple[list, list, dict]:
             continue
         run, r = runs[mid], d / 2000.0
         points = [p for _, p in run]
-        clashes = []  # (what, where along the member, how far into it, mm)
+        clashes = []  # (what, where along the member, how far into it, mm, kind)
+        offers = []
         for lid, line in lines.items():
             if lid == member.get("along"):
                 continue
@@ -176,19 +211,21 @@ def check(s: Structure) -> tuple[list, list, dict]:
         for other, orun in runs.items():
             if other == mid:
                 continue
-            worst = (-math.inf, 0.0)
+            worst = (-math.inf, 0.0, 0.0)
             for a, p in run:
                 dist, other_at = _nearest(p, orun)
                 into = r + sizes[other] / 2000.0 - dist
                 if into > TOUCH_M and not excused(mid, other, a, other_at) and into > worst[0]:
-                    worst = (into, a)
+                    worst = (into, a, other_at)
             if worst[0] > TOUCH_M:
                 clashes.append((other, worst[1], worst[0] * 1000.0, "stem"))
+                if frozenset((mid, other)) not in meets:  # not bonded to each other anywhere: offer to join them where they meet
+                    offers.append(offered_bond(s, folder, member, worst[1], members[other], worst[2]))
         bonded = sorted({bond_id for key, found in meets.items() if mid in key for bond_id, _, _ in found})
         if not clashes:
             counts["fine"] += 1
             where = f", and meets another stem only at {', '.join(bonded)}, where they are meant to join" if bonded else ""
-            notes.append(N.note(CHECK, mid, "fine", f"There is room for it at {d:g} mm, the thickness it is to reach by {by}, all along its run{where}.", {"phase": by, "diameter_mm": d}))
+            notes.append(N.note(CHECK, mid, "fine", f"There is room for it at {d:g} mm, the thickness it is to reach by {by}, all along its run{where}.", {"phase": by, "diameter_mm": d}, phase=by))
             continue
         counts["no"] += 1
         said = "; ".join(f"{what} {into:.0f} mm at {at:.2f} m along it" for what, at, into, _ in clashes)
@@ -196,7 +233,8 @@ def check(s: Structure) -> tuple[list, list, dict]:
         if any(kind == "line" for *_, kind in clashes) and str(member.get("side", "")).startswith("width"):
             moves.append({"do": "retrain", "living": mid, "side": "depth+", "words": LAP_MOVE})
         moves.append({"words": "Move it to another face, stand it further off (gap_m), or move what it meets; or bond it to the stem it meets where they meet."})
+        moves += offers
         figures = {"phase": by, "diameter_mm": d, "meets": [{"with": what, "at_m": round(at, 3), "into_mm": round(into, 1)} for what, at, into, _ in clashes]}
-        notes.append(N.note(CHECK, [mid] + [what for what, *_ in clashes], "no", f"There is no room for it at {d:g} mm, the thickness it is to reach by {by}: it would run into {said}.", figures, moves=moves))
+        notes.append(N.note(CHECK, [mid] + [what for what, *_ in clashes], "no", f"There is no room for it at {d:g} mm, the thickness it is to reach by {by}: it would run into {said}.", figures, moves=moves, phase=by))
     checks = [{"id": CHECK, "asks": ASKS, "book": None, "stems": counts}] if members else []
     return checks, notes, {}

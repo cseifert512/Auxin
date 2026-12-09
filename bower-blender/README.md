@@ -630,6 +630,9 @@ python -m bower.table plant work/w PL.A salix-alba bed.A - --stock-diameter=30 -
 python -m bower.table train work/w LM.A PL.A R.A --side=depth- --gap=0 --tie=0.5 --counts=80@y10
 python -m bower.table bond work/w BD.1 LM.A@2.5237 LM.B@2.5237 --how=crossed --held=tied --bark=left --plan=held@y0,grown_over@y5,tested@y10 --test="..."
 python -m bower.table untrain|unbond|unphase work/w <id>
+python -m bower.table planted work/w 2027-03-12
+python -m bower.table look work/w --phase=y10 --more
+python -m bower.table counts work/w
 python -m bower.table record work/w '{"on": "2029-06-12", "about": "LM.A", "at_m": 1.2, "diameter_mm": 41, "by": "tape"}'
 ```
 
@@ -638,11 +641,51 @@ layer, each on a foot, two white willows in beds at their feet, one trained alon
 face of each rib, and a bond where they cross. The second stem stands its stock's 30 mm off
 its face so that it lies over the first where they cross, barks touching.
 
-Not there yet: what counts as structure in each phase is not worked out; the plants' voice
-does not yet ask the plant library how thick a stem will be or whether a join takes; a tree
-trained on a line in a module is not trained on the line's copies; a stem's gap is one figure
-for its whole run, so a stem cannot be bowed over another only where they cross; Blender
-does not draw stems or bonds.
+**A stem runs from its root end to its tip, whichever way its rib was drawn.** `from_m` and
+`to_m` may each be null, meaning that line's far end, and a `from_m` beyond its `to_m` runs
+against the line. Everything worked out for a member is in the order it grows: its points,
+where its tightest bend is, and a bond's `at_m`.
+
+**Copies.** A tree trained on a line that has copies in other modules is trained on each
+copy: its own plant of the same kind, stock and cut, in the copy of the plant's bed (or the
+module's only bed; refused in words where nothing says which), its side turned by the rule a
+cable's is, starting at the same end of the timber in space. A bond between two stems of one
+module is made in each module where both have copies. `untrain`, `unbond`, `unplant` and
+`back` take the copies with them.
+
+**Years at the table.** A note may be about one year (`phase`). `python -m bower.table look
+<folder> --phase=y10` shows that year's notes and those about no one year, with how thick
+the plants say each stem is that year; `--more` prints the evidence under each short note.
+`notes.json` carries the structure's `phases`, the paint for each year (`paint_by_phase`),
+each stem's thickness by year as the plant side gives it (`stems`, with where it comes from:
+as bought, measured on stems of this kind, or grown by the simulator), what counts in each
+year (`counts`), and which state of the record it is about (`record_of`): a new line in the
+record makes the notes stale.
+
+**What counts as structure in each year** (`bower/counts.py`,
+`python -m bower.table counts <folder>`) is worked out, never listed. *As planned*: a stem
+counts from the year its thickness is due and every bond it is an end of is planned as
+tested; a stem joined to nothing counts for nothing, and is told so with the bond that would
+change it. *As recorded*: only once the record says its bonds are tested and it has been
+measured at its thickness, which needs the day it was planted
+(`python -m bower.table planted <folder> <date>`). As planned is what the design hopes for.
+Nothing may be claimed of a stem until a test is recorded, and every answer says so.
+
+**An offered join.** Where two stems that are not bonded would run into each other at the
+thickness they are meant to reach, the room question says so and offers the exact `bond`
+command that would join them there, crossed or side by side by the angle they meet at.
+
+**The plant side's questions** are asked by the plants' voice
+(`../drawings-in-code/table/plants.mjs`, described in that folder's README): is it held,
+does it reach the end of its run, can it be bent to its rib, is it thick enough by its year,
+can these two join here, and what can it carry. It asks the plant library and holds no
+plant figure itself. On the crossed willows today every answer but the first is unknown,
+each saying what has been measured and what has not.
+
+Not there yet: a stem's gap is one figure for its whole run, so a stem cannot be bowed over
+another only where they cross; a grown run (`npm run bonds`) answers only for the very
+folder it was grown from, so a working copy has to be grown itself; the plants' voice does
+not read the record; a year has no date until the structure says when it was planted.
 
 ## Regenerate the scene
 
@@ -699,6 +742,7 @@ python tests/test_slope.py
 python tests/test_structure.py
 python tests/test_table.py
 python tests/test_cables.py
+python tests/test_counts.py
 python tests/survey_envelope_validity.py     # slower: random walks of edits
 ```
 
@@ -712,7 +756,10 @@ check on making, the room for a stem, the moves (a trained tree's too, and its b
 following its rib) and the notes. `test_cables.py` is for cables,
 plants and voices: where a cable's points fall, stringing one along a line and
 its copies, planting, taking either away and back, and how a voice that
-answers, fails, hangs or cannot be started is told. The Blender side is checked by
+answers, fails, hangs or cannot be started is told; it also holds the tests for a
+tree trained on a line's copies and for a stem that runs against its line.
+`test_counts.py` is for what counts as structure in each year, as planned and
+as recorded. The Blender side is checked by
 running it, windowless and then in a window, on a working folder made for the
 purpose (the check changes it). Both need Node and `../Horti-code-ture/species`
 for the plants' voice, and say so and do not pass without them:

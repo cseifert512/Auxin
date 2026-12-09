@@ -5,12 +5,13 @@
 // own functions (joinTiming, seasonsAtEnd), never a number about plants written in this file.
 
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { bondsReport, openSimulator, phaseCalendar } from './bonds.mjs';
+import { bondsReport, openSimulator, phaseCalendar, stateOf } from './bonds.mjs';
 import { PLANTING_YEAR_ASSUMED, simulatorInputs } from './structure.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -204,6 +205,12 @@ test('a converted crossed-willows-v1 rib is turned as the structure turns it, an
 
 test('the report gives a line for each step of BD.1\'s plan, its predicted state as a band against the plan (step 4: "report each bond\'s predicted state as a band against its plan")', async () => {
   const { report, text } = await bondsReport(willows, { sim: S });
+  // it says which state of the folder it was grown from, as the table names one: sha256 of structure.json then centrelines.json
+  const h = createHash('sha256');
+  h.update(readFileSync(join(willows, 'structure.json')));
+  h.update(readFileSync(join(willows, 'centrelines.json')));
+  assert.equal(report.of, h.digest('hex'));
+  assert.equal(stateOf(willows), report.of);
   const bd = report.bonds.find((b) => b.id === 'BD.1');
   const [held, over, tested] = bd.steps;
   // held by y0: bound the day the plants go in

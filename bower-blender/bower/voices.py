@@ -18,6 +18,18 @@ prints exactly one JSON object on stdout and exits 0:
     notes     as bower.notes.note gives them
     paint     for each line or cable, what is said at each step along it, as in notes.json
 
+and may print, about the years (bower/notes.py):
+
+    a note's `phase`   the phase it is about; left out where it is not about one year
+    paint_by_phase     {phase: paint}, each as `paint`, for that year alone
+    stems              {living member: {phase: {"low_mm": n or null, "high_mm": n or null,
+                       "from": "observed", "grown", "stock" or null}}}: how thick it says each stem
+                       is ("stock" at a year-0 phase: the structure's own stock diameter)
+    a note's `more`    a list of plain sentences: the evidence behind its short text
+    tallies            under any key of a check, each {fine, costs, no, unknown: count}
+
+A voice that prints none of these is heard as before.
+
 Anything else is a failure: a command that exits with anything but 0, prints no JSON, or
 prints an answer of another schema or another voice. Whatever a voice said on stderr is the
 reason given. Each answer, or each failure, is written whole to `voice.<id>.json` in the
@@ -40,6 +52,7 @@ from . import structure
 
 SCHEMA = "bower.voice/1"
 REPO_ROOT = Path(__file__).resolve().parents[2]
+STEM_FROM = ("observed", "grown", "stock", None)  # where a voice's figure for a stem's thickness comes from
 TIMEOUT_S = 20.0  # how long the table waits for a voice before it stops it and says it did not answer
 REASON_CHARS = 2000  # how much of what a voice said on stderr is kept as the reason it failed
 
@@ -148,7 +161,35 @@ def _out_of_shape(voice_id: str, answer) -> str:
     for n in answer["notes"]:
         if not (isinstance(n, dict) and isinstance(n.get("check"), str) and n.get("says") in N.SAYS and isinstance(n.get("text"), str) and isinstance(n.get("about"), list) and all(isinstance(a, str) for a in n["about"]) and isinstance(n.get("rests_on", []), list) and isinstance(n.get("moves", []), list)):
             return "a note is not as bower.notes.note gives it: check, about (a list of ids), says (one of fine, costs, no, unknown) and text"
-    for thing_id, entry in answer.get("paint", {}).items():
+    for n in answer["notes"]:
+        if n.get("phase") is not None and not isinstance(n["phase"], str):
+            return "a note's phase is the id of the phase it is about, or is left out"
+        if "more" in n and not (isinstance(n["more"], list) and all(isinstance(x, str) for x in n["more"])):
+            return "a note's more is a list of plain sentences, or is left out"
+    wrong = _paint_out_of_shape(answer.get("paint", {}))
+    if wrong:
+        return wrong
+    by_phase = answer.get("paint_by_phase", {})
+    if not isinstance(by_phase, dict) or not all(isinstance(paint, dict) for paint in by_phase.values()):
+        return "its paint_by_phase is, for each phase by id, paint as its paint is"
+    for phase_id, paint in by_phase.items():
+        wrong = _paint_out_of_shape(paint)
+        if wrong:
+            return f"{wrong}, in {phase_id}"
+    stems = answer.get("stems", {})
+    if not isinstance(stems, dict) or not all(isinstance(years, dict) and all(isinstance(entry, dict) for entry in years.values()) for years in stems.values()):
+        return "its stems are, for each living member, for each phase, how thick it is (low_mm, high_mm, from)"
+    for member, years in stems.items():
+        for phase_id, entry in years.items():
+            if not all(entry.get(key) is None or (isinstance(entry[key], (int, float)) and not isinstance(entry[key], bool)) for key in ("low_mm", "high_mm")) or entry.get("from") not in STEM_FROM:
+                return f"its stems for {member} in {phase_id} are not low_mm and high_mm (each a number or null) and from (observed, grown, stock or null)"
+    return ""
+
+
+def _paint_out_of_shape(paint) -> str:
+    if not isinstance(paint, dict):
+        return "its paint is, for each thing by id, a step_m and a string of the letters f, c, n and u"
+    for thing_id, entry in paint.items():
         if not (isinstance(entry, dict) and isinstance(entry.get("step_m"), (int, float)) and isinstance(entry.get("says"), str) and set(entry["says"]) <= set(N.WORD)):
             return f"its paint for {thing_id} is not a step_m and a string of the letters f, c, n and u"
     return ""

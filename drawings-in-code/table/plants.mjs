@@ -4,18 +4,37 @@
 //   node drawings-in-code/table/plants.mjs <working folder>
 //
 // Reads a structure as it stands at the table (bower-blender/bower/table.py) and asks the plant
-// library two things about every plant in it:
+// library about every plant in it. A climber, and a plant with nothing trained, is asked two things:
 //
 //   plants.hold    can it hold on to what it is given to climb?
 //   plants.reach   can it get to the end of what it is given, and how soon?
 //
+// A plant that does not climb and is given nothing has nothing asked of it: both say unknown.
+// A plant with living members is a tree trained along the timber, and is asked none of that.
+// Each of its living members, and each bond, is asked instead (docs/architecture.md, "A tree
+// trained along a rib"), from the library's five questions about living stems
+// (Horti-code-ture/packages/core/src/living/questions.ts):
+//
+//   living.held     how it is held: tied in, how many ties, let out as it thickens (always costs)
+//   living.reach    is the stock long enough for the run, or by which season is it led there?
+//   living.bend     can a stem of the stock's thickness be bent to the run's tightest bend?
+//   living.thick    is it as thick as it must be to count, by the phase it must be? (one note,
+//                   with the phase it is about)
+//   living.carries  what a stem or a join can carry: one note, always unknown
+//   bond.join       have stems of these kinds been seen to join, brought together this way?
+//
 // It prints one JSON object on stdout, in the form bower-blender/bower/notes.py describes, and
-// nothing else. Anything else it has to say goes to stderr.
+// nothing else. Anything else it has to say goes to stderr. Beside the agreed keys it may print
+// three of its own, which an older reader ignores: a note's `phase`, `paint_by_phase` (paint kept
+// for each phase, the shape of `paint`) and `stems` (how thick the library says each living
+// member is at its foot, at every phase, for a drawing). A grown run (npm run bonds) for this very
+// state of the folder adds a second figure to the thick note, as a guess (see "a grown run").
 //
 // Every answer is the plant library's. Nothing about plants is written here: the rule for holding
-// on is the library's own (`assessAttachment`), and every figure comes from the taxon's own files,
-// with its standing. Where the library has no rule or no figure, the answer is unknown and says
-// what is missing. Unknown is never made fine.
+// on is the library's own (`assessAttachment`), the questions about living stems are its own, and
+// every figure comes from the taxon's own files, with its standing. Every design figure (stock,
+// ties, target thickness, gaps) comes from structure.json. Where the library has no rule or no
+// figure, the answer is unknown and says what is missing. Unknown is never made fine.
 //
 // The library is the Horti-code-ture folder beside this one, or HORTI_DIR. It works without that
 // folder's node_modules: then the taxon files are read as plain JSON and the fields used are
@@ -23,15 +42,28 @@
 
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const SCHEMA = 'bower.voice/1';
 export const HOLD = 'plants.hold';
 export const REACH = 'plants.reach';
+export const HELD = 'living.held';
+export const LREACH = 'living.reach';
+export const BEND = 'living.bend';
+export const THICK = 'living.thick';
+export const CARRIES = 'living.carries';
+export const JOIN = 'bond.join';
+const LIVING = [HELD, LREACH, BEND, THICK, CARRIES];
 const ASKS = {
   [HOLD]: 'Can each plant hold on to what it is given to climb?',
   [REACH]: 'Can each plant get to the end of what it is given, and how soon?',
+  [HELD]: 'How is each trained stem held?',
+  [LREACH]: 'Does each trained stem reach the end of its run, and by when?',
+  [BEND]: 'Can each trained stem be bent to its rib?',
+  [THICK]: 'Is each trained stem as thick as it must be to count, by its phase?',
+  [CARRIES]: 'What can the trained stems and their joins carry?',
+  [JOIN]: 'Can these two stems join here, and by when?',
 };
 const SAYS = ['fine', 'costs', 'no', 'unknown'];
 const PRESSING = ['no', 'costs', 'unknown', 'fine']; // the order notes are told in, as bower/notes.py
@@ -170,7 +202,42 @@ export async function openLibrary(dir = process.env.HORTI_DIR ?? resolve(here, '
     return { ...model, params };
   }
 
-  return { dir, assessAttachment, equivalentDiameterMm, taxon, atBandEnd, readWith, validated: !!readers };
+  // The five questions about living stems import only the vocabulary, so they load without node_modules too.
+  const questions = await load('living/questions.ts');
+  let parseObservations = null;
+  if (readers) {
+    try {
+      ({ parseObservations } = await load('living/schema.ts'));
+    } catch (error) {
+      process.stderr.write(`plants: the library's reader of observations would not load (${error.message.split('\n')[0]}); reading them as plain JSON\n`);
+    }
+  }
+  const seen = new Map();
+
+  /**
+   * One taxon's observations of living stems (species/<id>/observations.json). No file: none, and every answer
+   * is unknown, as the library says. A file that cannot be read: none, and `problem` says why, for the notes.
+   */
+  function observations(id) {
+    if (seen.has(id)) return seen.get(id);
+    let out = { list: [], problem: null };
+    const file = typeof id === 'string' && /^[a-z0-9][a-z0-9-]*$/.test(id) ? join(dir, 'species', id, 'observations.json') : null;
+    if (file && existsSync(file)) {
+      try {
+        const raw = JSON.parse(readFileSync(file, 'utf8'));
+        const parsed = parseObservations ? parseObservations(raw, file) : raw;
+        if (parsed?.taxonId !== id || !Array.isArray(parsed?.observations)) throw new Error(`${file}: not a file of observations for "${id}"`);
+        out = { list: parsed.observations, problem: null };
+      } catch (error) {
+        out = { list: [], problem: `The plant library's observations of "${id}" could not be read: ${error.message.split('\n')[0]}` };
+        process.stderr.write(`plants: ${out.problem}\n`);
+      }
+    }
+    seen.set(id, out);
+    return out;
+  }
+
+  return { dir, assessAttachment, equivalentDiameterMm, taxon, atBandEnd, questions, observations, readWith, validated: !!readers };
 }
 
 // --- the structure -------------------------------------------------------------------------
@@ -489,16 +556,364 @@ function reachOne(lib, t, route) {
   return { says, text: said.join(' '), figures, rests_on: restsOn, moves };
 }
 
+// --- trained trees -------------------------------------------------------------------------
+//
+// A tree trained along the timber is asked the library's questions about living stems. Every plant figure is the
+// library's answer, quoted with the observations it rests on; every design figure (stock, ties, target, gap) is the
+// structure's. The four things a question says about how a stem is grown come from the structure too: in the
+// ground, led and tied (a living member is, by what it is), cut as the plant says, joined if it is an end of a bond.
+
+const upTo = (x) => Math.ceil(x - 1e-9);
+const zero = () => Object.fromEntries(SAYS.map((w) => [w, 0]));
+// The library's words for a kind of figure (vocab.ts OBSERVATION_STATISTIC), put plainly.
+const STATISTIC = { median: 'a median', mean: 'a mean', range: 'the end of a measured range', typical: 'a typical figure', single: 'one stem', count: 'a count', not_said: 'a figure of a kind not said' };
+const statWords = (o) => `${STATISTIC[o.statistic] ?? o.statistic}${o.n === null || o.n === undefined ? '' : ` of ${o.n}`} (${o.id})`;
+const yearsWords = ([a, b]) => (Math.round(a) === Math.round(b) ? `year ${Math.round(a)}` : `year ${Math.round(a)} to ${Math.round(b)}`);
+
+/** The observation one end of a known low and high came from. */
+const endObservation = (a, end) => (a.known ? a.restsOn.find((u) => u.id === a.value[end].from) ?? null : null);
+
+/**
+ * The observations a known low and high rest on, as a note cites them, each with the library's standing, or as a
+ * guess where what was measured was grown otherwise than asked.
+ */
+function spanFigures(a, unit) {
+  if (!a.known) return [];
+  const byObs = new Map();
+  for (const end of ['low', 'high']) {
+    const o = endObservation(a, end);
+    if (!o) continue;
+    const was = byObs.get(o.id);
+    const v = r1(a.value[end].value);
+    byObs.set(o.id, was ? { ...was, value: was.value === v ? v : [was.value, v] } : {
+      id: o.id, value: v, unit, status: a.grownDifferently ? 'guess' : STANDING[o.status] ?? 'guess', their_status: o.status,
+      read: !!o.read, source: o.source, statistic: o.statistic, n: o.n ?? null, ...(a.grownDifferently ? { grown_differently: a.differences } : {}),
+    });
+  }
+  return [...byObs.values()];
+}
+
+/** Every observation an answer used, as a note cites it (for a join, whose value is not one span). */
+function usedFigures(a) {
+  return a.restsOn.map((o) => ({
+    id: o.id, value: o.value, unit: o.unit, status: a.grownDifferently ? 'guess' : STANDING[o.status] ?? 'guess', their_status: o.status,
+    read: !!o.read, source: o.source, statistic: o.statistic, n: o.n ?? null, ...(a.grownDifferently ? { grown_differently: a.differences } : {}),
+  }));
+}
+
+const addFigures = (into, more) => {
+  for (const f of more) if (!into.some((g) => g.id === f.id)) into.push(f);
+  return into;
+};
+
+/**
+ * The thickness rule (docs/architecture.md, "Is it thick enough, by its phase?"), over the answers at each end
+ * asked: fine only if every end is known and its low end is the bottom of a measured range of stems at or above
+ * the target; no if any end is known and its high end is the top of a measured range below it; otherwise unknown.
+ * A median, a mean, a typical figure or one stem gives neither.
+ */
+export function thickWord(answers, targetMm) {
+  const isRange = (a, end) => endObservation(a, end)?.statistic === 'range';
+  if (answers.length && answers.every((a) => a.known && isRange(a, 'low') && a.value.low.value >= targetMm)) return 'fine';
+  if (answers.some((a) => a.known && isRange(a, 'high') && a.value.high.value < targetMm)) return 'no';
+  return 'unknown';
+}
+
+/** One end's answer in full sentences, against the target: what goes in a note's `more`. */
+function endMore(a, targetMm, where) {
+  if (!a.known) {
+    const said = [`${capital(where)}: unknown. ${a.why}`];
+    for (const s of a.alsoSeen.slice(0, 3)) said.push(`Seen and not answering: ${s.id}, ${s.whyNot}.`);
+    if (a.alsoSeen.length > 3) said.push(`And ${a.alsoSeen.length - 3} more seen and not answering.`);
+    return said;
+  }
+  const [lo, hi] = [a.value.low.value, a.value.high.value];
+  const [lowObs, highObs] = [endObservation(a, 'low'), endObservation(a, 'high')];
+  const stance = lo >= targetMm ? `both ends are at or above ${mm(targetMm)}` : hi < targetMm ? `both ends are below ${mm(targetMm)}` : `${mm(targetMm)} lies between them`;
+  const said = [`${capital(where)}: ${a.why}`, `Against ${mm(targetMm)}, ${stance}.`];
+  if (lowObs?.statistic !== 'range' || highObs?.statistic !== 'range') {
+    said.push(`The low end is ${statWords(lowObs)} and the high end ${statWords(highObs)}: only the ends of a measured range of stems say how thin or how thick a stem gets, so this gives neither fine nor no.`);
+  } else if (lo < targetMm && hi >= targetMm) {
+    said.push('Some stems measured reach it and some do not.');
+  }
+  if (a.grownDifferently) said.push('What was measured was grown otherwise than asked, so those figures are taken as guesses.');
+  return said;
+}
+
+// The library's kinds of figure (vocab.ts OBSERVATION_STATISTIC), as a short note names several of them.
+const STAT_PLURAL = { median: 'middle figures', mean: 'averages', typical: 'typical figures', single: 'single stems', count: 'counts', not_said: 'figures of a kind not said' };
+
+/** One known end in a short clause: the band, where, and what kind of figure it is. */
+function endClause(a, where) {
+  const [lowObs, highObs] = [endObservation(a, 'low'), endObservation(a, 'high')];
+  const band = `${Math.round(a.value.low.value) === Math.round(a.value.high.value) ? Math.round(a.value.low.value) : `${Math.round(a.value.low.value)} to ${Math.round(a.value.high.value)}`} mm`;
+  const kinds = [...new Set([lowObs?.statistic, highObs?.statistic].filter((s) => s && s !== 'range'))];
+  const otherwise = a.grownDifferently ? ' from stems grown otherwise (taken as guesses)' : '';
+  const but = kinds.length ? `, but those are ${list(kinds.map((k) => STAT_PLURAL[k] ?? k))}${otherwise}` : otherwise ? `,${otherwise}` : '';
+  return `measured ${band} ${where}${but}`;
+}
+
+/**
+ * The thick note for one living member at one phase, from the library's howThick asked at each end given. Pure:
+ * everything it needs is handed in, so a test can hand it observations of its own.
+ *
+ *   c = { questions, taxonId, name, observations, problem?, stock: {diameterMm, ageYears}, grown,
+ *         phase: {id, year}, targetMm, ends: [{where, short, alongM}], ours: [figures of the structure's] }
+ *
+ * `text` is the answer at a glance; `more` every sentence of what it rests on.
+ */
+export function thickFound(c) {
+  const ask = (alongM) => c.questions.howThick({ taxonId: c.taxonId, name: c.name, seasonsSincePlanting: c.phase.year, stock: c.stock, grown: c.grown, alongM: r3(alongM) }, c.observations);
+  const answers = c.ends.map((e) => (isNum(e.alongM) ? ask(e.alongM) : null));
+  const known = answers.filter(Boolean);
+  const says = answers.every(Boolean) ? thickWord(known, c.targetMm) : thickWord(known, c.targetMm) === 'no' ? 'no' : 'unknown';
+  const short = (i) => c.ends[i].short ?? c.ends[i].where;
+  const clauses = answers.map((a, i) => (a?.known ? endClause(a, short(i)) : null)).filter(Boolean);
+  const blank = answers.map((a, i) => (a?.known ? null : short(i))).filter(Boolean);
+  let glance = clauses.length ? `Stems of this kind ${clauses.join('; and ')}` : '';
+  if (blank.length) glance = glance ? `${glance}, and nothing is known ${list(blank)}` : `Nothing is known of stems of this kind ${list(blank)}`;
+  const verdict = says === 'fine' ? ' So it is thick enough.' : says === 'no' ? ' So it falls short.' : '';
+  const text = `By year ${c.phase.year} (${c.phase.id}) it must be ${mm(c.targetMm)}. ${glance}.${verdict}`;
+  const more = [`${c.name}, by ${c.phase.id} (year ${c.phase.year}), against the ${mm(c.targetMm)} it must reach to count, ${c.ends.length > 1 ? 'at both ends of its run' : 'at its end'}.`];
+  answers.forEach((a, i) => more.push(...(a ? endMore(a, c.targetMm, c.ends[i].where) : [`${capital(c.ends[i].where)}: unknown. ${c.ends[i].missing ?? 'How far it is along the stem from the ground cannot be worked out.'}`])));
+  if (c.problem) more.push(c.problem);
+  const rests = [];
+  for (const a of known) addFigures(rests, spanFigures(a, 'mm'));
+  addFigures(rests, c.ours ?? []);
+  const moves = [];
+  for (const a of known) {
+    for (const s of a.alsoSeen) {
+      if (!s.wouldAnswerAt) continue;
+      const words = `A phase at ${yearsWords(s.wouldAnswerAt)} is where a stem of this kind has been measured.`;
+      if (!moves.some((mv) => mv.words === words)) moves.push({ words, phase_years: s.wouldAnswerAt.map((y) => Math.round(y)) });
+    }
+  }
+  const figures = {
+    phase: c.phase.id,
+    year: c.phase.year,
+    target_mm: c.targetMm,
+    ends: c.ends.map((e, i) => {
+      const a = answers[i];
+      const out = { where: e.where, along_m: isNum(e.alongM) ? r3(e.alongM) : null, known: !!a?.known };
+      if (a?.known) {
+        const [lo, hi] = [endObservation(a, 'low'), endObservation(a, 'high')];
+        Object.assign(out, { low_mm: r1(a.value.low.value), high_mm: r1(a.value.high.value), low_from: a.value.low.from, high_from: a.value.high.from, low_statistic: lo?.statistic ?? null, high_statistic: hi?.statistic ?? null, low_n: lo?.n ?? null, high_n: hi?.n ?? null, grown_differently: a.grownDifferently, differences: a.differences });
+      }
+      return out;
+    }),
+  };
+  return { says, text, more, figures, rests_on: rests, moves, answers };
+}
+
+/** living.held: a tree does not hold on; it is tied, and the ties are let out as it thickens. Upkeep, not a judgement of the shape. */
+function heldFound(mem, standing) {
+  const len = isNum(mem.length_m) ? mem.length_m : null;
+  const tie = isNum(mem.tie_every_m) && mem.tie_every_m > 0 ? mem.tie_every_m : null;
+  const figures = { length_m: len, tie_every_m: tie };
+  const more = ['It is a tree, and a tree does not hold on: it is tied in, and each tie is let out as it thickens.'];
+  if (tie === null) {
+    return { says: 'costs', text: 'Tied in, ties let out as it thickens; the structure does not say how often.', more, figures, rests_on: [], moves: [{ words: 'Say how often it is tied (tie_every_m).' }] };
+  }
+  const ties = len === null ? null : upTo(len / tie);
+  figures.ties = ties;
+  if (len !== null) more.push(`${ties} ties is its ${m(len)} run over one tie every ${tie} m, rounded up.`);
+  const rests = [ourFigure({ id: `${mem.id}.tie_every_m`, value: tie, unit: 'm', standing })];
+  return { says: 'costs', text: `Tied in: ${ties === null ? 'a tie' : `${ties} ties,`} one every ${tie} m, let out as it thickens.`, more, figures, rests_on: rests, moves: [] };
+}
+
+/** living.reach: the stock's length against the run, then how far a tied leader is led in a season. */
+function reachFound(q, c) {
+  const { name, place, stockLen, counts, phase, obs, problem, ours } = c;
+  if (!isNum(place.farM)) return { says: 'unknown', text: 'How far its run ends along the stem cannot be worked out.', more: [`${name}: how far the end of its run is along the stem from the ground cannot be worked out: ${place.missing}.`], figures: {}, rests_on: [], moves: [] };
+  const D = place.farM;
+  const figures = { to_end_m: r3(D), lead_m: r3(place.leadM), stock_m: stockLen };
+  const more = [`${name}: the end of its run is ${m(D)} along the stem from the ground, ${m(place.leadM)} of it the lead from its bed to the rib.`];
+  if (!isNum(stockLen)) return { says: 'unknown', text: `Its run ends ${m(D)} along the stem, and the structure does not give the stock's length.`, more, figures, rests_on: [], moves: [{ words: 'Give the stock its length (stock.length_m).' }] };
+  const rests = [...ours];
+  if (stockLen >= D) return { says: 'fine', text: `The stock is ${stockLen} m and its run ends ${m(D)} along the stem: it is there the day it goes in.`, more, figures, rests_on: rests, moves: [] };
+  const short = D - stockLen;
+  figures.to_grow_m = r3(short);
+  more.push(`The stock is ${stockLen} m long, so it has ${m(short)} to grow.`);
+  const led = q.howFarLed({ taxonId: c.taxonId, name }, obs);
+  const moves = [{ words: `Stock ${m(D)} long or longer, and it is there the day it goes in.` }];
+  if (!led.known) {
+    more.push(led.why);
+    if (problem) more.push(problem);
+    moves.push({ words: `A measured season's growth of a tied leader of ${name} in the plant library would answer this.` });
+    return { says: 'unknown', text: `Its run ends ${m(D)} along the stem and the stock is ${stockLen} m; how fast a tied leader of this kind grows is not known.`, more, figures, rests_on: rests, moves };
+  }
+  addFigures(rests, spanFigures(led, 'm'));
+  const [lo, hi] = [led.value.low.value, led.value.high.value];
+  const slow = lo > 0 ? upTo(short / lo) : null;
+  const fast = hi > 0 ? upTo(short / hi) : null;
+  figures.seasons = { slow_end: slow, fast_end: fast };
+  more.push(led.why, `At that, it is there ${fast === null ? 'never' : seasonWords(fast)} at the fast end, ${slow === null ? 'never' : seasonWords(slow).replace(/^in its /, 'its ')} at the slow end.`);
+  if (led.grownDifferently) more.push('What was measured was grown otherwise than asked, so those figures are taken as guesses.');
+  const when = `there by season ${fast ?? 'never'} to ${slow ?? 'never'}`;
+  if (!counts || !phase) {
+    more.push('The structure gives no phase by which it must be there, so nothing is set against that.');
+    return { says: 'unknown', text: `Its run ends ${m(D)} along the stem and the stock is ${stockLen} m: ${when}, and no phase says by when it must be.`, more, figures, rests_on: rests, moves };
+  }
+  const Y = phase.year;
+  const says = slow !== null && slow <= Y ? 'fine' : fast === null || fast > Y ? 'no' : 'unknown';
+  const against = says === 'fine' ? `in time for year ${Y} even at the slow end` : says === 'no' ? `too late for year ${Y} even at the fast end` : `in time for year ${Y} only at the fast end`;
+  return { says, text: `Its run ends ${m(D)} along the stem and the stock is ${stockLen} m: ${when}, ${against}.`, more, figures, rests_on: rests, moves };
+}
+
+/** living.bend: the run's tightest bend against how tightly a young stem of the stock's thickness bends. */
+function bendFound(q, c) {
+  const { mem, name, stockMm, obs, problem, standing } = c;
+  const R = isNum(mem.tightest_bend_m) ? mem.tightest_bend_m : null;
+  if (R === null) return { says: 'fine', text: 'It runs straight: there is no bend to ask about.', more: [], figures: { tightest_bend_m: null }, rests_on: [], moves: [] };
+  const figures = { tightest_bend_m: R, at_m: mem.tightest_bend_at_m ?? null, stock_mm: stockMm };
+  const rests = [ourFigure({ id: `${mem.id}.tightest_bend_m`, value: R, unit: 'm', standing })];
+  const more = [`${name}: its tightest bend is ${R} m in radius${isNum(mem.tightest_bend_at_m) ? `, ${r1(mem.tightest_bend_at_m)} m along its run` : ''}.`];
+  if (!isNum(stockMm)) return { says: 'unknown', text: `Its tightest bend is ${R} m in radius, and the structure does not give the stock's diameter.`, more, figures, rests_on: rests, moves: [{ words: "Give the stock's diameter (stock.diameter_mm)." }] };
+  const a = q.howTightBend({ taxonId: c.taxonId, name, stemDiameterMm: stockMm }, obs);
+  if (!a.known) {
+    more.push(a.why);
+    if (problem) more.push(problem);
+    return { says: 'unknown', text: `Its tightest bend is ${R} m in radius; how tightly a ${mm(stockMm)} stem of this kind bends is not known.`, more, figures, rests_on: rests, moves: [{ words: `A measured least bend for a stem of ${name} ${mm(stockMm)} across would answer this.` }] };
+  }
+  addFigures(rests, spanFigures(a, 'm'));
+  const [lo, hi] = [a.value.low.value, a.value.high.value];
+  const says = R >= hi ? 'fine' : R < lo ? 'no' : 'unknown';
+  Object.assign(figures, { least_radius_m: [lo, hi] });
+  more.push(a.why);
+  if (a.grownDifferently) more.push('What was measured was grown otherwise than asked, so those figures are taken as guesses.');
+  const then = says === 'fine' ? 'gentler than any stem measured needed' : says === 'no' ? 'tighter than any stem measured was bent without harm' : 'tight enough for some stems measured and not others';
+  return { says, text: `Its tightest bend is ${R} m in radius, ${then} (${lo} to ${hi} m at ${mm(stockMm)}).`, more, figures, rests_on: rests, moves: says === 'fine' ? [] : [{ words: `A bend no tighter than ${hi} m.` }] };
+}
+
+/** Where a member is along its plant's stem from the ground: the lead from the bed to the first member, then each member it grows on from. */
+function placeOf(mem, byId, bed) {
+  const chain = [mem];
+  for (let at = mem; at.after; ) {
+    const next = byId.get(at.after);
+    if (!next) return { missing: `it grows on from "${at.after}", which is not a living member of the structure` };
+    if (chain.includes(next)) return { missing: 'the members it grows on from go round in a ring' };
+    chain.unshift(next);
+    at = next;
+  }
+  if (!bed) return { missing: 'its plant has no bed in the structure' };
+  if (!isPoint(bed.at_m)) return { missing: `its bed "${bed.id}" has no place` };
+  for (const x of chain) if (!Array.isArray(x.points_m) || !x.points_m.length || !x.points_m.every(isPoint) || !isNum(x.length_m)) return { missing: `"${x.id}" has no points or length worked out` };
+  const leadM = dist(bed.at_m, chain[0].points_m[0]);
+  const nearM = leadM + chain.slice(0, -1).reduce((s, x) => s + x.length_m, 0);
+  return { leadM, nearM, farM: nearM + mem.length_m, missing: null };
+}
+
+/** What whatGreenWood says of a taxon, in figures: its own, each with its standing and read flag, and a relative's, named as such. */
+function woodFigures(a) {
+  const one = (o, extra = {}) => ({ id: o.id, quantity: o.quantity, value: o.value, unit: o.unit, statistic: o.statistic, n: o.n ?? null, status: STANDING[o.status] ?? 'guess', their_status: o.status, read: !!o.read, source: o.source, part: o.subject?.part, ...extra });
+  return {
+    own: a.restsOn.map((o) => one(o)),
+    relatives: a.alsoSeen.filter((o) => o.subject?.relation === 'relative').map((o) => one(o, { relative: o.subject.name, why_not: o.whyNot })),
+    other: a.alsoSeen.filter((o) => o.subject?.relation !== 'relative').map((o) => one(o, { why_not: o.whyNot })),
+  };
+}
+
+/** bond.join: has the library seen stems of these kinds join, brought together this way? */
+function joinFound(q, b, ends, standing) {
+  const plan = Array.isArray(b.plan) ? b.plan : [];
+  const tested = plan.find((s) => s?.state === 'tested');
+  const carry = `Nothing read says when a join begins to carry, so ${tested ? `the plan's "tested by ${tested.by}"` : 'a plan that counts on it carrying by any year'} has no measurement behind it.`;
+  const geometry = isNum(b.gap_mm) ? `The building side's figures: ${r1(b.gap_mm)} mm between the barks as they go in, crossing at ${isNum(b.angle_deg) ? `${r1(b.angle_deg)} degrees` : 'an angle not worked out'}.` : `The building side's figures: the gap between the barks is not worked out (${b.gap_unknown ?? 'not said why'})${isNum(b.angle_deg) ? `, crossing at ${r1(b.angle_deg)} degrees` : ''}.`;
+  const ours = [];
+  if (isNum(b.gap_mm)) ours.push(ourFigure({ id: `${b.id}.gap_mm`, value: b.gap_mm, unit: 'mm', standing }));
+  if (isNum(b.angle_deg)) ours.push(ourFigure({ id: `${b.id}.angle_deg`, value: b.angle_deg, unit: 'degrees', standing }));
+  const figures = { how: b.how ?? null, held_by: b.held_by ?? null, bark: b.bark ?? null, gap_mm: b.gap_mm ?? null, angle_deg: b.angle_deg ?? null };
+
+  if (ends.some((e) => e.timber)) {
+    return { says: 'unknown', text: 'A stem held to timber: nothing in the plant library is about that.', more: ['Nothing in the plant library is about a stem held to timber, so nothing says whether the wood grows round what holds it, or how soon.', geometry, carry], figures, rests_on: ours, moves: [{ words: 'A test of a stem held to timber the way this one is, grown and recorded.' }] };
+  }
+  if (ends.length !== 2 || ends.some((e) => e.missing)) {
+    return { says: 'unknown', text: `It cannot be asked: ${list(ends.filter((e) => e.missing).map((e) => e.missing)) || 'it does not join exactly two stems'}.`, more: [], figures, rests_on: [], moves: [] };
+  }
+  const [A, B] = ends;
+  const ask = { taxonA: A.taxonId, taxonB: B.taxonId, nameA: A.name, nameB: B.name, method: b.how };
+  if (typeof b.held_by === 'string') ask.heldBy = b.held_by;
+  if (typeof b.bark === 'string') ask.bark = b.bark;
+  const a = q.haveJoined(ask, A.obs, B.obs);
+  const v = a.value;
+  const says = v?.seen === 'no' ? 'no' : v?.shareTaken ? 'costs' : 'unknown';
+  const rests = addFigures(usedFigures(a), ours);
+  Object.assign(figures, { seen: v?.seen ?? 'unknown', pairs_seen_joined: v?.pairsSeenJoined?.value ?? null, share_taken: v?.shareTaken ? [v.shareTaken.low.value, v.shareTaken.high.value] : null, seasons_to_merged_wood: v?.seasonsToMergedWood ? [v.seasonsToMergedWood.low.value, v.seasonsToMergedWood.high.value] : null, seasons_to_shared_ring: v?.seasonsToSharedRing ? [v.seasonsToSharedRing.low.value, v.seasonsToSharedRing.high.value] : null });
+  const pairs = v?.pairsSeenJoined ? ` (${v.pairsSeenJoined.value} pairs)` : '';
+  const same = A.taxonId === B.taxonId;
+  const share = v?.shareTaken ? (v.shareTaken.low.value === v.shareTaken.high.value ? r3(v.shareTaken.low.value) : `${r3(v.shareTaken.low.value)} to ${r3(v.shareTaken.high.value)}`) : null;
+  const text = v?.seen === 'no'
+    ? `${same ? 'Stems of this kind were' : `${A.name} and ${B.name} were`} tried in pairs and none joined.`
+    : v?.seen === 'yes'
+      ? `${same ? 'Stems of this kind have' : `${A.name} and ${B.name} have`} been seen joined${pairs}, but ${share ? `only a share of ${share} took: plan spares` : 'how often a join takes, and how soon, is not known'}.`
+      : `No join of ${same ? 'stems of this kind' : `${A.name} with ${B.name}`} has been seen${share ? `; a share of ${share} took: plan spares` : ''}.`;
+  const more = [`${capital(b.how ?? 'how not said')}, ${b.held_by ?? 'what holds it not said'}, bark ${b.bark ?? 'not said'}.`, a.why];
+  if (says === 'costs') more.push(`So not every join takes (a share of ${share}): plan spare stems or spare joins.`);
+  if (says === 'unknown' && v?.seen === 'yes') more.push('Seen joined is not how often a join takes: with no count of the pairs tried, nothing says how many of these would.');
+  for (const s of a.alsoSeen.slice(0, 3)) more.push(`Seen and not answering: ${s.id}, ${s.whyNot}.`);
+  if (a.grownDifferently) more.push('What was seen was not done as asked, so the figures it rests on are taken as guesses.');
+  more.push(geometry, carry);
+  for (const e of ends) if (e.problem && !more.includes(e.problem)) more.push(e.problem);
+  const moves = says === 'fine' ? [] : [{ words: "A count of pairs tried and pairs that took, for these two kinds brought together this way, would answer how often it takes; Bower's own record is where it comes from." }];
+  return { says, text, more, figures, rests_on: rests, moves };
+}
+
+// --- a grown run ---------------------------------------------------------------------------
+//
+// `npm run bonds -- <structure folder>` (pipeline/bonds.mjs) grows a design's trained stems in the plant simulator and
+// writes scenes/<folder name>/bonds/bonds.json, which says the state of the folder it was grown from (`of`). A grown
+// run ranks below anything measured and above nothing: its thickening is a provisional assumption, so every figure
+// from it is a guess. A run for any other state of the folder answers nothing.
+
+/** The grown run beside a folder: usable only where it was grown from the folder as it now stands. */
+function grownRun(file, of) {
+  if (!file || !existsSync(file)) return { run: null, other: null };
+  try {
+    const r = JSON.parse(readFileSync(file, 'utf8'));
+    if (r?.schema !== 'drawings-in-code.bonds/1' || !Array.isArray(r.members)) return { run: null, other: `${file} is not a report of npm run bonds` };
+    if (r.of === of) return { run: r, other: null, file };
+    return { run: null, other: typeof r.of === 'string' ? 'A grown run exists (npm run bonds) for an earlier state of this folder, so it answers nothing here.' : 'A grown run exists (npm run bonds) that does not say which state of the folder it was grown from, so it answers nothing here.' };
+  } catch (error) {
+    return { run: null, other: `The grown run at ${file} could not be read: ${error.message.split('\n')[0]}` };
+  }
+}
+
+/** What a grown run says of one member at one phase: a band at its foot and at each of its bonds, or null. */
+function grownAt(run, memId, phaseId) {
+  const row = run?.members?.find((x) => x.id === memId)?.phases?.find((p) => p.phase === phaseId);
+  if (!row) return null;
+  const band = (b) => (b && isNum(b.low) && isNum(b.high) ? { low: b.low, high: b.high } : null);
+  const out = { foot: band(row.foot), bonds: (row.bonds ?? []).map((b) => ({ id: b.id, ...band(b) })).filter((b) => isNum(b.low)) };
+  return out.foot || out.bonds.length ? out : null;
+}
+
+/** The same low and high rule over a grown run's bands: fine if every low is at or above the target, no if any high falls short. */
+export function grownWord(g, targetMm) {
+  const bands = [g.foot, ...g.bonds].filter(Boolean);
+  if (!bands.length) return 'unknown';
+  if (bands.every((b) => b.low >= targetMm)) return 'fine';
+  if (bands.some((b) => b.high < targetMm)) return 'no';
+  return 'unknown';
+}
+
+const bandMm = (b) => (Math.round(b.low) === Math.round(b.high) ? mm(b.low) : `${Math.round(b.low)} to ${mm(b.high)}`);
+
 // --- the answer ----------------------------------------------------------------------------
 
 /** What the plants say of the structure in a folder: the whole voice, as one object. */
-export async function speak(folder, lib = null) {
+export async function speak(folder, lib = null, { grown = null } = {}) {
   const began = performance.now();
   const of = state(folder);
+  // the grown run npm run bonds writes for this folder, by its name; `grown` names another file (tests)
+  const grownFile = grown ?? join(here, '..', 'scenes', basename(resolve(folder)), 'bonds', 'bonds.json');
   const structure = JSON.parse(readFileSync(join(folder, 'structure.json'), 'utf8'));
   const timber = JSON.parse(readFileSync(join(folder, 'centrelines.json'), 'utf8'));
   const plants = Array.isArray(structure.plants) ? structure.plants : [];
-  lib ??= plants.length ? await openLibrary() : null;
+  const members = Array.isArray(structure.living_members) ? structure.living_members.filter((x) => x && typeof x.id === 'string') : [];
+  const bonds = Array.isArray(structure.bonds) ? structure.bonds.filter((x) => x && typeof x.id === 'string') : [];
+  const phases = Array.isArray(structure.phases) ? structure.phases.filter((p) => p && typeof p.id === 'string' && Number.isInteger(p.year)) : [];
+  const trained = new Set(members.map((x) => x.plant));
+  lib ??= plants.length || members.length ? await openLibrary() : null;
   const book = lib ? `the plant library at ${lib.dir}, read with ${lib.readWith}` : 'the plant library (not opened: no plants)';
 
   const counts = { [HOLD]: Object.fromEntries(SAYS.map((w) => [w, 0])), [REACH]: Object.fromEntries(SAYS.map((w) => [w, 0])) };
@@ -506,14 +921,15 @@ export async function speak(folder, lib = null) {
   const paint = new Map(); // support id -> letters' words, one a point
   const step = isNum(timber.sample_spacing_m) ? timber.sample_spacing_m : 0;
 
+  let asked = 0; // plants asked the climber's two questions
   const tell = (check, about, found) => {
-    const key = `${check}\u0000${found.says}\u0000${found.text}`;
+    const key = `${check}\u0000${found.phase ?? ''}\u0000${found.says}\u0000${found.text}\u0000${JSON.stringify(found.more ?? [])}`;
     const note = grouped.get(key);
     if (note) {
       for (const id of about) if (!note.about.includes(id)) note.about.push(id);
       for (const f of found.rests_on) if (!note.rests_on.some((g) => g.id === f.id)) note.rests_on.push(f);
     } else {
-      grouped.set(key, { check, about: [...about], says: found.says, text: found.text, figures: found.figures, rests_on: found.rests_on, moves: found.moves });
+      grouped.set(key, { check, about: [...about], says: found.says, text: found.text, ...(found.phase ? { phase: found.phase } : {}), ...(found.more?.length ? { more: [...found.more] } : {}), figures: found.figures, rests_on: [...found.rests_on], moves: found.moves });
     }
   };
   const mark = (s, words) => {
@@ -527,6 +943,8 @@ export async function speak(folder, lib = null) {
     const beds = new Map((structure.beds ?? []).map((b) => [b.id, b]));
     const cableSizes = (structure.cables ?? []).map((c) => c.diameter_mm).filter(isNum);
     for (const plant of plants) {
+      if (trained.has(plant.id)) continue; // a tree trained along the timber: its living members are asked instead
+      asked += 1;
       const taxonId = plant.taxon ?? plant.species;
       const climbs = Array.isArray(plant.climbs) ? plant.climbs : Array.isArray(plant.route) ? plant.route : [];
       const given = climbs.map((id) => ({ id, s: things.get(id) ?? null }));
@@ -544,12 +962,21 @@ export async function speak(folder, lib = null) {
       const label = t.profile.names.label;
       const climbs_at_all = t.profile.attachment.mechanism !== 'none';
 
+      // A plant that does not climb, is given nothing and has nothing trained: nothing is asked of it. That is
+      // not a pass, so it is unknown, on both questions.
+      if (!given.length && !climbs_at_all) {
+        const found = { says: 'unknown', text: `${label}: it does not climb, it is given nothing to climb and nothing of it is trained, so nothing is asked of it.`, figures: {}, rests_on: [], moves: [{ words: 'Train it along a line (a living member), or give it to a bed with nothing to climb on purpose and leave it out of the structure.' }] };
+        tell(HOLD, [plant.id], found);
+        tell(REACH, [plant.id], found);
+        counts[HOLD].unknown += 1;
+        counts[REACH].unknown += 1;
+        continue;
+      }
+
       // hold: one answer for each thing it is given, the plant counted by the most pressing of them
       const holdWords = [];
       if (!given.length) {
-        const found = climbs_at_all
-          ? { says: 'unknown', text: `${label}: it is given nothing to climb.`, figures: {}, rests_on: [], moves: [{ words: 'Give it a cable or a line to climb.' }] }
-          : { says: 'fine', text: `${label}: it does not climb, and it is given nothing to climb.`, figures: {}, rests_on: [], moves: [] };
+        const found = { says: 'unknown', text: `${label}: it is given nothing to climb.`, figures: {}, rests_on: [], moves: [{ words: 'Give it a cable or a line to climb.' }] };
         tell(HOLD, [plant.id], found);
         holdWords.push(found.says);
       }
@@ -564,10 +991,6 @@ export async function speak(folder, lib = null) {
       counts[HOLD][worst(holdWords)] += 1;
 
       // reach
-      if (!given.length && !climbs_at_all) {
-        counts[REACH].fine += 1;
-        continue;
-      }
       let found;
       const route = routeOf(plant, beds.get(plant.bed), given, step);
       if (!climbs_at_all) {
@@ -586,6 +1009,182 @@ export async function speak(folder, lib = null) {
     }
   }
 
+  // --- trained trees: each living member, then each bond, then what they carry
+  const livingCounts = Object.fromEntries(LIVING.map((id) => [id, zero()]));
+  const bondCounts = zero();
+  const livingPaint = {};
+  const paintByPhase = {};
+  const stems = {};
+  const bondPaint = {};
+  if (members.length || bonds.length) {
+    const q = lib.questions;
+    const G = members.length ? grownRun(grownFile, of) : { run: null, other: null };
+    const byId = new Map(members.map((x) => [x.id, x]));
+    const plantsById = new Map(plants.map((p) => [p.id, p]));
+    const beds = new Map((structure.beds ?? []).map((b) => [b.id, b]));
+    const phaseById = new Map(phases.map((p) => [p.id, p]));
+    const standing = structure.standing;
+    const bonded = new Set(bonds.flatMap((b) => (Array.isArray(b.joins) ? b.joins : []).map((j) => j?.living).filter((x) => typeof x === 'string')));
+
+    /** What a living member's plant gives the questions: taxon, name, observations, stock, how it is grown. */
+    const plantOf = (mem) => {
+      const plant = plantsById.get(mem.plant) ?? null;
+      const taxonId = plant ? plant.taxon ?? plant.species : null;
+      const t = plant ? lib.taxon(taxonId) : { missing: `It names a plant "${mem.plant}" the structure does not have.` };
+      const o = plant ? lib.observations(taxonId) : { list: [], problem: null };
+      const stock = plant?.stock && typeof plant.stock === 'object' ? plant.stock : {};
+      const stockStanding = stock.standing ?? standing;
+      return {
+        plant, taxonId, name: t.missing ? String(taxonId ?? mem.plant) : t.profile.names.label,
+        obs: o.list, problem: [t.missing, o.problem].filter(Boolean).join(' ') || null,
+        stock: { diameterMm: isNum(stock.diameter_mm) ? stock.diameter_mm : null, ageYears: isNum(stock.age_years) ? stock.age_years : null },
+        stockLen: isNum(stock.length_m) ? stock.length_m : null,
+        stockFigures: [
+          ...(isNum(stock.length_m) ? [ourFigure({ id: `${mem.plant}.stock.length_m`, value: stock.length_m, unit: 'm', standing: stockStanding })] : []),
+        ],
+        thickFigures: [
+          ...(isNum(stock.diameter_mm) ? [ourFigure({ id: `${mem.plant}.stock.diameter_mm`, value: stock.diameter_mm, unit: 'mm', standing: stockStanding })] : []),
+          ...(isNum(stock.age_years) ? [ourFigure({ id: `${mem.plant}.stock.age_years`, value: stock.age_years, unit: 'years', standing: stockStanding })] : []),
+        ],
+        grown: { rootedIn: 'ground', support: 'led_and_tied', cut: typeof plant?.cut === 'string' ? plant.cut : 'not_cut', joined: bonded.has(mem.id) ? 'joined' : 'not_joined' },
+        bed: plant ? beds.get(plant.bed) : null,
+      };
+    };
+
+    for (const mem of members) {
+      const p = plantOf(mem);
+      const place = placeOf(mem, byId, p.bed);
+      const counts_ = mem.counts && isNum(mem.counts.diameter_mm) ? mem.counts : null;
+      const phase = counts_ ? phaseById.get(counts_.by) ?? null : null;
+      const said = []; // [check, found] for the paint
+
+      const held = heldFound(mem, standing);
+      said.push([HELD, held]);
+
+      const reach = reachFound(q, { taxonId: p.taxonId, name: p.name, place, stockLen: p.stockLen, counts: counts_, phase, obs: p.obs, problem: p.problem, ours: p.stockFigures });
+      said.push([LREACH, reach]);
+
+      const bend = bendFound(q, { mem, taxonId: p.taxonId, name: p.name, stockMm: p.stock.diameterMm, obs: p.obs, problem: p.problem, standing });
+      said.push([BEND, bend]);
+
+      for (const [check, found] of said) {
+        tell(check, [mem.id], found);
+        livingCounts[check][found.says] += 1;
+      }
+
+      // thickness: one note, at the phase by which it must count
+      const ask = (year, alongM) => q.howThick({ taxonId: p.taxonId, name: p.name, seasonsSincePlanting: year, stock: p.stock, grown: p.grown, alongM: r3(alongM) }, p.obs);
+      let thick;
+      if (!counts_) {
+        thick = { says: 'unknown', text: 'It has no thickness to reach, so nothing says when it would count.', more: [], figures: {}, rests_on: [], moves: [{ words: 'Give it the thickness it must reach to count, and the phase by which (counts).' }] };
+      } else if (!phase) {
+        thick = { says: 'unknown', text: `It must reach ${mm(counts_.diameter_mm)} by "${counts_.by}", which is not a phase of the structure.`, more: [], figures: { target_mm: counts_.diameter_mm }, rests_on: [], moves: [{ words: `Add a phase "${counts_.by}", or name one the structure has.` }] };
+      } else {
+        const ends = [
+          { where: place.missing ? 'at the near end of its run' : `at the near end of its run, ${m(place.nearM)} along the stem from the ground`, short: isNum(place.nearM) && place.nearM <= q.FOOT_M ? 'at the foot' : 'at the near end', alongM: place.nearM ?? null, missing: place.missing },
+          { where: place.missing ? 'at the far end of its run' : `at the far end of its run, ${m(place.farM)} along the stem from the ground`, short: 'at the far end', alongM: place.farM ?? null, missing: place.missing },
+        ];
+        const target = ourFigure({ id: `${mem.id}.counts.diameter_mm`, value: counts_.diameter_mm, unit: 'mm', standing: counts_.standing ?? standing });
+        const found = thickFound({ questions: q, taxonId: p.taxonId, name: p.name, observations: p.obs, problem: p.problem, stock: p.stock, grown: p.grown, phase, targetMm: counts_.diameter_mm, ends, ours: [target, ...p.thickFigures] });
+        thick = { says: found.says, text: found.text, more: found.more, figures: found.figures, rests_on: found.rests_on, moves: found.moves, phase: phase.id };
+        // a grown run for this very state: a second figure, a guess, which gives the word only where no measured
+        // range of stems has
+        const g = grownAt(G.run, mem.id, phase.id);
+        if (g) {
+          const word = grownWord(g, counts_.diameter_mm);
+          const where = [...(g.foot ? [`at the foot ${bandMm(g.foot)}`] : []), ...g.bonds.map((b) => `at ${b.id} ${bandMm(b)}`)];
+          const source = `npm run bonds (drawings-in-code/pipeline/bonds.mjs), grown from this state of the folder; the simulator ${G.run.simulator ?? 'at a commit not said'}, seed ${G.run.seed ?? 'not said'}`;
+          const cite = (id, b) => ({ id, value: [r1(b.low), r1(b.high)], unit: 'mm', status: 'guess', their_status: 'provisional_design_assumption', read: false, source });
+          const decided = found.says === 'fine' || found.says === 'no';
+          if (!decided) { // what the word rests on: where a measured range decides, the run is told and rests nothing
+            if (g.foot) thick.rests_on.push(cite(`grown.${mem.id}.${phase.id}.foot`, g.foot));
+            for (const b of g.bonds) thick.rests_on.push(cite(`grown.${mem.id}.${phase.id}.${b.id}`, b));
+          }
+          thick.figures.grown = { foot: g.foot, bonds: g.bonds, says: word, standing: 'guess', source };
+          const so = word === 'fine' ? `every low end is at or above ${mm(counts_.diameter_mm)}` : word === 'no' ? `it falls short of ${mm(counts_.diameter_mm)}` : `${mm(counts_.diameter_mm)} lies within its band`;
+          thick.text += ` Grown in the simulator (a guess): ${list(where)}${decided ? '; a measured range outranks it.' : word === 'fine' ? ', enough.' : word === 'no' ? ', short.' : ', within its band.'}`;
+          thick.more.push(`As grown by the simulator for this state of the folder, by ${phase.id}: ${list(where)}. Its thickening is a provisional assumption, so this rests on a guess: ${so}${decided ? ', and a measured range of stems outranks it.' : `, so ${word === 'unknown' ? 'it gives no word either' : `the word is ${word}, resting on that guess`}.`}`, `The run: ${source}.`);
+          if (!decided) thick.says = word;
+        } else if (G.other) {
+          thick.more.push(G.other);
+        }
+      }
+      tell(THICK, [mem.id], thick);
+      livingCounts[THICK][thick.says] += 1;
+      livingCounts[CARRIES].unknown += 1;
+
+      // paint along the member's points: the most pressing of living.reach and living.bend, point by point where reach
+      // turns on how far along the stem the point is (within the stock's length it is there on the day). living.held is
+      // upkeep, not a judgement of the shape, and living.carries is about every stem alike: neither is painted
+      const pts = Array.isArray(mem.points_m) && mem.points_m.length && mem.points_m.every(isPoint) ? mem.points_m : null;
+      if (pts) {
+        const cum = along(pts);
+        const step = Math.round((cum.at(-1) / Math.max(1, pts.length - 1)) * 1e5) / 1e5;
+        const alongAt = (i) => (isNum(place.nearM) ? place.nearM + cum[i] : null);
+        const words = pts.map((_, i) => {
+          const a = alongAt(i);
+          const reachHere = reach.says !== 'fine' && isNum(p.stockLen) && a !== null && a <= p.stockLen ? 'fine' : reach.says;
+          return worst([reachHere, bend.says]);
+        });
+        livingPaint[mem.id] = { step_m: step, says: words.map((w) => LETTER[w]).join('') };
+        if (phase && counts_) {
+          const letters = pts.map((_, i) => {
+            const a = alongAt(i);
+            return LETTER[a === null ? 'unknown' : thickWord([ask(phase.year, a)], counts_.diameter_mm)];
+          });
+          (paintByPhase[phase.id] ??= {})[mem.id] = { step_m: step, says: letters.join('') };
+        }
+      }
+
+      // how thick at the foot, every phase, for a drawing
+      // in the order things rank: a measured range of stems, a grown run for this state, any other observation, nothing
+      // at year 0 the stem is its stock, which the structure gives
+      stems[mem.id] = Object.fromEntries(phases.map((ph) => {
+        if (ph.year === 0) return [ph.id, isNum(p.stock.diameterMm) ? { low_mm: p.stock.diameterMm, high_mm: p.stock.diameterMm, from: 'stock' } : { low_mm: null, high_mm: null, from: null }];
+        const a = ask(ph.year, 0);
+        const ranged = a.known && endObservation(a, 'low')?.statistic === 'range' && endObservation(a, 'high')?.statistic === 'range';
+        const foot = grownAt(G.run, mem.id, ph.id)?.foot ?? null;
+        if (!ranged && foot) return [ph.id, { low_mm: r1(foot.low), high_mm: r1(foot.high), from: 'grown' }];
+        return [ph.id, a.known ? { low_mm: r1(a.value.low.value), high_mm: r1(a.value.high.value), from: 'observed' } : { low_mm: null, high_mm: null, from: null }];
+      }));
+    }
+
+    for (const b of bonds) {
+      const ends = (Array.isArray(b.joins) ? b.joins : []).map((j) => {
+        if (!j || typeof j.living !== 'string') return { timber: true };
+        const mem = byId.get(j.living);
+        if (!mem) return { missing: `"${j.living}" is not a living member of the structure` };
+        const p = plantOf(mem);
+        return { id: mem.id, taxonId: p.taxonId, name: p.name, obs: p.obs, problem: p.problem };
+      });
+      const found = joinFound(q, b, ends, standing);
+      tell(JOIN, [b.id, ...ends.filter((e) => e.id).map((e) => e.id)], found);
+      bondCounts[found.says] += 1;
+      bondPaint[b.id] = { step_m: 0, says: LETTER[found.says] };
+    }
+
+    if (members.length) {
+      const taxa = [...new Set(members.map((x) => plantOf(x)).filter((p) => p.plant).map((p) => p.taxonId))];
+      const wood = {};
+      const words = [];
+      for (const id of taxa) {
+        const p = plantOf(members.find((x) => plantOf(x).taxonId === id));
+        const a = q.whatGreenWood({ taxonId: id, name: p.name }, p.obs);
+        wood[id] = woodFigures(a);
+        words.push(a.why);
+      }
+      const found = {
+        says: 'unknown',
+        text: 'Nothing read says what a living stem or a grown join can carry; a test would.',
+        more: ['Nothing read says what a living stem or a grown join can carry, so nothing here says what these do.', 'A test would: a grown join of the kind planned loaded until it gives, and a stem of it loaded in bending, each written down.', 'What the plant library knows of the green wood, none of which is a stem or a join carrying, follows.', ...words],
+        figures: { green_wood: wood },
+        rests_on: [],
+        moves: [{ words: 'A test of a grown join and of a living stem, loaded until they give, entered in the record.' }],
+      };
+      tell(CARRIES, members.map((x) => x.id), found);
+    }
+  }
+
   const order = Object.fromEntries(PRESSING.map((w, i) => [w, i]));
   const byAbout = (a, b) => {
     for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;
@@ -598,15 +1197,22 @@ export async function speak(folder, lib = null) {
     const length = along(s.points).at(-1);
     painted[id] = { step_m: Math.round((length / Math.max(1, s.points.length - 1)) * 1e5) / 1e5, says: words.map((w) => LETTER[w ?? 'fine']).join('') };
   }
-  return {
+  Object.assign(painted, livingPaint, bondPaint);
+  // The climber's two questions are listed where a plant was asked them, or where there are no plants at all.
+  const checks = plants.length && !asked ? [] : [HOLD, REACH].map((id) => ({ id, asks: ASKS[id], book, plants: counts[id] }));
+  if (members.length) for (const id of LIVING) checks.push({ id, asks: ASKS[id], book, stems: livingCounts[id] });
+  if (bonds.length) checks.push({ id: JOIN, asks: ASKS[JOIN], book, bonds: bondCounts });
+  const out = {
     schema: SCHEMA,
     voice: 'plants',
     of,
     took_s: Math.round(performance.now() - began) / 1000,
-    checks: [HOLD, REACH].map((id) => ({ id, asks: ASKS[id], book, plants: counts[id] })),
+    checks,
     notes,
     paint: painted,
   };
+  if (members.length) Object.assign(out, { paint_by_phase: paintByPhase, stems });
+  return out;
 }
 
 // --- run as a command ----------------------------------------------------------------------

@@ -9,7 +9,8 @@ whoever moved it. Nothing here knows which program is showing the structure.
 
     <working folder>/
         structure.json, centrelines.json   the structure as it stands (bower/structure.py)
-        notes.json                         what the checks say of it (bower/notes.py)
+        notes.json                         what the checks say of it (bower/notes.py), year by
+                                           year where it has phases
         voice.<id>.json                    the last answer of each check that lives outside
                                            this code (bower/voices.py), gathered into notes.json
         journal.jsonl                      every change: who made it, to what, and how it was
@@ -27,8 +28,10 @@ A cable is said in terms of the timber it is fixed to (bower/structure.py), so a
 takes its cables with it and nothing more need be done for them. So is a living member, and a
 bond is said in terms of the members it joins, so a moved line takes its stems and their bonds
 with it too: their runs, ends, gaps and angles are worked out again on every write. A plant is
-given what it climbs by name, and is not moved by anything. A tree trained along a line is not
-yet trained along the line's copies.
+given what it climbs by name, and is not moved by anything. A tree trained along a line that
+has copies is trained along each copy too, as a plant of the same kind in a bed of the copy's
+module, and a bond between two members is put between their copies where both have one in the
+same module; taking any of them away, or back, takes the copies with it.
 
 A working copy may be unsound for a while. What does not hold together is told as notes, like
 any other answer, and is refused only when the copy is frozen (`freeze`). A move that is wrong
@@ -38,8 +41,10 @@ one that leaves something else wrong (a cable taken away that a plant was climbi
 Pure Python (no bpy).
 
     python -m bower.table start <frozen folder> <working folder> [--again]
-    python -m bower.table look <working folder>          run the checks now and say what they say
-    python -m bower.table said <working folder>          say what the notes beside it say
+    python -m bower.table look <working folder> [--phase=<id>]   run the checks now and say what they say (of one year)
+    python -m bower.table said <working folder> [--phase=<id>]   say what the notes beside it say (of one year)
+                                       (--more: each note's evidence too, under its text)
+    python -m bower.table counts <working folder>        what counts as structure in each year, as planned and as recorded
     python -m bower.table watch <working folder>         keep answering as the folder changes
     python -m bower.table nudge <working folder> <line> <anchor> <dx> <dy> <dz>
     python -m bower.table string <working folder> <line> [--side= --off= --diameter= --from= --to= --id=]
@@ -51,6 +56,7 @@ Pure Python (no bpy).
     python -m bower.table bond <working folder> <bond id> <member>@<at_m> <member or line:<line>>@<at_m> --how= --held= --bark= --plan=<state>@<phase>,... [--test=<what>]
     python -m bower.table untrain|unbond|unphase <working folder> <id>
     python -m bower.table record <working folder> '<json line>'      add what happened to the record (bower/record.py)
+    python -m bower.table planted <working folder> <YYYY-MM-DD or ->  the day it was planted (- takes it away)
     python -m bower.table back <working folder>          take the last change back
     python -m bower.table freeze <working folder> <new frozen folder>
 """
@@ -66,6 +72,7 @@ from dataclasses import replace as _replace
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import counts as C
 from . import making
 from . import notes as N
 from . import record as R
@@ -107,6 +114,7 @@ def start(frozen, working, replace: bool = False) -> Structure:
     # at the table a copy is then a fact about two lines, and holds while their shapes are for a moment apart.
     pairs = {line: [[other, sense] for other, sense in likes if other in ids] for line, likes in structure.copies(s).items() if line in ids}
     pairs.update(_paired_cables(s, pairs))
+    pairs.update(_paired_trees(s, pairs))
     s = _replace(s, name=working.name, made={**s.made, "table": {"begun_from": s.name, "begun": _now(), "copies": pairs}})
     structure.write(s, working, replace=replace)
     old = [working / name for name in (N.NOTES_FILE, JOURNAL_FILE)] + list(working.glob("voice.*.json")) + list(working.glob("voice.*.json.part"))
@@ -155,8 +163,11 @@ def look(folder, book: Book | None = None, ask: bool = True, registry: dict | No
     if ask:
         voices.ask(folder, registry, s, timeout_s)
     checks, found, paint = making.check(s, book or book_of_making())
-    more_checks, more_found, _ = room.check(s)
+    more_checks, more_found, _ = room.check(s, folder)
     checks, found = checks + more_checks, found + more_found
+    counted_checks, counted_notes, counted = C.check(s, folder)
+    checks, found = checks + counted_checks, found + counted_notes
+    by_phase, stems = {}, {}
     known, faults = structure.things(s), structure.faults(s)
     for fault in faults:
         about = fault.split(":", 1)[0]
@@ -169,6 +180,10 @@ def look(folder, book: Book | None = None, ask: bool = True, registry: dict | No
             checks += answer["checks"]
             found += [{"figures": {}, "rests_on": [], "moves": [], **n} for n in answer["notes"]]
             paint = merged_paint(paint, answer.get("paint", {}))
+            for phase_id, more in answer.get("paint_by_phase", {}).items():
+                by_phase[phase_id] = merged_paint(by_phase.get(phase_id, {}), more)
+            for member, years in answer.get("stems", {}).items():
+                stems.setdefault(member, {}).update(years)
             heard[voice_id] = {"answered": True, "took_s": took}
             continue
         if answer.get("of") == now:
@@ -181,7 +196,14 @@ def look(folder, book: Book | None = None, ask: bool = True, registry: dict | No
         checks.append({"id": f"voice.{voice_id}", "asks": voice["asks"], "book": None, "answered": False})
         heard[voice_id] = {"answered": False, "took_s": took, "why": why}
     checks.append({"id": SOUND, "asks": ASKS_SOUND, "book": None, "faults": len(faults)})
-    return N.write(folder, checks, found, paint, time.perf_counter() - began, heard)
+    phases = [{"id": p.get("id"), "name": p.get("name"), "year": p.get("year")} for p in s.phases if isinstance(p, dict)]
+    return N.write(folder, checks, found, paint, time.perf_counter() - began, heard, phases=phases, paint_by_phase=by_phase, stems=stems, counts=counted if phases else None)
+
+
+def paint_for(found: dict, phase_id: str | None = None) -> dict:
+    """What is shown along each thing for one year: the paint that is about no year, with that year's merged in, the most pressing kept at each step."""
+    paint = found.get("paint", {})
+    return paint if phase_id is None else merged_paint(paint, found.get("paint_by_phase", {}).get(phase_id, {}))
 
 
 def merged_paint(paint: dict, more: dict) -> dict:
@@ -191,7 +213,7 @@ def merged_paint(paint: dict, more: dict) -> dict:
         if thing_id not in out:
             out[thing_id] = dict(entry)
             continue
-        long, short = sorted((out[thing_id], entry), key=lambda e: len(e["says"]), reverse=True)
+        long, short = sorted((out[thing_id], entry), key=lambda e: len(e["says"]), reverse=True)  # a bond is one letter with step_m 0, and is brought to the longer the same way
         n, k = len(long["says"]), len(short["says"])
         nearest = [short["says"][0 if n == 1 or k == 1 else round(i * (k - 1) / (n - 1))] for i in range(n)] if k else list(long["says"])
         out[thing_id] = {"step_m": long["step_m"], "says": "".join(N.LETTER[N.worst((N.WORD[a], N.WORD[b]))] for a, b in zip(long["says"], nearest))}
@@ -204,22 +226,75 @@ def looked(folder) -> dict:
     return found if N.fresh(folder, found) else look(folder)
 
 
-def in_words(found: dict) -> str:
-    """Notes as lines of plain text, most pressing first."""
+def _tally(check: dict) -> str:
+    """What a check counted, under whatever key it counts (lines, plants, stems, bonds, faults ...)."""
+    for key, value in check.items():
+        if isinstance(value, dict) and value and set(value) <= set(N.SAYS) and all(isinstance(n, int) for n in value.values()):
+            return ", ".join(f"{n} {word}" for word, n in value.items() if n)
+    if isinstance(check.get("faults"), int):
+        return f"{check['faults']} faults"
+    return "has not answered" if check.get("answered") is False else ""
+
+
+def _year_name(found: dict, phase_id: str) -> str:
+    phase = next((p for p in found.get("phases", []) if p.get("id") == phase_id), None)
+    if phase is None:
+        return f"{phase_id}, which is not a phase of the structure"
+    return f"{phase.get('name')} ({phase_id}, year {phase.get('year')})"
+
+
+def _note_words(n: dict, more: bool = False) -> list:
+    names = (", ".join(n["about"][:3]) + (f" and {len(n['about']) - 3} more" if len(n["about"]) > 3 else "")) or "the structure"
+    out = [f"[{n['says']}] {names}: {n['text']}" + ("  (rests on a guess)" if n.get("guess") else "")]
+    out += [f"      {sentence}" for sentence in (n.get("more") or [])] if more else []
+    return out + [f"    could: {move['words']}" for move in n.get("moves", [])]
+
+
+def _stems_words(found: dict, phase_id: str) -> list:
     out = []
-    for check in found["checks"]:
-        counts = next((check[key] for key in ("lines", "plants", "stems", "faults") if isinstance(check.get(key), dict)), None)  # a check counts lines, plants or faults
-        if counts is not None:
-            tally = ", ".join(f"{n} {word}" for word, n in counts.items() if n)
-        elif isinstance(check.get("faults"), int):
-            tally = f"{check['faults']} faults"
-        else:
-            tally = "has not answered" if check.get("answered") is False else ""
-        out.append(f"{check['asks']}  {tally}".rstrip())
-    for n in found["notes"]:
-        names = ", ".join(n["about"][:3]) + (f" and {len(n['about']) - 3} more" if len(n["about"]) > 3 else "")
-        out.append(f"[{n['says']}] {names}: {n['text']}" + ("  (rests on a guess)" if n.get("guess") else ""))
-        out += [f"    could: {move['words']}" for move in n.get("moves", [])]
+    for member, years in sorted(found.get("stems", {}).items()):
+        if phase_id not in years:
+            continue
+        entry = years[phase_id]
+        low, high, source = entry.get("low_mm"), entry.get("high_mm"), entry.get("from")
+        size = "not known" if low is None and high is None else f"{low:g} mm" if low == high else f"{low:g} to {high:g} mm" if low is not None and high is not None else f"at least {low:g} mm" if low is not None else f"at most {high:g} mm"
+        out.append(f"{member} {size}" + (f" ({source})" if source else ""))
+    return [f"    how thick the plants say each stem is: {'; '.join(out)}"] if out else []
+
+
+def in_words(found: dict, phase: str | None = None, more: bool = False) -> str:
+    """Notes as lines of plain text, most pressing first.
+
+    With `phase`, only the notes about that year and those about no one year, and it says which
+    year it is showing. Without, every note, grouped by the year it is about. With `more`, each
+    note's evidence (`more`) is printed indented under it; without, only its text.
+    """
+    def words(n):
+        return _note_words(n, more)
+
+    phases = [p.get("id") for p in found.get("phases", [])]
+    if phase is not None and phase not in phases:
+        raise TableError(f"{phase!r} is not a phase of the structure: its phases are {', '.join(phases) or 'none'}")
+    out = [f"Showing {_year_name(found, phase)}: the notes about that year, and those about no one year."] if phase is not None else []
+    out += [f"{check['asks']}  {_tally(check)}".rstrip() for check in found["checks"]]
+    notes = found["notes"] if phase is None else [n for n in found["notes"] if n.get("phase") in (None, phase)]
+    grouped = [n for n in notes if n.get("phase") is None]
+    if phase is not None:
+        out += [line for n in notes for line in words(n)]
+        out += _stems_words(found, phase)
+    elif not phases and not any(n.get("phase") for n in notes):
+        out += [line for n in notes for line in words(n)]
+    else:
+        if grouped:
+            out.append("About no one year:")
+            out += [line for n in grouped for line in words(n)]
+        others = list(dict.fromkeys(phases + [n["phase"] for n in notes if n.get("phase") and n["phase"] not in phases]))
+        for phase_id in others:
+            these = [n for n in notes if n.get("phase") == phase_id]
+            stems = _stems_words(found, phase_id)
+            if these or stems:
+                out.append(f"About {_year_name(found, phase_id)}:")
+                out += [line for n in these for line in words(n)] + stems
     silent = [f"{voice_id} ({said.get('why', 'not answered')})" for voice_id, said in found.get("voices", {}).items() if not said.get("answered")]
     if silent:
         out.append("Not answered: " + "; ".join(silent))
@@ -282,14 +357,18 @@ def _carried(path: BezierPath, here: dict, there: dict, sense: int) -> BezierPat
     return carried.reversed() if sense < 0 else carried
 
 
-def _put(folder, s: Structure, new: dict, entry: dict, things: dict | None = None, pairs: dict | None = None, own=()) -> list:
+def _put(folder, s: Structure, new: dict, entry: dict, things: dict | None = None, pairs: dict | None = None, own=(), fields: dict | None = None, in_order: bool = False) -> list:
     """Write a change into the working copy, and journal it so that it can be taken back.
 
     `new` is lines' new curves, by line; their feet go with them. `things` is cables and
     plants, by id, each (its kind, the thing as it is to be or None where it goes, and where
     in its list it goes where it is not there now: at the end where that is None). `pairs` is
-    which thing is whose copy, where that changes. Where a fault in the changed structure is
-    about one of `own`, the change is refused and nothing is written.
+    which thing is whose copy, where that changes. `fields` is what the structure says of
+    itself at the top of its file (planted_on), by name. Where a fault in the changed structure
+    is about one of `own`, the change is refused and nothing is written. Things are changed
+    in order of where they go, or in the order given where `in_order` (a change taken back is
+    undone in the reverse of the order it was made, so that several taken from one list go
+    back where each was).
     """
     things, entry = things or {}, {"at": _now(), **entry}
     was = {m.id: _curve(structure.as_filed(m).path) for m in s.lines if m.id in new}
@@ -299,7 +378,7 @@ def _put(folder, s: Structure, new: dict, entry: dict, things: dict | None = Non
         if isinstance(foot, dict) and foot.get("line") in filed and foot.get("end") in ("start", "end"):
             foot["at_m"] = list(filed[foot["line"]].path.anchors[0 if foot["end"] == "start" else -1].co)
     told = {}
-    for thing_id, (kind, thing, index) in sorted(things.items(), key=lambda item: (item[1][2] is None, item[1][2] or 0)):
+    for thing_id, (kind, thing, index) in (things.items() if in_order else sorted(things.items(), key=lambda item: (item[1][2] is None, item[1][2] or 0))):
         listed = getattr(s, kind)
         at = next((n for n, x in enumerate(listed) if isinstance(x, dict) and x.get("id") == thing_id), None)
         told[thing_id] = {"kind": kind, "index": at, "was": copy.deepcopy(listed[at]) if at is not None else None, "now": copy.deepcopy(thing)}
@@ -309,6 +388,9 @@ def _put(folder, s: Structure, new: dict, entry: dict, things: dict | None = Non
             listed[at] = thing
         elif thing is not None:
             listed.insert(len(listed) if index is None else min(index, len(listed)), thing)
+    for name, value in (fields or {}).items():
+        entry.setdefault("fields", {})[name] = {"was": getattr(s, name), "now": value}
+        setattr(s, name, value)
     if pairs is not None:
         table = s.made.setdefault("table", {})
         entry["copies"] = {"was": copy.deepcopy(table.get("copies")), "now": copy.deepcopy(pairs)}
@@ -322,7 +404,7 @@ def _put(folder, s: Structure, new: dict, entry: dict, things: dict | None = Non
         entry["things"] = told
     with open(Path(folder) / JOURNAL_FILE, "a", encoding="utf-8", newline="\n") as journal:
         journal.write(json.dumps(entry, separators=(",", ":")) + "\n")
-    return list(new) + list(things)
+    return list(new) + list(things) + list(fields or {})
 
 
 def move(folder, line_id: str, anchors, by: str = "hand") -> list:
@@ -371,12 +453,13 @@ def back(folder, by: str = "agent") -> list:
         raise TableError("nothing has been changed at this table")
     last = entries[-1]
     s = read(folder)
-    things = {thing_id: (said["kind"], said["was"], said["index"]) for thing_id, said in last.get("things", {}).items()}
+    things = {thing_id: (said["kind"], said["was"], said["index"]) for thing_id, said in reversed(list(last.get("things", {}).items()))}
     pairs = last["copies"]["was"] if "copies" in last else None
     if "copies" in last and pairs is None:  # there were no pairs kept before the change
         s.made.get("table", {}).pop("copies", None)
     undo = {"by": by, "did": "back", **{key: last[key] for key in ("line", "cable", "plant", "thing") if key in last}}
-    changed = _put(folder, s, {i: _path(curves["was"]) for i, curves in last.get("lines", {}).items()}, undo, things, pairs)
+    fields = {name: said["was"] for name, said in last.get("fields", {}).items()}
+    changed = _put(folder, s, {i: _path(curves["was"]) for i, curves in last.get("lines", {}).items()}, undo, things, pairs, fields=fields, in_order=True)
     kept = [json.dumps(e, separators=(",", ":")) for e in entries[:-1]]  # the change and its taking back both leave the journal
     (Path(folder) / JOURNAL_FILE).write_bytes(("\n".join(kept) + ("\n" if kept else "")).encode("utf-8"))
     return changed
@@ -648,21 +731,36 @@ def plant(folder, plant_id: str, taxon: str, bed: str, climbs, by: str = "hand",
         thing["cut"] = cut
     if note:
         thing["note"] = note
+    things = {plant_id: ("plants", thing, None)}
+    for other, _ in _pairs(s).get(plant_id, ()):  # a plant's copies, made by training it on a line's copies, stay of its kind
+        copied = next((p for p in s.plants if isinstance(p, dict) and p.get("id") == other), None)
+        if copied is not None:
+            things[other] = ("plants", {**{k: v for k, v in copied.items() if k not in ("taxon", "stock", "cut", "note")}, **{k: copy.deepcopy(thing[k]) for k in ("taxon", "stock", "cut", "note") if k in thing}}, None)
     own = {plant_id}
     if not climbs:  # a tree to be trained is planted before its living members are drawn: told until then, not refused
         wrong = [f"{plant_id}: {fault}" for fault in structure._plant_faults(thing)] + ([] if known.get(bed, ("",))[0] == "beds" else [f"{plant_id}: its bed {bed!r} is not a bed of {s.name}"])
         if wrong or not taxon:
             raise TableError("; ".join(wrong) or f"{plant_id}: a plant has a taxon, the plant library's id for it")
         own = set()
-    return _put(folder, s, {}, {"by": by, "did": "plant", "plant": plant_id}, {plant_id: ("plants", thing, None)}, own=own)
+    return _put(folder, s, {}, {"by": by, "did": "plant", "plant": plant_id}, things, own=own)
+
+
+def _gone_with_copies(s: Structure, kind: str, thing_id: str) -> tuple[dict, dict]:
+    """A thing and its copies taken away, by id, and which is whose copy once they have gone."""
+    pairs = _pairs(s)
+    there = {x.get("id") for x in getattr(s, kind) if isinstance(x, dict)}
+    gone = [thing_id] + [other for other, _ in pairs.get(thing_id, ()) if other in there]
+    pairs = {thing: [pair for pair in likes if pair[0] not in gone] for thing, likes in pairs.items() if thing not in gone}
+    return {i: (kind, None, None) for i in gone}, pairs
 
 
 def unplant(folder, plant_id: str, by: str = "hand") -> list:
-    """Take a plant away."""
+    """Take a plant away, and its copies (made by training it on a line's copies). Its living members are left, and the notes say they name a plant that is not there."""
     s = read(folder)
     if not any(isinstance(p, dict) and p.get("id") == plant_id for p in s.plants):
         raise TableError(f"{plant_id!r} is not a plant of {s.name}")
-    return _put(folder, s, {}, {"by": by, "did": "unplant", "plant": plant_id}, {plant_id: ("plants", None, None)})
+    things, pairs = _gone_with_copies(s, "plants", plant_id)
+    return _put(folder, s, {}, {"by": by, "did": "unplant", "plant": plant_id}, things, pairs)
 
 
 # --- living members, bonds, phases and the record -----------------------------------------
@@ -696,7 +794,8 @@ def train(folder, member_id: str, plant_id: str, along: str, by: str = "hand", *
         member["counts"] = {"diameter_mm": diameter, "by": phase, "standing": {"status": "given", "source": f"a target, given at the table by {by}; nobody has sized it"}}
     if fields.get("note"):
         member["note"] = fields["note"]
-    return _put(folder, s, {}, {"by": by, "did": "train", "thing": member_id}, {member_id: ("living_members", member, None)}, own={member_id})
+    things, pairs = _trained_with_copies(s, member)
+    return _put(folder, s, {}, {"by": by, "did": "train", "thing": member_id}, things, pairs, own=set(things))
 
 
 def bond(folder, bond_id: str, ends, how: str, held_by: str, bark: str, plan, by: str = "hand", note: str | None = None) -> list:
@@ -710,7 +809,8 @@ def bond(folder, bond_id: str, ends, how: str, held_by: str, bark: str, plan, by
     thing = {"id": bond_id, "joins": [dict(end) for end in ends], "how": how, "held_by": held_by, "bark": bark, "plan": [dict(step) for step in plan]}
     if note:
         thing["note"] = note
-    return _put(folder, s, {}, {"by": by, "did": "bond", "thing": bond_id}, {bond_id: ("bonds", thing, None)}, own={bond_id})
+    things, pairs = _bonded_with_copies(s, thing)
+    return _put(folder, s, {}, {"by": by, "did": "bond", "thing": bond_id}, things, pairs, own=set(things))
 
 
 def phase(folder, phase_id: str, year: int, name: str, by: str = "hand") -> list:
@@ -722,11 +822,263 @@ def phase(folder, phase_id: str, year: int, name: str, by: str = "hand") -> list
 
 
 def take(folder, kind: str, thing_id: str, by: str = "hand") -> list:
-    """Take away a living member, a bond or a phase. Whatever named it is left as it is, and the notes say it names something that is not there."""
+    """Take away a living member or a bond, with its copies, or a phase. Whatever named it is left as it is, and the notes say it names something that is not there."""
     s = read(folder)
     if kind not in ("living_members", "bonds", "phases") or not any(isinstance(x, dict) and x.get("id") == thing_id for x in getattr(s, kind)):
         raise TableError(f"{thing_id!r} is not one of the {kind.replace('_', ' ')} of {s.name}")
-    return _put(folder, s, {}, {"by": by, "did": "take", "thing": thing_id}, {thing_id: (kind, None, None)})
+    if kind == "phases":
+        return _put(folder, s, {}, {"by": by, "did": "take", "thing": thing_id}, {thing_id: (kind, None, None)})
+    things, pairs = _gone_with_copies(s, kind, thing_id)
+    return _put(folder, s, {}, {"by": by, "did": "take", "thing": thing_id}, things, pairs)
+
+
+def planted(folder, on: str | None, by: str = "hand") -> list:
+    """Say the day the structure was planted (YYYY-MM-DD), which turns each phase's year into a date for the record; None takes it away."""
+    s = read(folder)
+    if on is not None and structure.planting_date(on) is None:
+        raise TableError(f"{on!r} is not a day written as YYYY-MM-DD")
+    return _put(folder, s, {}, {"by": by, "did": "planted", "thing": "planted_on"}, fields={"planted_on": on})
+
+
+# --- a trained tree on a line's copies ---------------------------------------------------
+
+
+def _module_of(s: Structure, homes: dict, thing_id: str) -> dict | None:
+    """The module a line, a cable, a bed, a plant or a living member is in: a member is in the module of what it follows."""
+    if thing_id in homes:
+        return homes[thing_id]
+    member = next((m for m in s.living_members if isinstance(m, dict) and m.get("id") == thing_id), None)
+    return homes.get(member.get("along")) if member is not None and isinstance(member.get("along"), str) else None
+
+
+def _copies_by_module(s: Structure, pairs: dict, homes: dict, thing_id: str) -> dict:
+    """A thing's copies, by the module each is in: {module id: (copy id, sense)}."""
+    out = {}
+    for other, sense in pairs.get(thing_id, ()):
+        module = _module_of(s, homes, other)
+        if module is not None:
+            out.setdefault(module["id"], (other, sense))
+    return out
+
+
+def _follows_length(s: Structure, along: str, lines: dict) -> float | None:
+    if along in lines:
+        return lines[along].path.length
+    cable = next((c for c in s.cables if isinstance(c, dict) and c.get("id") == along), None)
+    try:
+        points = structure.cable_points(s, cable, s.sample_spacing_m / 10.0) if cable is not None else None
+    except StructureError:
+        return None
+    return None if points is None else sum(math.dist(a, b) for a, b in zip(points, points[1:]))
+
+
+def _carried_member(s: Structure, member: dict, pairs: dict, homes: dict, lines: dict) -> list:
+    """Where a living member is on each copy of what it follows: each (its run there, sense, the copy's module, the member's module).
+
+    Its run there is `along`, `from_m`, `to_m` and `side`. On a copy drawn from its other end
+    each distance is measured from that end, so the copy starts at the same end of the timber
+    in space as the member it copies and grows the same way, against its own line (a far end
+    is written null). The side is turned by the same rule as a cable's. Because each copy
+    starts where its first does, a distance along a member (a bond's end) is the same on every
+    copy.
+    """
+    along = member.get("along")
+    if not isinstance(along, str) or along not in homes or structure._run_faults(s, member, lines)[0]:
+        return []
+    here = homes[along]
+    out = []
+    for other, sense in pairs.get(along, ()):
+        if other not in homes or homes[other]["id"] == here["id"]:
+            continue
+        length, there_length = _follows_length(s, along, lines), _follows_length(s, other, lines)
+        if length is None or there_length is None:
+            continue
+        start, end = structure.run_ends(member, length)
+        if sense > 0:
+            f, t = member.get("from_m"), member.get("to_m")
+        else:  # measured from the other end: the same end in space
+            near = structure.COPY_WITHIN_M  # two copies' lengths differ by a few microns: an end that near either end of the line is that end
+            f, t = (None if v <= near else 0.0 if there_length - v <= near else round(there_length - v, 6) for v in (start, end))
+        side = member.get("side")
+        if along in lines and other in lines:
+            side = _side_of_copy(lines[along], lines[other], min(start, end), max(start, end), member["side"], sense, here, homes[other])
+        out.append(({"along": other, "from_m": f, "to_m": t, "side": side}, sense, homes[other], here))
+    return out
+
+
+def _bed_for_copy(s: Structure, homes: dict, plant: dict, here: dict, there: dict) -> str:
+    """The bed a plant's copy goes in, in the copy's module: the copy of the plant's own bed, or the module's only bed. Refused, in words, where nothing says which."""
+    beds = [b for b in s.beds if isinstance(b, dict) and homes.get(b.get("id"), {}).get("id") == there["id"]]
+    own = next((b for b in s.beds if isinstance(b, dict) and b.get("id") == plant.get("bed")), None)
+    if own is not None and homes.get(own["id"], {}).get("id") == here["id"] and structure._point(own.get("at_m")):
+        into, _ = structure._into(here)
+        out, _ = structure._out_of(there)
+        at = out(into(own["at_m"]))
+        found = [b for b in beds if structure._point(b.get("at_m")) and math.dist(b["at_m"], at) <= structure.COPY_WITHIN_M]
+        if len(found) == 1:
+            return found[0]["id"]
+    if len(beds) == 1:
+        return beds[0]["id"]
+    if not beds:
+        raise TableError(f"{there['id']} has no bed, so the copy of {plant['id']} trained on {there['id']}'s copy of the line has nowhere to be planted. Add a bed to {there['id']}, or train it on a line that is in no module")
+    raise TableError(f"{there['id']} has {len(beds)} beds ({', '.join(b['id'] for b in beds)}) and nothing says which the copy of {plant['id']} goes in: none is where {plant.get('bed')} would be carried to. Plant {plant['id']} in a bed of {here['id']} that each copy of the module has, or plant the copies by hand first")
+
+
+def _regroup(pairs: dict, group: list) -> None:
+    """Pair each of a group of things with every other, each (id, sense against the first)."""
+    for thing_id, sense in group:
+        pairs[thing_id] = [[other, sense * other_sense] for other, other_sense in group if other != thing_id]
+
+
+def _trained_with_copies(s: Structure, member: dict) -> tuple[dict, dict | None]:
+    """A living member and its copies on the copies of what it follows, with their plants' copies, by id (for `_put`), and which is whose copy as it is to be.
+
+    A copy already paired keeps its name, and so does a plant's copy, which takes the plant's
+    kind, stock and cut. A copy no longer wanted (the member moved to a line with no copy in
+    that module) is taken away.
+    """
+    pairs, homes, known = _pairs(s), structure.home(s), structure.things(s)
+    lines = {m.id: structure.as_filed(m) for m in s.lines}
+    things = {member["id"]: ("living_members", member, None)}
+    carried = _carried_member(s, member, pairs, homes, lines)
+    kept = _copies_by_module(s, pairs, homes, member["id"])
+    if not carried and not kept:
+        return things, None
+    plant = known.get(member.get("plant"), (None, None))
+    plant = plant[1] if plant[0] == "plants" else None
+    if plant is None and carried:
+        raise TableError(f"{member['id']}: its plant {member.get('plant')!r} is not a plant of {s.name}, so it cannot be planted again on the copies of {member['along']}")
+    taken = set(known) | {member["id"]}
+    group, plant_group = [(member["id"], 1)], [(plant["id"], 1)] if plant else []
+    plant_copies = _copies_by_module(s, pairs, homes, plant["id"]) if plant else {}
+    plant_home = _module_of(s, homes, plant["id"]) if plant else None
+    plants_made = {}
+    for run, sense, there, here in carried:
+        if plant_home is not None and plant_home["id"] == there["id"]:
+            plant_id = plant["id"]
+        elif there["id"] in plant_copies:
+            plant_id = plant_copies[there["id"]][0]
+            old = known[plant_id][1]
+            things[plant_id] = ("plants", {**old, **{k: copy.deepcopy(plant[k]) for k in ("taxon", "stock", "cut") if k in plant}}, None)
+        else:
+            plant_id = _copy_id(plant["id"], (plant_home or here)["id"], there["id"], taken)
+            taken.add(plant_id)
+            made = {"id": plant_id, "taxon": plant.get("taxon"), "bed": _bed_for_copy(s, homes, plant, plant_home or here, there), "climbs": []}
+            made.update({k: copy.deepcopy(plant[k]) for k in ("stock", "cut") if k in plant})
+            things[plant_id] = ("plants", made, None)
+            plants_made[there["id"]] = plant_id
+            plant_copies[there["id"]] = (plant_id, 1)
+        after = member.get("after")
+        if after is not None:
+            after_copy = _copies_by_module(s, pairs, homes, after).get(there["id"])
+            if after_copy is None:
+                raise TableError(f"{member['id']} grows on from {after}, which has no copy in {there['id']}, so its copy on {run['along']} would grow on from nothing. Train {after} on a line with a copy in {there['id']} first")
+            after = after_copy[0]
+        copy_id = kept.pop(there["id"], (None,))[0] or _copy_id(member["id"], here["id"], there["id"], taken)
+        taken.add(copy_id)
+        things[copy_id] = ("living_members", {**copy.deepcopy(member), "id": copy_id, "plant": plant_id, **run, "after": after}, None)
+        group.append((copy_id, sense))
+    for module_id, (other, _) in kept.items():  # copies no longer wanted
+        things[other] = ("living_members", None, None)
+    if plant is not None:
+        plant_group += [(plant_id, 1) for module_id, (plant_id, _) in plant_copies.items() if plant_id != plant["id"]]
+    for _, (other, _) in kept.items():
+        pairs.pop(other, None)
+        for likes in pairs.values():
+            likes[:] = [pair for pair in likes if pair[0] != other]
+    _regroup(pairs, group)
+    if len(plant_group) > 1:
+        _regroup(pairs, plant_group)
+    return things, pairs
+
+
+def _carried_bond(s: Structure, bond: dict, pairs: dict, homes: dict, lines: dict) -> list:
+    """A bond as each of its copies: between the copies of its two ends in each other module where both have one. Each (its ends there, the module, the bond's module).
+
+    Only a bond whose two ends are in one module has copies: one between two modules is in neither.
+    """
+    known = structure.things(s)
+    if structure._joins_faults(s, bond, known, lines):
+        return []
+    homes_of = [_module_of(s, homes, end.get("living", end.get("line"))) for end in bond["joins"]]
+    if any(m is None for m in homes_of) or homes_of[0]["id"] != homes_of[1]["id"]:
+        return []
+    by_module = []
+    for end in bond["joins"]:
+        name = end.get("living", end.get("line"))
+        copies = _copies_by_module(s, pairs, homes, name)
+        moved = {}
+        for module_id, (other, sense) in copies.items():
+            if "living" in end:
+                if other not in known or known[other][0] != "living_members":
+                    continue
+                run = structure._run_length(s, known[other][1], lines)
+                if run is None:
+                    continue
+                moved[module_id] = {"living": other, "at_m": end["at_m"]}  # each copy starts where its first does, so the distance is the same
+            elif other in lines:
+                moved[module_id] = {"line": other, "at_m": end["at_m"] if sense > 0 else round(lines[other].path.length - end["at_m"], 6)}
+        by_module.append(moved)
+    here = homes_of[0]["id"]
+    return [([by_module[0][m], by_module[1][m]], m, here) for m in by_module[0] if m in by_module[1] and m != here]
+
+
+def _bonded_with_copies(s: Structure, bond: dict) -> tuple[dict, dict | None]:
+    """A bond and its copies between the copies of what it joins, by id (for `_put`), and which is whose copy as it is to be."""
+    pairs, homes, known = _pairs(s), structure.home(s), structure.things(s)
+    lines = {m.id: structure.as_filed(m) for m in s.lines}
+    things = {bond["id"]: ("bonds", bond, None)}
+    kept = {}
+    for other, _ in pairs.get(bond["id"], ()):
+        if other in known and known[other][0] == "bonds":
+            first = (known[other][1].get("joins") or [{}])[0]
+            module = _module_of(s, homes, first.get("living", first.get("line")))
+            if module is not None:
+                kept[module["id"]] = other
+    carried = _carried_bond(s, bond, pairs, homes, lines)
+    if not carried and not kept:
+        return things, None
+    taken, group = set(known) | {bond["id"]}, [(bond["id"], 1)]
+    for ends, module_id, here_id in carried:
+        copy_id = kept.pop(module_id, None) or _copy_id(bond["id"], here_id, module_id, taken)
+        taken.add(copy_id)
+        things[copy_id] = ("bonds", {**copy.deepcopy(bond), "id": copy_id, "joins": ends}, None)
+        group.append((copy_id, 1))
+    for other in kept.values():
+        things[other] = ("bonds", None, None)
+        pairs.pop(other, None)
+        for likes in pairs.values():
+            likes[:] = [pair for pair in likes if pair[0] != other]
+    _regroup(pairs, group)
+    return things, pairs
+
+
+def _paired_trees(s: Structure, pairs: dict) -> dict:
+    """Which living member, plant and bond is whose copy, read off a structure whose modules are true copies: the member on a copy of a line that runs where the first would be carried to, of a plant of the same kind, and its plant; then the bond between such copies."""
+    probe = _replace(s, made={**s.made, "table": {"copies": pairs}})
+    homes, lines = structure.home(s), {m.id: structure.as_filed(m) for m in s.lines}
+    members = [m for m in s.living_members if isinstance(m, dict) and isinstance(m.get("id"), str)]
+    taxon = {p.get("id"): p.get("taxon") for p in s.plants if isinstance(p, dict)}
+    found = {}
+
+    def near(a, b) -> bool:
+        return (a is None and b is None) or (a is not None and b is not None and abs(a - b) <= structure.COPY_WITHIN_M)
+
+    for member in members:
+        for run, sense, there, _ in _carried_member(probe, member, pairs, homes, lines):
+            other = next((m for m in members if m is not member and m.get("along") == run["along"] and near(m.get("from_m"), run["from_m"]) and near(m.get("to_m"), run["to_m"]) and m.get("side") == run["side"] and taxon.get(m.get("plant")) == taxon.get(member.get("plant"))), None)
+            if other is not None:
+                found.setdefault(member["id"], []).append([other["id"], sense])
+                if other.get("plant") != member.get("plant") and [other.get("plant"), 1] not in found.setdefault(member.get("plant"), []):
+                    found[member.get("plant")].append([other.get("plant"), 1])
+    probe = _replace(s, made={**s.made, "table": {"copies": {**pairs, **found}}})
+    bonds = [b for b in s.bonds if isinstance(b, dict) and isinstance(b.get("id"), str)]
+    for bond in bonds:
+        for ends, _, _ in _carried_bond(probe, bond, {**pairs, **found}, homes, lines):
+            other = next((b for b in bonds if b is not bond and len(b.get("joins") or []) == 2 and all(e.get("living") == f.get("living") and e.get("line") == f.get("line") and near(e.get("at_m"), f.get("at_m")) for e, f in zip(b["joins"], ends))), None)
+            if other is not None:
+                found.setdefault(bond["id"], []).append([other["id"], 1])
+    return found
 
 
 def record(folder, line: dict) -> dict:
@@ -779,8 +1131,17 @@ if __name__ == "__main__":
     try:
         if len(args) in (3, 4) and args[0] == "start" and args[3:] in ([], ["--again"]):
             print(json.dumps(structure.summary(start(args[1], args[2], replace=bool(args[3:]))), indent=1))
-        elif len(args) == 2 and args[0] in ("look", "said"):
-            print(in_words(look(args[1]) if args[0] == "look" else looked(args[1])))
+        elif len(args) in (2, 3, 4) and args[0] in ("look", "said") and all(a.startswith("--phase=") or a == "--more" for a in args[2:]) and sum(a.startswith("--phase=") for a in args[2:]) <= 1 and args[2:].count("--more") <= 1:
+            year = next((a[len("--phase="):] for a in args[2:] if a.startswith("--phase=")), None)
+            if year is not None and year not in structure.phase_years(read(args[1])):
+                raise TableError(f"{year!r} is not a phase of {read(args[1]).name}: its phases are {', '.join(structure.phase_years(read(args[1]))) or 'none'}")
+            print(in_words(look(args[1]) if args[0] == "look" else looked(args[1]), phase=year, more="--more" in args[2:]))
+        elif len(args) == 2 and args[0] == "counts":
+            s = read(args[1])
+            print(C.in_words(s, C.check(s, args[1])[2]))
+        elif len(args) == 3 and args[0] == "planted":
+            print("changed: " + ", ".join(planted(args[1], None if args[2] in ("-", "none") else args[2])))
+            print(C.in_words(read(args[1]), C.check(read(args[1]), args[1])[2]))
         elif len(args) == 2 and args[0] == "watch":
             watch(args[1])
         elif len(args) == 7 and args[0] == "nudge":

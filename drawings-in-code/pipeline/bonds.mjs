@@ -21,6 +21,7 @@
 // simulator's or the structure's, and is said with its standing.
 
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
@@ -159,6 +160,7 @@ const r1 = (x) => Math.round(x * 10) / 10;
 
 /** Grow a structure folder's bonds and set each against its plan. */
 export async function bondsReport(folder, { plantingYear = PLANTING_YEAR_ASSUMED, seed = 7, sim = null, onRun = () => {} } = {}) {
+  const of = stateOf(folder); // before anything is read: the state it is grown from
   const S = sim ?? (await openSimulator());
   const inputs = await simulatorInputs(folder, { plantingYear, horti: S.planting });
   const { structure } = inputs.read;
@@ -259,6 +261,7 @@ export async function bondsReport(folder, { plantingYear = PLANTING_YEAR_ASSUMED
     schema: 'drawings-in-code.bonds/1',
     structure: structure.name,
     folder: relativeTo(folder),
+    of,
     plantingYear,
     plantingYearStanding: { status: 'assumed', source: plantingYear === PLANTING_YEAR_ASSUMED ? `the default of npm run bonds: the structure gives no planting date` : 'given on the command line: the structure gives no planting date' },
     plantingDay: S.planting.PLANTING_DAY,
@@ -272,6 +275,18 @@ export async function bondsReport(folder, { plantingYear = PLANTING_YEAR_ASSUMED
   };
   report.parting = partings(report);
   return { report, text: formatBonds(report), inputs };
+}
+
+/**
+ * The state of the folder this was grown from, as the table names it (bower-blender bower/notes.py `state`, and the
+ * plants' voice): one sha256 of structure.json then centrelines.json, byte for byte. Read as the run starts, so a
+ * folder changed while it grows is not taken for the one grown.
+ */
+export function stateOf(folder) {
+  const h = createHash('sha256');
+  h.update(readFileSync(join(folder, 'structure.json')));
+  h.update(readFileSync(join(folder, 'centrelines.json')));
+  return h.digest('hex');
 }
 
 /** A folder as it is named from the top of the repository, where it is in it. */

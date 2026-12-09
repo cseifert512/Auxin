@@ -399,7 +399,9 @@ def test_each_fault_of_a_trained_tree_is_named():
     change(lambda s: lm(s)["counts"].pop("standing"), "LM.A", "counts is the thickness")
     change(lambda s: lm(s).update(to_m=3.7), "LM.A", "to_m 3.7 runs off the end of R.A", "3.600 m long")
     change(lambda s: lm(s).update(from_m=-0.2), "LM.A", "from_m -0.2 runs off the end of R.A")
-    change(lambda s: lm(s).update(from_m=2.0, to_m=1.0), "LM.A", "from_m before to_m")
+    change(lambda s: lm(s).update(from_m=1.0, to_m=1.0), "LM.A", "from_m and to_m are the same place")
+    change(lambda s: lm(s).update(from_m=None, to_m=None), "LM.A", "from its far end to its far end")
+    change(lambda s: lm(s).update(from_m=3.7, to_m=1.0), "LM.A", "from_m 3.7 runs off the end of R.A")  # against its line, still on it or refused
     change(lambda s: lm(s).update(side="top"), "LM.A", "side 'top'")
     change(lambda s: lm(s).update(gap_m=-0.01), "LM.A", "gap_m")
     change(lambda s: lm(s).update(tie_every_m=0), "LM.A", "tie_every_m")
@@ -463,6 +465,32 @@ def test_a_living_member_s_run_is_worked_out():
     run = structure.living_record(straight, on_cable)
     assert run["points_m"][0] == [0.09, 0.0, 1.0] and abs(run["length_m"] - 2.0) < 1e-9
     assert any("side and gap_m are for a member along a line" in f for f in structure.faults(_replace(straight, living_members=[dict(on_cable, side="depth+")])))
+    against = dict(on_cable, from_m=None, to_m=1.0)  # against the cable, from its far end
+    assert structure.faults(_replace(straight, living_members=[against])) == []
+    run = structure.living_record(straight, against)
+    assert run["points_m"][0] == [0.09, 0.0, 3.0] and run["points_m"][-1] == [0.09, 0.0, 1.0] and abs(run["length_m"] - 2.0) < 1e-9
+
+
+def test_a_member_may_run_against_its_line_and_is_worked_out_in_the_order_it_grows():
+    s = crossed()
+    forward = dict(s.living_members[0], from_m=0.5, to_m=3.0)
+    back = dict(s.living_members[0], from_m=3.0, to_m=0.5)
+    whole_back = dict(s.living_members[0], from_m=None, to_m=0.0)
+    assert structure.faults(_replace(s, living_members=[back, s.living_members[1]], bonds=[])) == []
+    there, here, whole = (structure.living_record(s, m) for m in (forward, back, whole_back))
+    line = structure.as_filed(s.lines[0])
+    far = add(line.path.station_at(line.path.length).point, mul(line.path.station_at(line.path.length).depth_axis, -(0.11 + 0.015)))
+    assert math.dist(whole["points_m"][0], far) < 2e-4  # its first point is at the line's far end
+    assert here["points_m"] == there["points_m"][::-1] and abs(here["length_m"] - there["length_m"]) < 1e-9
+    assert abs(here["tightest_bend_m"] - there["tightest_bend_m"]) < 1e-6
+    # its tightest bend is measured from where it starts, the way it grows (the same place on the timber either way)
+    assert abs(here["tightest_bend_at_m"] - (2.5 - there["tightest_bend_at_m"])) < 0.03, (here["tightest_bend_at_m"], there["tightest_bend_at_m"])
+    # a bond's end is from where the member starts: 0.5 m along a member that starts at 3.0 m and runs back is 2.5 m along its line
+    bond = {"id": "B", "joins": [{"living": "LM.A", "at_m": 0.5}, {"line": "R.B", "at_m": 1.0}], "how": "crossed", "held_by": "tied", "bark": "left", "plan": [{"state": "held", "by": "y0"}]}
+    end = structure.bond_ends(_replace(s, living_members=[back, s.living_members[1]]), bond)[0]
+    st = line.path.station_at(2.5)
+    assert math.dist(end["point"], add(st.point, mul(st.depth_axis, -(0.11 + 0.015)))) < 2e-4
+    assert sum(a * b for a, b in zip(end["tangent"], st.tangent)) < -0.999  # and it runs the way it grows, down its line
 
 
 def test_a_bond_s_ends_gap_and_angle_are_worked_out():

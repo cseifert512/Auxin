@@ -9,6 +9,9 @@ thrown away for a better one without anything else changing.
         schema   "bower.notes/1"
         of       the state of the structure these notes are about (`state`). Notes about any
                  other state are stale, and `fresh` says so
+        record_of  the sha256 of the record beside it (record.jsonl, bower/record.py) these notes
+                 were written with, or null where there was none. What counts as structure by the
+                 record is in the notes, so notes about another record are stale too
         took_s   how long every check together took
         checks   each check that was run: its id, the question it asks, the book it leaned on,
                  and how many things it found fine, costly, impossible or could not say
@@ -23,11 +26,27 @@ thrown away for a better one without anything else changing.
                        a hand or an agent can carry out
             guess      true where any figure the answer rests on is a guess. Worked out when
                        the notes are gathered, so it holds for every check alike
+            more       plain sentences, the evidence behind a short text (left out where none):
+                       printed only when asked for
+            phase      the phase (by id) the note is about, where it is about one year; left out
+                       where it is not about a year
         paint    for each line, what is said at each step along it (`step_m` apart), one
                  letter a step: f fine, c costs, n no, u unknown. This is what colours a
                  line where it is tight, and not the whole of it
         voices   for each check that lives outside this code and answers by command
                  (bower/voices.py): whether it answered for this state, and how long it took
+
+and, where the structure has phases:
+
+        phases          the structure's phases, each its id, name and year
+        paint_by_phase  for each phase, paint as above for that year alone. What is shown for a
+                        year is `paint` merged with that year's entry (`paint_for`), the most
+                        pressing answer kept at each step. A bond is painted as one letter with
+                        step_m 0
+        stems           how thick the plants' voice says each living member is at each phase:
+                        {member: {phase: {"low_mm", "high_mm", "from": observed | grown | null}}}
+        counts          what counts as structure at each phase, as planned and as recorded
+                        (bower/counts.py): {phase: {"planned": [...], "recorded": [...], "on"}}
 
 `says` has four words because whether a thing can be made is not yes or no:
 
@@ -47,6 +66,8 @@ from pathlib import Path
 
 from .structure import STRUCTURE_FILE, TIMBER_FILE
 
+RECORD_FILE = "record.jsonl"  # bower/record.py's, named here so that notes need not read the record
+
 SCHEMA = "bower.notes/1"
 NOTES_FILE = "notes.json"
 SAYS = ("fine", "costs", "no", "unknown")
@@ -61,11 +82,14 @@ def worst(says) -> str:
     return next((word for word in PRESSING if word in says), "fine")
 
 
-def note(check: str, about, says: str, text: str, figures: dict | None = None, rests_on=(), moves=()) -> dict:
+def note(check: str, about, says: str, text: str, figures: dict | None = None, rests_on=(), moves=(), phase: str | None = None) -> dict:
     if says not in SAYS:
         raise ValueError(f"a note says one of {SAYS}, not {says!r}")
     about = [about] if isinstance(about, str) else list(about)
-    return {"check": check, "about": about, "says": says, "text": text, "figures": figures or {}, "rests_on": [f.cited() for f in rests_on], "moves": list(moves)}
+    out = {"check": check, "about": about, "says": says, "text": text, "figures": figures or {}, "rests_on": [f.cited() for f in rests_on], "moves": list(moves)}
+    if phase is not None:
+        out["phase"] = phase
+    return out
 
 
 def state(folder) -> str:
@@ -76,17 +100,27 @@ def state(folder) -> str:
     return h.hexdigest()
 
 
+def record_state(folder) -> str | None:
+    """The state of a folder's record: the sha256 of record.jsonl's bytes, or None where it has none. Kept apart from `state`, which the voices work out too."""
+    path = Path(folder) / RECORD_FILE
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
+
+
 def rests_on_a_guess(note_: dict) -> bool:
     """Whether any figure a note's answer rests on is a guess."""
     return any(isinstance(f, dict) and f.get("status") == "guess" for f in note_.get("rests_on", []))
 
 
-def record(folder, checks: list, notes: list, paint: dict, took_s: float, voices: dict | None = None) -> dict:
-    """notes.json for these answers about the folder as it stands."""
+YEARLY = ("phases", "paint_by_phase", "stems", "counts")  # written only where there is something to say of the years
+
+
+def record(folder, checks: list, notes: list, paint: dict, took_s: float, voices: dict | None = None, **yearly) -> dict:
+    """notes.json for these answers about the folder as it stands. `yearly` is any of YEARLY."""
     order = {word: n for n, word in enumerate(PRESSING)}
     out = {
         "schema": SCHEMA,
         "of": state(folder),
+        "record_of": record_state(folder),
         "took_s": round(took_s, 3),
         "checks": checks,
         "notes": sorted(({**n, "guess": rests_on_a_guess(n)} for n in notes), key=lambda n: (order[n["says"]], n["check"], n["about"])),
@@ -94,11 +128,15 @@ def record(folder, checks: list, notes: list, paint: dict, took_s: float, voices
     }
     if voices is not None:
         out["voices"] = voices
+    wrong = sorted(set(yearly) - set(YEARLY))
+    if wrong:
+        raise ValueError(f"notes.json says of the years only {YEARLY}, not {wrong}")
+    out.update({key: yearly[key] for key in YEARLY if yearly.get(key)})
     return out
 
 
-def write(folder, checks: list, notes: list, paint: dict, took_s: float, voices: dict | None = None) -> dict:
-    out = record(folder, checks, notes, paint, took_s, voices)
+def write(folder, checks: list, notes: list, paint: dict, took_s: float, voices: dict | None = None, **yearly) -> dict:
+    out = record(folder, checks, notes, paint, took_s, voices, **yearly)
     (Path(folder) / NOTES_FILE).write_bytes((json.dumps(out, indent=1) + "\n").encode("utf-8"))
     return out
 
@@ -115,9 +153,9 @@ def read(folder) -> dict | None:
 
 
 def fresh(folder, notes: dict | None = None) -> bool:
-    """Whether the notes beside a structure are about the structure as it now stands."""
+    """Whether the notes beside a structure are about the structure as it now stands, and about its record as it now stands."""
     notes = read(folder) if notes is None else notes
-    return notes is not None and notes.get("of") == state(folder)
+    return notes is not None and notes.get("of") == state(folder) and notes.get("record_of") == record_state(folder)
 
 
 def said_along(paint: dict, line_id: str) -> tuple[float, list]:

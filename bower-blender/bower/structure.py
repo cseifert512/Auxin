@@ -46,8 +46,10 @@ has a shape of its own.
                seasons after planting, in order of year with each year once
     living_members
                a stem trained along a line or a cable, as the plant is meant to grow it: its
-               `plant`, what it goes `along`, from `from_m` to `to_m` along that (`to_m` null:
-               to its end). Along a line it lies on one face of the section (`side`, as a
+               `plant`, what it goes `along`, from `from_m` to `to_m`, each a distance along
+               that from its start, or null for its far end. It runs from `from_m` to `to_m`,
+               so a `from_m` beyond its `to_m` runs against its line, and everything worked out
+               for it is in the order it grows, from where it starts. Along a line it lies on one face of the section (`side`, as a
                cable's) with `gap_m` clear between that face and its bark on the day it goes
                in; along a cable it lies on the cable, and has no side or gap. `after` is the
                member of the same plant it grows on from, null where it comes from the bed.
@@ -80,6 +82,9 @@ has a shape of its own.
                each brought into its own frame, are not the same things to within a millimetre
     views      the cameras a design is judged from, with a season and a year where one is meant
     site       latitude, ground, soil, what stands nearby
+    planted_on the day the structure was planted (YYYY-MM-DD), which turns each phase's year into a
+               date for setting the record against (bower/counts.py). Left out where none is
+               given yet
     dressing   what is drawn in a view and is no part of the structure: the ground, a figure,
                flat colours to tell things apart
 
@@ -168,6 +173,7 @@ class Structure:
     dressing: dict = field(default_factory=dict)
     standing: dict = field(default_factory=lambda: {"status": "guess", "source": "not said"})
     made: dict = field(default_factory=dict)  # by what, when, from what: words, kept as given
+    planted_on: str | None = None  # the day it was planted, YYYY-MM-DD, or None where none is given
     sample_spacing_m: float = 0.1  # how far apart the sampled points of each line are written
     exact: bool = True  # False where the timber was read from a file that does not say how each anchor's section faces
 
@@ -458,6 +464,8 @@ def faults(s: Structure) -> list[str]:
 
     if s.standing.get("status") not in STATUSES or not isinstance(s.standing.get("source"), str):
         out.append(f"standing: says which of {STATUSES} holds for what does not say, and the source")
+    if s.planted_on is not None and planting_date(s.planted_on) is None:
+        out.append(f"planted_on {s.planted_on!r}: is the day it was planted, as YYYY-MM-DD, or is left out where none is given")
     if not (_number(s.sample_spacing_m) and s.sample_spacing_m > 0):
         out.append("sample_spacing_m: a distance above nothing")
     return out
@@ -581,6 +589,16 @@ def _plant_faults(plant: dict) -> list[str]:
     return out
 
 
+def planting_date(text):
+    """A planting date as a date, or None where it is not one written as YYYY-MM-DD."""
+    from datetime import date
+
+    try:
+        return date.fromisoformat(text) if isinstance(text, str) and len(text) == 10 else None
+    except ValueError:
+        return None
+
+
 def _year(phase) -> int | None:
     year = phase.get("year") if isinstance(phase, dict) else None
     return year if isinstance(year, int) and not isinstance(year, bool) and year >= 0 else None
@@ -622,10 +640,10 @@ def _run_faults(s: Structure, member: dict, filed: dict) -> tuple[list, str | No
         return [f"it goes along {along!r}, which is not a line or a cable of this structure"], None, None
     out, start, end = [], member.get("from_m"), member.get("to_m")
     for word, at in (("from_m", start), ("to_m", end)):
-        if not (word == "to_m" and at is None) and not (_number(at) and -ON_LINE_M <= at <= length + ON_LINE_M):
+        if at is not None and not (_number(at) and -ON_LINE_M <= at <= length + ON_LINE_M):
             out.append(f"{word} {at!r} runs off the end of {along}, which is {length:.3f} m long")
-    if not out and not start < (length if end is None else end) - 1e-9:
-        out.append(f"runs from {start} to {'its end' if end is None else end} along {along}: a member runs forward along what it follows, from_m before to_m")
+    if not out and abs((length if start is None else start) - (length if end is None else end)) <= 1e-9:
+        out.append(f"runs from {'its far end' if start is None else start} to {'its far end' if end is None else end} along {along}: a member runs from one place to another, and from_m and to_m are the same place")
     if kind == "lines":
         if member.get("side") not in SIDES:
             out.append(f"side {member.get('side')!r} is not one of {tuple(SIDES)}")
@@ -668,13 +686,19 @@ def _living_faults(s: Structure, member: dict, known: dict, filed: dict) -> list
     return out
 
 
+def run_ends(member: dict, length: float) -> tuple[float, float]:
+    """Where a living member starts and ends along what it follows, null being the far end, each held on it."""
+    start, end = (length if member.get(key) is None else min(max(member[key], 0.0), length) for key in ("from_m", "to_m"))
+    return start, end
+
+
 def _run_length(s: Structure, member: dict, filed: dict) -> float | None:
     """How far a living member runs, or nothing where where it runs does not hold together."""
     wrong, _, length = _run_faults(s, member, filed)
     if wrong:
         return None
-    start, end = min(max(member["from_m"], 0.0), length), length if member.get("to_m") is None else min(max(member["to_m"], 0.0), length)
-    return end - start
+    start, end = run_ends(member, length)
+    return abs(end - start)
 
 
 def _joins_faults(s: Structure, bond: dict, known: dict, filed: dict) -> list[str]:
@@ -758,23 +782,26 @@ def _stem(s: Structure, member: dict):
     """A function from a distance along a living member and a thickness (mm) to its centre there and the way it runs, and how far it runs.
 
     Along a line the bark is held `gap_m` off the face it lies on, so a thicker stem's centre
-    is further out from that face. Along a cable the stem's centre is the cable's.
+    is further out from that face. Along a cable the stem's centre is the cable's. A distance
+    along it is from where it starts, the way it grows, and so is the way it runs: against its
+    line where its from_m is beyond its to_m.
     """
     filed = {m.id: as_filed(m) for m in s.lines if m.id == member.get("along")}
     wrong, kind, length = _run_faults(s, member, filed)
     if wrong:
         raise StructureError(f"{member.get('id')}: " + "; ".join(wrong))
-    start = min(max(member["from_m"], 0.0), length)
-    run = (length if member.get("to_m") is None else min(max(member["to_m"], 0.0), length)) - start
+    start, end = run_ends(member, length)
+    run, grows = abs(end - start), (1.0 if end >= start else -1.0)
     if kind == "lines":
         m = filed[member["along"]]
         way, sign = SIDES[member["side"]]
         face = (m.depth if way == "depth" else m.width) / 2.0 + member["gap_m"]
 
         def at(a: float, diameter_mm: float):
-            st = m.path.station_at(start + min(max(a, 0.0), run))
+            st = m.path.station_at(start + grows * min(max(a, 0.0), run))
             off = sign * (face + diameter_mm / 2000.0)
-            return tuple(p + q * off for p, q in zip(st.point, st.depth_axis if way == "depth" else st.width_axis)), st.tangent
+            tangent = st.tangent if grows > 0 else tuple(-c for c in st.tangent)
+            return tuple(p + q * off for p, q in zip(st.point, st.depth_axis if way == "depth" else st.width_axis)), tangent
 
         return at, run
     cable = next(c for c in s.cables if isinstance(c, dict) and c.get("id") == member["along"])
@@ -784,10 +811,10 @@ def _stem(s: Structure, member: dict):
         along.append(along[-1] + math.dist(p, q))
 
     def at(a: float, diameter_mm: float):
-        d = start + min(max(a, 0.0), run)
+        d = start + grows * min(max(a, 0.0), run)
         i = min(max(bisect.bisect_right(along, d) - 1, 0), len(points) - 2)
         f = (d - along[i]) / (along[i + 1] - along[i]) if along[i + 1] > along[i] else 0.0
-        return tuple(p + (q - p) * f for p, q in zip(points[i], points[i + 1])), unit(tuple(q - p for p, q in zip(points[i], points[i + 1])))
+        return tuple(p + (q - p) * f for p, q in zip(points[i], points[i + 1])), unit(tuple(grows * (q - p) for p, q in zip(points[i], points[i + 1])))
 
     return at, run
 
@@ -1106,6 +1133,7 @@ def write(s: Structure, folder, replace: bool = False, sound: bool = True) -> di
         "axes": dict(AXES),
         "made": s.made,
         "standing": s.standing,
+        **({"planted_on": s.planted_on} if s.planted_on is not None else {}),
         "timber": {"file": TIMBER_FILE, "lines": len(s.lines), "sample_spacing_m": s.sample_spacing_m, "sha256": hashlib.sha256(timber).hexdigest()},
         "site": s.site,
         **{kind: getattr(s, kind) for kind in KINDS if kind not in LATER_KINDS or getattr(s, kind)},
@@ -1155,6 +1183,7 @@ def read(folder, sound: bool = True) -> Structure:
         dressing=record.get("dressing", {}),
         standing=record["standing"],
         made=record.get("made", {}),
+        planted_on=record.get("planted_on"),
         sample_spacing_m=record["timber"]["sample_spacing_m"],
         exact=exact,
     )

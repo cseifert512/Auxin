@@ -276,13 +276,13 @@ port 5313.
 
 ```bash
 node table/plants.mjs <working folder>     # one JSON object on stdout: what the plants say of the structure
-node --test table/                         # its tests, on a copy of bower-blender/work/grove
+node --test table/                         # its tests, on a copy of bower-blender/work/grove and of releases/crossed-willows-v1
 ```
 
 The table is a working copy of a structure in a folder, which a hand in Blender and agents change together while
 checks answer (`bower-blender`, `bower/table.py`). `table/plants.mjs` is the plants' voice there. It reads the
-folder's `structure.json` and `centrelines.json` and asks two things of every plant in it, in the form of
-`bower/notes.py` (`bower.voice/1`, with the plants counted in `checks`, not lines):
+folder's `structure.json` and `centrelines.json` and answers in the form of `bower/notes.py` (`bower.voice/1`).
+A climber, or any plant with nothing trained, is asked two things (counted under `plants` in `checks`):
 
 - `plants.hold`: can it hold on to each cable or line it is given? The plant library's own rule says
   (`assessAttachment`), for a cable by its diameter and for timber by the round bar of the same perimeter, with
@@ -294,10 +294,71 @@ folder's `structure.json` and `centrelines.json` and asks two things of every pl
   slow and the fast end of what is given for them. Shade and the turns a stem makes round its support are not
   taken off, so it is a lower bound and not a date.
 
+A plant that does not climb, is given nothing and has nothing trained has nothing asked of it: both say unknown,
+never fine.
+
+A plant with living members is a tree trained along the timber (`bower-blender` README, "Trees trained along the
+timber"), and is asked none of that: a tree neither grasps nor climbs. Each living member is asked instead, from
+the library's five questions about living stems (`../Horti-code-ture/packages/core/src/living/questions.ts`,
+`docs/LIVING_STRUCTURE_OBSERVATIONS.md`), counted under `stems`; each bond under `bonds`. The questions are put as
+the structure grows the stem: in the ground, led and tied, cut as the plant's `cut` says, joined if it is an end
+of a bond. A distance along the stem is from the ground: the straight lead from the bed to the first member, then
+each member it grows on from (`after`), then along its own points.
+
+- `living.held`: always costs, and never painted. It is tied in: how many ties (its length over `tie_every_m`, rounded up), let out as
+  it thickens.
+- `living.reach`: the stock's `length_m` against the stem from the ground to the end of the run. Fine where the
+  stock is that long the day it goes in. Otherwise the library's `howFarLed`: by which season at the slow and the
+  fast end, set against the phase in `counts.by` (there by then even at the slow end fine, not even at the fast end
+  no, between unknown). Unknown where the library has no figure, quoting why.
+- `living.bend`: the run's `tightest_bend_m` against `howTightBend` for a stem of the stock's diameter. A straight
+  run is fine and rests on nothing.
+- `living.thick`: one note for each member with `counts`, carrying `"phase"`, asked of `howThick` at that phase
+  at both ends of the run. Fine only if at both ends the bottom of a measured range of stems is at or above the
+  target; no if at either the top of one falls short; otherwise unknown. A median, a mean, a typical figure or one
+  stem gives neither, and the note names which it is and of how many. Stems measured grown otherwise than asked
+  are cited as guesses, with how they differed. Unknown lists what was seen and why it does not answer, and offers
+  the phase years at which a stem of the kind was measured. A member with no `counts` is unknown: nothing says
+  when it would count.
+- `living.carries`: one unknown note about every member. Nothing read says what a living stem or a grown join can
+  carry; a test would. What `whatGreenWood` knows of each taxon is in its figures, each with its standing and read
+  flag, a relative's named as a relative's.
+- `bond.join`: `haveJoined` for the two plants' taxa, by the bond's `how`, `held_by` and `bark`. Seen and none
+  joined is no; a known share that took is costs (plan spares); anything else unknown, saying what has been seen
+  and what has not. Every bond note gives the building side's `gap_mm` and `angle_deg`, and says that nothing read
+  says when a join begins to carry, so a plan's tested step has no measurement behind it. A stem held to timber is
+  unknown: nothing in the library is about it.
+
+Each of these notes keeps `text` to the answer at a glance, a sentence or two: the reason for its word and the
+figure against the target. Everything else it rests on (which observation, its statistic and n, how the stems
+measured were grown otherwise, what was seen and could not answer, the building's gap and angle) is in `more`, a
+list of plain sentences. Nothing is dropped, only moved; whether a note rests on a guess is still worked out from
+`rests_on`.
+
+Four keys beside the agreed ones, which an older reader ignores: a note's `phase` and `more`; `paint_by_phase`,
+the shape of `paint` kept for each phase (each member painted with its thick answer point by point, only at the
+phase its note is about); and `stems`, how thick each member is at its foot (0 m along) at every phase,
+`{"low_mm", "high_mm", "from"}`, for a drawing to size the stem by. At a phase of year 0 the stem is its stock
+(`"from": "stock"`, the stock's diameter); at others it is what `howThick` says (`"observed"`) or a grown run
+(`"grown"`, below), nulls where nothing answers. In `paint` each member is painted along its points with the most
+pressing of `living.reach` and `living.bend` (`living.held` is upkeep, not a judgement of the shape, and
+`living.carries` is the same for every stem, so neither is painted), and each bond is one letter (`step_m` 0).
+
+A grown run ranks below a measured range of stems and above nothing. Where `scenes/<folder name>/bonds/bonds.json`
+(`npm run bonds`, below) says it was grown from the folder as it now stands (its `of` is the voice's `of`), the
+thick note adds what the simulator grew by that phase, at the foot and at each bond, cited as guesses (its
+thickening is a provisional assumption). It gives the word by the same rule (fine if every low end reaches the
+target, no if any high end falls short) only where no measured range does, and the note is then marked as resting
+on a guess. `stems` takes its foot from it, `"from": "grown"`, where no measured range answers. A run for another
+state, or one that does not say its state (any report made before 9 December 2026), answers nothing, and the note
+says one exists. A working copy made by `bower.table start` is not byte for byte its release, so a run grown from
+the release does not answer for the copy: grow the copy itself.
+
 Every figure an answer rests on is named with its standing, and a guess is called a guess in the words. Where the
-library has no rule or no figure, the answer is unknown and says what is missing. It takes under a tenth of a
-second and needs no `npm install`: without `Horti-code-ture/node_modules` the taxon files are read as plain
-JSON, and with it the library's own readers check them.
+library has no rule or no figure, the answer is unknown and says what is missing. It takes about a third of a
+second on crossed-willows-v1, most of it loading the library, and needs no `npm install`: without
+`Horti-code-ture/node_modules` the taxon and observation files are read as plain JSON, and with it the library's
+own readers check them.
 
 ## The design's bonds
 
@@ -325,6 +386,8 @@ of a line, the stock's thickness, a cut such as pollarding) is listed under the 
 `sim/join-sensitivity.ts`) and in two more at the ends of the growth models' extension, then writes, in `bonds.txt`
 and `bonds.json`:
 
+- in `bonds.json`, `of`: the state of the folder it was grown from, as the table names one (sha256 of
+  `structure.json` then `centrelines.json`, read as the run starts), so the plants' voice uses it only for that state;
 - first, that join timings and the share of joins that take are provisional and unmeasured, and the planting year,
   which the structure does not give: 2027 unless `--planting-year=` says otherwise, stated in every output. Phase
   year n is read on the planting day n years on, after n growing seasons;

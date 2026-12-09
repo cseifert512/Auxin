@@ -281,6 +281,50 @@ def test_room_for_a_stem_at_the_thickness_it_is_to_reach():
     assert _room(s)["LM.A"][0] == "unknown"
 
 
+def test_room_notes_say_which_year_they_are_about():
+    s = crossed()
+    said = _room(s)
+    assert said["LM.A"][1]["phase"] == "y10" and said["LM.B"][1]["phase"] == "y10"
+    s.living_members[1]["gap_m"] = 0.0
+    assert _room(s)["BD.1"][1]["phase"] == "y0"  # the day they go in is year nought
+    s = crossed()
+    s.living_members[0]["counts"] = None
+    assert "phase" not in _room(s)["LM.A"][1]
+
+
+def test_where_two_stems_meet_unbonded_the_table_offers_the_bond_that_joins_them():
+    import test_structure
+
+    s = crossed()
+    CROSS_AT = test_structure.CROSS_AT  # worked out by the first crossed()
+    s.bonds = []
+    said = _room(s)
+    offer = next(m for m in said["LM.A"][1]["moves"] if m.get("do") == "bond")
+    assert offer["how"] == "crossed" and 70.0 < offer["angle_deg"] < 78.0 and "they meet at 74 degrees, so crossed" in offer["words"]
+    (a, b) = offer["joins"]
+    assert (a["living"], b["living"]) == ("LM.A", "LM.B") and abs(a["at_m"] - CROSS_AT[0]) < 0.03 and abs(b["at_m"] - CROSS_AT[1]) < 0.03
+    assert offer["command"].startswith(f"python -m bower.table bond crossed BD.1 LM.A@{a['at_m']:.4f} LM.B@{b['at_m']:.4f} --how=crossed --held=tied --bark=left")
+    assert "--plan" not in offer["command"] and "left for the designer to give" in offer["words"]
+    with tempfile.TemporaryDirectory() as tmp:  # the command, with the designer's plan, is a bond the table takes, and the offer is gone
+        frozen = Path(tmp) / "frozen" / "crossed"
+        structure.write(s, frozen)
+        working = Path(tmp) / "working" / "w"
+        table.start(frozen, working)
+        found = table.look(working, a_book(), registry={})
+        offer = next(m for n in found["notes"] if n["check"] == room.CHECK and n["about"][0] == "LM.A" for m in n["moves"] if m.get("do") == "bond")
+        assert f"bond {working} BD.1 LM.A@" in offer["command"]
+        table.bond(working, offer["bond"], offer["joins"], offer["how"], offer["held_by"], offer["bark"], [{"state": "held", "by": "y0"}])
+        found = table.look(working, a_book(), registry={})
+        assert not any(m.get("do") == "bond" for n in found["notes"] if n["check"] == room.CHECK for m in n["moves"])
+        assert all(n["says"] == "fine" for n in found["notes"] if n["check"] == room.CHECK)
+    s = crossed()  # a third stem laid along the first: they run side by side
+    s.bonds = []
+    s.living_members.append({"id": "LM.C", "plant": "PL.B", "along": "R.A", "from_m": 0.4, "to_m": 1.4, "side": "depth-", "gap_m": 0.02, "after": None, "tie_every_m": 0.5, "counts": dict(s.living_members[0]["counts"])})
+    offers = [m for m in _room(s)["LM.C"][1]["moves"] if m.get("do") == "bond"]
+    beside = next(m for m in offers if m["joins"][1]["living"] == "LM.A")
+    assert beside["how"] == "side_by_side" and beside["angle_deg"] < 1.0 and "so side_by_side" in beside["words"]
+
+
 def test_a_trained_tree_is_put_at_the_table_and_its_bond_follows_its_rib():
     from bower import record as R
 
@@ -322,7 +366,8 @@ def test_a_trained_tree_is_put_at_the_table_and_its_bond_follows_its_rib():
         table.take(working, "bonds", "BD.1")
         assert table.read(working).bonds == [] and table.back(working) == ["BD.1"] and table.read(working).bonds[0]["id"] == "BD.1"
         found = table.look(working, a_book(), registry={})
-        assert found["checks"][-2]["id"] == room.CHECK and found["checks"][-2]["stems"]["fine"] == 2 and "2 fine" in table.in_words(found)
+        roomed = next(c for c in found["checks"] if c["id"] == room.CHECK)
+        assert roomed["stems"]["fine"] == 2 and "2 fine" in table.in_words(found)
         line = {"on": "2026-04-01", "about": "BD.1", "state": "held", "by": "seen"}
         table.record(working, line)
         _refused(lambda: table.record(working, {"on": "2027-04-01", "about": "BD.1", "state": "tested", "by": "seen"}), "tested names its test", error=TableError)
