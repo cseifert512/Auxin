@@ -32,7 +32,7 @@ from . import standing as S
 from . import structure
 
 SCHEMA = "bower.engineer/1"
-BOUNDS = ("timber", "hoped")  # timber alone (living wood carrying nothing), or everything hoped for (the trees at their most)
+BOUNDS = ("timber", "hoped", "grown")  # timber alone (living wood carrying nothing), everything hoped for (the trees at their most), or the trees as the simulator grew them
 FREEDOMS = ["ux", "uy", "uz", "rx", "ry", "rz"]
 
 
@@ -94,7 +94,15 @@ def model(folder, phase_id: str | None = None, bound: str = "timber", plants=Non
     plants = plants if plants_said else {}
     push = book.value(S.PUSH_FIGURE) if S.PUSH_FIGURE in book else None
     ratio = S.shear_ratio_figure(book)
-    cases, built, solved_by, n_stems, n_bonds, frame = S.bound_of(here, found_here, mat, plants, pid, year, bound == "hoped", ratio.value, s, push=push)
+    grown = None
+    if bound == "grown":
+        from . import counts
+
+        counting = [m for m in counts.planned(here).get(pid, []) if m in {x.get("id") for x in here.living_members if isinstance(x, dict)}]
+        grown = S.grown_diameters(s, plants, pid, counting, N.state(folder))
+        if grown["stale"] or not S.any_grown(s, plants):
+            raise SystemExit(f"{s.name}: nothing grown to write a grown model from ({grown['stale'] or 'the plants voice gives no grown thickness'}): node drawings-in-code/table/grow.mjs grows it")
+    cases, built, solved_by, n_stems, n_bonds, frame = S.bound_of(here, found_here, mat, plants, pid, year, bound in ("hoped", "grown"), ratio.value, s, push=push, diameters=grown["low"] if grown else None)
 
     X = np.asarray(frame.points, dtype=float)
     taxa = {p.get("id"): p.get("taxon") for p in s.plants if isinstance(p, dict)}
@@ -207,8 +215,12 @@ def model(folder, phase_id: str | None = None, bound: str = "timber", plants=Non
     if assumed_count:
         assumed.append(f"{assumed_count} join{'s are' if assumed_count != 1 else ' is'} assumed where two timbers pass through, touch or run together and nothing states a joint there.")
     if frame.round_beams:
-        assumed.append("A stem counts at the thickness it must reach and at the low end of its kind's stiffness from the plants' voice; its shear stiffness is the timber's share of E, a guess.")
+        assumed.append(("A stem counts at the thickness it must reach" if not grown else "A stem counts") + " and at the low end of its kind's stiffness from the plants' voice; its shear stiffness is the timber's share of E, a guess.")
         assumed.append("A stem is tied to its timber at every tie by a link that carries force and no moment; a bond is rigid like a timber join.")
+    if grown:
+        assumed.append(f"Each stem is at the thickness the simulator grew it to by this year, the low end where it gives a band ({S.GROWN_WORDS}); given at the foot only, the foot's figure is taken all along the stem, which flatters it.")
+        if grown["missing"]:
+            assumed.append(f"{', '.join(grown['missing'])} {'has' if len(grown['missing']) == 1 else 'have'} no grown figure and {'is' if len(grown['missing']) == 1 else 'are'} taken as bought, at the stock's thickness.")
     if frame.roots:
         assumed.append("A stem whose timber is gone stands on its root, taken as a pin; its ties went with the timber.")
     if s.living_members and bound == "timber":
@@ -226,7 +238,7 @@ def model(folder, phase_id: str | None = None, bound: str = "timber", plants=Non
         "schema": SCHEMA, "units": {"length": "m", "force": "N", "mass": "kg", "time": "s", "stress": "N/m2"},
         "axes": {"x": "east", "y": "north (the drawing's)", "z": "up", "member": "x along the member from its first node to its second; y its width axis (given); z its depth axis, x cross y"},
         "structure": s.name, "of": N.state(folder), "phase": pid, "year": year, "bound": bound,
-        "bound_words": "timber alone: living wood carrying nothing" if bound == "timber" else "everything hoped for: the trees at their most",
+        "bound_words": {"timber": "timber alone: living wood carrying nothing", "hoped": "everything hoped for: the trees at their most", "grown": "the trees as the simulator grew them"}[bound],
         "counts": {"nodes": len(nodes), "members": len(members), "joins_stated": sum(1 for j in joins if j["states"] == "stated"), "joins_assumed": assumed_count, "supports": len(supports)},
         "nodes": nodes, "members": members, "materials": materials, "supports": supports, "joins": joins, "loads": loads, "assumed": assumed, "ours": ours,
     }

@@ -156,6 +156,16 @@ def test_cables_are_in_what_is_assumed():
     assert sum("cable" in a for a in m["assumed"]) == 1 and any("no part in holding anything up" in a for a in m["assumed"])
 
 
+def test_a_model_of_the_trees_as_grown():
+    s, _ = TS._leaning_pair()
+    grown = dict(TS.GREEN, stems={"LM.L": {"y10": {"low_mm": 55.0, "high_mm": 60.0, "from": "grown"}}, "LM.R": {"y10": {"low_mm": 50.0, "high_mm": 50.0, "from": "grown"}}})
+    with tempfile.TemporaryDirectory() as tmp:
+        structure.write(s, Path(tmp) / s.name, replace=True, sound=False)
+        m = engineer.model(Path(tmp) / s.name, "y10", "grown", plants=grown)
+    sizes = sorted({x["section"]["diameter_m"] for x in m["members"] if x["section"]["shape"] == "round"})
+    assert sizes == [0.05, 0.055] and m["bound"] == "grown" and any("simulator grew" in a and "flatters" in a for a in m["assumed"])
+    assert abs(rebuild(m) / m["ours"]["greatest_movement_m"] - 1) < 0.01
+
 if __name__ == "__main__":
     tests = [fn for name, fn in sorted(globals().items()) if name.startswith("test_")]
     for fn in tests:

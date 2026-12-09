@@ -148,8 +148,8 @@ WHISKERS = (1e-12, 1e-11)  # the two whiskers of stiffness added to every freedo
 FREE_SHARE = 0.5  # a motion that grows by more than this share between the two whiskers is free (a pure one grows by 0.9)
 MOVES_SHARE = 1e-3  # a line whose free motion is more than this share of the most any line moves is named as moving
 TOPPLE_SHARE = 1e-6  # a free motion that shifts points of the centrelines by more than this share of (its turn x the structure's size) is not a spin in place
-LOST_S = 0.6  # at most this long losing joints one at a time (the lines are always tried)
-LIVING_LOST_S = 0.5  # at most this long asking what losing one stem or bond does, with the trees at their most
+LOST_S = 0.4  # at most this long losing joints one at a time (the lines are always tried)
+LIVING_LOST_S = 0.3  # at most this long asking what losing one stem or bond does, with the trees at their most
 PLANTS_TIMEOUT_S = 8.0  # how long the plants' voice is waited for, inside this one
 
 CASES = (("stiff", "fixed"), ("stiff", "pinned"), ("pinned", "fixed"), ("pinned", "pinned"))
@@ -1741,7 +1741,7 @@ def _tested_bonds(s: Structure, phase_year: int) -> list:
     return out
 
 
-def bound_of(s: Structure, meetings, mat: dict, plants: dict, phase: str, year: int, upper: bool, shear_ratio: float, whole: Structure | None = None, push: float | None = None):
+def bound_of(s: Structure, meetings, mat: dict, plants: dict, phase: str, year: int, upper: bool, shear_ratio: float, whole: Structure | None = None, push: float | None = None, diameters: dict | None = None):
     """One bound at one phase: the frame, solved four ways. Gives (cases, frame, along, built, solved by case)."""
     members = {m["id"]: m for m in s.living_members if isinstance(m, dict) and isinstance(m.get("id"), str)}
     taxa = {p.get("id"): p.get("taxon") for p in s.plants if isinstance(p, dict)}
@@ -1794,7 +1794,7 @@ def bound_of(s: Structure, meetings, mat: dict, plants: dict, phase: str, year: 
     for mid, (line_id, start, grows, run, ties) in runs.items():
         member = members[mid]
         fig = green_figures(plants, taxa.get(member.get("plant")))
-        d_mm = float(member["counts"]["diameter_mm"])
+        d_mm = float((diameters or {}).get(mid) or member["counts"]["diameter_mm"])  # as grown where given, else the thickness it must reach
         extra = list(ties) + [float(e["at_m"]) for bond in bonds for e in bond.get("joins") or [] if e.get("living") == mid]
         at_points = _places(run, extra)
         place = structure._stem(whole if mid in alone else s, member)[0]
@@ -1845,6 +1845,42 @@ def bound_of(s: Structure, meetings, mat: dict, plants: dict, phase: str, year: 
     return out, built, solved_by, len(runs), len(bonds), frame
 
 
+GROWN_WORDS = "a guess resting on the plant library's provisional assumptions"
+
+
+def grown_diameters(s: Structure, plants, phase: str, counting: list, of: str | None = None) -> dict:
+    """The stems' thickness as the simulator grew them, in one phase: what the plants' voice gives (its `stems`, the figure the table prints as how thick the plants say each stem is), where it says `grown`.
+
+    Gives {"low": {member: mm}, "high": {...}, "missing": [members with no grown figure, taken at their stock's thickness], "stale": words or None}.
+    """
+    out = {"low": {}, "high": {}, "missing": [], "stale": None}
+    if not isinstance(plants, dict):
+        return out
+    if of and plants.get("of") and plants["of"] != of:
+        out["stale"] = "the plants' voice answered for another state of the folder, so what it grew is not used"
+        return out
+    members = {m["id"]: m for m in s.living_members if isinstance(m, dict)}
+    for mid in counting:
+        said = ((plants.get("stems") or {}).get(mid) or {}).get(phase) or {}
+        if said.get("from") == "grown" and isinstance(said.get("low_mm"), (int, float)):
+            out["low"][mid] = float(said["low_mm"])
+            out["high"][mid] = float(said["high_mm"] if isinstance(said.get("high_mm"), (int, float)) else said["low_mm"])
+        else:
+            out["missing"].append(mid)
+            stock = structure.stock_diameter_mm(s, members[mid]) if mid in members else None
+            if stock:
+                out["low"][mid] = out["high"][mid] = float(stock)
+    return out
+
+
+def any_grown(s: Structure, plants) -> bool:
+    return isinstance(plants, dict) and any(e.get("from") == "grown" for years in (plants.get("stems") or {}).values() if isinstance(years, dict) for e in years.values() if isinstance(e, dict))
+
+
+def _band(lo: float, hi: float, fmt) -> str:
+    return fmt(lo) if abs(hi - lo) <= 1e-9 * max(abs(lo), 1e-30) or fmt(lo) == fmt(hi) else f"{fmt(lo)} to {fmt(hi)}"
+
+
 def sharing_words(s: Structure, counting: list, year: int, alone=()) -> tuple[str, dict]:
     """What kind of share the trees take in a year, from the model: whether any stem or bond bridges two timbers, two stems, or stands on a root where its timber was, or whether all of it is stems tied along the timber they are trained on."""
     members = {m["id"]: m for m in s.living_members if isinstance(m, dict)}
@@ -1871,7 +1907,7 @@ def sharing_words(s: Structure, counting: list, year: int, alone=()) -> tuple[st
     return "The trees' share bridges: " + "; ".join(said[:4]) + (f"; and {len(said) - 4} more" if len(said) > 4 else "") + ".", figures
 
 
-def living(s: Structure, meetings, plants, book: Book, keep: dict | None = None) -> tuple[list, list]:
+def living(s: Structure, meetings, plants, book: Book, keep: dict | None = None, folder: str | None = None, of: str | None = None) -> tuple[list, list]:
     """standing.living: for each phase, the movement and first frequency of the structure with timber alone and with the trees at their most."""
     phases = sorted((p for p in s.phases if isinstance(p, dict) and isinstance(p.get("year"), int)), key=lambda p: p["year"])
     if not s.living_members or not phases:
@@ -1896,6 +1932,7 @@ def living(s: Structure, meetings, plants, book: Book, keep: dict | None = None)
     notes = []
     spans = stretches(s)
     whole = s
+    grown_any = any_grown(s, plants)
     for phase in phases:
         pid, year = phase["id"], phase["year"]
         s, found_here, timber_words = whole, meetings, ""
@@ -1924,6 +1961,17 @@ def living(s: Structure, meetings, plants, book: Book, keep: dict | None = None)
         figures = {"phase": pid, "year": year, "counting": count_here, "lower": {"cases": low_cases, "frequency_hz": f_low}}
         if not count_here:
             text = f"{name}: no stem counts as structure yet as planned, so the trees add nothing; {low_words}" + (f", first frequency {f_low:.1f} Hz." if f_low else ".")
+            if grown_any:
+                g = grown_diameters(whole, plants, pid, list(members_here), of)
+                got = [m for m in members_here if m not in g["missing"]]
+                if g["stale"]:
+                    text += " " + g["stale"][0].upper() + g["stale"][1:] + "."
+                elif got and year > 0:
+                    asked = sorted({float(members_here[m]["counts"]["diameter_mm"]) for m in got if isinstance(members_here[m].get("counts"), dict)})
+                    mm = [g["low"][m] for m in got] + [g["high"][m] for m in got]
+                    text += (f" The simulator grew the stems to {_band(min(mm), max(mm), lambda v: f'{v:.0f}')} mm at the foot by now" + (f" where {_band(asked[0], asked[-1], lambda v: f'{v:g}')} mm was asked" if asked else "")
+                             + f" ({GROWN_WORDS}), but as grown they add nothing either: a stem counts as structure only once a bond to it is planned tested, and none is.")
+                    figures["grown"] = {"low_mm": {m: g["low"][m] for m in got}, "high_mm": {m: g["high"][m] for m in got}, "counts": False}
             notes.append(N.note(LIVING, [], "unknown", text, figures, rests, phase=pid) | {"more": more})
             tally["unknown"] += 1
             continue
@@ -1969,9 +2017,45 @@ def living(s: Structure, meetings, plants, book: Book, keep: dict | None = None)
         kind_words, kind_figures = sharing_words(s, count_here, year, up_frame.alone)
         parts.append(kind_words)
         figures["sharing"] = kind_figures
+        if grown_any:
+            grown = grown_diameters(whole, plants, pid, count_here, of)
+            if grown["stale"]:
+                parts.append(grown["stale"][0].upper() + grown["stale"][1:] + ".")
+            elif any(mid not in grown["missing"] for mid in count_here):
+                said = {}
+                for end in ("low", "high"):
+                    if end == "high" and grown["high"] == grown["low"]:
+                        said["high"] = said["low"]
+                        continue
+                    g = bound_of(s, found_here, mat, plants, pid, year, True, ratio_fig.value, whole, push=push, diameters=grown[end])
+                    gc = {(c["joints"], c["feet"]): c for c in g[0]}
+                    case = gc.get(same) if same and gc.get(same, {}).get("stands") else next((c for c in g[0] if c["stands"]), None)
+                    sv = g[2][case["joints"], case["feet"]] if case else None
+                    said[end] = (case, first_frequency(sv, g[1]) if sv is not None else None)
+                    if keep is not None and end == "low":
+                        keep[pid]["grown"] = g
+                asked = sorted({float(members[mid]["counts"]["diameter_mm"]) for mid in count_here})
+                grown_mm = [grown["low"][m] for m in count_here if m in grown["low"] and m not in grown["missing"]] + [grown["high"][m] for m in count_here if m in grown["high"] and m not in grown["missing"]]
+                head = f"With the trees as the simulator grew them ({_band(min(grown_mm), max(grown_mm), lambda v: f'{v:.0f}')} mm at the foot where {_band(asked[0], asked[-1], lambda v: f'{v:g}')} mm was asked; {GROWN_WORDS})"
+                lo, hi = said["low"], said["high"]
+                if lo[0] is None:
+                    parts.append(f"{head}: it falls in every case.")
+                else:
+                    move = _band(lo[0]["move_m"], hi[0]["move_m"] if hi[0] else lo[0]["move_m"], _mm)
+                    freq = _band(lo[1], hi[1] or lo[1], lambda v: f"{v:.1f}") + " Hz" if lo[1] else ""
+                    parts.append(f"{head}: {move}" + (f", {freq}" if freq else "") + ".")
+                if grown["missing"]:
+                    parts.append(f"{_and(grown['missing'])} {'has' if len(grown['missing']) == 1 else 'have'} no grown figure and {'is' if len(grown['missing']) == 1 else 'are'} taken as bought, at the stock's thickness.")
+                more.append("As grown: the plants' voice gives each stem's thickness at its foot only, from the simulator (grown, a guess); the foot's figure is taken all along the stem, which flatters it, since a stem thins towards its tip.")
+                figures["grown"] = {"low_mm": grown["low"], "high_mm": grown["high"], "missing": grown["missing"],
+                                    "move_m": [None if x[0] is None else x[0]["move_m"] for x in (lo, hi)], "frequency_hz": [lo[1], hi[1]]}
         notes.append(N.note(LIVING, count_here, "unknown", " ".join(parts), figures, rests, phase=pid) | {"more": more})
         tally["unknown"] += 1
-    return [{"id": LIVING, "asks": ASKS_LIVING, "book": book.name, "phases": tally}], notes
+    head = {"id": LIVING, "asks": ASKS_LIVING, "book": book.name, "phases": tally}
+    if not grown_any:
+        where = f"bower-blender/{folder}" if folder else "<working folder>"
+        head["more"] = [f"Nothing has been grown for the folder as it stands, so the stems are not read as the simulator would grow them: node drawings-in-code/table/grow.mjs {where} grows it (a heavy job, minutes), and the plants' voice then gives each stem's thickness by year."]
+    return [head], notes
 
 
 # --- what each sensor would read --------------------------------------------------------------
@@ -1996,6 +2080,9 @@ def _bending_by_point(frame: Frame, solved: Solved, mat: dict) -> np.ndarray:
     return out
 
 
+_SEEN = {}  # (a solved case, what is read) -> (first frequency, what each point sees, the case itself, kept alive so its id is not reused)
+
+
 def _what_it_sees(bound, sensor: dict, point, mat: dict) -> dict | None:
     """In one bound, the kindest case's: the first frequency and the share of the most that the sensor's place sees (of the first mode's movement, or of the bending), and where on the same thing sees most."""
     cases, built, solved_by, _, _, frame = bound
@@ -2004,8 +2091,11 @@ def _what_it_sees(bound, sensor: dict, point, mat: dict) -> dict | None:
         return {"stands": False}
     kind = min(standing, key=lambda c: c["move_m"])
     solved = solved_by[kind["joints"], kind["feet"]]
-    f, mode = first_mode(solved, built)
-    seen = mode if sensor["reads"] == "movement" else _bending_by_point(frame, solved, mat)
+    key = (id(solved), sensor["reads"])
+    if key not in _SEEN:  # each bound's mode and bending worked out once, however many sensors read it
+        f, mode = first_mode(solved, built)
+        _SEEN[key] = (f, mode if sensor["reads"] == "movement" else _bending_by_point(frame, solved, mat), solved)
+    f, seen, _ = _SEEN[key]
     if seen is None:
         return {"stands": True, "frequency_hz": f, "share": None}
     most = float(seen.max()) or 1.0
@@ -2072,6 +2162,7 @@ def _first_mode_place(low) -> tuple[str, dict]:
 
 def sensors(s: Structure, meetings, plants, book: Book, keep: dict | None = None, folder: str | None = None) -> tuple[list, list]:
     """standing.sensors: what each sensor that reads movement or strain would read, year by year in each bound, and whether its place sees enough of it to be worth reading."""
+    _SEEN.clear()
     if not s.sensors and not s.living_members:
         return [], []
     tally = {w: 0 for w in N.SAYS}
@@ -2117,7 +2208,7 @@ def sensors(s: Structure, meetings, plants, book: Book, keep: dict | None = None
             seen = {name: _what_it_sees(b, probe, point, mat) for name, b in keep[p["id"]].items()}
             by_year[p["id"]] = seen
             words = []
-            for name, label in (("lower", "timber alone"), ("upper", "the trees at their most")):
+            for name, label in (("lower", "timber alone"), ("upper", "the trees at their most"), ("grown", "the trees as grown")):
                 w = seen.get(name)
                 if w is None:
                     continue
@@ -2137,7 +2228,7 @@ def sensors(s: Structure, meetings, plants, book: Book, keep: dict | None = None
                     apart |= abs(up["raw"] / lo["raw"] - 1) > TELLS_APART
         tells.append(apart)
         final = by_year[last["id"]]
-        shares = {name: w["share"] for name, w in final.items() if w and w.get("stands") and w.get("share") is not None}
+        shares = {name: w["share"] for name, w in final.items() if name in ("lower", "upper") and w and w.get("stands") and w.get("share") is not None}
         what = "the first mode's movement" if reads == "movement" else "the bending under its own weight and pushed sideways"
         figures = {"reads": reads, "on": on, "years": {str(k): v for k, v in by_year.items()}, "share_needed": share_fig.value if share_fig else None}
         if share_fig is None or not shares:
@@ -2164,6 +2255,10 @@ def sensors(s: Structure, meetings, plants, book: Book, keep: dict | None = None
         else:
             when = f"by {last['name'].lower()}" if last["id"] else "as drawn"
             text = f"{sid} ({reads}, {where}): {when}," + (f" it would read{band}" if band else "") + f" its place sees {seen_words} of {what}."
+            grown_w = final.get("grown")
+            if grown_w and grown_w.get("stands"):
+                text += " As grown it would read " + (f"{grown_w['frequency_hz']:.1f} Hz, " if reads == "movement" and grown_w.get("frequency_hz") else "") + f"its place seeing {_pct(grown_w['share'])} ({GROWN_WORDS})."
+                figures["grown"] = {"share": grown_w["share"], "frequency_hz": grown_w.get("frequency_hz")}
             if tells_here:
                 lo_w = f"{final['lower']['frequency_hz']:.1f} Hz against {final['upper']['frequency_hz']:.1f} Hz" if f_apart else f"{_pct(shares['lower'])} against {_pct(shares['upper'])}"
                 text += f" It would tell the trees taking part: {lo_w}."
@@ -2312,7 +2407,7 @@ def answer(folder) -> dict:
                     except ValueError:
                         plants = "it did not print one JSON object"
                 kept = {}
-                more_checks, more_notes = living(s, found, plants, book, kept)
+                more_checks, more_notes = living(s, found, plants, book, kept, _folder_words(folder), of)
                 checks, notes = checks + more_checks, notes + more_notes
             else:
                 plants, kept = None, None

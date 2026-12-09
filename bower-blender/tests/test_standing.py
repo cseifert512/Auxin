@@ -871,6 +871,24 @@ def test_the_year_says_what_kind_of_sharing_it_is():
     y10 = next(n for n in tri if n["phase"] == "y10")
     assert "LM.3 stands on its root where P.3 was" in y10["text"] and "BD.12 joins LM.1 (along P.1) to LM.2 (along P.2)" in y10["text"]
 
+def test_the_trees_as_grown():
+    s, (checks, notes) = _leaning_pair()
+    assert "Nothing has been grown" in checks[0]["more"][0] and "grow.mjs" in checks[0]["more"][0]
+    grown = dict(GREEN, stems={"LM.L": {"y10": {"low_mm": 55.0, "high_mm": 60.0, "from": "grown"}}})  # made up: one stem grown, the other with no grown figure
+    s.sensors = [{"id": "SN.1", "on": "LM.L", "at_m": 0.3, "reads": "strain"}]
+    keep = {}
+    checks, notes = standing.living(s, [], grown, BOOK, keep)
+    y10 = next(n for n in notes if n["phase"] == "y10")
+    assert "With the trees as the simulator grew them (55 to 60 mm at the foot where 80 mm was asked; a guess resting on the plant library's provisional assumptions):" in y10["text"], y10["text"]
+    assert "LM.R has no grown figure and is taken as bought, at the stock's thickness." in y10["text"] and any("flatters" in m for m in y10["more"])
+    low, up, (g_lo, g_hi) = y10["figures"]["lower"]["cases"], y10["figures"]["upper"]["cases"], y10["figures"]["grown"]["move_m"]
+    held = lambda cases: next(c for c in cases if (c["joints"], c["feet"]) == ("stiff", "fixed"))["move_m"]  # noqa: E731
+    assert held(up) < min(g_lo, g_hi) <= max(g_lo, g_hi) < held(low), (held(up), g_lo, g_hi, held(low))  # as grown, between the two bounds
+    assert "more" not in checks[0]
+    _, sensed = standing.sensors(s, [], grown, BOOK, keep)
+    assert "As grown it would read" in sensed[0]["text"]
+    print(f"    as grown, year 10: {y10['text']}")
+
 def test_cables_are_said_to_be_left_out():
     s, _ = _leaning_pair()
     s.cables = [{"id": "CB.1", "kind": "span"}, {"id": "CB.2", "kind": "along", "line": "P.L"}]
