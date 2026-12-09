@@ -161,6 +161,26 @@ def test_a_bend_no_rule_allows_is_still_no_and_hard_work_is_still_said():
     assert "Only the loosest rule in the book allows that" in _laminate_note(found, "a")["text"] and "hard work" in _laminate_note(found, "a")["text"]
 
 
+def test_a_bend_in_the_width_is_offered_the_turn_into_the_depth_first_and_says_what_it_would_do():
+    book = a_book()
+    wide = _arc(radius=1.2, length=1.5, turned=True)  # 60 by 140, bent to 1.2 m in its 60 mm width
+    note = _laminate_note(making.check(_alone(wide), book, folder="f")[1], "a")
+    assert [m["do"] for m in note["moves"]] == ["reshape", "ease"] and note["moves"][0]["turn_deg"] in (90.0, -89.0, 89.0)
+    turn = note["moves"][0]
+    assert "which puts the bend in its width into its depth" in note["text"] and turn["command"] == f"python -m bower.table reshape f a --turn={turn['turn_deg']:.1f}"
+    now, then = making.weigh(making.laminate(wide, book)), making.weigh(making.laminate(making.turned(wide, turn["turn_deg"]), book))
+    assert turn["would"] == {"glue-lines": then["glue_lines"] - now["glue_lines"]} and turn["would"]["glue-lines"] < 0  # the check on the turned rib says what the offer said
+    # a module's copies are changed with it: the whole structure's change counts each
+    s = _alone(wide)
+    s.made = {"table": {"copies": {"a": [["a2", 1], ["a3", 1]]}}}
+    turn = _laminate_note(making.check(s, book, folder="f")[1], "a")["moves"][0]
+    assert turn["would"]["glue-lines"] == 3 * (then["glue_lines"] - now["glue_lines"])
+    # bent past every rule in its width, the turn is tried and said not to help, and only easing is offered
+    hooked = _arc(radius=0.69, length=1.5, turned=True)
+    note = _laminate_note(making.check(_alone(hooked), book, folder="f")[1], "a")
+    assert [m["do"] for m in note["moves"]] == ["ease", "ease"] and "Turning its section 90 degrees to put the bend in its width into its depth does not help" in note["text"]
+
+
 def test_a_slimmer_section_is_offered_and_the_check_then_says_what_it_said():
     book = a_book()
     # 45 by 60 on a radius of 3.6 m: its own lamellae are 3 of 20 mm, which want 4 m; 45 by 35 takes its own 2 of 17.5 mm, which want 3.5 m

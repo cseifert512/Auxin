@@ -150,6 +150,7 @@ def laminate(member: Member, book: Book, along: list | None = None) -> dict:
             "at_m": at,
             "stretches": _stretches(along, [x != "fine" for x in said]),
             "fine_from_radius_m": ease_to,
+            "least_radius_m": book.value("bend.least_ratio") * book.value("lamella.thinnest_mm") / 1000.0 + size / 2.0,  # the tightest any rule allows, with the thinnest boards
             "strength_factor": 1.0 if whole["mm"] is None or tight is None else _strength(tight, whole["mm"], book),
         }
         out["along"] = [N.worst(pair) for pair in zip(out["along"], said)]
@@ -177,13 +178,14 @@ def weigh(found: dict) -> dict:
     made = None if deep["count"] is None or wide["count"] is None else joints(deep["count"], wide["count"])
     thin = min(((found[way]["mm"], ONE[word]) for way, _, _, word in WAYS if found[way]["mm"] is not None), default=(None, None))
     rank = max(("fine", "costs", "no").index(w["says"]) for w in (deep, wide))
+    short = sum(max(0.0, w["least_radius_m"] - w["radius_m"]) for w in (deep, wide) if w["says"] == "no" and w.get("least_radius_m") is not None and w.get("radius_m") is not None)
     return {"glue_lines": made, "glue_lines_straight": joints(deep["default"], wide["default"]), "thinnest_mm": None if thin[0] is None else round(thin[0], 1), "thinnest": thin[1],
-            "ways_bent": sum(1 for w in (deep, wide) if w["says"] != "fine"), "rank": rank}
+            "ways_bent": sum(1 for w in (deep, wide) if w["says"] != "fine"), "rank": rank, "short_mm": round(short * 1000.0, 1)}
 
 
 def _key(weighed: dict) -> tuple:
     """How much a rib takes, for comparing: the worst that is said of it, then its glue lines, then (thicker is less) its thinnest board."""
-    return (weighed["rank"], math.inf if weighed["glue_lines"] is None else weighed["glue_lines"], -(weighed["thinnest_mm"] or 0.0))
+    return (weighed["rank"], math.inf if weighed["glue_lines"] is None else weighed["glue_lines"], weighed.get("short_mm") or 0.0, -(weighed["thinnest_mm"] or 0.0))
 
 
 def _turned_along(along: list, deg: float) -> list:
@@ -380,6 +382,18 @@ def _slimmer(line: Member, found: dict, book: Book, folder, then_words, best) ->
     return f"With a slimmer section, {size} mm, it would take {_takes(then)}.", move, _key(wd)
 
 
+def _family(s: Structure | None, line_id: str) -> int:
+    """How many lines a move on this one changes: it and each copy of it in the other modules of its type (the table's reshape changes them all)."""
+    if s is None:
+        return 1
+    from . import structure
+
+    pairs = s.made.get("table", {}).get("copies") if isinstance(s.made, dict) else None
+    copies = structure.copies(s) if pairs is None else pairs
+    first = next((k for k, v in copies.items() if any(c == line_id for c, _ in v)), line_id)
+    return 1 + len(copies.get(first, ()))
+
+
 def _keeping(line: Member, found: dict, book: Book, along: list, folder, s: Structure | None = None) -> tuple[list, list]:
     """What would take less and keep the curve: sentences for the note, and moves, each tried against this check before it is offered."""
     now = weigh(found)
@@ -390,18 +404,32 @@ def _keeping(line: Member, found: dict, book: Book, along: list, folder, s: Stru
         glue = "" if w["glue_lines"] is None else f"; {w['glue_lines']} glue lines, where {glue_now}"
         return f"{curve} then takes {_takes(then)}, and this check would say {then['says']}{glue}"
 
+    family = _family(s, line.id)
+
+    def would(w: dict) -> dict:
+        """What the move would do to the whole structure, as figures: the change in its glue lines (the line and each copy of it), negative for fewer; None where either cannot be counted."""
+        if w["glue_lines"] is None or now["glue_lines"] is None:
+            return {"glue-lines": None}
+        return {"glue-lines": (w["glue_lines"] - now["glue_lines"]) * family}
+
     hanging = _hanging(s, line.id)
     deg = best_turn(line, book, along)
     if abs(deg) >= TURN_LEAST_DEG:
         member = turned(line, deg)
         then = laminate(member, book)
         w = weigh(then)
+        width_into_depth = found["wide"]["says"] != "fine" and then["wide"]["says"] == "fine"
         if _key(w) < best:
             best = _key(w)
-            said.append(f"Turned {abs(deg):.0f} degrees about its centre line, the same curve would take {_takes(then)}.")
-            moves.append({"do": "reshape", "line": line.id, "turn_deg": round(deg, 1), "then": {"says": then["says"], **{k: v for k, v in w.items() if k != "rank"}},
+            said.append(f"Turned {abs(deg):.0f} degrees about its centre line" + (", which puts the bend in its width into its depth," if width_into_depth else "") + f" the same curve would take {_takes(then)}.")
+            moves.append({"do": "reshape", "line": line.id, "turn_deg": round(deg, 1), "then": {"says": then["says"], **{k: v for k, v in w.items() if k != "rank"}}, "would": would(w),
                           "command": f"python -m bower.table reshape {folder} {line.id} --turn={deg:.1f}",
                           "words": f"Turn its section {abs(deg):.0f} degrees about its centre line: {then_words(then, w)}" + (f". Turning it moves what is on it: {hanging}." if hanging else ".")})
+        elif found["wide"]["says"] != "fine":
+            said.append(f"Turning its section {abs(deg):.0f} degrees to put the bend in its width into its depth does not help: it would then take {_takes(then)}.")
+    elif found["wide"]["says"] != "fine":  # the turn that would put the bend in its width into its depth, tried and said
+        then = laminate(turned(line, 90.0), book)
+        said.append(f"Turning its section 90 degrees to put the bend in its width into its depth does not help: it would then take {_takes(then)}.")
     from .pieces import FLAT_BED_MM  # one flat bed forms a centre line within this of its plane: bower/pieces.py's choice, not a figure of the making line
 
     out_mm, point, normal = off_plane(line)
@@ -427,12 +455,12 @@ def _keeping(line: Member, found: dict, book: Book, along: list, folder, s: Stru
             words = f"Face its section to the plane of its curve, {facing} in it all along (where now it turns out of it)"
         said.append(short)
         moves.append({"do": "reshape", "line": line.id, "anchors": anchors,  # in words only, with no command, until the table's reshape keeps each anchor's facing as given
-                      "plane_normal": [round(c, 4) + 0.0 for c in normal], "moved_mm": round(_moved_mm(line, member), 1), "then": {"says": then["says"], **{k: v for k, v in w.items() if k != "rank"}},
+                      "plane_normal": [round(c, 4) + 0.0 for c in normal], "moved_mm": round(_moved_mm(line, member), 1), "then": {"says": then["says"], **{k: v for k, v in w.items() if k != "rank"}}, "would": would(w),
                       "words": f"{words}: {then_words(then, w, 'the curve' if leaves else 'the same curve')}."})
     slimmer = _slimmer(line, found, book, folder, then_words, best)
     if slimmer is not None:
         said.append(slimmer[0])
-        moves.append(slimmer[1])
+        moves.append({**slimmer[1], "would": would(slimmer[1]["then"])})
         best = min(best, slimmer[2])
     for way, side, standard, word in WAYS:
         w = found[way]
