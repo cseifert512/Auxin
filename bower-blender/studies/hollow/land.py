@@ -29,10 +29,12 @@ GARDEN_R = 22.0
 PATH_W = 1.5
 BOG_D = 0.20  # the bog's floor below the ground around it, before hummocks and pools
 MAX_GRADE = 0.05  # step-free: no steeper than 1 in 20
+END_LANDING = 0.8  # a path pinned at an end lies level for this last stretch (a gate's band of setts reaches 0.3 m in)
 
 STEP = 0.25  # paths are sampled every STEP metres
 BOARD_FROM = 0.5  # a channel is boards where its boardwalk share is this or more, bound gravel below it: one edge, no overlap
 BOARD_RAMP = 1.5  # where gravel meets a boardwalk's end the boards ease to the gravel's height over this much or more,
+BOARD_HOLD = 0.4  # the ground stays at the boards' height this far in under their end (more than one 0.25 m grid cell)
 BOARD_GRADE = 1.0 / 15.0  # and no steeper than this, so that the walking surface runs on unbroken (to 1 cm)
 R_PATH = 4.0  # no gravel centreline bends tighter
 SEAT_N = 5  # strakes in a seat's ribbon
@@ -65,7 +67,17 @@ LEAD_PAST = 0.3  # the lead runs on this far past where the two channels' gravel
 DECK_IN_TURN = 30.0
 LINK_TURN = 25.0  # degrees the cross link leaves the deck turned from B3's radial, toward the north  # degrees the deck's first metre is turned from B1's radial, toward the south-east  # the deck bench along the deck's centreline, metres
 EDGE_LEVEL = 0.10  # where the garden meets a boundary with no plot file, the ground stands this high, flat for the last metre
+SETT_UP = 0.004  # a gate's setts stand this far proud of the pavement level they are laid to
 EDGING_W, EDGING_UP = 0.30, 0.12  # the stone edging on a plot's edge: its width, and its top above the pavement
+STRAKE_PITCH = 0.098  # a boardwalk's strakes lie this far apart across it (timber.PITCH: a strake and its gap)
+BOARD_CLEAR = 0.008  # the ground stands at least this far under every board's top, on the web's grid too
+BOARD_MARGIN = 0.36  # ...over the boards' footprint and this far beyond its sides, so that no grid cell straddling an edge lifts it
+END_ZONE = 0.40  # at a board end the gravel beyond (and the ground under the boards' last stretch) is held near the boards' top
+END_BEYOND = (0.0065, 0.009)  # ...the gravel beyond between these two distances under the boards' end top
+END_UNDER = (0.008, 0.009)  # ...and the ground under the last END_ZONE of boards between these
+SCRIBE_GAP = 0.008  # a branch's strakes are scribed to the edge of the boards they meet, this far off them (the boards' own gap)
+TWIST_RUN = 1.5  # ...and each strake's end is laid to those boards' top there, easing back to its own run's level over this
+PROMENADE_TOP = 0.004  # the city's promenade floor as the website draws it (drawn_ground_q10), above the city floor
 GATE_IN = 0.8  # metres a path runs straight in from its gate, square to nothing but its own heading, before it turns
 
 
@@ -212,7 +224,20 @@ def _grade(level, s, a=None, b=None):
             lev += (a - lev[0]) * (1 - smooth(0.0, 3.0, s))
         if b is not None:
             lev += (b - lev[-1]) * (1 - smooth(0.0, 3.0, s[-1] - s))
-    return clamp(lev)
+    lev = clamp(lev)
+    # the ends where they were asked to be, exactly (a gate's setts, the deck): the clamp alone lets an end float off
+    # its mark where the way must climb or fall to it faster than its two passes settle; pinned, and the grade carried
+    # back from each pinned end
+    flat = s >= s[-1] - END_LANDING  # a level landing at a pinned end: across a gate's setts to their inner edge, or onto the deck
+    if b is not None:
+        lev[flat] = b
+        for i in range(len(lev) - 2, -1, -1):
+            lev[i] = np.clip(lev[i], lev[i + 1] - step, lev[i + 1] + step)
+    if a is not None:
+        lev[s <= END_LANDING] = a
+        for i in range(1, len(lev)):
+            lev[i] = np.clip(lev[i], lev[i - 1] - step, lev[i - 1] + step)
+    return lev
 
 
 def two_arc(x, L=RAMP_L, H=SEAT_H):
@@ -626,7 +651,13 @@ class Site:
             for r in _runs(p["boardwalk"] >= BOARD_FROM):
                 self.edging_spots.append((name, float(p["s"][r[0]]), "boardwalk"))
                 self.edging_spots.append((name, float(p["s"][r[-1]]), "boardwalk"))
+        self._spur_heads()
         self.board_ends = self._board_ends()
+        self.board_strips = self._board_strips()
+        if self._meet_boards():
+            self.board_strips = self._board_strips()
+        self._scribe()
+        self.gate_setts = self._gate_setts() if self.plot else []
 
     def _board_ends(self):
         """Where bound gravel meets the end of a boardwalk: the boards eased down (or up) to the ground just beyond
@@ -654,8 +685,9 @@ class Site:
                         p["level"] = lev
                         step = float(lev[k]) - self.h1(*q)
                     after = step
+                    after_grid = float(lev[k]) - self.h_grid(*(pt + tg * sgn * 0.05))
                     out.append({"path": name, "end": end, "at": [round(float(pt[0]), 2), round(float(pt[1]), 2)], "s": round(s_e, 2),
-                                "step_before_m": round(before, 3), "step_after_m": round(after, 3),
+                                "step_before_m": round(before, 3), "step_after_m": round(after, 3), "step_on_grid_m": round(after_grid, 3),
                                 "ramp_m": round(max(BOARD_RAMP, abs(before) / BOARD_GRADE), 2) if abs(before) > 0.003 else 0.0})
         # the deck's two ends, where its boards meet the gravel: measured
         for end, s_d, sgn in (("deck start", 0.0, -1.0), ("deck end", float(self.walk_s[-1]), 1.0)):
@@ -663,7 +695,426 @@ class Site:
             tg = np.array([nn[1], -nn[0]])  # along the deck
             q = pt + tg * sgn * 0.1
             out.append({"path": "deck", "end": end, "at": [round(float(pt[0]), 2), round(float(pt[1]), 2)], "s": round(s_d, 2),
-                        "step_before_m": round(z - self.h1(*q), 3), "step_after_m": round(z - self.h1(*q), 3), "ramp_m": 0.0})
+                        "step_before_m": round(z - self.h1(*q), 3), "step_after_m": round(z - self.h1(*q), 3),
+                        "step_on_grid_m": round(z - self.h_grid(*(pt + tg * sgn * 0.05)), 3), "ramp_m": 0.0})
+        return out
+
+    def h_grid(self, x, y, spacing=0.25):
+        """The ground as the website draws it: bilinear between the heights at the corners of layout.json's 0.25 m grid
+        cell (its origin 2 m beyond the plot's corner), so a step hidden between samples shows."""
+        lo = (self.boundary.min(0) - 2.0) if self.boundary is not None else (np.asarray(self.c) - 24.0)
+        fx, fy = (x - lo[0]) / spacing, (y - lo[1]) / spacing
+        i, j = np.floor(fx), np.floor(fy)
+        u, v = fx - i, fy - j
+        X = lo[0] + spacing * np.array([i, i + 1, i, i + 1])
+        Y = lo[1] + spacing * np.array([j, j, j + 1, j + 1])
+        H = self.heights(X, Y)
+        return float(H[0] * (1 - u) * (1 - v) + H[1] * u * (1 - v) + H[2] * (1 - u) * v + H[3] * u * v)
+
+    # ---- the pavement as the website draws it (plot.json's triangles), and the boards' own top ----
+
+    def _pave_tris(self):
+        if not hasattr(self, "_ptris"):
+            pv = (self.plot or {}).get("pavement")
+            if not pv:
+                self._ptris = None
+            else:
+                V = np.asarray(pv["vertices"], float)
+                T = np.asarray(pv["triangles"], int)
+                self._ptris = (V, T, V[T][:, :, :2].min(1), V[T][:, :, :2].max(1))
+        return self._ptris
+
+    def pave_exact(self, x, y):
+        """The pavement's height at each (x, y) where a pavement triangle covers it (NaN elsewhere): barycentric, exact."""
+        x, y = np.atleast_1d(np.asarray(x, float)), np.atleast_1d(np.asarray(y, float))
+        out = np.full(x.shape, np.nan)
+        pt = self._pave_tris()
+        if pt is None:
+            return out
+        V, T, lo, hi = pt
+        cand = np.where((lo[:, 0] <= x.max() + 1e-9) & (hi[:, 0] >= x.min() - 1e-9) & (lo[:, 1] <= y.max() + 1e-9) & (hi[:, 1] >= y.min() - 1e-9))[0]
+        for k in cand:
+            a, b, c = V[T[k]]
+            m = (x >= lo[k, 0] - 1e-9) & (x <= hi[k, 0] + 1e-9) & (y >= lo[k, 1] - 1e-9) & (y <= hi[k, 1] + 1e-9)
+            if not m.any():
+                continue
+            det = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1])
+            if abs(det) < 1e-12:
+                continue
+            l1 = ((b[1] - c[1]) * (x[m] - c[0]) + (c[0] - b[0]) * (y[m] - c[1])) / det
+            l2 = ((c[1] - a[1]) * (x[m] - c[0]) + (a[0] - c[0]) * (y[m] - c[1])) / det
+            l3 = 1 - l1 - l2
+            ok = (l1 >= -1e-7) & (l2 >= -1e-7) & (l3 >= -1e-7)
+            idx = np.where(m)[0][ok]
+            out[idx] = l1[ok] * a[2] + l2[ok] * b[2] + l3[ok] * c[2]
+        return out
+
+    def pave_or(self, x, y, fallback):
+        """The pavement's height where it is drawn, from a 0.05 m raster made once (bilinear), else `fallback`."""
+        x, y = np.asarray(x, float), np.asarray(y, float)
+        pt = self._pave_tris()
+        if pt is None:
+            return fallback
+        if not hasattr(self, "_pave_grid"):
+            V, T, lo, hi = pt
+            sp = 0.05
+            o = lo.min(0) - sp
+            n = np.ceil((hi.max(0) - o) / sp).astype(int) + 2
+            G = np.full((n[1], n[0]), np.nan)
+            for k in range(len(T)):
+                i0, j0 = np.floor((lo[k] - o) / sp).astype(int)
+                i1, j1 = np.ceil((hi[k] - o) / sp).astype(int)
+                gx, gy = np.meshgrid(o[0] + sp * np.arange(i0, i1 + 1), o[1] + sp * np.arange(j0, j1 + 1))
+                a, b, c = V[T[k]]
+                det = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1])
+                if abs(det) < 1e-12:
+                    continue
+                l1 = ((b[1] - c[1]) * (gx - c[0]) + (c[0] - b[0]) * (gy - c[1])) / det
+                l2 = ((c[1] - a[1]) * (gx - c[0]) + (a[0] - c[0]) * (gy - c[1])) / det
+                l3 = 1 - l1 - l2
+                ok = (l1 >= -1e-6) & (l2 >= -1e-6) & (l3 >= -1e-6)
+                sub = G[j0:j1 + 1, i0:i1 + 1]
+                sub[ok] = (l1 * a[2] + l2 * b[2] + l3 * c[2])[ok]
+            self._pave_grid = (o, sp, G)
+        o, sp, G = self._pave_grid
+        fx, fy = (x - o[0]) / sp, (y - o[1]) / sp
+        i, j = np.floor(fx).astype(int), np.floor(fy).astype(int)
+        inside = (i >= 0) & (j >= 0) & (i < G.shape[1] - 1) & (j < G.shape[0] - 1)
+        i, j = np.clip(i, 0, G.shape[1] - 2), np.clip(j, 0, G.shape[0] - 2)
+        u, v = fx - i, fy - j
+        val = G[j, i] * (1 - u) * (1 - v) + G[j, i + 1] * u * (1 - v) + G[j + 1, i] * (1 - u) * v + G[j + 1, i + 1] * u * v
+        val = np.where(inside, val, np.nan)
+        return np.where(np.isfinite(val), val, fallback)
+
+    def _board_strips(self):
+        """Every run of boards as a strip: its centre samples, lengths along, left normals, the levels its strakes are laid
+        to (their top), and its footprint across (lo..hi, left positive). The deck first, then the paths in the order
+        they were made: a later strip's timber gives way where an earlier one's boards are."""
+        strips = []
+        def finish(st):
+            st["rank"] = len(strips)
+            st["L"] = float(st["s"][-1])
+            st["box"] = (st["pts"].min(0) - 1.5, st["pts"].max(0) + 1.5)
+            strips.append(st)
+
+        self.board_strips = strips
+        finish({"name": "deck", "run": 0, "pts": np.asarray(self.walk, float), "s": np.asarray(self.walk_s, float),
+                "lev": np.asarray(self.deck_level, float), "lo": -np.asarray(self.hw_out, float), "hi": np.asarray(self.hw_in, float)})
+        for name, p in self.paths.items():
+            tg = np.gradient(p["points"], axis=0)
+            tg = tg / np.maximum(np.linalg.norm(tg, axis=1, keepdims=True), 1e-9)
+            nl = np.stack([-tg[:, 1], tg[:, 0]], -1)
+            for k, r in enumerate(_runs(p["boardwalk"] >= BOARD_FROM)):
+                r = list(r)
+                nb = int(round(float(np.median(p["width"][r])) / STRAKE_PITCH))
+                hw = nb * STRAKE_PITCH / 2
+                r = np.array(r)
+                finish({"name": name, "run": k, "r": r, "n": nl[r], "pts": p["points"][r], "s": p["s"][r] - p["s"][r[0]], "lev": p["level"][r].copy(),
+                        "lo": np.full(len(r), -hw), "hi": np.full(len(r), hw), "nb": nb})
+        return strips
+
+    def _spur_heads(self):
+        """A branch takes the level of the channel it leaves or joins when it is made, and that channel is graded again
+        afterwards (its landings, its board ends), so where a channel's end lies on an earlier channel's gravel its
+        level there is eased back onto that channel's level as it now is, at no more than MAX_GRADE: where two lines
+        lie together the ground is one ground, and a mismatch shows as a short steep ramp on both walking lines."""
+        self.spur_heads = []
+        names = list(self.paths)
+        for i, name in enumerate(names):
+            p = self.paths[name]
+            for end in ("start", "end"):
+                k = 0 if end == "start" else -1
+                pt = p["points"][k]
+                host = None
+                for other in names[:i]:
+                    op = self.paths[other]
+                    d, t, _ = to_polyline(pt[0:1], pt[1:2], op["points"])
+                    if d[0] < float(np.interp(t[0] * op["s"][-1], op["s"], op["width"])) / 2:
+                        host = other
+                        break
+                if host is None:
+                    continue
+                step = float(p["level"][k]) - self.level_at(host, pt)
+                if abs(step) > 0.002:
+                    run = max(BOARD_RAMP, 1.5 * abs(step) / MAX_GRADE)  # a smoothstep is 1.5 times steeper than its mean
+                    d_in = p["s"] - p["s"][0] if end == "start" else p["s"][-1] - p["s"]
+                    p["level"] = p["level"] - step * (1 - smooth(0.0, run, d_in))
+                self.spur_heads.append({"path": name, "end": end, "host": host, "step_m": round(step, 3)})
+
+    def _meet_boards(self):
+        """Where a run of boards starts or ends on boards laid before it (a branch leaving a boardwalk), its end is eased
+        to their top where the two meet, so one walks from one onto the other without a step. Returns whether any moved."""
+        moved = False
+        for st in self.board_strips:
+            if st["name"] == "deck":
+                continue
+            p = self.paths[st["name"]]
+            for end in ("start", "end"):
+                k = 0 if end == "start" else -1
+                kk = 1 if end == "start" else -2
+                t = _unit(st["pts"][k] - st["pts"][kk])
+                nl = np.array([-t[1], t[0]])
+                q = np.array([st["pts"][k] + nl * o - t * d for o in np.linspace(st["lo"][k], st["hi"][k], 9) for d in (0.0, 0.1, 0.2, 0.3)])
+                other = self.board_top_at(q[:, 0], q[:, 1], below_rank=st["rank"])
+                if not np.isfinite(other).any():
+                    continue
+                # the lower quarter of their tops: a branch leaves a sloping boardwalk where its gravel wedge is lowest
+                step = float(st["lev"][k]) - float(np.nanpercentile(other[np.isfinite(other)], 25))
+                if abs(step) <= 0.0005:
+                    continue
+                s_e = float(p["s"][st["r"][0]]) + (0.0 if end == "start" else st["L"])
+                run = max(BOARD_RAMP, abs(step) / BOARD_GRADE)
+                d_in = (p["s"] - s_e) * (1.0 if end == "start" else -1.0)
+                ease = np.where(d_in >= 0, 1 - smooth(0.0, run, d_in), 0.0)
+                p["level"] = p["level"] - step * ease
+                moved = True
+        return moved
+
+    def strip_top(self, st, a, o):
+        """A strip's board top at a metres along and o across: its laying level, and where its strakes are scribed to
+        boards laid before it, each strake's end laid to their top, eased back over TWIST_RUN."""
+        a, o = np.asarray(a, float), np.asarray(o, float)
+        top = np.interp(a, st["s"], st["lev"])
+        for end, sc in st.get("scribe", {}).items():
+            if not sc["o"].size:
+                continue
+            dl = np.interp(o, sc["o"], sc["delta"])
+            ac = np.interp(o, sc["o"], sc["a_c"])
+            d_in = (a - ac) if end == "start" else (ac - a)
+            top = top + dl * (1 - smooth(0.0, TWIST_RUN, np.maximum(d_in, 0.0)))
+        return top
+
+    def _strip_at(self, st, a, o):
+        """Plan point a metres along a strip's centre and o across it (left positive)."""
+        a = np.atleast_1d(np.asarray(a, float))
+        x = np.interp(a, st["s"], st["pts"][:, 0]) + o * np.interp(a, st["s"], st["n"][:, 0])
+        y = np.interp(a, st["s"], st["pts"][:, 1]) + o * np.interp(a, st["s"], st["n"][:, 1])
+        return x, y
+
+    def _scribe(self):
+        """Where a run of boards starts or ends on boards laid before it, each of its strakes is scribed to their edge:
+        each of the strake's two edges is cut where it comes within SCRIBE_GAP of those boards, so the join is one closed
+        line with a board's gap and no saw-tooth; and each strake's end is laid to their top there (strip_top), so the
+        two boardwalks meet without a step. Stores per end the strakes' offsets, their two edges' cut points along, and
+        the level change at their ends; strakes wholly under the earlier boards are marked to be left out."""
+        half = 0.045  # timber.STRAKE_W / 2
+        for st in self.board_strips:
+            if st["name"] == "deck":
+                continue
+            nb = st["nb"]
+            ok = (np.arange(nb) - (nb - 1) / 2) * STRAKE_PITCH
+            st["scribe"] = {}
+            st["drop"] = set()
+
+            def covered(a, oo, st=st):
+                x, y = self._strip_at(st, a, np.full(np.shape(np.atleast_1d(a)), oo))
+                return np.isfinite(self.board_top_at(x, y, below_rank=st["rank"], grow=SCRIBE_GAP - 0.004))
+
+            for end in ("start", "end"):
+                a_from = 0.0 if end == "start" else st["L"]
+                sgn = 1.0 if end == "start" else -1.0
+                rows = []
+                for k, oc in enumerate(ok):
+                    cuts = []
+                    for oe in (oc + half, oc - half):
+                        if not covered(a_from, oe)[0]:
+                            cuts.append(a_from)
+                            continue
+                        steps = a_from + sgn * np.arange(0.0, min(3.0, st["L"]) + 1e-9, 0.05)
+                        cv = covered(steps, oe)
+                        free = np.where(~cv)[0]
+                        if not len(free):
+                            cuts.append(None)
+                            continue
+                        lo, hi = steps[free[0] - 1], steps[free[0]]  # covered at lo, free at hi
+                        for _ in range(12):
+                            mid = (lo + hi) / 2
+                            if covered(mid, oe)[0]:
+                                lo = mid
+                            else:
+                                hi = mid
+                        cuts.append(hi)
+                    if None in cuts:
+                        st["drop"].add(k)
+                        continue
+                    if cuts[0] == a_from and cuts[1] == a_from:
+                        rows.append((k, oc, a_from, a_from, a_from, None, None))
+                        continue
+                    ox = None
+                    if (cuts[0] == a_from) != (cuts[1] == a_from):  # one edge ends on gravel: where across the end line the earlier boards' edge crosses it
+                        lo_o, hi_o = (oc - half, oc + half) if cuts[0] == a_from else (oc + half, oc - half)  # covered side first
+                        for _ in range(12):
+                            mo = (lo_o + hi_o) / 2
+                            if covered(a_from, mo)[0]:
+                                lo_o = mo
+                            else:
+                                hi_o = mo
+                        ox = hi_o
+                    a_c = (cuts[0] + cuts[1]) / 2
+                    x, y = self._strip_at(st, a_c - sgn * 0.0, oc)
+                    xb, yb = self._strip_at(st, a_c - sgn * 0.03, oc)  # just across the gap, on the earlier boards
+                    other = self.board_top_at(xb, yb, below_rank=st["rank"], grow=0.03)[0]
+                    delta = (float(other) - float(np.interp(a_c, st["s"], st["lev"]))) if np.isfinite(other) else None
+                    rows.append((k, oc, cuts[0], cuts[1], a_c, delta, ox))
+                ds = [r[5] for r in rows if r[5] is not None]
+                if not ds:
+                    continue
+                o_m = np.array([r[1] for r in rows if r[5] is not None])
+                d_m = np.array(ds)
+                a_m = np.array([r[4] for r in rows if r[5] is not None])
+                st["scribe"][end] = {"o": o_m, "delta": d_m, "a_c": a_m,
+                                     "cuts": {r[0]: (r[2], r[3], r[6]) for r in rows}}
+        return True
+
+    def strip_coords(self, st, x, y):
+        """Where (x, y) lie against a strip: a mask of those near it, and for those how far along (clamped to the strip),
+        how far beyond its nearer end (0 within its length), and the signed offset across (left positive)."""
+        lo, hi = st["box"]
+        near = (x >= lo[0]) & (x <= hi[0]) & (y >= lo[1]) & (y <= hi[1])
+        idx = np.where(near)[0]
+        if not len(idx):
+            return idx, None, None, None
+        d, t, side = to_polyline(x[idx], y[idx], st["pts"])
+        a = t * st["L"]
+        beyond = np.sqrt(np.maximum(d * d - side * side, 0.0)) * ((t <= 1e-9) | (t >= 1 - 1e-9))
+        return idx, a, beyond, side
+
+    def board_top_at(self, x, y, below_rank=None, only=None, grow=0.0):
+        """The highest board top covering each (x, y) (NaN where none): over strips ranked before `below_rank`, or just
+        the strip `only`."""
+        shape = np.shape(x)
+        x, y = np.atleast_1d(np.asarray(x, float)).ravel(), np.atleast_1d(np.asarray(y, float)).ravel()
+        out = np.full(x.shape, np.nan)
+        for st in self.board_strips:
+            if below_rank is not None and st["rank"] >= below_rank:
+                continue
+            if only is not None and st is not only:
+                continue
+            idx, a, e, o = self.strip_coords(st, x, y)
+            if not len(idx):
+                continue
+            lo, hi = np.interp(a, st["s"], st["lo"]), np.interp(a, st["s"], st["hi"])
+            inn = (e <= 1e-6 + grow) & (o >= lo - grow) & (o <= hi + grow)
+            top = self.strip_top(st, a, o)
+            cur = out[idx]
+            out[idx] = np.where(inn, np.fmax(cur, top), cur)
+        return out.reshape(shape) if shape else out
+
+    def _board_shape(self, x, y, h, d_gravel):
+        """The ground against the boards, as the website will draw it: under every board's footprint (and BOARD_MARGIN
+        beyond its sides) at least BOARD_CLEAR under that board's own top; at each end, the gravel beyond and the ground
+        under the boards' last stretch held just under the end's top, easing back to the ground as it was over 0.25 m.
+        Taken from the strakes' own top (the level they are laid to), not the path's level line where paths overlap."""
+        shape = np.shape(h)
+        x, y = np.broadcast_to(x, shape).ravel().astype(float), np.broadcast_to(y, shape).ravel().astype(float)
+        h, d_gravel = np.ravel(h).astype(float).copy(), np.broadcast_to(d_gravel, shape).ravel()
+        coords = [self.strip_coords(st, x, y) for st in self.board_strips]
+        for st, (idx, a, e, o) in zip(self.board_strips, coords):  # the ends first: they may lift
+            if not len(idx):
+                continue
+            lo, hi = np.interp(a, st["s"], st["lo"]) - BOARD_MARGIN, np.interp(a, st["s"], st["hi"]) + BOARD_MARGIN
+            across = (o >= lo) & (o <= hi)
+            foot = (o >= lo + BOARD_MARGIN) & (o <= hi - BOARD_MARGIN)
+            grav = d_gravel[idx] < BOARD_MARGIN + 0.1  # the gravel and the verge's first stretch beside it
+            for a_end in (0.0, st["L"]):
+                top_e = self.strip_top(st, np.full(len(a), a_end), o)
+                gone = np.where(e > 0, e, np.abs(a - a_end))  # past the end, or in from it
+                at_end = np.abs(a - a_end) < 1e-6
+                past = across & at_end & (e > 0)
+                under = across & (e <= 0) & (np.abs(a - a_end) < 2 * END_ZONE)
+                hh = h[idx]
+                w = 1 - smooth(END_ZONE, 2 * END_ZONE, gone)
+                held_past = np.clip(hh, top_e - END_BEYOND[1], top_e - END_BEYOND[0])
+                top_a = self.strip_top(st, a, o)
+                held_under = np.clip(hh, top_a - END_UNDER[1], top_a - END_UNDER[0])
+                lift_ok = np.where(past, grav, foot)  # lifted only on (or just beside) the gravel beyond, or under the boards themselves
+                held_past = np.where(lift_ok, held_past, np.minimum(hh, held_past))
+                held_under = np.where(lift_ok, held_under, np.minimum(hh, held_under))
+                hh = np.where(past, hh + w * (held_past - hh), hh)
+                hh = np.where(under, hh + w * (held_under - hh), hh)
+                h[idx] = hh
+        for st, (idx, a, e, o) in zip(self.board_strips, coords):  # then every footprint: never above its boards
+            if not len(idx):
+                continue
+            lo, hi = np.interp(a, st["s"], st["lo"]), np.interp(a, st["s"], st["hi"])
+            o_out = np.maximum(np.maximum(lo - o, o - hi), 0.0)  # how far out beside the boards
+            cov = (e <= 1e-6) & (o_out <= BOARD_MARGIN + 0.8)
+            # held down over the margin, then let rise again at 1 in 20 so the cap leaves no edge in the ground
+            # (beside the boards 3 mm less: enough that no grid cell straddling their edge lifts the ground under them)
+            cap = self.strip_top(st, a, o) - BOARD_CLEAR + 0.003 * (o_out > 0) + np.maximum(o_out - BOARD_MARGIN, 0.0) / 20
+            h[idx] = np.where(cov, np.minimum(h[idx], cap), h[idx])
+        return h.reshape(shape)
+
+    def grid_cache(self, spacing=0.25):
+        """The ground on layout.json's grid (as write_layout makes it), computed once, for checks on the web's grid."""
+        if getattr(self, "_gridc", None) is None:
+            lo, hi = self.boundary.min(0) - 2.0, self.boundary.max(0) + 2.0
+            side = float(np.ceil(max(hi - lo) / spacing)) * spacing
+            n = int(round(side / spacing)) + 1
+            X, Y = np.meshgrid(lo[0] + spacing * np.arange(n), lo[1] + spacing * np.arange(n))
+            self._gridc = (lo, spacing, self.heights(X, Y).astype(np.float32).astype(float))
+        return self._gridc
+
+    def h_grid_v(self, x, y):
+        """h_grid for many points at once, from grid_cache."""
+        lo, sp, H = self.grid_cache()
+        x, y = np.asarray(x, float), np.asarray(y, float)
+        fx, fy = (x - lo[0]) / sp, (y - lo[1]) / sp
+        i, j = np.clip(np.floor(fx).astype(int), 0, H.shape[1] - 2), np.clip(np.floor(fy).astype(int), 0, H.shape[0] - 2)
+        u, v = fx - i, fy - j
+        return H[j, i] * (1 - u) * (1 - v) + H[j, i + 1] * u * (1 - v) + H[j + 1, i] * (1 - u) * v + H[j + 1, i + 1] * u * v
+
+    def sett_top(self, x, y, level):
+        """A gate's setts' top at (x, y): SETT_UP over the pavement where the website draws pavement, over the gate's
+        level inside the park edge."""
+        x, y = np.atleast_1d(np.asarray(x, float)), np.atleast_1d(np.asarray(y, float))
+        return self.visible_surface(x, y, level) + SETT_UP
+
+    def visible_surface(self, x, y, level):
+        """The surface a person stands on at (x, y) near the park edge, as the website draws it: inside the park the
+        gate's level; beyond it plot.json's pavement, and the promenade's floor (PROMENADE_TOP) wherever that floor
+        lies higher (it covers the pavement's last fall to the city floor), or alone where no pavement is drawn."""
+        x, y = np.atleast_1d(np.asarray(x, float)), np.atleast_1d(np.asarray(y, float))
+        p = self.pave_exact(x, y)
+        inside = self.garden_edge(x, y) > 0
+        out = np.where(np.isfinite(p), p, self.beyond_level(x, y, level))
+        out = np.where(self.on_promenade_side(x, y), np.maximum(out, PROMENADE_TOP), out)
+        return np.where(inside, np.where(np.isfinite(p), p, level), out)
+
+    def on_promenade_side(self, x, y):
+        """Beyond the park edge and within 0.25 m of the promenade (or on it): where its floor can lie over the pavement."""
+        prom = (self.plot or {}).get("promenade")
+        if not prom:
+            return np.zeros(np.shape(x), bool)
+        P = np.asarray(prom["outline"], float)
+        ring = np.vstack([P, P[:1]])
+        d, _, _ = to_polyline(np.asarray(x, float), np.asarray(y, float), ring)
+        return (inside_polygon(x, y, P) | (d < 0.25)) & (self.garden_edge(x, y) <= 0)
+
+    def beyond_level(self, x, y, fallback):
+        """Beyond the park edge where plot.json draws no pavement: the promenade's floor as the website draws it
+        (PROMENADE_TOP above the city floor), else `fallback`."""
+        prom = (self.plot or {}).get("promenade")
+        if not prom:
+            return fallback
+        return np.where(inside_polygon(x, y, np.asarray(prom["outline"], float)), PROMENADE_TOP, fallback)
+
+    def _gate_setts(self):
+        """Each gate's band of setts against the ground either side: the path's gravel inside (5 cm in from the
+        setts' inner edge) and the pavement outside (0.15 m beyond the flare ends' line), exactly and on the web's grid."""
+        out = []
+        for n, m in self.edging["mouths"].items():
+            g = self.gates[n]
+            c, o = np.asarray(g["centre"], float), np.asarray(g["out"], float)
+            top = m["level"] + SETT_UP
+            fe = np.asarray(g["flare_ends"], float).mean(0)
+            q_in = c - o * (EDGING_W + 0.05)
+            q_out = c + o * (max(0.0, float((fe - c) @ o)) + 0.15)
+            q_mid = c
+            out.append({"gate": n, "setts_top_m": round(top, 3),
+                        "path_side_m": round(top - self.h1(*q_in), 3), "path_side_grid_m": round(top - self.h_grid(*(c - o * (EDGING_W + 0.05))), 3),
+                        "pavement_side_m": round(top - self.h1(*q_out), 3), "pavement_side_grid_m": round(top - self.h_grid(*(c + o * (max(0.0, float((fe - c) @ o)) + 0.05))), 3),
+                        "over_ground_mid_m": round(top - self.h1(*q_mid), 3)})
         return out
 
     def _moved_eight(self, tip):
@@ -887,7 +1338,10 @@ class Site:
         if end_level is not None:
             level += (end_level - level[-1]) * (1 - smooth(0.0, 5.0, L - s))
         level = _grade(level, s, start_level, end_level)
-        self.paths[name] = {"points": pts, "s": s, "level": level, "boardwalk": boardwalk, "width": w}
+        board_in = np.zeros(len(s))  # how far in along the boards from their nearer end (0 on gravel)
+        for r in _runs(boardwalk >= BOARD_FROM):
+            board_in[r] = np.minimum(s[r] - s[r[0]], s[r[-1]] - s[r])
+        self.paths[name] = {"points": pts, "s": s, "level": level, "boardwalk": boardwalk, "width": w, "board_in": board_in}
 
     def path_frame(self, name, s):
         """Point, unit tangent, left normal, half width and level at s metres along a path (the tangent eased between
@@ -1033,7 +1487,9 @@ class Site:
             c1 = cheek(r["to_gate"], P[-1], nl[-1])
             full = np.vstack([c0[:-1], line, c1[1:]])
             full, _ = resample(full, 0.1)
-            lev = self.edge_level(full[:, 0], full[:, 1])
+            el = self.edge_level(full[:, 0], full[:, 1])
+            # out on a cheek, the surface as the website draws it there (its pavement, the promenade floor where higher)
+            lev = np.where(self.garden_edge(full[:, 0], full[:, 1]) > 0, el, self.visible_surface(full[:, 0], full[:, 1], el))
             out_runs.append({"from_gate": r["from_gate"], "to_gate": r["to_gate"], "line": full, "pavement": lev, "top": lev + EDGING_UP})
         mouths = {}
         for g in self.gates.values():
@@ -1415,15 +1871,17 @@ class Site:
             take(dpth - hw)
             level = np.interp(ss, path["s"], path["level"])
             bw = np.interp(ss, path["s"], path["boardwalk"])
-            gravel = np.where(np.isfinite(dpth) & (bw < BOARD_FROM + 0.1), np.minimum(gravel, dpth - hw), gravel)  # tucked a little under the boards' end
-            # graded to the path's level wherever it is gravel, right up to the boards' end; under the boards the wet
-            # ground is let go of within a short way, and kept below the boards
-            w = (1 - smooth(hw, hw + 1.2, dpth)) * np.clip((BOARD_FROM + 0.35 - bw) / 0.25, 0.0, 1.0)
+            d_in = np.interp(ss, path["s"], path.get("board_in", np.zeros(len(path["s"]))))
+            gravel = np.where(np.isfinite(dpth) & (d_in < 0.1), np.minimum(gravel, dpth - hw), gravel)  # tucked 10 cm under the boards' end
+            # graded to the path's level wherever it is gravel, and on under the boards' first BOARD_HOLD metres (a hair
+            # below their top), so that the ground meets their end at their height even where it is sampled on a coarse
+            # grid; only past that is the wet ground let go of, and kept below the boards
+            w = (1 - smooth(hw, hw + 1.2, dpth)) * (1 - smooth(BOARD_HOLD, BOARD_HOLD + 0.4, d_in))
             w = np.where(np.isfinite(dpth), w, 0.0)
             # the gravel's surface is the path's level; just outside it the ground sits 2.5 cm lower
-            h = h * (1 - w) + (level - 0.025 * smooth(hw - 0.02, hw + 0.25, dpth)) * w
-            under = np.isfinite(dpth) & (bw >= BOARD_FROM + 0.3) & (dpth < hw + 0.05)  # well inside the boards, not past their end
-            h = np.where(under, np.minimum(h, level - 0.04), h)
+            h = h * (1 - w) + (level - 0.005 * smooth(0.0, 0.1, d_in) - 0.025 * smooth(hw - 0.02, hw + 0.25, dpth)) * w
+            under = np.isfinite(dpth) & (d_in > 0.1) & (dpth < hw + 0.05)
+            h = np.where(under, np.minimum(h, level - 0.005 - 0.035 * smooth(BOARD_HOLD, BOARD_HOLD + 0.2, d_in)), h)
         for pl in getattr(self, "places", {}).values():
             ol = np.asarray(pl["outline"])
             de, _, _ = to_polyline(x, y, np.vstack([ol, ol[:1]]), reach=3.0)
@@ -1475,10 +1933,15 @@ class Site:
             berm = np.maximum(berm, np.where(near, lift, 0.0))
         out["berm"] = berm
         if self.boundary is not None:  # nothing of the garden spills past the boundary: the pavement's level there
-            h = np.where(d_bound < 0.0, e_lev, h)
+            beyond = self.pave_or(x, y, self.beyond_level(x, y, e_lev))
+            beyond = np.where(self.beyond_level(x, y, -1.0) > -1.0, np.maximum(beyond, PROMENADE_TOP), beyond)  # the promenade floor over the pavement's last fall
+            h = np.where(d_bound < 0.0, beyond, h)
             out["d_gravel"] = np.where(d_bound < 0.0, np.maximum(out["d_gravel"], -d_bound), out["d_gravel"])
         out.update(d_path=near_edge + PATH_W / 2, d_edge=near_edge, d_edge2=second)
-        out["h"] = h * pier
+        h = h * pier
+        if upto == "all" and getattr(self, "board_strips", None):
+            h = self._board_shape(x, y, h, out["d_gravel"])
+        out["h"] = h
         return out
 
     def gravel_sdf(self, x, y):
@@ -1492,7 +1955,8 @@ class Site:
                 ss = t * path["s"][-1]
                 hw = np.interp(ss, path["s"], path["width"]) / 2
                 bw = np.interp(ss, path["s"], path["boardwalk"])
-                g = np.where(np.isfinite(d) & (bw < BOARD_FROM + 0.1), np.minimum(g, d - hw), g)
+                d_in = np.interp(ss, path["s"], path.get("board_in", np.zeros(len(path["s"]))))
+                g = np.where(np.isfinite(d) & (d_in < 0.1), np.minimum(g, d - hw), g)
             for pl in self.places.values():
                 ol = np.asarray(pl["outline"])
                 de, _, _ = to_polyline(x, y, np.vstack([ol, ol[:1]]), reach=3.0)
@@ -1658,5 +2122,9 @@ if __name__ == "__main__":
         ss, r = site.r_along(name, 2.0)
         print(f"r along {name}:", " ".join(f"{v:.1f}" for v in r))
     for b in site.board_ends:
-        print(f"boards {b['path']} {b['end']} at {b['at']}: step {b['step_before_m'] * 100:+.1f} cm before, {b['step_after_m'] * 100:+.1f} cm after, ramp {b['ramp_m']} m")
+        print(f"boards {b['path']} {b['end']} at {b['at']}: step {b['step_before_m'] * 100:+.1f} cm before, {b['step_after_m'] * 100:+.1f} cm after "
+              f"({b['step_on_grid_m'] * 100:+.1f} cm on the web's grid), ramp {b['ramp_m']} m")
+    for g in getattr(site, "gate_setts", []):
+        print(f"setts {g['gate']} gate, top {g['setts_top_m']:.3f}: {g['path_side_m'] * 100:+.1f} cm over the path ({g['path_side_grid_m'] * 100:+.1f} on grid), "
+              f"{g['pavement_side_m'] * 100:+.1f} cm over the pavement ({g['pavement_side_grid_m'] * 100:+.1f} on grid), {g['over_ground_mid_m'] * 100:+.1f} cm over the ground mid-mouth")
     print("deck", f"{site.walk_s[-1]:.1f} m, swell at {site.s_swell:.1f}, widest {np.max(site.hw_in + site.hw_out):.2f}", "bog pools", [round(q["level"], 2) for q in site.bog_pools])

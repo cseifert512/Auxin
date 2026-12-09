@@ -24,6 +24,7 @@ from land import smooth
 
 STRAKE_W, STRAKE_T, GAP = 0.090, 0.035, 0.008
 PITCH = STRAKE_W + GAP
+assert abs(PITCH - land.STRAKE_PITCH) < 1e-9, "land lays the boards' footprint at the same pitch"
 RIB_W, RIB_H = 0.045, 0.090  # path edging, on edge
 ARCH_W, ARCH_D = 0.045, 0.120  # a hide arch: 45 mm thick, 120 mm deep in its plane (laminated, bent)
 FOOT_UP = 0.12  # the hide's arches spring this far above the leaf
@@ -393,6 +394,103 @@ def seat_elements(site, name, spec, ground):
     return els
 
 
+def in_walk(site, Q, name):
+    """Which plan points lie within the walking width of any path but `name` (its gravel or boards)."""
+    Q = np.asarray(Q, float)
+    out = np.zeros(len(Q), bool)
+    for other, op in site.paths.items():
+        if other == name:
+            continue
+        dq, tq, _ = land.to_polyline(Q[:, 0], Q[:, 1], op["points"], reach=3.0)
+        ohw = np.interp(tq * op["s"][-1], op["s"], op["width"]) / 2
+        out |= np.isfinite(dq) & (dq < ohw + 0.02)
+    return out
+
+
+def cut_line(P2, z, drop):
+    """The pieces of a plan line (with levels z) where drop(points) is false, each end found to 1 mm along the segment
+    it falls in; pieces under 0.1 m are left out."""
+    P2, z = np.asarray(P2, float), np.asarray(z, float)
+    bad = drop(P2)
+    if not bad.any():
+        return [(P2, z)]
+    out = []
+    for rr in runs(~bad):
+        rr = list(rr)
+        Q, zz = [P2[i] for i in rr], [z[i] for i in rr]
+        for end, j_in, j_out in (("a", rr[0], rr[0] - 1), ("b", rr[-1], rr[-1] + 1)):
+            if not (0 <= j_out < len(P2)):
+                continue
+            lo, hi = 0.0, 1.0  # 0 at the kept point, 1 at the dropped one
+            for _ in range(10):
+                mid = (lo + hi) / 2
+                q = P2[j_in] + (P2[j_out] - P2[j_in]) * mid
+                if drop(q[None, :])[0]:
+                    hi = mid
+                else:
+                    lo = mid
+            q = P2[j_in] + (P2[j_out] - P2[j_in]) * lo
+            zq = z[j_in] + (z[j_out] - z[j_in]) * lo
+            if lo > 1e-3:
+                if end == "a":
+                    Q.insert(0, q)
+                    zz.insert(0, zq)
+                else:
+                    Q.append(q)
+                    zz.append(zq)
+        Q = np.array(Q)
+        if len(Q) >= 2 and np.hypot(*np.diff(Q, axis=0).T).sum() >= 0.1:
+            out.append((Q, np.array(zz)))
+    return out
+
+
+def scribed_strake(site, st, k):
+    """Strake k of a run of boards (a land strip), its ends scribed where land found it meets earlier boards: each end
+    cut on the line of their edge (the edge reaching further gets a point there, the other edge's corner follows the
+    line), and laid at site.strip_top (each end at the earlier boards' top, eased back)."""
+    nb = st["nb"]
+    oc = (k - (nb - 1) / 2) * PITCH
+    half = STRAKE_W / 2
+    sc = st.get("scribe", {})
+    a_list, ea, eb = [], [], []
+    # (a, edge_a, edge_b) at the start: edge_a is the left edge (o + half), edge_b the right
+    c0 = sc.get("start", {}).get("cuts", {}).get(k, (0.0, 0.0, None))
+    c1 = sc.get("end", {}).get("cuts", {}).get(k, (st["L"], st["L"], None))
+    pts_start, pts_end = [], []
+    if c0[2] is not None:  # part of the end square on gravel, part scribed: the end line to where the edge crosses it, then on the edge
+        if c0[0] == 0.0:
+            pts_start = [(0.0, half, c0[2] - oc), (c0[1], half, -half)]
+        else:
+            pts_start = [(0.0, c0[2] - oc, -half), (c0[0], half, -half)]
+    elif abs(c0[0] - c0[1]) < 0.002:
+        pts_start = [(max(c0[:2]), half, -half)]
+    elif c0[0] < c0[1]:  # the left edge reaches further back: a point at the left corner, full width where the right edge is cut
+        pts_start = [(c0[0], half, half - 0.001), (c0[1], half, -half)]
+    else:
+        pts_start = [(c0[1], -half + 0.001, -half), (c0[0], half, -half)]
+    if c1[2] is not None:
+        if c1[0] == st["L"]:
+            pts_end = [(c1[1], half, -half), (st["L"], half, c1[2] - oc)]
+        else:
+            pts_end = [(c1[0], half, -half), (st["L"], c1[2] - oc, -half)]
+    elif abs(c1[0] - c1[1]) < 0.002:
+        pts_end = [(min(c1[:2]), half, -half)]
+    elif c1[0] > c1[1]:  # the left edge reaches further on
+        pts_end = [(c1[1], half, -half), (c1[0], half, half - 0.001)]
+    else:
+        pts_end = [(c1[0], half, -half), (c1[1], -half + 0.001, -half)]
+    a_lo, a_hi = pts_start[-1][0], pts_end[0][0]
+    mid = [(a, half, -half) for a in st["s"] if a_lo + 0.01 < a < a_hi - 0.01]
+    rows = pts_start + mid + pts_end
+    a_arr = np.array([r[0] for r in rows])
+    ea = np.array([r[1] for r in rows])
+    eb = np.array([r[2] for r in rows])
+    x, y = site._strip_at(st, a_arr, oc)
+    P2 = np.column_stack([x, y])
+    z = site.strip_top(st, a_arr, np.full(len(a_arr), oc))
+    return flat_strake(P2, z, STRAKE_W, edges=(ea, eb), line=P2)
+
+
 def path_timber(site):
     """Boardwalk where a channel crosses wet ground: strakes along it at a constant width (the gravel's breathing
     stops where the timber starts), with an upstand on the water side. Edging only where a channel becomes timber: a rib
@@ -402,17 +500,22 @@ def path_timber(site):
         pts, s, lev, bw = path["points"], path["s"], path["level"], path["boardwalk"]
         t = _unit(np.gradient(pts, axis=0))
         n = np.stack([-t[:, 1], t[:, 0]], -1)
-        for r in runs(bw >= land.BOARD_FROM):
-            r = np.array(r)
-            nb = int(round(float(np.median(path["width"][r])) / PITCH))
+        for me in [st for st in site.board_strips if st["name"] == name]:
+            r, nb = me["r"], me["nb"]
+            # a strake gives way where boards laid before it (the deck, an earlier channel's) are already: so a branch's
+            # boards stop at the edge of the boardwalk it leaves
+            give = lambda Q: np.isfinite(site.board_top_at(Q[:, 0], Q[:, 1], below_rank=me["rank"]))  # noqa: E731
             strakes = []
             for k in range(nb):
-                o = (k - (nb - 1) / 2) * PITCH
-                line = pts[r] + n[r] * o
-                strakes.append(flat_strake(line, lev[r], STRAKE_W, line=line))
+                if k in me.get("drop", ()):
+                    continue  # wholly under the boards it meets
+                strakes.append(scribed_strake(site, me, k))
             side = 1.0 if np.einsum("ij,ij->i", n[r], site.bog[None, :] - pts[r]).mean() >= 0 else -1.0
             hw = nb * PITCH / 2
-            strakes.append(rib(pts[r] + n[r] * (side * (hw - 0.03)), lev[r] + 0.08, height=0.08 + STRAKE_T, thick=0.035))
+            # the upstand on the water side stops where it would stand on other boards or in any other path's walking width
+            stand = lambda Q: give(Q) | in_walk(site, Q, name)  # noqa: E731
+            for Q, z in cut_line(pts[r] + n[r] * (side * (hw - 0.03)), lev[r], stand):
+                strakes.append(rib(Q, z + 0.08, height=0.08 + STRAKE_T, thick=0.035))
             els.append({"name": f"boardwalk_{name}", "kind": "boardwalk", "strakes": strakes, "path": name, "width_m": round(nb * PITCH - GAP, 3),
                         "why": {"edgewise": "the channel's line over the bog", "flatwise": "the boardwalk's ramps"}})
     ribs = []
@@ -543,14 +646,170 @@ def edge_stone(site):
         area = 0.5 * float(np.sum(poly[:, 0] * np.roll(poly[:, 1], -1) - np.roll(poly[:, 0], -1) * poly[:, 1]))
         if area < 0:
             poly = poly[::-1].copy()
-        z1, z0 = m["level"] + 0.004, m["level"] - SETT_T
-        n = len(poly)
-        V = np.vstack([np.column_stack([poly, np.full(n, z1)]), np.column_stack([poly, np.full(n, z0)])])
-        F = [tuple(range(n)), tuple(n + i for i in range(n))[::-1]]
-        F += [(i, n + i, n + (i + 1) % n, (i + 1) % n) for i in range(n)]
-        setts.append((V, F))
+        setts.append(draped_setts(site, poly, m["level"]))
     return [{"name": "edging", "kind": "stone_edging", "strakes": blocks, "why": {}},
             {"name": "gate_setts", "kind": "setts", "strakes": [], "solids": setts, "why": {}}]
+
+
+def _ears2d(P):
+    """Triangles (index triples, anticlockwise) of a simple anticlockwise plan polygon, by clipping ears."""
+    idx = list(range(len(P)))
+    cr = lambda a, b, c: (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])  # noqa: E731
+    out = []
+    while len(idx) > 3:
+        for k in range(len(idx)):
+            i0, i1, i2 = idx[k - 1], idx[k], idx[(k + 1) % len(idx)]
+            if cr(P[i0], P[i1], P[i2]) <= 1e-12:
+                continue
+            if any(cr(P[i0], P[i1], P[j]) >= 0 and cr(P[i1], P[i2], P[j]) >= 0 and cr(P[i2], P[i0], P[j]) >= 0 for j in idx if j not in (i0, i1, i2)):
+                continue
+            out.append((i0, i1, i2))
+            idx.pop(k)
+            break
+        else:
+            break
+    if len(idx) == 3:
+        out.append(tuple(idx))
+    return out
+
+
+def _half(poly, a, b, keep_left):
+    """The part of a convex polygon on one side of the line a-b (Sutherland-Hodgman)."""
+    d = b - a
+    f = lambda p: (d[0] * (p[1] - a[1]) - d[1] * (p[0] - a[0])) * (1 if keep_left else -1)  # noqa: E731
+    out = []
+    for i in range(len(poly)):
+        p, q = poly[i], poly[(i + 1) % len(poly)]
+        fp, fq = f(p), f(q)
+        if fp >= 0:
+            out.append(p)
+        if (fp >= 0) != (fq >= 0):
+            out.append(p + (q - p) * (fp / (fp - fq)))
+    return out
+
+
+def _area2(poly):
+    P = np.asarray(poly)
+    return 0.5 * float(np.sum(P[:, 0] * np.roll(P[:, 1], -1) - np.roll(P[:, 0], -1) * P[:, 1]))
+
+
+def _clean(P, tol=1e-6):
+    """A convex polygon without repeated corners or corners lying on the line of their neighbours (each split by a
+    line leaves such points), so that every face triangulates whole."""
+    keep = []
+    for p in P:
+        if not keep or np.linalg.norm(p - keep[-1]) > tol:
+            keep.append(p)
+    if len(keep) > 1 and np.linalg.norm(keep[0] - keep[-1]) <= tol:
+        keep.pop()
+    changed = True
+    while changed and len(keep) > 3:
+        changed = False
+        for i in range(len(keep)):
+            a, b, c = keep[i - 1], keep[i], keep[(i + 1) % len(keep)]
+            if abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) < 1e-9:
+                keep.pop(i)
+                changed = True
+                break
+    return np.array(keep)
+
+
+def draped_setts(site, poly, level):
+    """A gate's band of setts whose top lies SETT_UP over the surface everywhere: over the pavement as the website draws
+    it (plot.json's triangles: at the north gate it falls 4 cm to the promenade) and over the gate's level inside the
+    park edge. The top is cut into flat pieces along every line where the pavement's slope changes (and where pavement
+    meets the park), so each piece is one plane; the sides follow the same top line; the bottom is flat SETT_T under
+    the lowest top."""
+    poly = np.asarray(poly, float)
+    lines = []
+    pt = site._pave_tris()
+    if pt is not None:
+        Vp, Tp, lo, hi = pt
+        bl, bh = poly.min(0) - 0.05, poly.max(0) + 0.05
+        near = np.where((hi[:, 0] >= bl[0]) & (lo[:, 0] <= bh[0]) & (hi[:, 1] >= bl[1]) & (lo[:, 1] <= bh[1]))[0]
+        planes, edges = {}, {}
+        for k in near:
+            a, b, c = Vp[Tp[k]]
+            M = np.array([[a[0], a[1], 1], [b[0], b[1], 1], [c[0], c[1], 1]])
+            try:
+                planes[k] = np.linalg.solve(M, np.array([a[2], b[2], c[2]]))
+            except np.linalg.LinAlgError:
+                continue
+            for i, j in ((0, 1), (1, 2), (2, 0)):
+                e = tuple(sorted((int(Tp[k][i]), int(Tp[k][j]))))
+                edges.setdefault(e, []).append(k)
+        flat = np.array([0.0, 0.0, level])
+        for e, ks in edges.items():
+            ks = [k for k in ks if k in planes]
+            if not ks:
+                continue
+            other = planes[ks[1]] if len(ks) > 1 else flat
+            mid = (Vp[e[0], :2] + Vp[e[1], :2]) / 2
+            here = planes[ks[0]]
+            slope_diff = np.hypot(*(here[:2] - other[:2]))
+            if len(ks) == 1:  # the pavement's own edge: a kink only where it does not meet the park at the gate's level
+                if slope_diff < 1e-6 and abs(here @ [mid[0], mid[1], 1] - level) < 1e-4:
+                    continue
+            elif slope_diff < 1e-6:
+                continue
+            lines.append((Vp[e[0], :2].copy(), Vp[e[1], :2].copy()))
+        # and where the pavement falls through the promenade's floor: the setts' top is held at that floor beyond it
+        for k in near:
+            if k not in planes:
+                continue
+            a3, b3, c3 = Vp[Tp[k]]
+            hs = np.array([a3[2], b3[2], c3[2]]) - land.PROMENADE_TOP
+            if hs.min() < 0 < hs.max():
+                cross = []
+                for (p_, hp), (q_, hq) in (((a3, hs[0]), (b3, hs[1])), ((b3, hs[1]), (c3, hs[2])), ((c3, hs[2]), (a3, hs[0]))):
+                    if (hp < 0) != (hq < 0):
+                        cross.append(p_[:2] + (q_[:2] - p_[:2]) * (hp / (hp - hq)))
+                if len(cross) == 2 and np.linalg.norm(cross[1] - cross[0]) > 1e-6:
+                    lines.append((cross[0], cross[1]))
+    if _area2(poly) < 0:
+        poly = poly[::-1].copy()
+    pieces = [[poly[i] for i in t] for t in _ears2d(poly)]
+    for a, b in lines:
+        nxt = []
+        for pc in pieces:
+            for side in (True, False):
+                h = _half(pc, a, b, side)
+                if len(h) >= 3 and abs(_area2(h)) > 1e-8:
+                    nxt.append(h)
+        pieces = nxt
+    # the outline, cut where it crosses any of the lines, so each side's top edge lies in one plane
+    ring = []
+    for i in range(len(poly)):
+        p, q = poly[i], poly[(i + 1) % len(poly)]
+        ts = [0.0]
+        for a, b in lines:
+            d, e = q - p, b - a
+            den = d[0] * e[1] - d[1] * e[0]
+            if abs(den) < 1e-12:
+                continue
+            t = ((a[0] - p[0]) * e[1] - (a[1] - p[1]) * e[0]) / den
+            if 1e-6 < t < 1 - 1e-6:
+                ts.append(t)
+        ring += [p + (q - p) * t for t in sorted(ts)]
+    ring = np.array(ring)
+    top = lambda P: site.sett_top(np.asarray(P)[:, 0], np.asarray(P)[:, 1], level)  # noqa: E731
+    zr = top(ring)
+    z0 = float(min(zr.min(), level + land.SETT_UP)) - SETT_T
+    V, F = [], []
+    for pc in pieces:
+        P = _clean(np.array(pc))
+        if len(P) < 3:
+            continue
+        b = len(V)
+        V += np.column_stack([P, top(P)]).tolist()
+        F.append(tuple(range(b, b + len(P))))
+    n, b = len(ring), len(V)
+    V += np.column_stack([ring, zr]).tolist() + np.column_stack([ring, np.full(n, z0)]).tolist()
+    F += [(b + i, b + n + i, b + n + (i + 1) % n, b + (i + 1) % n) for i in range(n)]
+    bb = len(V)
+    V += np.column_stack([poly, np.full(len(poly), z0)]).tolist()
+    F.append(tuple(range(bb, bb + len(poly)))[::-1])
+    return np.array(V), F
 
 
 def all_elements(site):
@@ -720,3 +979,313 @@ if __name__ == "__main__":
     els = all_elements(site)
     print(f"{len(els)} elements in {time.time() - t0:.1f} s")
     print(table(els))
+
+
+def _dense(P, step=0.05):
+    """A polyline's points with extra ones between, no further apart than `step` (any number of columns)."""
+    P = np.asarray(P, float)
+    out = [P[:1]]
+    for a, b in zip(P[:-1], P[1:]):
+        n = max(1, int(np.ceil(np.linalg.norm(b[:2] - a[:2]) / step)))
+        u = np.arange(1, n + 1)[:, None] / n
+        out.append(a + (b - a) * u)
+    return np.vstack(out)
+
+
+def _flat(st):
+    return float(np.abs(np.asarray(st["W"])[:, 2]).max()) < 0.5
+
+
+def _worst(vals, Q, pick):
+    k = int(pick(vals))
+    return float(vals[k]), (round(float(Q[k, 0]), 2), round(float(Q[k, 1]), 2))
+
+
+def mesh_top(strakes, Q):
+    """The highest top of any of these flat strakes over each plan point (NaN where none): on the strakes as built,
+    between their cut edges."""
+    Q = np.asarray(Q, float)
+    out = np.full(len(Q), np.nan)
+    for st in strakes:
+        P = np.asarray(st["P"], float)
+        if len(P) < 2:
+            continue
+        wd = np.asarray(st["width"], float)
+        ea = np.asarray(st.get("edge_a", wd / 2), float)
+        eb = np.asarray(st.get("edge_b", -wd / 2), float)
+        lo, hi = P[:, :2].min(0) - 0.1, P[:, :2].max(0) + 0.1
+        m = (Q[:, 0] >= lo[0]) & (Q[:, 0] <= hi[0]) & (Q[:, 1] >= lo[1]) & (Q[:, 1] <= hi[1])
+        if not m.any():
+            continue
+        d, t, side = land.to_polyline(Q[m, 0], Q[m, 1], P[:, :2])
+        cum = _arclen(P[:, :2])
+        al = t * cum[-1]
+        beyond = np.sqrt(np.maximum(d * d - side * side, 0.0))
+        inn = (beyond < 1e-4) & (side <= np.interp(al, cum, ea) + 1e-4) & (side >= np.interp(al, cum, eb) - 1e-4)
+        z = np.interp(al, cum, P[:, 2])
+        idx = np.where(m)[0]
+        out[idx] = np.where(inn, np.fmax(out[idx], z), out[idx])
+    return out
+
+
+def ground_checks(site, els):
+    """The site checks on the web's grid (layout_heights.bin's own heights, bilinear): each a line and whether it
+    passes. 1: the ground at least 0.5 cm under every board's top over its footprint; 2: the last 10 cm of gravel
+    before each board end between 0 and 1.0 cm under the boards' top there; D: no timber or stone more than 1 cm over
+    the walking surface within any path's walking width (seats left out); C/F: the boards against garden.json's path
+    lines and labels; G: the steepest walking line on each path; gates: the setts' top against the surface beyond their
+    outer edge and ends, and (H) beside the path at the inner edge."""
+    lines = []
+    hg = site.h_grid_v
+
+    def add(ok, text):
+        lines.append(((("ok   " if ok else "FAIL ") + text), ok))
+
+    # 1 and 2, per boardwalk run and the deck, against the strakes as drawn
+    for e in els:
+        if e["kind"] not in ("boardwalk", "deck"):
+            continue
+        Qs, Zs, ends = [], [], []
+        for st in e["strakes"]:
+            if not _flat(st):
+                continue
+            P = np.asarray(st["P"], float)
+            W = np.asarray(st["W"], float)
+            wd = np.asarray(st["width"], float)
+            ea = np.asarray(st.get("edge_a", wd / 2), float)
+            eb = np.asarray(st.get("edge_b", -wd / 2), float)
+            for u in (0.0, 0.25, 0.5, 0.75, 1.0):
+                off = eb + (ea - eb) * u
+                D = _dense(np.column_stack([P[:, :2] + W[:, :2] * off[:, None], P[:, 2]]))
+                Qs.append(D[:, :2])
+                Zs.append(D[:, 2])
+            if len(P) >= 2:
+                for k, kk, sg in ((0, 1, -1.0), (-1, -2, 1.0)):
+                    t = _unit((P[k, :2] - P[kk, :2]))
+                    for u in (0.0, 0.5, 1.0):
+                        off = float(eb[k] + (ea[k] - eb[k]) * u)
+                        ends.append((P[k, :2] + W[k, :2] * off, t, float(P[k, 2])))
+        Q, Z = np.vstack(Qs), np.concatenate(Zs)
+        clr = Z - hg(Q[:, 0], Q[:, 1])
+        v, at = _worst(clr, Q, np.argmin)
+        nf = int(np.sum(clr < 0.005))
+        add(nf == 0, f"boards {e['name']}: ground under the boards' top at least 0.5 cm: least {v * 100:+.2f} cm at {at}, "
+                     f"{nf} of {len(clr)} samples under 0.5")
+        if e["kind"] == "boardwalk":
+            R, RQ, skipped = [], [], 0
+            for p0, t, z in ends:
+                q = p0[None, :] + t[None, :] * np.array([0.005, 0.025, 0.05, 0.075, 0.10])[:, None]
+                other = site.board_top_at(q[:, 0], q[:, 1], grow=0.02)  # a gap of 2 cm between two boardwalks is no gravel
+                on_boards = np.isfinite(other)
+                grav = site.fields(q[:, 0], q[:, 1])["d_gravel"] < 0.02
+                keep = ~on_boards & grav
+                skipped += int(np.sum(~keep))
+                if keep.any():
+                    R.append(z - hg(q[keep, 0], q[keep, 1]))
+                    RQ.append(q[keep])
+            if R:
+                R, RQ = np.concatenate(R), np.vstack(RQ)
+                lo_v, lo_at = _worst(R, RQ, np.argmin)
+                hi_v, hi_at = _worst(R, RQ, np.argmax)
+                add(lo_v >= -1e-4 and hi_v <= 0.0101, f"board ends {e['name']}: last 10 cm of gravel under the boards' end top by "
+                    f"{lo_v * 100:+.2f} (at {lo_at}) to {hi_v * 100:+.2f} cm (at {hi_at}); want 0 to 1.0; {len(R)} samples, {skipped} on other boards or off gravel")
+            else:
+                add(True, f"board ends {e['name']}: no gravel beyond its ends ({skipped} samples on other boards or off gravel)")
+            st_me = [s_ for s_ in site.board_strips if f"boardwalk_{s_['name']}" == e["name"] and s_.get("scribe")]
+            for s_ in st_me:
+                own = [x for x in e["strakes"] if _flat(x)]
+                others = [x for e2 in els if e2["kind"] in ("boardwalk", "deck") and e2 is not e for x in e2["strakes"] if _flat(x)]
+                for end, sc in s_["scribe"].items():
+                    sg = 1.0 if end == "start" else -1.0
+                    Qb, Qh = [], []
+                    a_from = 0.0 if end == "start" else s_["L"]
+                    for kk, (cA, cB, ox) in sc["cuts"].items():
+                        if cA == a_from and cB == a_from:
+                            continue  # this strake ends on gravel, not against the boards
+                        oc = (kk - (s_["nb"] - 1) / 2) * PITCH
+                        for u in np.linspace(-0.04, 0.04, 5):
+                            if ox is not None:  # only the part of its end that meets the boards
+                                if (cA == a_from and u >= ox - oc - 0.005) or (cB == a_from and u <= ox - oc + 0.005):
+                                    continue
+                                a_e = (cB if cA == a_from else cA) * abs(u - (ox - oc)) / max(abs((-0.045 if cA == a_from else 0.045) - (ox - oc)), 1e-6)
+                            else:
+                                a_e = cB + (cA - cB) * (u + 0.045) / 0.09
+                            Qb.append(np.ravel(site._strip_at(s_, a_e + sg * 0.015, oc + u)))
+                            Qh.append(np.ravel(site._strip_at(s_, a_e - sg * (land.SCRIBE_GAP + 0.015), oc + u)))
+                    Qb, Qh = np.array(Qb), np.array(Qh)
+                    zb, zh = mesh_top(own, Qb), mesh_top(others, Qh)
+                    both = np.isfinite(zb) & np.isfinite(zh)
+                    # a sample that falls through on the host side may be in one of its own strakes' gaps (8 mm), so a
+                    # slot is counted only where neither 1 cm to either side along the join finds a board either
+                    def _miss(z, Q, strakes):
+                        bad = ~np.isfinite(z)
+                        for i in np.where(bad)[0]:
+                            for dx in ((0.01, 0), (-0.01, 0), (0, 0.01), (0, -0.01)):
+                                if np.isfinite(mesh_top(strakes, (Q[i] + np.array(dx))[None, :])[0]):
+                                    bad[i] = False
+                                    break
+                        return bad
+                    slots = int(np.sum(_miss(zb, Qb, own) | _miss(zh, Qh, others)))
+                    stp = np.abs(zb - zh)
+                    k = int(np.nanargmax(np.where(both, stp, -1))) if both.any() else 0
+                    add(both.any() and stp[both].max() <= 0.005 and slots == 0,
+                        f"join {e['name']} {end}: scribed to the boards it meets, step between them on the strake meshes at most "
+                        f"{(stp[both].max() if both.any() else float('nan')) * 100:.2f} cm (at ({Qb[k, 0]:.2f},{Qb[k, 1]:.2f})), "
+                        f"{both.sum()} samples either side of the join, {slots} falling through")
+    # the deck's two ends, where its boards meet gravel
+    dk = site.board_strips[0]
+    for a_end, sg in ((0.0, -1.0), (dk["L"], 1.0)):
+        k = 0 if a_end == 0.0 else -1
+        kk = 1 if a_end == 0.0 else -2
+        t = _unit(dk["pts"][k] - dk["pts"][kk])
+        nl = np.array([-t[1], t[0]]) * (-sg)  # left of the deck's own direction
+        q = np.array([dk["pts"][k] + nl * o + t * d for o in np.linspace(dk["lo"][k], dk["hi"][k], 9) for d in (0.005, 0.025, 0.05, 0.075, 0.10)])
+        on_b = np.isfinite(site.board_top_at(q[:, 0], q[:, 1]))
+        grav = site.fields(q[:, 0], q[:, 1])["d_gravel"] < 0.02
+        keep = ~on_b & grav
+        if keep.any():
+            R = float(dk["lev"][k]) - hg(q[keep, 0], q[keep, 1])
+            lo_v, lo_at = _worst(R, q[keep], np.argmin)
+            hi_v, hi_at = _worst(R, q[keep], np.argmax)
+            add(lo_v >= -1e-4 and hi_v <= 0.0101, f"board ends deck {'start' if a_end == 0 else 'end'}: last 10 cm of gravel under the deck's top by "
+                f"{lo_v * 100:+.2f} (at {lo_at}) to {hi_v * 100:+.2f} cm (at {hi_at}); {int(keep.sum())} samples")
+        else:
+            add(True, f"board ends deck {'start' if a_end == 0 else 'end'}: no gravel beyond it")
+    # D: timber or stone standing in a walking width
+    pts, tops, kinds = [], [], []
+    for e in els:
+        if e["kind"] in ("seat", "back", "kick", "setts"):
+            continue
+        for st in e["strakes"]:
+            P = np.asarray(st["P"], float)
+            up = 0.0 if _flat(st) else np.asarray(st["width"], float) / 2
+            if e["kind"] == "stone_edging":
+                up = 0.0
+            D = _dense(np.column_stack([P[:, :2], P[:, 2] + up]))
+            pts.append(D[:, :2])
+            tops.append(D[:, 2])
+            kinds += [e["name"]] * len(D)
+    Q, T, kinds = np.vstack(pts), np.concatenate(tops), np.array(kinds)
+    covers, before = {}, np.full(len(Q), np.nan)
+    for st in site.board_strips:  # each strip's boards as drawn: where an earlier strip's boards are, its own are cut away
+        cv = site.board_top_at(Q[:, 0], Q[:, 1], only=st)
+        covers[id(st)] = np.where(np.isfinite(before), np.nan, cv)
+        before = np.fmax(before, cv)
+    anyb = np.full(len(Q), np.nan)
+    for v in covers.values():
+        anyb = np.fmax(anyb, v)
+    gq = hg(Q[:, 0], Q[:, 1])
+    bad_all = np.zeros(len(Q), bool)
+    excess = np.full(len(Q), -np.inf)
+    for name, p in site.paths.items():
+        d, t, _ = land.to_polyline(Q[:, 0], Q[:, 1], p["points"], reach=2.0)
+        hw_s = p["width"] / 2  # on its boards a path's walking width is the boards' inside the upstand
+        for k, r in enumerate(runs(p["boardwalk"] >= land.BOARD_FROM)):
+            stp = next(s_ for s_ in site.board_strips if s_["name"] == name and s_["run"] == k)
+            hw_s = hw_s.copy()
+            hw_s[r] = np.minimum(hw_s[r], stp["hi"][0] - 0.05)
+        hw = np.interp(t * p["s"][-1], p["s"], hw_s)
+        inw = np.isfinite(d) & (d < hw)
+        own = np.full(len(Q), np.nan)
+        for st in site.board_strips:
+            if st["name"] == name:
+                own = np.fmax(own, covers[id(st)])
+        surf = np.where(np.isfinite(own), own, np.where(np.isfinite(anyb), anyb, gq))
+        ex = np.where(inw, T - surf, -np.inf)
+        excess = np.maximum(excess, ex)
+        bad_all |= inw & (T - surf > 0.01)
+    if bad_all.any():
+        k = int(np.argmax(np.where(bad_all, excess, -np.inf)))
+        by = {}
+        for nm in kinds[bad_all]:
+            by[nm] = by.get(nm, 0) + 1
+        worst = {}
+        for i in np.where(bad_all)[0]:
+            if kinds[i] not in worst or excess[i] > excess[worst[kinds[i]]]:
+                worst[kinds[i]] = i
+        each = ", ".join(f"{nm} {by[nm]} (worst {excess[i] * 100:+.1f} cm at ({Q[i, 0]:.2f},{Q[i, 1]:.2f}))" for nm, i in worst.items())
+        add(False, f"nothing stands in a walking width: {int(bad_all.sum())} samples over 1 cm: {each}")
+    else:
+        k = int(np.argmax(excess))
+        add(True, f"nothing stands in a walking width (timber and stone, seats left out): highest {excess[k] * 100:+.2f} cm over the walking surface "
+                  f"at ({Q[k, 0]:.2f},{Q[k, 1]:.2f}) ({kinds[k]}), of {len(Q)} samples")
+    # C and F: the boards against garden.json's lines (every path sample, labelled by the same BOARD_FROM)
+    for name, p in site.paths.items():
+        rs = runs(p["boardwalk"] >= land.BOARD_FROM)
+        if not rs:
+            continue
+        lab = np.array([b >= land.BOARD_FROM for b in p["boardwalk"]])
+        for kr, r in enumerate(rs):
+            el = next((e for e in els if e["name"] == f"boardwalk_{name}"), None)
+            mids = []
+            if el is not None:
+                fl = [st for st in el["strakes"] if _flat(st)]
+                for st in fl:
+                    P = np.asarray(st["P"], float)[:, :2]
+                    d, t, side = land.to_polyline(P[:, 0], P[:, 1], p["points"])
+                    mids.append(side)
+            off = 0.0
+            if mids:
+                allside = np.concatenate(mids)
+                off = (allside.max() + allside.min()) / 2
+            add(abs(off) < 0.02, f"labels {name} run {kr + 1}: garden.json says boards from s {p['s'][r[0]]:.2f} to {p['s'][r[-1]]:.2f} m, "
+                f"the strakes are laid from sample {r[0]} to {r[-1]} (the same); the boards' middle lies {off * 100:+.1f} cm off the written centreline")
+        _ = lab
+    # G: the steepest walking line on each path, over 0.25 m, on the centreline and 0.3 of the width either side
+    for name, p in site.paths.items():
+        best, where = 0.0, None
+        tg = _unit(np.gradient(p["points"], axis=0))
+        nl = np.stack([-tg[:, 1], tg[:, 0]], -1)
+        for fr in (-0.3, 0.0, 0.3):
+            L = _dense(p["points"] + nl * (fr * p["width"])[:, None])
+            own = np.full(len(L), np.nan)
+            for st in site.board_strips:
+                if st["name"] == name:
+                    own = np.fmax(own, site.board_top_at(L[:, 0], L[:, 1], only=st))
+            anyb = site.board_top_at(L[:, 0], L[:, 1])
+            z = np.where(np.isfinite(own), own, np.where(np.isfinite(anyb), anyb, hg(L[:, 0], L[:, 1])))
+            s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(L, axis=0).T))])
+            j = np.searchsorted(s, s + 0.25)
+            ok = j < len(s)
+            g = np.abs(z[np.minimum(j, len(s) - 1)] - z) / 0.25
+            g = np.where(ok, g, 0.0)
+            k = int(np.argmax(g))
+            if g[k] > best:
+                best, where = float(g[k]), (round(float(L[k, 0]), 2), round(float(L[k, 1]), 2), fr)
+        add(best <= 1 / 12 + 1e-9, f"walking line {name}: steepest over 0.25 m 1 in {1 / max(best, 1e-6):.1f} at {where[:2]} ({where[2]:+.1f} of the width off the centreline)")
+    # the gates' setts against the surface around them, as the website draws it
+    for gname, m in site.edging["mouths"].items():
+        poly = np.asarray(m["polygon"], float)
+        lev = m["level"]
+        ccw = _area2(poly) > 0
+        segs = {"outer edge": [2, 3], "end a": [0, 1, 2], "end b": [5, 4, 3]}
+        parts = []
+        for label, ids in segs.items():
+            L = _dense(poly[ids], 0.05)
+            t = _unit(np.gradient(L, axis=0))
+            outn = np.stack([t[:, 1], -t[:, 0]], -1)  # right of the direction
+            c = poly.mean(0)
+            flip = np.sign(np.einsum("ij,ij->i", outn, L - c))
+            outn = outn * flip[:, None]
+            q = L + outn * 0.05
+            inside = site.garden_edge(q[:, 0], q[:, 1]) > 0
+            surf = np.where(inside, hg(q[:, 0], q[:, 1]), site.visible_surface(q[:, 0], q[:, 1], lev))
+            top = site.sett_top(L[:, 0], L[:, 1], lev)
+            st_ = top - surf
+            k = int(np.argmax(np.abs(st_)))
+            parts.append((label, float(st_.min()), float(st_.max()), (round(float(L[k, 0]), 2), round(float(L[k, 1]), 2))))
+        outer = parts[0]
+        txt = "; ".join(f"{lb} {a * 100:+.1f} to {b * 100:+.1f} cm (worst at {w})" for lb, a, b, w in parts)
+        add(outer[1] >= -0.001 and outer[2] <= 0.005, f"setts {gname} gate against the surface beyond (pavement as plot.json draws it, the promenade floor at {land.PROMENADE_TOP * 100:.1f} cm where that lies higher; the ground on the grid inside the park): {txt}")
+        _ = ccw
+        # H: beside the path at the setts' inner edge
+        g = site.gates[gname]
+        c, o = np.asarray(g["centre"], float), np.asarray(g["out"], float)
+        pr = np.array([-o[1], o[0]])
+        vals = []
+        for side in (-0.6, -0.3, 0.0, 0.3, 0.6):
+            q = c - o * (land.EDGING_W + 0.05) + pr * side
+            f = site.fields(q[0:1], q[1:2])
+            vals.append(f"{side:+.1f} m: {(lev + land.SETT_UP - hg(q[0:1], q[1:2])[0]) * 100:+.1f} cm ({'gravel' if f['d_gravel'][0] < 0 else 'verge'})")
+        add(True, f"setts {gname} gate inner edge over the ground 5 cm inside, across the mouth: " + ", ".join(vals))
+    return lines

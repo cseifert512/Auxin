@@ -170,6 +170,8 @@ def _ears(uv):
             break
     if len(idx) == 3:
         out.append(idx)
+    elif len(idx) > 3:  # no ear left to clip (collinear corners): fan what remains rather than lose it
+        out += [[idx[0], idx[i], idx[i + 1]] for i in range(1, len(idx) - 1)]
     return out if out else [[0, i, i + 1] for i in range(1, len(uv) - 1)]
 
 
@@ -371,9 +373,9 @@ def write_garden_json(site, path, planting, stones=None, people=None):
     trees = planting["zones"]["north"]["specimens"]["trees"]
     paths = []
     for name, p in site.paths.items():
-        k = 2  # every half metre
+        k = 1  # every sample (0.25 m), so the labels end where the boards are laid
         paths.append({"name": name, "centreline": _r(p["points"][::k]), "width_m": _r(p["width"][::k], 2), "level_m": _r(p["level"][::k]),
-                      "surface": ["timber boardwalk" if b > 0.01 else "bound gravel" for b in p["boardwalk"][::k]]})
+                      "surface": ["timber boardwalk" if b >= land.BOARD_FROM else "bound gravel" for b in p["boardwalk"][::k]]})
     places = [{"name": nm, "outline": _r(pl["outline"]), "level_m": round(float(pl["level"]), 3), "note": pl["note"]} for nm, pl in site.places.items()]
     waters = [{"name": "pool", "outline": _r(site.water_outline(site.pc, land.WL, 7.0, 96)), "level_m": land.WL},
               {"name": "seep basin", "outline": _r(site.water_outline(site.basin, land.BASIN_WL, 0.8, 24)), "level_m": land.BASIN_WL}]
@@ -412,7 +414,8 @@ def write_garden_json(site, path, planting, stones=None, people=None):
         data["edge"] = {
             "note": "A stone edging along the park edge, inside it: width_m wide, its top up_m above the pavement (top_m per point, "
                     "every 0.5 m along each run's centreline), continuous but for the four gates. At each gate the edging turns out in "
-                    "a cheek to the plot's flare end, and a flush band of stone setts (setts_polygon, at level_m) fills the mouth. The "
+                    "a cheek to the plot's flare end, and a flush band of stone setts (setts_polygon) fills the mouth, its top 4 mm over level_m inside the park edge and 4 mm "
+                    "over the pavement as plot.json draws it beyond (at the north gate falling with the pavement to the promenade). The "
                     "edge seats ride the edging's centreline. All of it is in garden-timber.glb (garden_stone: edging and setts).",
             "width_m": ed["width_m"], "up_m": ed["up_m"], "material": "garden stone",
             "runs": [{"from_gate": r["from_gate"], "to_gate": r["to_gate"], "centreline": _r(r["line"][::5]), "top_m": _r(r["top"][::5])} for r in ed["runs"]],
@@ -441,3 +444,55 @@ if __name__ == "__main__":
     if "--json" in sys.argv:
         print(write_garden_json(site, out / "garden.json", garden.plan(site)))
     print(f"{time.time() - t0:.1f} s")
+
+
+def setts_top_check(site):
+    """Each gate's setts as written to garden-timber.glb (web.solid's own triangles): the top triangles sampled on a
+    5 cm grid over the setts' polygon, against the surface a person stands on around them (plot.json's pavement, the
+    promenade floor where that lies higher, the gate's level inside the park): the top should stand 0.2 to 0.6 cm
+    over it everywhere. Also every upward face's triangles wound to face up. Returns (line, ok) per gate."""
+    out = []
+    ed = getattr(site, "edging", None)
+    if not ed:
+        return out
+    for name, m in ed["mouths"].items():
+        poly = np.asarray(m["polygon"], float)
+        V, F = timber.draped_setts(site, poly, m["level"])
+        mesh = Mesh()
+        solid(mesh, V, F)
+        P = np.vstack(mesh.P).astype(float)
+        T = np.vstack(mesh.I).astype(int) if mesh.I else np.zeros((0, 3), int)
+        T = T - 0  # indices are already global in the mesh
+        a, b, c = P[T[:, 0]], P[T[:, 1]], P[T[:, 2]]
+        nz = np.cross(b - a, c - a)
+        nz = nz / np.maximum(np.linalg.norm(nz, axis=1, keepdims=True), 1e-12)
+        top = nz[:, 2] > 0.5
+        zmin = float(P[:, 2].min())
+        down = int(np.sum((nz[:, 2] < -0.5) & ((a[:, 2] + b[:, 2] + c[:, 2]) / 3 > zmin + 1e-4)))  # the bottom faces down, as it should
+        tops = T[top]
+        lo, hi = poly.min(0), poly.max(0)
+        gx, gy = np.meshgrid(np.arange(lo[0], hi[0] + 1e-9, 0.05), np.arange(lo[1], hi[1] + 1e-9, 0.05))
+        Q = np.column_stack([gx.ravel(), gy.ravel()])
+        Q = Q[land.inside_polygon(Q[:, 0], Q[:, 1], poly)]
+        z = np.full(len(Q), -np.inf)
+        for t3 in tops:
+            A, B, C = P[t3]
+            det = (B[1] - C[1]) * (A[0] - C[0]) + (C[0] - B[0]) * (A[1] - C[1])
+            if abs(det) < 1e-14:
+                continue
+            l1 = ((B[1] - C[1]) * (Q[:, 0] - C[0]) + (C[0] - B[0]) * (Q[:, 1] - C[1])) / det
+            l2 = ((C[1] - A[1]) * (Q[:, 0] - C[0]) + (A[0] - C[0]) * (Q[:, 1] - C[1])) / det
+            l3 = 1 - l1 - l2
+            inn = (l1 >= -1e-6) & (l2 >= -1e-6) & (l3 >= -1e-6)
+            z = np.where(inn, np.maximum(z, l1 * A[2] + l2 * B[2] + l3 * C[2]), z)
+        found = np.isfinite(z)
+        inside = site.garden_edge(Q[:, 0], Q[:, 1]) > 0
+        surf = np.where(inside, np.maximum(site.h_grid_v(Q[:, 0], Q[:, 1]), m["level"]), site.visible_surface(Q[:, 0], Q[:, 1], m["level"]))
+        surf = np.where(inside & np.isfinite(site.pave_exact(Q[:, 0], Q[:, 1])), site.pave_exact(Q[:, 0], Q[:, 1]), surf)
+        d = np.where(found, z - surf, np.nan)
+        kl, kh = int(np.nanargmin(d)), int(np.nanargmax(d))
+        ok = found.all() and np.nanmin(d) >= 0.002 - 1e-6 and np.nanmax(d) <= 0.006 + 1e-6 and down == 0
+        out.append((f"setts {name} gate top as exported, over the surface around it on a 5 cm grid: {np.nanmin(d) * 100:+.2f} cm "
+                    f"(at ({Q[kl, 0]:.2f},{Q[kl, 1]:.2f})) to {np.nanmax(d) * 100:+.2f} cm (at ({Q[kh, 0]:.2f},{Q[kh, 1]:.2f})), want +0.2 to +0.6; "
+                    f"{len(Q)} samples, {int((~found).sum())} not under a top face; {int(top.sum())} top triangles face up, {down} upper triangles face down", ok))
+    return out

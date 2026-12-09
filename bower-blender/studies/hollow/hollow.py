@@ -1145,6 +1145,7 @@ def made_things(site, col, m):
     t0 = time.time()
     els = timber.all_elements(site)
     site.timber = {e["name"]: e for e in els}
+    site.timber_list = els
     made = {}
     for e in els:
         kind = KIND_OF.get(e["kind"], e["kind"])
@@ -2394,6 +2395,15 @@ def main():
     print(f"built in {time.time() - t0:.1f} s")
     for b in getattr(site, "board_ends", []):
         print(f"BOARD END {b['path']} {b['end']} at {b['at']}: step {b['step_before_m'] * 100:+.1f} cm before, {b['step_after_m'] * 100:+.1f} cm after, ramp {b['ramp_m']} m")
+    if getattr(site, "timber_list", None):  # the site checks on the web's grid against the timber as drawn
+        checks = timber.ground_checks(site, site.timber_list)
+        for line, ok in checks:
+            print(f"SITE CHECK {line}")
+        import web
+        checks += web.setts_top_check(site)  # the setts' top as written to garden-timber.glb, sampled inside
+        for line, ok in checks[-len(site.edging["mouths"]):] if getattr(site, "edging", None) else []:
+            print(f"SITE CHECK {'ok  ' if ok else 'FAIL'} {line}")
+        report["site_check_failures"] = sum(1 for _, ok in checks if not ok)
     au = next((a.split("=", 1)[1] for a in args if a.startswith("--audit=")), None)
     if au and PEOPLE.get("records"):  # the audit reports on the people; it removes nobody
         import people as P
@@ -2413,6 +2423,48 @@ def main():
         report["walkers_read_back"] = P.read_walk_clips(OUT / "garden-walkers.glb")
         for k, v in report["walkers_read_back"].items():
             print(f"WALK CLIP {k}: {v}")
+    for g in getattr(site, "gate_setts", []):
+        print(f"GATE SETTS {g}")
+    fx = next((a.split("=", 1)[1] for a in args if a.startswith("--fix-views=")), None)
+    if fx:  # close looks from above: the west boardwalks' junction, the west gate boardwalk's west end; and the north gate's outer edge from the promenade
+        from mathutils import Vector as V3
+        Path(fx).mkdir(parents=True, exist_ok=True)
+        sc = bpy.context.scene
+        gn = site.gates["north"]
+        c = np.asarray(gn["centre"], float)
+        lev = site.gate_level("north")
+        ends = [b for b in site.board_ends if b["path"] == "west_gate"]
+        bw_ = min(ends, key=lambda b: b["at"][0])  # the western end
+        p, d, nl, hw, lv = site.path_frame("west_gate", bw_["s"])
+        o = np.asarray(gn["out"], float)
+        jz = site.h1(-5.4, -9.9)
+        views = {"junction_from_above": ((-5.2, -12.4, jz + 3.2), (-5.4, -9.9, jz)),
+                 "west_gate_boardwalk_west_end_from_above": ((p[0] - d[0] * 2.2 + nl[0] * 0.9, p[1] - d[1] * 2.2 + nl[1] * 0.9, lv + 3.0), (p[0], p[1], lv)),
+                 "north_gate_from_above": ((-2.4, 14.6, 2.6), (-2.5, 18.0, lev)),
+                 "north_gate_outer_edge_from_promenade": ((c[0] + o[0] * 2.6, c[1] + o[1] * 2.6, 0.25), (c[0] + o[0] * 0.4, c[1] + o[1] * 0.4, 0.02))}
+        for key, (eye, at) in views.items():
+            cd = bpy.data.cameras.new(f"fix_{key}")
+            cd.lens = 30
+            cam = bpy.data.objects.new(f"fix_{key}", cd)
+            sc.collection.objects.link(cam)
+            cam.location = V3(eye)
+            cam.rotation_euler = (V3(at) - V3(eye)).to_track_quat("-Z", "Y").to_euler()
+            sc.camera = cam
+            sc.render.resolution_x, sc.render.resolution_y = 1280, 800
+            sc.render.image_settings.file_format = "JPEG"
+            sc.render.filepath = str(Path(fx) / f"{key}.jpg")
+            bpy.ops.render.render(write_still=True)
+        # the north gate again with the setts in a loud colour, so no pavement can hide among them
+        ms = bpy.data.materials.get("HOL_setts")
+        bsdf = ms.node_tree.nodes.get("Principled BSDF") if ms and ms.use_nodes else None
+        if bsdf is not None:
+            bsdf.inputs["Base Color"].default_value = (0.9, 0.08, 0.02, 1.0)
+            for ln in list(bsdf.inputs["Base Color"].links):
+                ms.node_tree.links.remove(ln)
+            cam = bpy.data.objects["fix_north_gate_from_above"]
+            sc.camera = cam
+            sc.render.filepath = str(Path(fx) / "north_gate_from_above_setts_red.jpg")
+            bpy.ops.render.render(write_still=True)
     folder = next((a.split("=", 1)[1] for a in args if a.startswith("--render=")), None)
     only = next((a.split("=", 1)[1].split(",") for a in args if a.startswith("--views=")), None)
     if folder:
