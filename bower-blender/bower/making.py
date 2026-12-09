@@ -782,6 +782,61 @@ def _offset_length(path, way: str, off_m: float) -> float:
     return sum(math.dist(a, b) for a, b in zip(pts, pts[1:]))
 
 
+SET_OUT_NOT = ("as drawn, with no springback allowance, no overbend and no trim: the book has no figures for them, and they are the maker's to give", "maker")
+
+
+def bed_set_out(filed: Member, rot, marks: list, stack: dict) -> dict:
+    """The form as it would lie on a flat bed, for each way the stack is bent (lamellae through the depth, layers through the width): the
+    centre line in that bending plane as 2D points (x along the chord from the start, y off it, mm) at the plan's stations, and the stack's
+    inner and outer faces the same way, with the chord and the rise. The bed's plane holds the chord and the section's axis that way
+    (its mean along the piece); how far the true curve stands off it is said ("off_bed_mm"). Directions are given in the piece's frame."""
+    import numpy as np
+
+    path = filed.path
+    sts = [path.station_at(x) for x in marks]
+    pts = np.array([st.point for st in sts], dtype=float)
+    start = pts[0]
+    chord = pts[-1] - start
+    length = float(np.linalg.norm(chord))
+    ex = chord / length if length > 1e-9 else np.asarray(sts[0].tangent, dtype=float)
+    R = np.asarray(rot, dtype=float)
+    ways = []
+    for word, way, axis_name, size in (("lamellae", "depth", "depth_axis", filed.depth), ("layers", "width", "width_axis", filed.width)):
+        axes = np.array([getattr(st, axis_name) for st in sts], dtype=float)
+        mean = axes.mean(axis=0)
+        ey = mean - np.dot(mean, ex) * ex
+        if np.linalg.norm(ey) < 1e-9:
+            continue
+        ey = ey / np.linalg.norm(ey)
+        ez = np.cross(ex, ey)
+        rel = pts - start
+        xy = np.stack([rel @ ex, rel @ ey], axis=1)
+        off = rel @ ez
+        n2 = np.stack([axes @ ex, axes @ ey], axis=1)
+        n2 = n2 / np.maximum(1e-12, np.linalg.norm(n2, axis=1))[:, None]
+        turns = np.zeros(len(xy))  # which way the bend turns at each station, along the face's normal
+        if len(xy) >= 3:
+            second = xy[2:] - 2.0 * xy[1:-1] + xy[:-2]
+            turns[1:-1] = np.einsum("ij,ij->i", second, n2[1:-1])
+            turns[0], turns[-1] = turns[1], turns[-2]
+        sign = np.where(turns >= 0.0, 1.0, -1.0)
+        inner = xy + (sign * size / 2.0)[:, None] * n2
+        outer = xy - (sign * size / 2.0)[:, None] * n2
+        y = xy[:, 1]
+        k = int(np.argmax(np.abs(y)))
+        mm = lambda a: [[round(float(u) * 1000.0, 2) + 0.0, round(float(v) * 1000.0, 2) + 0.0] for u, v in a]  # noqa: E731
+        ways.append({"bent_in": way, "of": word, "bed_x": [round(float(c), 6) + 0.0 for c in R @ ex], "bed_y": [round(float(c), 6) + 0.0 for c in R @ ey],
+                     "at_m": [round(float(x), 6) for x in marks], "centre_mm": mm(xy), "inner_mm": mm(inner), "outer_mm": mm(outer),
+                     "inner_side": ["+" if v > 0 else "-" for v in sign], "chord_mm": round(length * 1000.0, 1), "rise_mm": round(float(y[k]) * 1000.0, 1),
+                     "rise_at_m": round(float(marks[k]), 3), "off_bed_mm": round(float(np.abs(off).max()) * 1000.0, 2)})
+    for w in ways:
+        if w["off_bed_mm"] > 0.1:
+            w["says"] = (f"The true curve stands up to {w['off_bed_mm']:.1f} mm off this bed: that much of its shape is not in this set-out "
+                         f"(its bend the other way, or its twist), and is formed some other way or not at all.")
+    return {"ways": ways, "frame": "2D on the bed: x along the chord from the piece's start, y off it toward bed_y (both given in the piece's frame), mm",
+            "not": {"words": SET_OUT_NOT[0], "waits_on": SET_OUT_NOT[1]}}
+
+
 def plan(line: Member, book: Book) -> dict:
     """How a rib is laminated, worked out from its line each time and never stored: the stack, the press form, and what the book does not say.
 
@@ -869,6 +924,7 @@ def plan(line: Member, book: Book) -> dict:
         rule = book.get("twist.most_deg_per_m") if "twist.most_deg_per_m" in book else None
         how = f"the book says the line gives a rib {rule.value:g} degrees of twist a metre at most, and nothing of how such a form is made" if rule else "nothing in the book says how a form out of one plane is made"
         form["says"] = f"A flat bed cannot form it: {' and '.join(why)}. {how[0].upper() + how[1:]}."
+    set_out = bed_set_out(filed, rot, marks, stack)
     d, w_ = stack["lamellae"]["count"], stack["layers"]["count"]
     glue = {"lines": None, "area_m2": None} if not d or not w_ else {
         "lines": d * (w_ - 1) + w_ * (d - 1),  # the joints between neighbouring boards on the end of the rib, as `weigh` counts them
@@ -880,7 +936,7 @@ def plan(line: Member, book: Book) -> dict:
     not_here.append("no machine's format")
     return {"schema": PLAN_SCHEMA, "line": line.id, "section_mm": [round(filed.width * 1000.0, 1), round(filed.depth * 1000.0, 1)], "length_m": round(path.length, 4),
             "frame": {"origin_m": [round(float(c), 6) + 0.0 for c in origin], "x": [round(float(c), 6) + 0.0 for c in rot[0]], "y": [round(float(c), 6) + 0.0 for c in rot[1]], "z": [round(float(c), 6) + 0.0 for c in rot[2]]},
-            "stack": stack, "glue": glue, "trim": None if trim is None else trim.cited(), "tightest": tightest, "form": form,
+            "stack": stack, "glue": glue, "trim": None if trim is None else trim.cited(), "tightest": tightest, "form": form, "set_out": set_out,
             "book": {key: v for key, v in held.items() if v}, "rests_on": [book.get(f).cited() for f in ("bend.fine_ratio", "bend.least_ratio", "lamella.thinnest_mm", "lamella.standard_mm", "layer.standard_mm")], "not_here": not_here}
 
 
@@ -902,6 +958,9 @@ def plan_words(p: dict) -> list:
     else:
         out.append(f"  the form: {len(f['stations'])} stations in three dimensions with the section's turn at each; {tight}")
         out.append(f"  {f['says']}")
+    for w in (p.get("set_out") or {}).get("ways") or []:
+        out.append(f"  set out for its {w['bent_in']} bend: {len(w['centre_mm'])} points on a flat bed, chord {w['chord_mm']:.0f} mm, rise {w['rise_mm']:.0f} mm at {w['rise_at_m']:.2f} m"
+                   + (f"; {w['says']}" if w.get("says") else "") + f"; {p['set_out']['not']['words']}")
     out.append("  not here: " + "; ".join(p["not_here"]))
     return out
 
@@ -925,7 +984,7 @@ def send_check(s: Structure, book: Book | None = None, folder=None, details: dic
     path = None if path is None else path.with_name(SEND_KEPT_FILE)
     import hashlib
 
-    key = hashlib.sha256(json.dumps([_code_hash(), str(folder), [repr(as_filed(m)) for m in s.lines], s.meetings, s.cables, s.feet, details], sort_keys=True, default=repr).encode()).hexdigest()
+    key = hashlib.sha256(json.dumps([_code_hash(), str(folder), [repr(as_filed(m)) for m in s.lines], s.meetings, s.cables, s.feet, P.ties_of(s), details], sort_keys=True, default=repr).encode()).hexdigest()
     if path is not None and path.exists():
         try:
             kept = json.loads(path.read_text(encoding="utf-8"))
@@ -946,6 +1005,18 @@ def send_check(s: Structure, book: Book | None = None, folder=None, details: dic
         except OSError:
             pass
     return checks, notes, {}
+
+
+def _runs(ids: list) -> str:
+    """Ids in words, a run of one stem's numbers as first..last: T1..T5; else listed."""
+    import re
+
+    parts = [re.match(r"^(.*?)(\d+)$", x) for x in ids]
+    if len(ids) > 2 and all(parts) and len({m.group(1) for m in parts}) == 1:
+        nums = sorted(int(m.group(2)) for m in parts)
+        if nums == list(range(nums[0], nums[0] + len(nums))):
+            return f"{parts[0].group(1)}{nums[0]}..{parts[0].group(1)}{nums[-1]}"
+    return ids[0] if len(ids) == 1 else ", ".join(ids[:-1]) + " and " + ids[-1]
 
 
 SEND_KEPT_FILE = "making.send.kept.json"  # the maker's verdict, kept beside the making answers, keyed by everything it reads
@@ -1083,6 +1154,14 @@ def _send(s: Structure, folder, details) -> tuple[list, list]:
         elif isinstance(f, dict) and isinstance(f.get("detail"), dict) and f["detail"].get("shoe") and f["detail"]["shoe"] not in (cat.get("shoes") or {}):
             add([f.get("id")], "unknown", f"{f.get('id')}: the shoe {f['detail']['shoe']!r} is not in the book of details",
                 moves=[{"do": "foot", "words": f"Choose a shoe the book holds: {table} foot {folder_word} {f.get('id')} --shoe={one_of['shoes']}"}])
+    ties = P.ties_of(s)
+    for t in ties:
+        if not t.get("fixing") or t["fixing"] not in (cat.get("fixings") or {}):
+            what = "its fixing is not stated" if not t.get("fixing") else f"its fixing {t['fixing']!r} is not in the book of details"
+            add([t.get("id")], "unknown", f"{t.get('id')}: {what}", moves=[{"do": "tie", "words": f"Name its fixing: {table} tie {folder_word} {t.get('id')} ... --fixing={one_of['fixings']}"}])
+    for block in dict.fromkeys(str(t.get("to")) for t in ties):
+        named = [str(t.get("id")) for t in ties if str(t.get("to")) == block]
+        add(named, "unknown", f"Whether {_runs(named)} may be fixed to {block}, and whether it can take them, is the site's to say.", waits_on="site")
     if details is None:
         add([], "unknown", "There is no book of details (book/details.json), so no bolt, fixing or shoe can be sized", moves=[{"do": "book", "words": "Give the book of details."}], waits_on="maker")
     if not notes:

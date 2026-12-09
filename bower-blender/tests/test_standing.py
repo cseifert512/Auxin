@@ -1536,7 +1536,7 @@ def test_the_piece_bent_most_and_its_section():
     for b in ("bare", "sheet"):
         most = n["figures"][b]["bent_most"]
         assert most["line"] == "P" and most["at_m"] == 0.0 and most["cantilever"], most
-    assert "Bent most: bare, P" in n["text"] and "bending as a cantilever from the ground" in n["text"] and "not joints" in n["text"] and "cannot yet state" in n["text"], n["text"]
+    assert "Bent most: bare, P" in n["text"] and "bending as a cantilever from the ground" in n["text"] and "not joints" in n["text"] and "no tie is tried" in n["text"], n["text"]
     (move,) = n["moves"]
     assert move["do"] == "reshape" and move["command"].startswith("python -m bower.table reshape post P --section=") and move["words"].startswith("P at "), move
     w = move["would"]
@@ -1575,6 +1575,66 @@ def test_nothing_left_to_offer_is_not_unknown():
     s = structure.Structure("post", [upright("P", 0.0, 0.0, 3.0)], feet=[foot("P", 0.0)])
     (n,) = standing.joins(s, [], BOOK)[1]
     assert n["says"] == "fine" and n.get("measure") and standing.waits_on(n) is None, n
+
+
+
+WALL = {"id": "wall", "at": [0.0, 0.6], "size": [4.0, 0.2], "turned": 0.0, "height_m": 3.0}  # a wall whose face is 0.5 m north of the post
+
+
+def _post_by_a_wall(ties=None):
+    """One post 3 m tall on a foot held fully, a wall beside it; tied to it where `ties` says (structure.json's "ties")."""
+    s = structure.Structure("post", [upright("P", 0.0, 0.0, 3.0, width=0.08, depth=0.1)], feet=[foot("P", 0.0)], blocks=[dict(WALL)])
+    if ties is not None:
+        s.ties = [dict(x) for x in ties]
+    return s
+
+
+def test_a_tie_offered_to_a_wall_within_reach():
+    s = _post_by_a_wall()
+    took, work, (checks, notes, feet) = _counted(lambda: standing.wind(s, [], _windy_book(1000.0), "post"))
+    n = notes[0]
+    ties = [m for m in n["moves"] if m["do"] == "tie"]
+    assert len(ties) == 3 and n["figures"]["tried"]["ties"] == 3, n["moves"]  # three heights, each with the wall within reach
+    for m in ties:
+        assert m["command"] == f"python -m bower.table tie post T1 P@{m['at_m']:.2f} --to=wall" and m["to"] == "wall", m
+        w = m["would"]
+        assert w["share_after"] < w["share_before"] and w["against"].endswith("as a sheet") and set(w["tie_kn"]) == {"pulled_kn", "pushed_kn", "sheared_kn"}
+        assert " -> " in m["words"].split(". ")[0] and "the tie pulled" in m["words"]
+    shares = [m["would"]["share_after"] for m in n["moves"]]
+    assert shares == sorted(shares), shares  # best first
+    assert "A tie is tried where a block stands within 1.5 m" in n["text"] and "cannot yet state" not in n["text"], n["text"]
+    # the work: the wind's frame, two sections, three ties; the frame's two cases and the sections' and ties' one each
+    assert work["assembled"] == 6 and work["factorised"] <= 12, work
+    print(f"    {ties[0]['words'].split(' Tie ')[0]}")
+    far = structure.Structure("post", [upright("P", 0.0, 0.0, 3.0)], feet=[foot("P", 0.0)], blocks=[dict(WALL, at=[0.0, 3.0])])  # 2.4 m off: out of reach
+    assert not [m for m in standing.wind(far, [], _windy_book(1000.0), "post")[1][0]["moves"] if m["do"] == "tie"]
+
+
+def test_a_post_tied_to_a_wall():
+    s = _post_by_a_wall([{"id": "T1", "line": "P", "at_m": 2.4, "to": "wall", "holds": "pin"}])
+    (tie,) = standing.block_ties(s)
+    assert tie["point"] == [0.0, 0.5, tie["point"][2]] and abs(tie["point"][2] - 2.4) < 1e-6, tie  # the nearest point of the wall's face, found
+    book = _windy_book(1000.0)
+    bare = standing.wind(_post_by_a_wall(), [], book, "post")[1][0]
+    took, work, (checks, notes, feet) = _counted(lambda: standing.wind(s, [], book, "post"))
+    n, site = notes
+    t1 = n["figures"]["ties"]["T1"]
+    for b in ("bare", "sheet"):
+        assert {"pulled_kn", "pulled_from", "pushed_kn", "pushed_from", "sheared_kn", "sheared_from"} <= set(t1[b]), t1
+    assert t1["sheet"]["pushed_from"] == "south" and t1["sheet"]["pulled_from"] == "north" and t1["sheet"]["pushed_kn"] >= t1["bare"]["pushed_kn"] > 0  # the wall is to the north; one post: as a sheet it shows the wind no more than bare
+    assert n["figures"]["sheet"]["share_of_strength"] < bare["figures"]["sheet"]["share_of_strength"] / 2  # held near its top, the post is no longer a cantilever from the ground
+    assert "rigid and able to hold it" in n["text"] and "not this tool's to say" in n["text"] and "Ties as a sheet: T1 pulled" in n["text"], n["text"]
+    assert "P is held at 2.40 m to the wall: bent most: " in n["text"] and "cantilever" not in n["text"].split("bent most:")[1].split(".")[0]
+    assert site["waits_on"] == "site" and site["says"] == "unknown" and site["about"] == ["T1"] and "may fix to it" in site["text"], site
+    timber = standing.check(s, [])[1][0]
+    assert timber["text"].startswith("Held by a tie, T1 (P at 2.40 m to the wall, a pin)"), timber["text"]
+    held = standing.held_feet(standing.frame_of(s)[0], "pinned")
+    assert sorted(held.values()) == [(True, True, True, False, False, False)] * 2  # the foot as a pin in that case, and the tie a pin in every case
+    print(f"    as a sheet {standing._pct(bare['figures']['sheet']['share_of_strength'])} -> {standing._pct(n['figures']['sheet']['share_of_strength'])}; T1 pushed {t1['sheet']['pushed_kn']:.2g} kN")
+    with tempfile.TemporaryDirectory() as d:  # through the voice: the site's note keeps who it waits on
+        structure.write(s, Path(d) / "post", replace=True, sound=False)
+        got = standing.answer(Path(d) / "post", part="is")
+        assert [n_["waits_on"] for n_ in got["notes"] if n_["about"] == ["T1"]] == ["site"], [(n_["check"], n_["about"], n_.get("waits_on")) for n_ in got["notes"]]
 
 
 if __name__ == "__main__":

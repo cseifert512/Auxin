@@ -1002,6 +1002,91 @@ def test_the_facing_stretch_is_a_plain_measure_the_meetings_check_can_call():
             assert note["moves"][-1]["words"].endswith("The meetings check offers the move: run B2's end on past P3 and lap it, flush on one layer.")
 
 
+def _five_ties(fixing=None, extra=()):
+    """A change to the hedgescreen that ties each post at 2.4 m to a wall 0.5 m behind it, written by hand as the table's tie move would."""
+    from bower import structure
+
+    hs = structure.read(HEDGESCREEN, sound=False)
+    points = {m.id: m.path.station_at(2.4).point for m in hs.lines if m.id.startswith("P")}
+
+    def change(record):
+        record["ties"] = [{"id": f"T{k}", "line": f"P{k}", "at_m": 2.4, "to": "wall", "point": [points[f"P{k}"][0], points[f"P{k}"][1] + 0.5, points[f"P{k}"][2]], "holds": "pin"} | ({"fixing": fixing} if fixing else {})
+                          for k in range(1, 6)] + list(extra)
+    return change
+
+
+def test_a_tie_is_a_feature_of_its_piece_counted_in_the_schedule_and_the_site_s_to_say():
+    if not HEDGESCREEN.exists():
+        print("    passed over: no finish-1/hedgescreen on this machine")
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        folder, s = _hedgescreen_copy(tmp, _five_ties())
+        assert len(pieces.ties_of(s)) == 5
+        cat = a_hedgescreen_catalogue()
+        ps = pieces.of(s, details=cat)
+        p4 = next(p for p in ps if p["id"] == "P4")
+        (tie,) = [f for f in p4["making"]["features"]["features"] if f["kind"] == "tie"]
+        place = next(pl for pl in p4["places"] if pl["line"] == "P4")
+        r = np.asarray(place["rotation"])
+        line = next(m for m in s.lines if m.id == "P4")
+        st = line.path.station_at(2.4)
+        want = np.asarray(pieces.ties_of(s)[3]["point"]) - np.asarray(st.point)
+        assert float(np.dot(r @ np.asarray(tie["axis"]), want / np.linalg.norm(want))) > 0.99999  # from the timber toward the block's point
+        assert tie["to"] == "wall" and tie["face"] in ("width+", "width-", "depth+", "depth-") and 0.0 <= tie["from_square_deg"] < 45.0
+        assert 400.0 < tie["length_mm"] < 500.0  # 0.5 m to the block's point, less the timber from its middle to the face
+        assert any(x.startswith("T4 at 2.40 m: the fixing's make") for x in p4["making"]["features"]["not_here"])
+        assert "tie T4 to wall (pin), leaving by its" in pieces.features_words(p4)
+        sc = pieces.schedule(s, ps, folder, cat)
+        assert sc["totals"]["ties"]["count"] == 5 and sc["totals"]["ties"]["to"] == ["wall"] and sc["unknown"]["tie whose fixing is not stated"] == [f"T{k}" for k in range(1, 6)]
+        assert re.search(r"Ties: 5 to wall, \d\.\d\d m from the timber to the block all told\.", pieces.schedule_words(sc))
+        notes = making.send_check(s, None, folder, details=cat)[1]
+        (site,) = [n for n in notes if n["waits_on"] == "site"]
+        assert site["about"] == [f"T{k}" for k in range(1, 6)] and site["text"] == "Whether T1..T5 may be fixed to wall, and whether it can take them, is the site's to say."
+    with tempfile.TemporaryDirectory() as tmp:  # with its fixing stated, the hole has its size; a tie inside a notch is a no like any hole
+        inside = {"id": "T6", "line": "P2", "at_m": 2.65, "to": "wall", "point": [-1.8, 0.8, 2.6], "holds": "pin", "fixing": "eye-bolt-10"}
+        folder, s = _hedgescreen_copy(tmp, _five_ties("eye-bolt-10", [inside]))
+        ps = pieces.of(s, details=a_hedgescreen_catalogue())
+        p4 = next(p for p in ps if p["id"] == "P4")
+        (tie,) = [f for f in p4["making"]["features"]["features"] if f["kind"] == "tie"]
+        assert tie["diameter_mm"] == 11 and tie["goes_through"] and not tie["not_stated"] and tie["depth_mm"] > 0
+        p2 = next(p for p in ps if p["id"] == "P2")
+        assert any(x.get("clash") and x["for"] == "T6" and x["with"] == "MT.7" for x in p2["making"]["features"]["faults"])
+        sc = pieces.schedule(s, ps, folder, a_hedgescreen_catalogue())
+        assert {h["id"]: h["count"] for h in sc["hardware"]}["eye-bolt-10"] >= 6 and "tie whose fixing is not stated" not in sc["unknown"]
+
+
+def _out_of_plane():
+    """A 2 m timber whose centre line leaves its plane: it leaves its start bending one way and comes into its end bending the other."""
+    a = Anchor((0.0, 0.0, 0.0), (-0.3, -0.3, 0.0), (0.3, 0.3, 0.0), (0.0, 0.0, 1.0))
+    b = Anchor((2.0, 0.0, 0.0), (1.7, 0.0, 0.3), (2.3, 0.0, -0.3), (0.0, 0.0, 1.0))
+    return Member("Q", "primary", 0.06, 0.14, BezierPath((a, b)), family="rib")
+
+
+def test_a_bed_set_out_lays_back_onto_the_centre_line_and_says_how_far_a_curve_out_of_its_plane_differs():
+    s = _curved_through_a_skew()
+    b = s.lines[1]
+    pl = making.plan(b, a_book())
+    origin, rot = np.asarray(pl["frame"]["origin_m"]), np.array([pl["frame"][k] for k in ("x", "y", "z")])
+    (way,) = [w for w in pl["set_out"]["ways"] if w["bent_in"] == "depth"]
+    assert way["off_bed_mm"] <= 0.1 and "says" not in way and abs(way["chord_mm"] - 1581.1) < 0.2 and way["rise_mm"] < -100.0
+    for at, (x, y), (ix, iy) in zip(way["at_m"], way["centre_mm"], way["inner_mm"]):
+        local = (x * np.asarray(way["bed_x"]) + y * np.asarray(way["bed_y"])) / 1000.0
+        site = rot.T @ local + origin
+        assert np.linalg.norm(site - np.asarray(b.path.station_at(at).point)) * 1000.0 <= 0.1, at  # back on the centre line
+        assert abs(math.hypot(ix - x, iy - y) - 70.0) < 0.05  # the inner face half the depth off it
+    assert pl["set_out"]["not"] == {"words": "as drawn, with no springback allowance, no overbend and no trim: the book has no figures for them, and they are the maker's to give", "waits_on": "maker"}
+    q = _out_of_plane()
+    pq = making.plan(q, a_book())
+    assert not pq["form"]["flat"]
+    origin, rot = np.asarray(pq["frame"]["origin_m"]), np.array([pq["frame"][k] for k in ("x", "y", "z")])
+    assert [w["bent_in"] for w in pq["set_out"]["ways"]] == ["depth", "width"]  # set out each way whether or not the book allows a stack
+    for w in pq["set_out"]["ways"]:
+        normal = rot.T @ np.cross(w["bed_x"], w["bed_y"])
+        true_off = max(abs(float(np.dot(np.asarray(q.path.station_at(at).point) - np.asarray(q.path.station_at(0.0).point), normal))) for at in w["at_m"]) * 1000.0
+        assert w["off_bed_mm"] > 1.0 and abs(w["off_bed_mm"] - true_off) < 0.05 and w["says"].startswith(f"The true curve stands up to {w['off_bed_mm']:.1f} mm off this bed")
+    assert any("set out for its depth bend:" in x for x in making.plan_words(pq))
+
+
 def _straight_for_shop(name, start, end):
     third = tuple((y - x) / 3.0 for x, y in zip(start, end))
     a = Anchor(start, tuple(p - t for p, t in zip(start, third)), tuple(p + t for p, t in zip(start, third)), (0.0, 0.0, 1.0))

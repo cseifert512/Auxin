@@ -147,8 +147,8 @@ SCHEMA = "bower.structure/1"
 TIMBER_SCHEMA = "bower.centrelines/1"  # bower/snapshot.py's CENTRELINE_SCHEMA
 STRUCTURE_FILE, TIMBER_FILE = "structure.json", "centrelines.json"
 AXES = {"up": "+Z", "north": "+Y"}
-KINDS = ("places", "feet", "beds", "cables", "plants", "modules", "views", "phases", "living_members", "bonds", "meetings", "sensors", "blocks", "wants")  # each a list of things with IDs
-LATER_KINDS = ("phases", "living_members", "bonds", "meetings", "sensors", "blocks", "wants")  # written only where there are any, so a structure without them is written as it was before they came
+KINDS = ("places", "feet", "beds", "cables", "plants", "modules", "views", "phases", "living_members", "bonds", "meetings", "sensors", "blocks", "wants", "ties")  # each a list of things with IDs
+LATER_KINDS = ("phases", "living_members", "bonds", "meetings", "sensors", "blocks", "wants", "ties")  # written only where there are any, so a structure without them is written as it was before they came
 TO_COME = ("features", "containers", "routes", "temporaries")
 SENSOR_READS = ("movement", "strain", "moisture", "sap", "temperature", "light")  # what a sensor on the structure reads
 MEETING_WHATS = ("lap", "bolted", "bound", "splice")  # what the designer says holds two timbers together
@@ -202,6 +202,7 @@ class Structure:
     meetings: list = field(default_factory=list)
     sensors: list = field(default_factory=list)
     blocks: list = field(default_factory=list)  # what is not ours: a wall, a building, a kerb, as a box (see block_box); never in a module, never copied
+    ties: list = field(default_factory=list)  # a line held to a block (a wall, a building) at a station: {"id", "line", "at_m", "to": block id, "point": [x, y, z] on the block, "holds": pin or stiff, "why"}
     wants: list = field(default_factory=list)  # what the design is for, as a figure some measure gives (bower/wants.py judges them)
     line_phases: dict = field(default_factory=dict)  # line id -> {"from": phase id or None, "until": phase id or None}: when it is there (see present)
     site: dict = field(default_factory=_site)
@@ -427,6 +428,8 @@ def faults(s: Structure) -> list[str]:
 
     for cable in s.cables:
         out += [f"{cable.get('id')}: {fault}" for fault in _cable_faults(cable, filed)]
+        through = cable.get("through") if isinstance(cable, dict) else None
+        out += [f"{cable.get('id')}: through names {t!r}, which is not a line of this structure" for t in through if isinstance(t, str) and t not in filed] if isinstance(through, list) else []
 
     trained = {member.get("plant") for member in s.living_members}
     for plant in s.plants:
@@ -451,6 +454,9 @@ def faults(s: Structure) -> list[str]:
         out += [f"{bond.get('id')}: {fault}" for fault in _bond_faults(s, bond, known, filed)]
     for meeting in s.meetings:
         out += [f"{meeting.get('id')}: {fault}" for fault in meeting_faults(meeting, filed)]
+    blocks = {b.get("id") for b in s.blocks if isinstance(b, dict)}
+    for tie in s.ties:
+        out += [f"{tie.get('id') if isinstance(tie, dict) else tie}: {fault}" for fault in tie_faults(tie, filed, blocks)]
 
     home = {}
     for module in s.modules:
@@ -562,6 +568,11 @@ def _cable_faults(cable: dict, filed: dict) -> list[str]:
             a, b = (filed[end["line"]].path.station_at(end["at_m"]).point for end in ends)
             if math.dist(a, b) < 1e-3:
                 out.append("its two ends are in one place")
+        through = cable.get("through")
+        if through is not None and not (isinstance(through, list) and through and all(isinstance(t, str) for t in through)):
+            out.append("through is the timbers a span passes through, each drilled for it, as a list of line ids, or is left out")
+    if kind == "along" and cable.get("through") is not None:
+        out.append("through is said only of a span: a cable along a line does not pass through a timber")
     if not (_number(cable.get("diameter_mm")) and cable["diameter_mm"] > 0):
         out.append("diameter_mm is a thickness above nothing")
     if cable.get("surface") is not None and cable["surface"] not in SURFACES:
@@ -1559,6 +1570,31 @@ def _place_box_faults(place: dict) -> list:
 PLACE_HEADROOM_M = 2.2  # the headroom of a place that says none. A choice of this tool, not a rule
 BLOCK_KEYS = ("id", "at", "size", "turned", "height_m", "base_m", "note")
 WANT_KEYS = ("id", "what", "of", "by", "least", "most", "note", "as")  # what each means, and whether it holds together, is bower/wants.py's to say
+
+
+TIE_KEYS = ("id", "line", "at_m", "to", "point", "holds", "why")
+
+
+def tie_faults(tie, filed: dict, blocks: set) -> list:
+    """What does not hold together in a tie: a line of the structure and a station on it, a block it is held to, the point on the block, how it holds, and why, each in words."""
+    if not isinstance(tie, dict):
+        return ["a tie is a line held to a block: id, line, at_m, to, point, holds"]
+    out = []
+    line, at = tie.get("line"), tie.get("at_m")
+    if line not in filed:
+        out.append(f"its line {line!r} is not a line of this structure")
+    elif not (_number(at) and -ON_LINE_M <= at <= filed[line].path.length + ON_LINE_M):
+        out.append(f"at_m {at!r} is not on {line}, which is {filed[line].path.length:.3f} m long")
+    if tie.get("to") not in blocks:
+        out.append(f"it is held to {tie.get('to')!r}, which is not a block of this structure")
+    if not _point(tie.get("point")):
+        out.append("point is where on the block it is held, as x, y, z in metres")
+    if tie.get("holds") not in FOOT_HOLDS:
+        out.append(f"holds is one of {FOOT_HOLDS}")
+    if tie.get("why") is not None and not isinstance(tie.get("why"), str):
+        out.append("why is words, or is left out")
+    out += [f"holds {key!r}, which a tie does not" for key in tie if key not in TIE_KEYS]
+    return out
 
 
 def _block_faults(block: dict) -> list:

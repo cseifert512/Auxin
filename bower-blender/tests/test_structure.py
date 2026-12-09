@@ -17,12 +17,13 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from bower import structure  # noqa: E402
+from bower import structure, voices  # noqa: E402
 from bower.centreline import Anchor, BezierPath, add, arc_path, cross, mul, sub, unit  # noqa: E402
 from bower.member import Member  # noqa: E402
 from bower.structure import Structure, StructureError  # noqa: E402
 
 SNAPSHOT = REPO.parent / "releases" / "six-bay-radial-v3"
+voices.TIMEOUT_S = 1800.0  # a test never depends on how fast the laptop is: a look in a test waits until each voice has answered (a test of a voice stopped at its time gives its own)
 
 
 def _twisted(path: BezierPath, turn_deg: float) -> BezierPath:
@@ -620,9 +621,33 @@ def test_a_sensor_is_on_a_line_a_stem_or_a_bond():
         assert any(words in f and f.startswith("SN.9") for f in faults), (words, faults)
 
 
-if __name__ == "__main__":
-    tests = [fn for name, fn in sorted(globals().items()) if name.startswith("test_")]
+def run_all(names: dict, after=None) -> None:
+    """Run every test_ in a file's globals, each to its end whatever the others do; then, as the last lines, each failing test's name and
+    the assertion's own message (or, where it gives none, the line that failed), so that the tail of a log says what failed. Exits 1 on any failure."""
+    import traceback
+
+    tests = [fn for name, fn in sorted(names.items()) if name.startswith("test_") and callable(fn)]
+    failed = []
     for fn in tests:
-        fn()
+        try:
+            fn()
+        except BaseException as e:  # noqa: BLE001 - a test's own SystemExit or KeyboardInterrupt is passed on below
+            if isinstance(e, KeyboardInterrupt):
+                raise
+            traceback.print_exc()
+            frame = traceback.extract_tb(e.__traceback__)[-1]
+            said = str(e).strip() or f"(no message) at {Path(frame.filename).name}:{frame.lineno}: {(frame.line or '').strip()}"
+            failed.append(f"FAILED  {fn.__name__}: {type(e).__name__}: {said}")
+            continue
         print(f"ok  {fn.__name__}")
-    print(f"{len(tests)} passed")
+    if after is not None:
+        after()
+    print(f"{len(tests) - len(failed)} passed, {len(failed)} failed")
+    for line in failed:
+        print(line[:2000])
+    if failed:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    run_all(globals())

@@ -182,6 +182,20 @@ def test_a_model_of_the_trees_as_grown():
     assert sizes == [0.05, 0.055] and m["bound"] == "grown" and any("simulator grew" in a and "flatters" in a for a in m["assumed"])
     assert abs(rebuild(m) / m["ours"]["greatest_movement_m"] - 1) < 0.01
 
+
+def test_a_tie_is_a_support_named():
+    with tempfile.TemporaryDirectory() as tmp:
+        s = TS._post_by_a_wall([{"id": "T1", "line": "P", "at_m": 2.4, "to": "wall", "holds": "pin"}])
+        structure.write(s, Path(tmp) / "post", replace=True, sound=False)
+        m = engineer.model(Path(tmp) / "post")
+    (tie,) = [x for x in m["supports"] if x.get("tie")]
+    assert tie["tie"] == "T1" and tie["to"] == "wall" and tie["held"] == engineer.FREEDOMS[:3] and "rigid" in tie["why"], tie
+    assert m["counts"]["supports"] == 2
+    theirs, ours = rebuild(m), m["ours"]["greatest_movement_m"]
+    assert abs(theirs / ours - 1) < 0.01, (theirs, ours)
+    print(f"    a post tied to a wall: {theirs * 1000:.4f} mm rebuilt, {ours * 1000:.4f} mm the sieve's")
+
+
 if __name__ == "__main__":
     tests = [fn for name, fn in sorted(globals().items()) if name.startswith("test_")]
     for fn in tests:

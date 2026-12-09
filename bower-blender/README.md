@@ -529,6 +529,8 @@ python -m bower.table foot work/screen P1.start.foot --holds=stiff --what="steel
 python -m bower.table join work/screen MT.3 P3@1.21 B2@0 --what=bolted --with=M12 --count=2 --holds=stiff --why="two bolts apart"   # which bolt and how many, how the joint holds, and why
 python -m bower.table details work/screen                   # the hardware the book holds: bolts, cable fixings, foot shoes, by id
 python -m bower.table restring work/screen S9 --from=P2@2.45   # a span changed in place: its ends, --diameter=, --fixing=; all else and its plants kept
+python -m bower.table restring work/screen S8 --through=B5   # a span meant to pass through a timber (a hole drilled there); --through=none clears it
+python -m bower.table tie work/screen T1 P4@2.4 --to=wall   # hold a timber at a station to a neighbour (a block); --at=x,y,z --holds=pin|stiff --why=; untie <folder> <id>
 python -m bower.table unjoin work/grove MT.1
 python -m bower.table site work/grove --latitude=51.5 --north=0   # where it stands: north in degrees clockwise from +Y
 python -m bower.table bed work/grove C.bed --at=1.2,0 --radius=0.3   # a bed (unbed takes it away, refused while a plant is in it)
@@ -860,6 +862,14 @@ What it holds a design to:
 - A span's hole has its axis, the face it enters by and its angle from square, from the
   span's own direction.
 
+**A form laid flat, for each way a piece bends.** Any press for a curved laminated
+piece is set from points along the form. `making.plan.set_out` gives, for each bending
+direction, the piece's centre line and the stack's inner and outer faces as points on a
+flat bed (millimetres along the chord and off it, at the plan's stations), with the bed's
+two directions in the piece's frame. Where the piece leaves that plane it says by how
+much the true curve stands off the bed. It is geometry only: no springback, no overbend,
+no trim, since the book has no figure for any of them, and the plan says so.
+
 **One piece, as a machine is told to make it.** `python -m bower.sketch <folder>
 --piece=<id>` draws the piece alone from the pieces output and nothing else: its solid,
 each slot cut as its numbers say, holes with what is and is not stated, the foot, the
@@ -927,6 +937,12 @@ every other, surface to surface as the meetings check measures it, where along e
 which way the other lies ("52 mm clear, below it and to the north-east"). `try` takes a
 move whole or short and quoted (`'reshape R4 --turn=30'`), several in order each on top
 of the last, or with `--each` each alone with a line each.
+
+**A move that breaks what the design is for says so first.** After any move, take or
+try, the answer leads with the wants that no longer hold, then those that got better,
+then the rest. Where a want of cover stated in metres broke only because its cable got
+shorter, it says how long the cable was and is, and gives the command that restates the
+want as a share of the cable.
 
 **A near miss is asked about.** Where two timbers pass within the deeper one's section
 depth of each other and do not touch (a limit of this tool's own choosing, and it says
@@ -1153,6 +1169,24 @@ worst wind's direction on a compass. It draws only the figures the note gives, a
 any foot it has none for. A `hold-down` want reads the worst of own weight and the wind,
 and says which case and direction it came from: held only if the sheet bound holds it,
 not held if the bare bound breaks it, unknown between, with both ends.
+
+**A tie to a neighbour.** A screen before a wall, and any Bower that is a facade on a
+building, stands by what it is held to. `tie <folder> <id> <line>@<m> --to=<block>` holds a
+timber at a station to a block, as a pin unless stated stiff, at the nearest point of the
+block's faces unless `--at` says where ("T1: P1 at 2.40 m held to wall, 0.65 m away, as a
+pin"); it is `"ties"` in the structure file, kept through every move and `back`, and
+`untie` takes it away. Every voice reads it. The standing sieve takes it as a support in
+every case and both wind bounds, the neighbour taken as rigid and able to hold it, and
+says so each time; it gives the most each tie is pulled, pushed and sheared, and where a
+block stands within 1.5 m of the piece bent most (this tool's own figure) it offers a
+tie, tried at two or three heights, best first. Whether one may fix to a neighbour, and
+whether it can take what the ties carry, is the site's to say, and one note says so. The
+pieces output gives a tie as a feature of its piece (where, by which face, how far from
+square, how long), the schedule counts them, and the order of putting up says from which
+step a tie holds its piece. On a trial screen whose posts were cantilevers from the
+ground, five ties at 2.4 m took the sheet bound from 259% of the strength to 111%, and a
+sixth, offered, to 97%: a sieve on a guessed pressure, and the first time the tool could
+say what the screen needs.
 
 **Which joints decide it.** Where the structure "falls whenever its joints are pins", the
 sieve finds by trying the fewest joints that, stated stiff, hold it up, names them, and

@@ -675,9 +675,9 @@ FIXING_EDGE_D = 4.0  # a fixing's hole whose catalogue entry gives no edge dista
 
 def _keeps(f: dict, details: dict | None) -> dict | None:
     """How far a hole asks to be kept from a side or notch ("edge"), an end ("end") and another hole ("spacing"), m; None for a hole with no place on the piece."""
-    if f["kind"] != "hole" or f.get("centre_mm") is None:
+    if f["kind"] not in ("hole", "tie") or f.get("centre_mm") is None:
         return None
-    if f["through"] == "a bolt":
+    if f.get("through") == "a bolt":
         b = ((details or {}).get("bolts") or {}).get(f.get("bolt")) or {}
         if b.get("edge_mm") is None:
             return None
@@ -753,6 +753,39 @@ def clear_place(lid: str, length: float, feats: list, details: dict | None, hole
             if lo - 1e-9 <= x <= hi + 1e-9 and clear(x):
                 return round(x, 4)
     return None
+
+
+def ties_of(s: Structure) -> list:
+    """The ties a structure states (`ties` in structure.json): each a timber held at a station to a point of a block beside it.
+    Read from the structure's own field where it has one, else from what it carries through unread."""
+    own = getattr(s, "ties", None)
+    if isinstance(own, list):
+        return [t for t in own if isinstance(t, dict)]
+    kept = getattr(s, "kept", None)
+    top = kept.get("top") if isinstance(kept, dict) else None
+    ties = top.get("ties") if isinstance(top, dict) else None
+    return [t for t in ties if isinstance(t, dict)] if isinstance(ties, list) else []
+
+
+def tie_geometry(line, tie: dict) -> dict | None:
+    """Where a tie leaves its timber for its block, in site coordinates: the station, the way out to the block's point ("out"), the face it
+    leaves by and its angle from square to that face, the point on that face, and the length from the face to the block. None where it cannot be placed."""
+    point, at = tie.get("point"), tie.get("at_m")
+    if not (isinstance(point, (list, tuple)) and len(point) == 3 and isinstance(at, (int, float)) and not isinstance(at, bool)):
+        return None
+    filed = structure.as_filed(line)
+    if not 0.0 <= float(at) <= filed.path.length:
+        return None
+    st = filed.path.station_at(float(at))
+    d = np.asarray(point, dtype=float) - np.asarray(st.point)
+    if np.linalg.norm(d) < 1e-6:
+        return None
+    out = _unit(d)
+    faces = {"width+": np.asarray(st.width_axis), "width-": -np.asarray(st.width_axis), "depth+": np.asarray(st.depth_axis), "depth-": -np.asarray(st.depth_axis)}
+    face = max(faces, key=lambda f: float(np.dot(faces[f], out)))
+    chord = min(line.width / 2.0 / max(1e-9, abs(float(np.dot(out, st.width_axis)))), line.depth / 2.0 / max(1e-9, abs(float(np.dot(out, st.depth_axis)))))
+    return {"station": st, "out": out, "face": face, "from_square_deg": math.degrees(math.acos(max(-1.0, min(1.0, float(np.dot(faces[face], out)))))),
+            "entry": np.asarray(st.point) + out * chord, "through_m": 2.0 * chord, "length_m": max(0.0, float(np.linalg.norm(d)) - chord)}
 
 
 def _span_leaves(s: Structure, cable: dict, k: int):
@@ -990,7 +1023,28 @@ def machine_features(s: Structure, line, origin=None, rot=None, details: dict | 
             for k_end, end in enumerate(cable.get("ends") or []):
                 if isinstance(end, dict) and end.get("line") == lid and isinstance(end.get("at_m"), (int, float)):
                     fixing_hole(cable, float(end["at_m"]), end.get("side"), "a span's end", _span_leaves(s, cable, k_end))
+    for tie in ties_of(s):
+        if tie.get("line") != lid:
+            continue
+        g = tie_geometry(line, tie)
+        if g is None:
+            not_here.append(f"{tie.get('id')}: where it is or the block's point is not stated soundly, so nothing is cut for it")
+            continue
+        entry = fixings.get(tie.get("fixing")) if tie.get("fixing") else None
+        f = {"kind": "tie", "for": tie.get("id"), "to": tie.get("to"), "holds": tie.get("holds"), "at_m": round(float(tie["at_m"]), 4), "face": g["face"], "from_square_deg": round(g["from_square_deg"], 1),
+             "axis": _in_frame(origin, rot, v=g["out"]), "centre_mm": _in_frame(origin, rot, p=g["station"].point), "entry_mm": _in_frame(origin, rot, p=g["entry"]),
+             "length_mm": round(g["length_m"] * 1000.0, 1), "fixing": tie.get("fixing"), "diameter_mm": None, "depth_mm": None, "goes_through": None,
+             "stated": ["where it is", "the block's point it goes to"], "not_stated": []}
+        if entry is not None:
+            f.update(diameter_mm=entry["hole_mm"], goes_through=bool(entry["through"]), what=entry["what"],
+                     depth_mm=round(g["through_m"] * 1000.0, 1) if entry["through"] else entry.get("depth_mm"))
+            f["stated"].append(f"fixing {entry['id']}")
+        else:
+            f["not_stated"].append("the fixing's make (`fixing` on the tie, from the catalogue)" if not tie.get("fixing") else f"the fixing {tie['fixing']!r}, which the catalogue does not hold")
+        feats.append(f)
     for f in feats:
+        if f["kind"] == "tie" and f["not_stated"]:
+            not_here.append(f"{f['for']} at {f['at_m']:.2f} m: " + ", ".join(f["not_stated"]) + " not stated")
         if f["kind"] == "hole" and f["through"] != "a bolt" and f["not_stated"]:
             not_here.append(f"{f['for']} at {f['at_m']:.2f} m: " + ", ".join(f["not_stated"]) + " not stated")
     for end, cut in (("start", line.start_cut), ("end", line.end_cut)):
@@ -1040,6 +1094,10 @@ def features_words(piece: dict) -> str:
             which = f" {f['of'][0]} of {f['of'][1]}" if f.get("of") else (f" x{f['count']}" if f.get("count") else "")
             out.append(f"  {f['at_m']:.3f} m: hole{which} for {f['through']} ({f['for']})" + (f" in its {f['face']} face" if f.get("face") else "")
                        + (f", {f['from_square_deg']:.1f} degrees from square to it, along the span" if f.get("from_square_deg") is not None else "") + size
+                       + (f"; not stated: {', '.join(f['not_stated'])}" if f.get("not_stated") else ""))
+        elif f["kind"] == "tie":
+            size = "" if f.get("diameter_mm") is None else f", {f['diameter_mm']:g} mm" + (" through" if f.get("goes_through") else f" blind, {f['depth_mm']:g} mm deep" if f.get("depth_mm") is not None else "")
+            out.append(f"  {f['at_m']:.3f} m: tie {f['for']} to {f['to']}" + (f" ({f['holds']})" if f.get("holds") else "") + f", leaving by its {f['face']} face {f['from_square_deg']:.1f} degrees from square, {f['length_mm']:.0f} mm to the block" + size
                        + (f"; not stated: {', '.join(f['not_stated'])}" if f.get("not_stated") else ""))
         elif f["kind"] == "end_cut":
             out.append(f"  its {f['end']}: cut {f['in_plane_deg']:+.1f} degrees in its plane and {f['out_of_plane_deg']:+.1f} out of it from square")
@@ -1205,6 +1263,11 @@ def hardware(s: Structure, details: dict | None) -> dict:
             tally("fixings", c["fixing"], n, c.get("id"))
         else:
             unstated.setdefault("cable whose fixing is not stated", []).append(c.get("id"))
+    for t in ties_of(s):
+        if t.get("fixing"):
+            tally("fixings", t["fixing"], 1, t.get("id"))
+        else:
+            unstated.setdefault("tie whose fixing is not stated", []).append(t.get("id"))
     for f in s.feet:
         d = f.get("detail") if isinstance(f, dict) else None
         if isinstance(d, dict) and d.get("shoe"):
@@ -1342,6 +1405,10 @@ def schedule(s: Structure, pieces: list, folder=None, details: dict | None = Non
     verdict = VERDICTS[0] if in_way else VERDICTS[1] if unknown else VERDICTS[2]
     shop = shop_work(s)
     totals["hardware"] = kit["count"]
+    lines_by = {m.id: m for m in s.lines}
+    tied = [(t, tie_geometry(lines_by[t["line"]], t) if t.get("line") in lines_by else None) for t in ties_of(s)]
+    totals["ties"] = {"count": len(tied), "to": sorted({str(t.get("to")) for t, _ in tied}),
+                      "length_m": None if any(g is None for _, g in tied) else round(sum(g["length_m"] for _, g in tied), 3)}
     totals["shop_glued_area_m2"] = None if any(w["glued_area_m2"] is None for w in shop) else round(sum(w["glued_area_m2"] for w in shop), 4)
     return {"schema": SCHEDULE_SCHEMA, "of": s.name, "verdict": verdict, "in_the_way": in_way, "unknown": unknown, "for_an_engineer": engineer, "notes": state, "rows": rows, "totals": totals,
             "hardware": [{"id": k, "what": kit["words"][k], "count": v} for k, v in kit["count"].items()], "shop_work": shop, "costs": costs, "not_here": list(NOT_HERE_SCHEDULE)}
@@ -1356,7 +1423,7 @@ def schedule_words(sc: dict) -> str:
     elif sc["verdict"] == VERDICTS[1]:
         many = {"lap whose depth of cut is not stated": "laps whose depth of cut is not stated", "foot whose detail is not stated": "feet whose detail is not stated",
                 "bolted meeting whose bolt is not stated": "bolted meetings whose bolt is not stated", "bolted meeting whose number of bolts is not stated": "bolted meetings whose number of bolts is not stated",
-                "cable whose fixing is not stated": "cables whose fixing is not stated"}
+                "cable whose fixing is not stated": "cables whose fixing is not stated", "tie whose fixing is not stated": "ties whose fixing is not stated"}
         head = "Fit to ask a price of, not to make from: " + "; ".join(f"{len(v)} {many.get(k, k) if len(v) != 1 else k} ({some(v)})" for k, v in sc["unknown"].items()) + "."
     else:
         head = "Fit to make from."
@@ -1377,6 +1444,9 @@ def schedule_words(sc: dict) -> str:
     lines += ["", f"{t['pieces']} pieces, {t['distinct_pieces']} distinct; {t['timber_m3']:.3f} m3 of timber; lamellae: {buy}; {glue}, {area}; {mass}."]
     for x in sc.get("costs") or []:
         lines.append(f"Costs: {x}.")
+    ties = (sc.get("totals") or {}).get("ties") or {}
+    if ties.get("count"):
+        lines.append(f"Ties: {ties['count']} to {' and '.join(ties['to'])}, " + ("their lengths not all known." if ties["length_m"] is None else f"{ties['length_m']:.2f} m from the timber to the block all told."))
     if sc.get("hardware"):
         lines.append("Hardware: " + ", ".join(f"{h['id']} {h['what']} x {h['count']}" if h["what"] != "bolt" else f"{h['id']} bolt x {h['count']}" for h in sc["hardware"]) + ".")
     for w in sc.get("shop_work") or []:

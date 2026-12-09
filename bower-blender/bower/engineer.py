@@ -170,8 +170,12 @@ def model(folder, phase_id: str | None = None, bound: str = "timber", plants=Non
     supports = []
     for i in sorted(held):
         foot = i in frame.feet
+        tie = frame.held_to.get(i) if not foot else None
         supports.append({"node": f"N{i + 1}", "held": [FREEDOMS[k] for k, h in enumerate(held[i]) if h],
-                         "why": "a foot of the structure" if foot else "the root of a stem whose timber is gone, taken as a pin (a guess)",
+                         "why": "a foot of the structure" if foot else
+                                f"tie {tie['id']}: {tie['line']} at {tie['at_m']:.3f} m held to the {tie['to']} ({'stiff' if tie['holds'] == 'stiff' else 'a pin'}), the {tie['to']} taken as rigid and able to hold it, which is the site's to confirm" if tie else
+                                "the root of a stem whose timber is gone, taken as a pin (a guess)",
+                         **({"tie": tie["id"], "to": tie["to"], "block_point": tie["point"]} if tie else {}),
                          "also_tried_as": "a pin: the three shifts held, the three turns free" if foot else None})
 
     joins = []

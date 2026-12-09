@@ -108,6 +108,19 @@ def test_where_every_foot_is_stated_each_step_says_the_one_case_that_is():
     assert any("if its foot holds it stiff" in x for x in steps) and not any("stated stiff" in x for x in steps)
 
 
+def test_a_tie_holds_its_piece_from_the_step_it_goes_up_in_both_cases():
+    post = straight("B.post", (0.0, 0.0, 0.0), (0.0, 0.0, 2.5))
+    s = Structure("post", [post])
+    s.feet = [foot("B.post")]
+    (st,) = A.order(s, a_book(), None)["steps"]
+    assert not st["cases"]["pinned"]["stands"]  # on a pin it falls
+    s.ties = [{"id": "T1", "line": "B.post", "at_m": 2.0, "to": "wall", "point": [0.0, 0.5, 2.0], "holds": "pin"}]
+    found = A.order(s, a_book(), None)
+    (st,) = found["steps"]
+    assert st["cases"]["pinned"]["stands"] and st["cases"]["fixed"]["stands"] and st["ties"] == [{"tie": "T1", "to": "wall", "piece": "B.post"}] and found["ties"] == 1
+    assert A.step_words(1, st, None).startswith("1. B.post on its foot, tied to wall (T1): ")
+
+
 def tripod() -> Structure:
     import math
 

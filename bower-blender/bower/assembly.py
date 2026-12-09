@@ -173,6 +173,10 @@ def _solve(whole, ids, propped: dict, mat: dict, push, feet=FEET, stated=None) -
             how = (stated or {}).get((frame.node_line[i], "start" if frame.node_at[i] < 1e-3 else "end"))
             if how is not None:
                 held[i] = (True,) * 6 if how == "fixed" else PIN
+        for key, how in (stated or {}).items():  # a tie holds at the point of its piece's chain nearest its station
+            if len(key) == 3 and key[0] == "tie" and key[1] in along:
+                _, i = min(along[key[1]], key=lambda p: abs(p[0] - key[2]))
+                held[i] = (True,) * 6 if how == "fixed" else PIN
         for line in propped.get(case, ()):
             if line in along:
                 for _, i in (along[line][0], along[line][-1]):
@@ -240,6 +244,12 @@ def order(s: Structure, book: Book, most_mm, plants=None) -> dict:
     stages = [(None, None)] if not phases or not stays else [(p["id"], p["year"]) for p in phases]
     found = None
     stated = stated_feet(s)
+    feet_stated = len(stated)
+    from .pieces import ties_of
+
+    ties = [t for t in ties_of(s) if t.get("line") in all_ids and isinstance(t.get("at_m"), (int, float))]
+    for t in ties:  # a tie holds its piece to its block from the step the piece goes up, in both cases of the feet: kept beside the feet as ("tie", line, at)
+        stated["tie", t["line"], float(t["at_m"])] = "fixed" if t.get("holds") == "stiff" else "pinned"
 
     def release(step_no: int, case: str, skip=()) -> None:
         for line in sorted((x for x in propped[case] if x not in skip), key=lambda x: rank[x]):
@@ -290,6 +300,7 @@ def order(s: Structure, book: Book, most_mm, plants=None) -> dict:
             step = {"pieces": lift, "taken_away": False, "year": year if phase is not None and stays and any(stays.get(x, {}).get("from") == phase for x in lift) else None,
                     "bears_on": [f"{x}'s foot" for x in feet] + [f"{b} ({mid})" for mid, _, _, b in met], "feet": feet,
                     "joins_made": [{"meeting": mid, "what": what, "piece": a, "with": b} for mid, what, a, b in met],
+                    "ties": [{"tie": t.get("id"), "to": t.get("to"), "piece": t["line"]} for t in ties if t["line"] in lift],
                     "shop": [m.get("id") for m in s.meetings if isinstance(m, dict) and m.get("made") == "shop" and all(j.get("line") in lift for j in m.get("joins") or [])],
                     "cases": {case: {**r[case], "propped": False, "prop_until": None} for case in FEET}}
             steps.append(step)
@@ -320,7 +331,7 @@ def order(s: Structure, book: Book, most_mm, plants=None) -> dict:
                                       "outside": sorted((x for x in up if x not in group), key=lambda x: rank[x])}
     return {"schema": SCHEMA, "of": s.name, "steps": steps, "never": never, "still_propped": {case: sorted(propped[case], key=lambda x: rank[x]) for case in FEET}, "to_the_end": to_the_end,
             "untried": untried, "tried_per_step": TRIED_PER_STEP, "most_movement_mm": most_mm,
-            "cases": {case: f"every joint stiff and {FEET_WORDS[case]}" for case in FEET}, "feet": len(s.feet), "feet_stated": len(stated),
+            "cases": {case: f"every joint stiff and {FEET_WORDS[case]}" for case in FEET}, "feet": len(s.feet), "feet_stated": feet_stated, "ties": len(ties),
             "chosen_by": "the fewest props with every foot a pin, step by step; ties by the fixed order"}
 
 
@@ -378,6 +389,8 @@ def step_words(n: int, st: dict, most_mm, steps_total: int = 0, stated: dict | N
         how = f", stated {' and '.join(holds)}" if holds else ""
         bears.append(f"on its foot{how}" if len(st["pieces"]) == 1 else f"on the feet of {_names(footed)}{how}")
     bears += [f"{JOINED.get(j['what'], 'joined to')} {j['with']} ({j['meeting']})" for j in st["joins_made"]]
+    for to in dict.fromkeys(t["to"] for t in st.get("ties") or []):
+        bears.append(f"tied to {to} ({', '.join(t['tie'] for t in st['ties'] if t['to'] == to)})")
     if stated is not None:
         c = st["cases"]["fixed"]
         said = f"stands ({'alone, ' if n == 1 else ''}moves {_mm(c['moves_mm'])}" + (f", more than the book's {most_mm:g} mm" if most_mm is not None and c["moves_mm"] > most_mm else "") + ")" if c["stands"] else "falls"
