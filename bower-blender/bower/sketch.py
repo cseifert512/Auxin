@@ -2,7 +2,7 @@
 
     python -m bower.sketch <folder> --out=<file.png> [--view=<id>] [--from=<azimuth,elevation>]
         [--about=<id>] [--note=<n>] [--phase=<id>] [--check=<id>] [--marks] [--stems=known|planned|bought] [--size=1400x900]
-        [--plain] [--plan] [--costs]
+        [--plain] [--plan] [--costs] [--unknown]
     python -m bower.sketch <folder> --turn=<n> --out=<stem> [--sheet] [the same choices]
     python -m bower.sketch <folder> --years --out=<stem> [--sheet] [the same choices]   one picture for each year, framed alike
     python -m bower.sketch <folder> --try=<n>[,<n>...] | --try='<command>' [--try=...] --out=<file or stem> [--sheet] [--years] [--wait=<s>|all] [the same choices]
@@ -41,9 +41,13 @@ there is one):
                  route in green as far as it covers in the year shown when slow, paler on to as
                  far as it covers when fast; where it has none, nothing is drawn or said
 
-What is painted is what needs the designer: no and unknown. Costs are painted only with --costs (the
-legend says how many notes say costs and that they are not painted), since nearly every curved rib
-costs something and orange all over hides the rest. With --check and --costs, costs are graded light
+What is painted is what needs the designer, as the short look (look --needs) draws the line: every no,
+and an unknown where its note offers a move with a command (a move at the table would answer it).
+The rest are counted in the legend: costs, painted with --costs, since nearly every curved rib costs
+something and orange all over hides the rest; unknowns nothing at the table can answer, painted with
+--unknown. Each numbered offer of a painted note gets a small numbered mark (the number take uses) at
+the note's place, else the middle of what it is about, listed under the picture (not with --marks,
+whose numbers are the notes' own). With --check and --costs, costs are graded light
 to dark by that check's own figure where its notes carry one, and the legend gives the two ends.
 With --plain nothing is painted: timber in its own colour, stems in bark, no outlines. With
 --plan the picture is straight down, with no perspective, a metre grid on the ground and north.
@@ -307,7 +311,34 @@ def _book(found: dict, check: str) -> str:
     return book if isinstance(book, str) and book in by_check else check
 
 
-def _paint(found: dict | None, phase: str | None, check: str | None, costs: bool = True) -> dict:
+def _commanded(note: dict) -> bool:
+    """Whether a note offers a move the table can make as it stands: one with a command."""
+    return any(isinstance(m, dict) and isinstance(m.get("command"), str) and m["command"] for m in note.get("moves") or [])
+
+
+def _answerable(found: dict | None, check: str | None = None) -> set:
+    """The things an unknown note is about that offers a move with a command (of `check` where given): the unknowns a move at the table would answer, as the short look (look --needs) keeps them."""
+    return {x for n in (found or {}).get("notes", []) if isinstance(n, dict) and n.get("says") == "unknown" and (check is None or n.get("check") == check) and _commanded(n)
+            for x in n.get("about", []) if isinstance(x, str)}
+
+
+def unknowns_unanswerable(found: dict | None, check: str | None = None) -> int:
+    """How many notes say unknown and offer no move with a command (of `check` where given): nothing to do about them at the table."""
+    return sum(1 for n in (found or {}).get("notes", []) if isinstance(n, dict) and n.get("says") == "unknown" and (check is None or n.get("check") == check) and not _commanded(n))
+
+
+def _quiet_unknowns(paint: dict, keep: set) -> dict:
+    """A paint with its unknowns left in the thing's own colour, but on the things in `keep`."""
+    return {thing: (entry if thing in keep else {**entry, "says": entry["says"].replace("u", QUIET_LETTER)}) for thing, entry in paint.items() if isinstance(entry, dict) and isinstance(entry.get("says"), str)}
+
+
+def _paint(found: dict | None, phase: str | None, check: str | None, costs: bool = True, unknown: bool = True) -> dict:
+    """What is painted: `_paint_all`, with an unknown painted only on a thing an unknown note offering a move with a command is about, unless `unknown`. A no always paints."""
+    paint = _paint_all(found, phase, check, costs)
+    return paint if unknown else _quiet_unknowns(paint, _answerable(found, check))
+
+
+def _paint_all(found: dict | None, phase: str | None, check: str | None, costs: bool = True) -> dict:
     """What is painted: one check's own paint, or every check's with the year's merged in; with costs painted only where `costs`, else no and unknown alone (fine as it is)."""
     found = found or {}
     by_check = found.get("paint_by_check") if isinstance(found.get("paint_by_check"), dict) else {}
@@ -485,11 +516,11 @@ def _planned(s: Structure, member: dict, phase: str | None) -> float | None:
 
 
 def build(s: Structure, found: dict | None = None, phase: str | None = None, check: str | None = None, stems: str = "known", plain: bool = False, cover: dict | None = None,
-          costs: bool = False) -> _Scene:
+          costs: bool = False, unknown: bool = False) -> _Scene:
     """Everything the sketch draws, for the year `phase` and the paint of `check` (all checks where None; nothing with `plain`); costs painted only where `costs`,
     graded by the check's own figure where a check is named. `cover` is the plants' voice's answer (voice.plants.json), whose plants.cover notes give each plant's route."""
     scene = _Scene()
-    paint = {} if plain else _paint(found, phase, check, costs)
+    paint = {} if plain else _paint(found, phase, check, costs, unknown)
     scene.grade = grade(found, check, paint) if costs and check is not None and not plain else None
     tones = (scene.grade or {}).get("tones") or {}
     if not plain:
@@ -1208,7 +1239,7 @@ def _fmt_figure(v: float) -> str:
     return f"{v:.0f}" if abs(v - round(v)) < 1e-9 else f"{v:.3g}"
 
 
-def legend_items(words: list, unpainted: str = "", graded: dict | None = None) -> list:
+def legend_items(words: list, unpainted="", graded: dict | None = None) -> list:
     """The legend's items, each (swatch, words): a swatch is a colour, a pair of colours (light to dark), or None (words alone)."""
     items = []
     for word in words:
@@ -1223,12 +1254,13 @@ def legend_items(words: list, unpainted: str = "", graded: dict | None = None) -
             items.append((SAID["costs"], f"costs: {graded['why']}"))
         else:
             items.append((TIMBER if word == "fine" else _word_colour(word), "fine (the timber's own colour)" if word == "fine" else word))
-    if unpainted:
-        items.append((None, unpainted))
+    for left in ([unpainted] if isinstance(unpainted, str) else unpainted or []):
+        if left:
+            items.append((None, left))
     return items
 
 
-def _legend(img, words: list, unpainted: str = "", graded: dict | None = None) -> "Image.Image":
+def _legend(img, words: list, unpainted="", graded: dict | None = None) -> "Image.Image":
     """A strip under the picture: the colours used, with their words; what is not painted, in words; costs graded, with the two ends and their figures. More rows where it is wider than the picture."""
     w, h = img.size
     measure, font = ImageDraw.Draw(img), _font(13)
@@ -1426,10 +1458,53 @@ def _about_camera(scene: _Scene, target, keep: set, size, bearing=None, fill: fl
     return sorted(out, key=lambda x: x[0])
 
 
+def _offer_words(offer: dict) -> str:
+    """An offered move in a line, as the short look lists it: what it is of where its words do not say, then its words to the end of their first sentence or colon."""
+    words = str(offer.get("words") or "")
+    about = offer.get("about") or []
+    named = "" if not about or any(a in words.split(":")[0] for a in about) else ", ".join(about[:3]) + ": "
+    first = re.split(r"(?<=[.:])\s", words, 1)[0].rstrip(":").rstrip(".")
+    return named + (first[:1].lower() + first[1:] if named else first)
+
+
+def _offer_marks(scene: _Scene, folder, found: dict | None, check: str | None, costs: bool, unknown: bool) -> list:
+    """A mark for each numbered offer (the number take uses) of a note that is painted: (n, place, word, its words), the place the note's `at`, else the middle of what it is about.
+    None where the notes are stale for the folder or not numbered, since the numbers would not be what take takes."""
+    found = found or {}
+    if not found.get("offers") or found.get("unnumbered") or (folder is not None and (Path(folder) / N.NOTES_FILE).exists() and not N.fresh(folder, found)):
+        return []
+    notes = found.get("notes", [])
+    keep = _answerable(found, check)
+
+    def painted(n: dict) -> bool:
+        if check is not None and n.get("check") != check:
+            return False
+        says = n.get("says")
+        return says == "no" or (says == "unknown" and (unknown or any(x in keep for x in n.get("about", [])))) or (says == "costs" and costs)
+    out = []
+    for offer in found["offers"]:
+        if not isinstance(offer, dict) or not offer.get("n"):
+            continue
+        mine = [notes[k] for k in offer.get("notes") or [offer.get("note")] if isinstance(k, int) and 0 <= k < len(notes) and isinstance(notes[k], dict) and painted(notes[k])]
+        if not mine:
+            continue
+        at = next((n["at"] for n in mine if isinstance(n.get("at"), list) and len(n["at"]) == 3), None)
+        if at is None:
+            pts = [p for n in mine for x in n.get("about", []) for p in scene.points.get(x, [])]
+            if not pts:
+                continue
+            pts = np.asarray(pts, dtype=float)
+            middle = (pts.min(axis=0) + pts.max(axis=0)) / 2.0
+            at = [float(c) for c in pts[int(np.argmin(np.linalg.norm(pts - middle, axis=1)))]]  # the point of it nearest its middle, so the mark is on it
+        out.append((offer["n"], at, N.worst(n.get("says") for n in mine), _offer_words(offer)))
+    return out
+
+
 def sketch(folder, size=(1400, 900), view: str | None = None, bearing: tuple | None = None, about: str | None = None,
            phase: str | None = None, check: str | None = None, marks: bool = False, note: int | None = None,
            s: Structure | None = None, found: dict | None = None, nth: int = 0, stems: str | None = None, plain: bool = False, plan: bool = False,
-           keep: dict | None = None, cover: dict | None = None, ghost: Structure | None = None, moved: set | None = None, also: str = "", costs: bool = False):
+           keep: dict | None = None, cover: dict | None = None, ghost: Structure | None = None, moved: set | None = None, also: str = "", costs: bool = False,
+           unknown: bool = False):
     """One picture of a folder, as the command draws it: (the image, its camera, what was said of the camera). `nth` picks the next least hidden bearing for --about.
 
     `keep`, where given, holds the camera, the figure and the ghosting chosen: given back filled where empty, and used as they are where filled, so that several
@@ -1457,14 +1532,18 @@ def sketch(folder, size=(1400, 900), view: str | None = None, bearing: tuple | N
         stems = "planned" if (marks and check == ROOM_CHECK) or of_note == ROOM_CHECK else "known"
     if stems not in STEMS:
         raise SketchError(f"--stems is one of {', '.join(STEMS)}, not {stems!r}")
-    scene = build(s, found, year, check, stems, plain=plain, cover=_cover(folder) if cover is None else cover, costs=costs)
+    scene = build(s, found, year, check, stems, plain=plain, cover=_cover(folder) if cover is None else cover, costs=costs, unknown=unknown)
     if moved is not None and not plain:
         _quiet(scene, moved)
     if ghost is not None:
         then_year = year if year in structure.phase_years(ghost) else None
         _ghost_of(scene, build(ghost, None, then_year, None, stems, plain=True, cover={}), moved if moved is not None else None)
-    painted = _painted(_paint(found, year, check, costs)) and not plain
-    hidden = 0 if costs or plain else costs_noted(found, check)
+    shown_paint = _paint(found, year, check, costs, unknown)
+    painted = _painted(shown_paint) and not plain
+    needs_none = painted and not any(set(str(e.get("says", ""))) & set("nu" + ("c" if costs else "")) for e in shown_paint.values() if isinstance(e, dict))
+    costs_left = 0 if costs or plain else costs_noted(found, check)
+    unknowns_left = 0 if unknown or plain else unknowns_unanswerable(found, check)
+    offers = [] if plain or marks or note is not None else _offer_marks(scene, folder, found, check, costs, unknown)
     abouts = about.split(",") if about else []
     for one in abouts:
         if one not in scene.points:
@@ -1532,11 +1611,20 @@ def sketch(folder, size=(1400, 900), view: str | None = None, bearing: tuple | N
         scene.ghost = [g | (o == bid) for g, o in zip(scene.ghost, scene.owners)]
     img = draw(scene, cam, s, plan=plan)
     gone = _labels(img, cam, [(n, at, word) for n, at, word, _ in shown])[0] if marks else []
-    _caption(img, _caption_text(s, folder, found, year, check, painted, scene, fig is not None, stems, plain, plan, costs) + (f"; {pair[0]} dark, {pair[1]} light" if pair else "")
+    if offers:
+        gone = _labels(img, cam, [(n, at, word) for n, at, word, _ in offers])[0]
+    words_said = _caption_text(s, folder, found, year, check, painted, scene, fig is not None, stems, plain, plan, costs)
+    if needs_none and check is None:
+        words_said = words_said.replace("what needs you (no and unknown)", "what needs you (no and unknown), and nothing here does", 1)
+    _caption(img, words_said + (f"; {pair[0]} dark, {pair[1]} light" if pair else "")
              + "".join(f"; seen through {bid} from behind it: {bid} drawn faint" for bid in behind) + also)
-    if painted or hidden:
+    if painted or costs_left or unknowns_left:
         words = ["fine"] + (["costs"] if costs else []) + ["no", "unknown"] + (["measure"] if any(w == "measure" for _, _, w, _ in shown) else [])
-        img = _legend(img, words, f"costs: {hidden} note{'' if hidden == 1 else 's'}, not painted (--costs)" if hidden else "", scene.grade)
+        left = ([f"costs: {costs_left} note{'' if costs_left == 1 else 's'}, not painted (--costs)"] if costs_left else []) + \
+               ([f"unknown with nothing to do at the table: {unknowns_left} note{'' if unknowns_left == 1 else 's'}, not painted (--unknown)"] if unknowns_left else [])
+        img = _legend(img, words, left, scene.grade)
+    if offers:
+        img = _strip(img, [(n, word, text) for n, _, word, text in offers], gone)
     if marks:
         img = _strip(img, [(n, word, _lead(text, abouts[0] if len(abouts) == 1 else None)) for n, _, word, text in shown] + _placeless(s, found, about, check), gone)
     return img, cam, f"{said}, {('year ' + str(structure.phase_years(s).get(year))) if year else 'no phases'}"
@@ -1893,7 +1981,7 @@ def main(argv) -> int:
         if a.startswith("--try="):
             value = a[len("--try="):].strip()
             trying += [x.strip() for x in value.split(",")] if re.fullmatch(r"\d+(\s*,\s*\d+)*", value) else [value]
-    known = {"out", "view", "from", "about", "phase", "check", "marks", "size", "turn", "sheet", "note", "stems", "plain", "plan", "years", "try", "wait", "costs"}
+    known = {"out", "view", "from", "about", "phase", "check", "marks", "size", "turn", "sheet", "note", "stems", "plain", "plan", "years", "try", "wait", "costs", "unknown"}
     wrong = sorted(set(opts) - known)
     if len(args) != 1 or "out" not in opts or wrong:
         print(__doc__.split("\n\n")[1] if not wrong else f"bower.sketch does not know {', '.join('--' + w for w in wrong)}.")
@@ -1914,7 +2002,7 @@ def main(argv) -> int:
                 note = int(opts["note"])
             except ValueError:
                 raise SketchError(f"--note is the number of a note as the marks number them, not {opts['note']!r}") from None
-        choices = {"about": opts.get("about") or None, "phase": opts.get("phase") or None, "check": opts.get("check") or None, "marks": "marks" in opts, "note": note, "stems": opts.get("stems") or None, "plain": "plain" in opts, "plan": "plan" in opts, "costs": "costs" in opts}
+        choices = {"about": opts.get("about") or None, "phase": opts.get("phase") or None, "check": opts.get("check") or None, "marks": "marks" in opts, "note": note, "stems": opts.get("stems") or None, "plain": "plain" in opts, "plan": "plan" in opts, "costs": "costs" in opts, "unknown": "unknown" in opts}
         Path(opts["out"]).parent.mkdir(parents=True, exist_ok=True)  # a folder for the picture, where it is not there yet
         if "try" in opts:
             if not trying or any(not x for x in trying):

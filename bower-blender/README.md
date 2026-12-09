@@ -761,8 +761,12 @@ grid with north marked.
 
 **What a painted picture paints.** Nearly every curved rib costs something, so a picture
 painted by everything was orange all over and hid what needed the designer. By default a
-painted picture paints only no and unknown, and its legend counts the rest ("costs: 61
-notes, not painted (--costs)"). `--costs` paints them; with one check named as well
+painted picture paints what the short look prints: every no, and an unknown only where
+its note offers a move the table can take. Its legend counts the rest ("costs: 26 notes,
+not painted (--costs)"; "unknown with nothing to do at the table: 42 notes, not painted
+(--unknown)"). Each numbered offer of a painted note gets a small mark with the number
+`take` uses, listed under the picture ("3 Take R2 away at Year 10"), so the picture and
+the moves are one thing. `--costs` paints the costs; with one check named as well
 (`--check=making.laminate --costs`) they run light to dark by that check's own figure and
 the legend gives both ends ("glue lines: 37 (A.NE) to 187 (B.W.2)"). In a year's picture
 each trained stem is drawn at that year's thickness where the plants' voice gives one

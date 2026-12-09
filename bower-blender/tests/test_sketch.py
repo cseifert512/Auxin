@@ -373,7 +373,7 @@ COSTLY = {"checks": [{"id": "making.laminate", "asks": "Can our line laminate it
                              "timber.meet": {"R.B": {"step_m": 0.1, "says": "u" * 40}}},
           "notes": [{"check": "making.laminate", "about": ["R.A"], "says": "costs", "text": "made up", "figures": {"glue_lines": 40, "deep": {"count": 9}}},
                     {"check": "making.laminate", "about": ["R.B"], "says": "costs", "text": "made up", "figures": {"glue_lines": 120, "deep": {"count": 9}}},
-                    {"check": "timber.meet", "about": ["R.B"], "says": "unknown", "text": "made up"}]}
+                    {"check": "timber.meet", "about": ["R.B"], "says": "unknown", "text": "made up", "moves": [{"do": "meet", "command": "python -m bower.table meet x MT.1 bolted", "words": "State it bolted."}]}]}
 
 
 def test_costs_are_not_painted_unless_asked_and_an_unknown_is_not_hidden_under_one():
@@ -406,6 +406,31 @@ def test_costs_with_a_check_are_graded_light_to_dark_by_its_own_figure():
     flat = {**COSTLY, "notes": [dict(n, figures={"deep": {"count": 9}}) for n in COSTLY["notes"]]}
     assert "no figure that differs" in sketch.build(s, flat, "y0", check="making.laminate", costs=True).grade["why"]
     assert sketch.build(s, COSTLY, "y0", check="making.laminate").grade is None  # graded only with --costs
+
+
+def test_an_unknown_is_painted_only_where_a_move_at_the_table_would_answer_it_and_its_offer_is_marked():
+    s, _ = sketch._read(WILLOWS)
+    found = {"checks": [{"id": "making.twist", "asks": "Does it twist?", "book": None}, {"id": "timber.meet", "asks": "Do they meet?", "book": None}],
+             "paint": {"R.A": {"step_m": 0.1, "says": "u" * 40}, "R.B": {"step_m": 0.1, "says": "u" * 40}},
+             "notes": [{"check": "making.twist", "about": ["R.A"], "says": "unknown", "text": "Only the maker's figures settle it."},
+                       {"check": "timber.meet", "about": ["R.B"], "says": "unknown", "text": "made up", "at": [1.2, 0.0, 2.2096],
+                        "moves": [{"do": "meet", "command": "python -m bower.table meet x MT.1 bolted", "words": "State what this meeting is: bolted, made up."}]},
+                       {"check": "making.twist", "about": ["R.B"], "says": "unknown", "text": "made up", "moves": [{"do": "ease", "words": "Ease it, in words only."}]}],
+             "offers": [{"n": 1, "note": 1, "notes": [1], "command": "python -m bower.table meet x MT.1 bolted", "words": "State what this meeting is: bolted, made up.", "check": "timber.meet", "about": ["R.B"]}]}
+    quiet = sketch.build(s, found, "y0")
+    assert colours_of(quiet, "R.A") == {sketch.TIMBER} and tuple(sketch.SAID["unknown"]) in colours_of(quiet, "R.B")
+    assert tuple(sketch.SAID["unknown"]) in colours_of(sketch.build(s, found, "y0", unknown=True), "R.A")  # --unknown paints them all
+    assert sketch.unknowns_unanswerable(found) == 2 and sketch.unknowns_unanswerable(found, "timber.meet") == 0
+    (n, at, word, text), = sketch._offer_marks(quiet, None, found, None, False, False)
+    assert (n, at, word, text) == (1, [1.2, 0.0, 2.2096], "unknown", "R.B: state what this meeting is"), text
+    assert sketch._offer_marks(quiet, None, found, "making.twist", False, False) == []  # only offers of painted notes
+    assert sketch._offer_marks(quiet, None, {**found, "unnumbered": True}, None, False, False) == []
+    no = {**found, "notes": [dict(found["notes"][1], says="no", at=None)]}
+    no["offers"] = [dict(found["offers"][0], note=0, notes=[0])]
+    (_, at, word, _), = sketch._offer_marks(sketch.build(s, no, "y0"), None, no, None, False, False)
+    assert word == "no" and len(at) == 3  # no place of its own: the middle of what it is about
+    items = sketch.legend_items(["fine", "no", "unknown"], ["unknown with nothing to do at the table: 2 notes, not painted (--unknown)"])
+    assert items[-1][1].startswith("unknown with nothing to do at the table: 2 notes")
 
 
 def test_a_picture_into_a_folder_not_there_makes_the_folder():
