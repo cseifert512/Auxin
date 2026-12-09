@@ -207,6 +207,55 @@ def test_cover_as_a_share_is_held_against_the_cable_s_own_length():
     assert "x: a share of its length is from 0% to 100%, not 150%" in said and "y: only a want of cover can be a share (of the cable's or line's own length)" in said
 
 
+def hides(eye, floor, june, january, year="y2"):
+    leaves = {"midsummer": june, "midwinter": january} if june is not None else {"midsummer": None, "midwinter": None}
+    return {"check": "grown.hides", "about": ["WALL", eye], "says": "fine", "measure": True, "text": "Words.",
+            "figures": {"from": eye, "block": "WALL", "hidden_share_by_year": {year: floor}, "hidden_with_leaves_by_year": {year: leaves}, "hidden_by_timber_by_year": {year: floor}}}
+
+
+def walled(*want_list):
+    s = frame(*want_list)
+    s.blocks = [{"id": "WALL", "at": [0.0, 3.0], "size": [6.0, 0.3], "turned": 0, "height_m": 3.0}]
+    return s
+
+
+def test_hidden_a_floor_reaching_it_is_fine_a_guess_short_is_no_a_guess_reaching_it_is_unknown():
+    w = want("screen", "hidden", "WALL", "y2", least=0.6)
+    fine = one(walled(w), [hides("PL.1", 0.62, 0.9, 0.7), hides("view:front", 0.65, 0.8, 0.7)])["screen"]
+    assert fine["says"] == "fine" and "held: the floor alone reaches it" in fine["text"], fine["text"]
+    no = one(walled(w), [hides("PL.1", 0.2, 0.64, 0.41), hides("view:front", 0.3, 0.9, 0.8)])["screen"]
+    assert no["says"] == "no" and "not by the one grown run: from PL.1 in January falls short" in no["text"], no["text"]
+    assert "from PL.1: 64% in June, 41% in January, at least 20% by timber and stems alone" in no["text"]
+    maybe = one(walled(w), [hides("PL.1", 0.2, 0.9, 0.7)])["screen"]
+    assert maybe["says"] == "unknown" and "the one grown run suggests it would hold; a scenario on provisional assumptions, so not shown" in maybe["text"], maybe["text"]
+    bare = one(walled(w), [hides("PL.1", 0.2, None, None)])["screen"]
+    assert bare["says"] == "unknown" and "only the floor is known" in bare["text"]
+    over = one(walled(want("open", "hidden", "WALL", "y2", most=0.5)), [hides("PL.1", 0.55, 0.9, 0.7)])["open"]
+    assert over["says"] == "no" and "even by the floor (from PL.1)" in over["text"], over["text"]
+    assert one(walled(want("open", "hidden", "WALL", "y2", most=0.95)), [hides("PL.1", 0.2, 0.9, 0.7)])["open"]["says"] == "unknown"  # never fine on a guess
+
+
+def test_hidden_with_no_grown_run_says_the_plants_own_words_on_growing_it():
+    said = {"check": "grown.hides", "about": ["WALL"], "says": "unknown", "text": "No grown run for this folder, so nothing says what the grown planting hides or shades. Grow it: node drawings-in-code/table/grow.mjs work/frame.", "figures": {}}
+    got = one(walled(want("screen", "hidden", "WALL", "y2", least=0.6)), [said])["screen"]
+    assert got["says"] == "unknown" and "the plants' voice says: No grown run for this folder" in got["text"] and "Grow it: node drawings-in-code/table/grow.mjs" in got["text"], got["text"]
+    assert any(p.startswith("x: hidden is a share of the neighbour's face") for p in wants.problems(walled(want("x", "hidden", "WALL", "y2", least=60))))
+    assert "y: there is no block 'NOPE' in the structure" in wants.problems(walled(want("y", "hidden", "NOPE", "y2", least=0.6)))
+
+
+def test_shade_by_a_year_takes_the_grown_leaves_by_the_same_rule_beside_the_timber_floor():
+    grown = lambda share: {"check": "grown.shade", "about": ["PL.1"], "says": "fine", "measure": True, "text": "Words.",  # noqa: E731
+                           "figures": {"place": "PL.1", "afternoon_shaded_share_with_leaves_by_year": {"y2": share}, "afternoon_shaded_share_without_leaves_by_year": {"y2": 0.2}}}
+    sun = {**SUN, "figures": {**SUN["figures"], "by_phase": {"y2": {"afternoon_shaded_share": 0.18, "hours_midsummer": 10.0}}}}
+    s = frame(want("shady", "shade", "PL.1", "y2", least=0.5))
+    short = one(s, [sun, grown(0.4)])["shady"]
+    assert short["says"] == "no" and "not by the one grown run: with the grown leaves falls short" in short["text"] and "The timber alone shades 18%" in short["text"] and "with the grown leaves 40% by the one grown run (20% without them)" in short["text"], short["text"]
+    assert one(s, [sun, grown(0.7)])["shady"]["says"] == "unknown"
+    assert "suggests it would hold" in one(s, [sun, grown(0.7)])["shady"]["text"]
+    assert one(frame(want("shady", "shade", "PL.1", "y2", least=0.1)), [sun, grown(0.7)])["shady"]["says"] == "fine"  # the timber floor alone reaches it
+    assert one(s, [sun])["shady"]["says"] == "unknown" and "grown" not in one(s, [sun])["shady"]["text"]  # no grown figure: as before
+
+
 if __name__ == "__main__":
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
     for name, fn in tests:

@@ -659,6 +659,17 @@ such figure are gathered unranked and said to be; where nothing offered helps it
 Nothing ever offers changing the want. A want of cover given as a percent (`"as":
 "share"`) is judged against the cable's own length, so 100% is to its end.
 
+`hidden` is what a screen is for: "hidden of wall, at least 60% by year 5". It is judged
+from a grown run (`grown.hides`, the plants' voice) across every place or view the
+neighbour is seen from and in June and in January, the worst deciding, and the words give
+each ("from PL.1: 64% in June, 41% in January, at least 20% by timber and stems alone").
+What may be said follows what the figures are: the floor alone reaching the wanted figure
+is fine; the run's guess falling short is no, "not by the one grown run"; the guess
+reaching it is unknown, "the one grown run suggests it would hold", and never fine, since
+one run on provisional assumptions is a scenario. A want of shade by a year uses the grown
+run's figure with leaves the same way, beside the timber-alone floor. Where the folder
+has not been grown, or has changed since, the want says so and how to grow it.
+
 **Trying before making.** `try <folder> <n> [<n> ...]` (or quoted commands) makes the moves
 on a scratch copy, looks, prints what would change in what the checks say and then the
 measures that would move, before and after, and throws the copy away: the folder is the

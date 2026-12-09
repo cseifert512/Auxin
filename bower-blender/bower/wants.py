@@ -85,6 +85,8 @@ WHAT = {
               "reads": "how near the structure comes to it (nearest apart_m, or 0 where anything enters)"},
     "hold-down": {"check": "standing.feet", "voice": "standing", "of": "foot", "unit": "kN",
                   "reads": "how hard the foot must be held down at most (down_kn)"},
+    "hidden": {"check": "grown.hides", "voice": "plants", "of": "block", "unit": "share", "by": True,
+               "reads": "the share of the neighbour's face hidden from each eye by a year, from one grown run: with leaves in June and in January (a guess), by timber and stems alone (a floor)"},
     "flowerless-months": {"check": "gives.calendar", "voice": "gives", "of": "structure", "unit": "months",
                           "reads": "months of the year with nothing in flower (months_nothing_in_flower)"},
 }
@@ -183,7 +185,9 @@ def _faults(s: Structure, want, seen: set = frozenset()) -> list[str]:
             out.append("only a want of cover can be a share (of the cable's or line's own length)")
         elif any(_num(v) and not 0.0 <= v <= 1.0 for v in (least, most)):
             out.append(f"a share of its length is from 0% to 100%, not {', '.join(f'{v * 100:g}%' for v in (least, most) if _num(v) and not 0.0 <= v <= 1.0)}")
-    if unit == "share" and any(_num(v) and not 0.0 <= v <= 1.0 for v in (least, most)):
+    if unit == "share" and what == "hidden" and any(_num(v) and not 0.0 <= v <= 1.0 for v in (least, most)):
+        out.append(f"hidden is a share of the neighbour's face, from 0% to 100%, not {', '.join(f'{v * 100:g}%' for v in (least, most) if _num(v) and not 0.0 <= v <= 1.0)}")
+    elif unit == "share" and any(_num(v) and not 0.0 <= v <= 1.0 for v in (least, most)):
         out.append(f"{what} is a share of the afternoon, from 0% to 100%, not {', '.join(f'{v * 100:g}%' for v in (least, most) if _num(v) and not 0.0 <= v <= 1.0)}")
     if want.get("note") is not None and not isinstance(want.get("note"), str):
         out.append("its note is words, or left out")
@@ -652,9 +656,87 @@ def offered(want: dict, reading, notes: list) -> tuple[str, list]:
     return f"Nothing offered would {down}.", []
 
 
+# --- what one grown run says: a floor that may settle it, a guess that may only say no -----------
+
+GROWN_SHADE = "grown.shade"
+GUESS_WORDS = "a scenario on provisional assumptions, so not shown"
+
+
+def _by_guess(want: dict, floors: list, guesses: list) -> tuple[str, str]:
+    """The rule for one grown run: (says, verdict). `floors` and `guesses` are (who, value): a floor reaching what is wanted is fine; a floor past a most is no;
+    a guess falling short is no, "not by the one grown run", naming who fell short; a guess reaching it is unknown, never fine."""
+    least, most = want.get("least"), want.get("most")
+    past = [w for w, v in floors if most is not None and v > most + EPS]
+    if past:
+        return "no", f"not held, even by the floor ({', '.join(past)})"
+    if floors and most is None and all(v >= least - EPS for _, v in floors):
+        return "fine", "held: the floor alone reaches it"
+    if not guesses:
+        return "unknown", "not known: only the floor is known, and it does not settle it"
+    short = [w for w, v in guesses if (least is not None and v < least - EPS) or (most is not None and v > most + EPS)]
+    if short:
+        return "no", f"not by the one grown run: {', '.join(short)} {'falls' if len(short) == 1 else 'fall'} {'short' if least is not None and most is None else 'outside it'}"
+    return "unknown", f"the one grown run suggests it would hold; {GUESS_WORDS}"
+
+
+def _grown_unknown(notes: list, check: str, thing: str) -> str | None:
+    """The plants' own words where they give no figures for a thing (no run, or a stale one): their note's text, how to grow it included."""
+    said = next((n for n in notes if n.get("check") == check and n.get("says") == "unknown" and not n.get("figures") and (thing in (n.get("about") or []) or not n.get("about"))), None)
+    return str(said.get("text") or "").strip().rstrip(".") if said else None
+
+
+def _hidden(s, want, mine):
+    thing, by = want["of"], want["by"]
+    rows = [n for n in mine if isinstance(n.get("figures"), dict) and (n["figures"].get("block") == thing)]
+    if not rows:
+        said = _grown_unknown(mine, "grown.hides", thing)
+        return f"the plants' voice says: {said}" if said else f"grown.hides said nothing of {thing}"
+    floors, guesses, words = [], [], []
+    for n in rows:
+        f = n["figures"]
+        eye = f.get("from") or ((n.get("about") or [None, "?"]) + [None])[1]
+        floor = (f.get("hidden_share_by_year") or {}).get(by)
+        leaves = (f.get("hidden_with_leaves_by_year") or {}).get(by)
+        if not _num(floor) and not isinstance(leaves, dict):
+            continue
+        said = []
+        if isinstance(leaves, dict):
+            for season, month in (("midsummer", "June"), ("midwinter", "January")):
+                if _num(leaves.get(season)):
+                    guesses.append((f"from {eye} in {month}", float(leaves[season])))
+                    said.append(f"{_fmt(leaves[season], 'share')} in {month}")
+        if _num(floor):
+            floors.append((f"from {eye}", float(floor)))
+            said.append(f"at least {_fmt(floor, 'share')} by timber and stems alone")
+        words.append(f"from {eye}: {', '.join(said)}")
+    if not words:
+        return f"grown.hides gives no figure for {thing}{_year(s, by)}"
+    says, verdict = _by_guess(want, floors, guesses)
+    lo = min((v for _, v in floors), default=0.0)
+    return {"lo": lo, "hi": 1.0, "judged": (says, verdict), "at": None, "guess_low": min((v for _, v in guesses), default=None),
+            "words": f"{_year(s, by).strip()} {thing} is hidden {'; '.join(words)}",
+            "caveat": "with leaves is a guess from one grown run (each leaf a disc of the library's size); timber and stems alone are a floor"}
+
+
+def _with_leaves(s, want: dict, reading, notes: list):
+    """Shade of a place by a year, where the plants' grown.shade gives that year's figure with leaves: judged by the one-grown-run rule beside the timber-alone floor, both said."""
+    if isinstance(reading, str) or want.get("by") is None:
+        return reading
+    note = next((n for n in notes if n.get("check") == GROWN_SHADE and isinstance(n.get("figures"), dict) and n["figures"].get("place") == want["of"]), None)
+    f = note["figures"] if note else {}
+    guess = (f.get("afternoon_shaded_share_with_leaves_by_year") or {}).get(want["by"])
+    if not _num(guess):
+        return reading
+    bare = (f.get("afternoon_shaded_share_without_leaves_by_year") or {}).get(want["by"])
+    says, verdict = _by_guess(want, [("the timber alone", reading["lo"])], [("with the grown leaves", float(guess))])
+    more = f"; with the grown leaves {_fmt(guess, 'share')} by the one grown run" + (f" ({_fmt(bare, 'share')} without them)" if _num(bare) else "")
+    return {**reading, "judged": (says, verdict), "words": reading["words"] + more,
+            "caveat": reading["caveat"] + "; with leaves is a guess from one grown run (each leaf a disc of the library's size)"}
+
+
 READ = {"cover": _cover, "sun": lambda s, w, m: _sun(s, w, m, False), "shade": lambda s, w, m: _sun(s, w, m, True), "glue-lines": _glue,
         "moves": lambda s, w, m: _living(s, w, m, False), "hums": lambda s, w, m: _living(s, w, m, True), "largest-piece": _travel,
-        "clear-height": _clear, "apart": _apart, "hold-down": _feet, "flowerless-months": _calendar}
+        "clear-height": _clear, "apart": _apart, "hold-down": _feet, "flowerless-months": _calendar, "hidden": _hidden}
 
 
 def _waiting(kind: dict, notes: list) -> str:
@@ -693,6 +775,8 @@ def check(s: Structure, notes: list, folder=None) -> tuple[list, list, dict]:
         unit = kind["unit"]
         if want.get("as") == "share":  # cover as a share of its own length
             reading, unit = _as_share(want, reading), "share"
+        if want["what"] == "shade":
+            reading = _with_leaves(s, want, reading, notes)
         head = f"{wid} ({want['what']} of {want['of']}, {_wanted(want, unit)}{' of its length' if want.get('as') == 'share' else ''}{_year(s, want.get('by'))})"
         carried = []
         if isinstance(reading, str):
@@ -700,6 +784,8 @@ def check(s: Structure, notes: list, folder=None) -> tuple[list, list, dict]:
         else:
             says = _judge(reading["lo"], reading["hi"], want)
             verdict = {"fine": "held", "no": "not held"}.get(says)
+            if reading.get("judged"):  # judged by the one-grown-run rule: its own word and verdict
+                says, verdict = reading["judged"]
             if verdict is None:
                 band = reading.get("band")
                 edges = [x for x in (want.get("least"), want.get("most")) if x is not None]
@@ -713,6 +799,8 @@ def check(s: Structure, notes: list, folder=None) -> tuple[list, list, dict]:
                        "low": None if math.isinf(reading["lo"]) else round(reading["lo"], 6), "high": None if math.isinf(reading["hi"]) else round(reading["hi"], 6)}
             if reading.get("band"):
                 figures["band"] = [round(x, 6) for x in reading["band"]]
+            if reading.get("guess_low") is not None:
+                figures["guess_low"] = round(reading["guess_low"], 6)
             if want.get("as") == "share" and _num(reading.get("length")):
                 figures["length_m"] = round(reading["length"], 4)
             at = reading.get("at")
