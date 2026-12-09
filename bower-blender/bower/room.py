@@ -480,7 +480,7 @@ def _clashes(s: Structure, folder=None) -> dict:
         cable_runs[cid] = run
 
     # where two members are meant to meet: at a bond, and where one starts from the member it grows on from
-    meets = {}
+    meets, on_timber = {}, {}  # on_timber: (stem, timber) -> where along the stem a bond holds it to that timber
     for bond in s.bonds:
         if not isinstance(bond, dict):
             continue
@@ -494,6 +494,8 @@ def _clashes(s: Structure, folder=None) -> dict:
             (a, at_a), (b, at_b) = stems
             reach = (sizes.get(a, 0.0) + sizes.get(b, 0.0)) / 2000.0 / max(math.sin(math.radians(record["angle_deg"])), 0.1) + STEP_M
             meets.setdefault(frozenset((a, b)), []).append((bond["id"], {a: at_a, b: at_b}, reach))
+        elif len(stems) == 1:
+            on_timber.setdefault((stems[0][0], next(end["line"].id for end in ends if "line" in end)), []).append(stems[0][1])
         if record["gap_mm"] is not None and record["gap_mm"] < -TOUCH_M * 1000.0:
             about = [bond["id"]] + [end["member"]["id"] if "member" in end else end["line"].id for end in ends]
             notes.append(N.note(CHECK, about, "no", f"The two it joins would pass {-record['gap_mm']:.0f} mm into each other on the day they go in, at the thickness of their stock, so they cannot both be put where the design has them.", {"gap_mm": record["gap_mm"]}, moves=[{"words": "Stand one of them further off its face (gap_m), by the gap, so that it lies over the other where they cross."}], phase=planted))
@@ -534,7 +536,15 @@ def _clashes(s: Structure, folder=None) -> dict:
                 continue
             if _boxes_apart(box, line_boxes[lid]) >= r - TOUCH_M + slack + sampled[lid][2]:  # the whole stem is clear of the whole timber
                 continue
-            deepest, i = _into_line(points, line, STEP_M, r - TOUCH_M + slack, sampled[lid], point_stretches)
+            if (mid, lid) in on_timber:  # bonded to this timber: meant to meet it there, and told of it only elsewhere
+                reach = math.hypot(line.width, line.depth) / 2.0 + r + STEP_M
+                idx = [k for k, (a, _) in enumerate(run) if all(abs(a - at) > reach for at in on_timber[(mid, lid)])]
+                if not idx:
+                    continue
+                deepest, i = _into_line([points[k] for k in idx], line, STEP_M, r - TOUCH_M + slack, sampled[lid])
+                i = None if i is None else idx[i]
+            else:
+                deepest, i = _into_line(points, line, STEP_M, r - TOUCH_M + slack, sampled[lid], point_stretches)
             if deepest + r > TOUCH_M:
                 clashes.append((lid, run[i][0], (deepest + r) * 1000.0, "line", None))
         for cid, crun in cable_runs.items():
@@ -602,7 +612,7 @@ def check(s: Structure, folder=None, tried: bool = True) -> tuple[list, list, di
     folder = s.name if folder is None else folder
     worked = _clashes(s, folder)
     members, meets, found = worked["members"], worked["meets"], worked["found"]
-    notes = list(worked["notes"])
+    notes = []  # a bond whose two would pass into each other when tied is told by room.bonds, below
     counts = {word: 0 for word in N.SAYS}
     years = structure.phase_years(s)
     order = {mid: n for n, mid in enumerate(members)}
@@ -742,4 +752,506 @@ def check(s: Structure, folder=None, tried: bool = True) -> tuple[list, list, di
                 notes.append(N.note(CHECK, mid, "unknown", f"From year {until} {mid} has no timber along it: {along} is taken away then. What then holds it up is not this check's to say.",
                                     {"line": along, "until": until}, phase=gone))
     checks = [{"id": CHECK, "asks": ASKS, "book": None, "stems": counts}] if members else []
+    for more in (_bonds_check, _spans_check):  # whether each bond's two come together, and whether each span runs clear
+        more_checks, more_notes = more(s, folder, worked, tried)
+        checks, notes = checks + more_checks, notes + more_notes
+    for n in notes:  # who must answer: a stem with no timber left under it waits on whether something holds it; all else the table can change
+        n.setdefault("waits_on", "engineer" if n["check"] == CHECK and "until" in n["figures"] else "designer")
     return checks, notes, {}
+
+
+# --- whether each bond's two come together, and whether each span runs clear -------------------------------------------
+
+BONDS = "room.bonds"
+BONDS_ASK = "Do the two things each bond joins come together where it says, at the thickness each has when it is tied and at the thickness asked by its last step?"
+SPANS = "room.spans"
+SPANS_ASK = "Does each cable spanned through the air run clear of every timber and stem between its ends?"
+LOOK_TRIES = "A look (python -m bower.table look) tries the cures and offers those that pass."
+GAP_MOST_M = 0.5  # how far off its face a stem's gap (gap_m) is tried, to bring a bond's two together. A choice of this tool
+GAP_STEP_M = 0.01  # the steps it is tried in, before the touch is found exactly between two of them
+SPAN_END_MOST_M = 0.5  # how far along its timber, either way, a span's end is tried moved to clear what it runs through. A choice of this tool
+SPAN_END_STEP_M = 0.02  # the steps it is tried in
+
+
+def _phase_ends(s: Structure, bond: dict, ends: list) -> tuple:
+    """The phase a bond is tied in and the phase of its last step: its plan's first and last, or, where it has none, the year of planting and the latest phase its stems are to reach their thickness by."""
+    years = structure.phase_years(s)
+    plan = [step.get("by") for step in bond.get("plan") or [] if isinstance(step, dict) and step.get("by") in years]
+    if plan:
+        return min(plan, key=years.get), max(plan, key=years.get)
+    planted = next((p for p, y in years.items() if y == 0), None)
+    bys = [end["member"].get("counts", {}).get("by") for end in ends if "member" in end and isinstance(end["member"].get("counts"), dict)]
+    bys = [b for b in bys if b in years]
+    return planted, (max(bys, key=years.get) if bys else None)
+
+
+def _thick_at(s: Structure, member: dict, phase, last: bool) -> tuple:
+    """A stem's thickness in a bond's phase, in mm, and what it is in words: at the bond's last step the thickness asked of it; when it is tied its stock's, unless the
+    thickness asked is due by then. (None, words) where neither is said."""
+    years = structure.phase_years(s)
+    asked, stock = _diameter(member), structure.stock_diameter_mm(s, member)
+    by = member["counts"].get("by") if isinstance(member.get("counts"), dict) else None
+    due = asked is not None and (last or (phase in years and by in years and years[phase] >= years[by]))
+    if due:
+        return asked, ("asked", asked, by)
+    if stock is not None:
+        return stock, ("stock", stock, None)
+    return (asked, ("asked", asked, by)) if asked is not None else (None, ("none", None, None))
+
+
+def _thick_words(names: list, said: list, ends: list, phase) -> str:
+    """The thickness of a bond's stems in one of its phases, in words: "both at their stock's 30 mm", "LM.4 at the 80 mm asked of it", ..."""
+    stems = [(n, w) for n, w, end in zip(names, said, ends) if "member" in end]
+
+    def one(w, many: bool) -> str:
+        kind, mm, by = w
+        when = f" by {by}" if by and by != phase else ""
+        return f"at their stock's {mm:g} mm" if kind == "stock" and many else f"at its stock's {mm:g} mm" if kind == "stock" else (f"at the {mm:g} mm asked of {'them' if many else 'it'}{when}")
+
+    if len(stems) == 2 and stems[0][1] == stems[1][1]:
+        return "both " + one(stems[0][1], True)
+    return " and ".join(f"{n} {one(w, False)}" for n, w in stems)
+
+
+def _gap_m(s: Structure, joins: list, ends: list, sizes: list, members: dict | None = None) -> float:
+    """How far apart the barks of a bond's two are, at its stations and these thicknesses (mm, None for a timber): bark to bark, or bark to the timber's face. Below nothing where they pass into each other.
+    `members` gives a stem as changed in a trial, by its id."""
+    centres = []
+    for j, end, d in zip(joins, ends, sizes):
+        if "member" in end:
+            member = (members or {}).get(end["member"]["id"], end["member"])
+            centres.append((structure._stem(s, member)[0](j["at_m"], d)[0], d / 2000.0))
+    if len(centres) == 2:
+        return math.dist(centres[0][0], centres[1][0]) - centres[0][1] - centres[1][1]
+    line = next(end for end in ends if "line" in end)
+    return structure.off_section(centres[0][0], line["station"], line["line"]) - centres[0][1]
+
+
+def _nearest_stations(s: Structure, joins: list, ends: list, sizes: list) -> tuple:
+    """Where a bond's two come nearest, at these thicknesses: (gap in metres, the two distances along). Searched along all of each, every STEP_M, then closer round the nearest."""
+    stems = [(n, end["member"]) for n, end in enumerate(ends) if "member" in end]
+    runs = {n: [(a, p) for a, p, _ in structure.stem_points(s, m, sizes[n], STEP_M)] for n, m in stems}
+    best = (math.inf, None)
+    if len(stems) == 2:
+        (na, _), (nb, _) = stems
+        for a, p in runs[na]:
+            d, b = _nearest(p, runs[nb])
+            if d < best[0]:
+                best = (d, (a, b))
+        if best[1] is None:
+            return best
+        gap = best[0] - (sizes[na] + sizes[nb]) / 2000.0
+        return gap, best[1]
+    n, member = stems[0]
+    k = 1 - n
+    line = ends[k]["line"]
+    stations = list(line.path.stations(STEP_M))
+    along = [0.0]
+    for st0, st1 in zip(stations, stations[1:]):
+        along.append(along[-1] + math.dist(st0.point, st1.point))
+    for a, p in runs[n]:
+        for b, st in zip(along, stations):
+            if math.dist(p, st.point) - math.hypot(line.width, line.depth) / 2.0 > best[0] + sizes[n] / 2000.0:
+                continue
+            gap = structure.off_section(p, st, line) - sizes[n] / 2000.0
+            if gap < best[0]:
+                best = (gap, (a, b) if n == 0 else (b, a))
+    return best
+
+
+def _bond_says(s: Structure, bond: dict, members: dict | None = None) -> dict | None:
+    """What a bond comes to at its two phases: its ends, the phases, the thicknesses and the gaps; None where it does not hold together."""
+    try:
+        ends = structure.bond_ends(s, bond)
+    except StructureError:
+        return None
+    if members:
+        ends = [{**end, "member": members.get(end["member"]["id"], end["member"])} if "member" in end else end for end in ends]
+    first, last = _phase_ends(s, bond, ends)
+    sizes, words = {}, {}
+    for when, is_last in (("first", False), ("last", True)):
+        phase = last if is_last else first
+        got = [_thick_at(s, end["member"], phase, is_last) if "member" in end else (None, None) for end in ends]
+        sizes[when], words[when] = [g[0] for g in got], [g[1] for g in got]
+    if any(d is None for when in ("first", "last") for end, d in zip(ends, sizes[when]) if "member" in end):
+        return {"ends": ends, "first": first, "last": last, "sizes": sizes, "words": words, "gaps": None}
+    gaps = {when: _gap_m(s, bond["joins"], ends, sizes[when], members) for when in ("first", "last")}
+    return {"ends": ends, "first": first, "last": last, "sizes": sizes, "words": words, "gaps": gaps}
+
+
+def _bond_name(end: dict) -> str:
+    return end["member"]["id"] if "member" in end else end["line"].id
+
+
+def _bond_holds(said: dict | None) -> bool:
+    return said is not None and said["gaps"] is not None and abs(said["gaps"]["first"]) <= TOUCH_M and said["gaps"]["last"] <= TOUCH_M
+
+
+def _touch_gap(gap_with, here: float) -> float | None:
+    """The gap off a face, from 0 to GAP_MOST_M, at which a bond's two touch when tied, nearest the gap it has (`here`); None where there is none. `gap_with(g)` is how far apart they then are."""
+    steps = [round(k * GAP_STEP_M, 6) for k in range(int(GAP_MOST_M / GAP_STEP_M) + 1)]
+    values = [(g, gap_with(g)) for g in steps]
+    for (g0, v0), (g1, v1) in sorted(zip(values, values[1:]), key=lambda pair: abs(pair[0][0] - here)):
+        if abs(v0) <= TOUCH_M:
+            return g0
+        if v0 * v1 < 0:  # the touch lies between the two: found by halving
+            lo, hi, vlo, mid = g0, g1, v0, g0
+            for _ in range(30):
+                mid = (lo + hi) / 2.0
+                vm = gap_with(mid)
+                if abs(vm) <= TOUCH_M / 4:
+                    break
+                lo, hi, vlo = (mid, hi, vm) if vm * vlo > 0 else (lo, mid, vlo)
+            return mid
+    return None
+
+
+def _gap_cures(s: Structure, folder, bond: dict, said: dict, members: dict, whole_was: set, copies: dict) -> list:
+    """For each stem of a bond that lies on a face of a line: the gap off a face (gap_m), its own face first and then the others, at which the two touch when tied, tried: they then touch,
+    still meet at the last step, every other bond that held still holds, and room finds no new no anywhere (its copies moved with it, as the table moves them). One retrain move for each stem that has one."""
+    out, lines = [], {x.id for x in s.lines}
+    held = None
+    for end in said["ends"]:
+        if "member" not in end:
+            continue
+        member = end["member"]
+        if member.get("along") not in lines or member.get("side") not in structure.SIDES:
+            continue
+        here = member.get("gap_m") or 0.0
+        for side in [member["side"]] + [x for x in structure.SIDES if x != member["side"]]:
+            def gap_with(g, side=side):
+                return _gap_m(s, bond["joins"], said["ends"], said["sizes"]["first"], {member["id"]: {**member, "side": side, "gap_m": g}})
+
+            found = _touch_gap(gap_with, here if side == member["side"] else 0.0)
+            if found is None:
+                continue
+            g = round(found, 4)
+            changed = {**member, "side": side, "gap_m": g}
+            if not _bond_holds(_bond_says(s, bond, {member["id"]: changed})):
+                continue
+            moved = {member["id"], *(c for c in copies.get(member["id"], []) if c in members)}
+            living = [{**x, "side": side, "gap_m": g} if isinstance(x, dict) and x.get("id") in moved else x for x in s.living_members]
+            tried = replace(s, living_members=living)
+            if not _no_keys(tried, list(members)) <= whole_was:
+                continue
+            if held is None:
+                held = [b for b in s.bonds if isinstance(b, dict) and b is not bond and _bond_holds(_bond_says(s, b))]
+            if not all(_bond_holds(_bond_says(tried, b)) for b in held):
+                continue
+            face = "" if side == member["side"] else f" --side={side}"
+            command = f"python -m bower.table retrain {folder} {member['id']}{face} --gap={g:g}"
+            how = (f"Stand {member['id']} {_mm_words(g)} off its face of {member['along']} instead of {_mm_words(here)}" if side == member["side"]
+                   else f"Train {member['id']} on the {side} face of {member['along']} instead of {member['side']}, {_mm_words(g)} off it")
+            copied = f" (its copies {', '.join(sorted(moved - {member['id']}))} with it)" if len(moved) > 1 else ""
+            out.append({"do": "retrain", "living": member["id"], "side": side, "gap_m": g, "command": command,
+                        "words": f"{how}{copied}: the two then touch where {bond['id']} says when they are tied, and still meet by {said['last']}. "
+                                 f"Tried against this check, the stems' room and the other bonds. {command}"})
+            break
+    return out
+
+
+def _mm_words(m: float) -> str:
+    return f"{m * 1000.0:.0f} mm"
+
+
+def _bond_command(folder, bond: dict, joins: list) -> str:
+    """The bond command that states a bond again with these ends, all else as it is."""
+    ends = [f"{j['living']}@{j['at_m']:.4f}" if "living" in j else f"line:{j['line']}@{j['at_m']:.4f}" for j in joins]
+    plan = ",".join(f"{step['state']}@{step['by']}" for step in bond.get("plan") or [] if isinstance(step, dict))
+    test = next((step["test"]["what"] for step in bond.get("plan") or [] if isinstance(step, dict) and isinstance(step.get("test"), dict) and step["test"].get("what")), None)
+    return (f"python -m bower.table bond {folder} {bond['id']} {ends[0]} {ends[1]} --how={bond.get('how')} --held={bond.get('held_by')} --bark={bond.get('bark')} --plan={plan}"
+            + (f" --test=\"{test}\"" if test else ""))
+
+
+def _restated(s: Structure, folder, bond: dict, said: dict, members: dict, whole_was: set) -> tuple:
+    """The bond stated again where its two come nearest when tied, tried: (a move, None), or (None, words saying how near they come at best)."""
+    gap, at = _nearest_stations(s, bond["joins"], said["ends"], said["sizes"]["first"])
+    if at is None:
+        return None, None
+    names = [_bond_name(end) for end in said["ends"]]
+    where = f"{at[0]:.2f} m along {names[0]} and {at[1]:.2f} m along {names[1]}"
+    if abs(gap) > TOUCH_M:
+        how = f"{_mm_words(gap)} apart" if gap > 0 else f"{_mm_words(-gap)} into each other, and nowhere touching without passing into each other"
+        return None, f"Restating {bond['id']} elsewhere will not cure it: nowhere along them do the two touch when tied; they come nearest {where}, {how}."
+    joins = [{**j, "at_m": round(a, 4)} for j, a in zip(bond["joins"], at)]
+    trial_bond = {**bond, "joins": joins}
+    trial = _bond_says(s, trial_bond)
+    if not _bond_holds(trial):
+        return None, f"Where they come nearest, {where}, they touch when tied but not by {said['last']}."
+    tried = replace(s, bonds=[trial_bond if b is bond else b for b in s.bonds])
+    if not _no_keys(tried, list(members)) <= whole_was:
+        return None, f"Restated where they come nearest, {where}, the stems' room would find something new."
+    command = _bond_command(folder, bond, joins)
+    return {"do": "bond", "bond": bond["id"], "joins": joins, "command": command,
+            "words": f"Restate {bond['id']} where its two touch, {where}. Tried against this check and the stems' room. {command}"}, None
+
+
+def _bonds_check(s: Structure, folder, worked: dict, tried: bool = True) -> tuple[list, list]:
+    """room.bonds: for each bond, do its two come together at the stations it states, at the thickness each has when it is tied and at the thickness asked by its last step?"""
+    if not s.bonds:
+        return [], []
+    members = worked["members"]
+    counts = {word: 0 for word in N.SAYS}
+    notes = []
+    whole_was, copies = None, None
+    for bond in s.bonds:
+        if not isinstance(bond, dict) or not isinstance(bond.get("id"), str):
+            continue
+        said = _bond_says(s, bond)
+        if said is None:
+            counts["unknown"] += 1
+            notes.append(N.note(BONDS, bond["id"], "unknown", f"{bond['id']} does not hold together (the table's own rules say why), so nothing can be said of whether its two come together."))
+            continue
+        names = [_bond_name(end) for end in said["ends"]]
+        about = [bond["id"], *names]
+        if said["gaps"] is None:
+            counts["unknown"] += 1
+            missing = [n for n, w in zip(names, said["words"]["first"]) if w and w[0] == "none"]
+            notes.append(N.note(BONDS, about, "unknown", f"{_and(missing)} {'has' if len(missing) == 1 else 'have'} no thickness to measure by (no stock diameter and nothing asked), so nothing can be said of whether {bond['id']}'s two come together.",
+                                moves=[{"words": "Give the plant its stock's diameter, or the stem the thickness it must reach (counts)."}]))
+            continue
+        first, last, gaps = said["first"], said["last"], said["gaps"]
+        thick = {when: _thick_words(names, said["words"][when], said["ends"], first if when == "first" else last) for when in ("first", "last")}
+        where = f"{bond['joins'][0]['at_m']:g} m along {names[0]} and {bond['joins'][1]['at_m']:g} m along {names[1]}"
+        tied = f"when tied{f' in {first}' if first else ''}"
+        by = f"by {last}" if last else "at the thickness asked"
+
+        def apart(g):
+            return "touching" if abs(g) <= TOUCH_M else f"{_mm_words(g)} apart" if g > 0 else f"{_mm_words(-g)} into each other"
+
+        figures = {"first": first, "last": last, "gap_mm": {"first": round(gaps["first"] * 1000.0, 1), "last": round(gaps["last"] * 1000.0, 1)},
+                   "diameter_mm": {"first": said["sizes"]["first"], "last": said["sizes"]["last"]}}
+        at_point = [round(c, 4) + 0.0 for c in (structure._stem(s, said["ends"][0]["member"])[0](bond["joins"][0]["at_m"], said["sizes"]["first"][0])[0]
+                                              if "member" in said["ends"][0] else said["ends"][0]["point"])]
+        if _bond_holds(said):
+            counts["fine"] += 1
+            timber = next((end["line"].id for end in said["ends"] if "line" in end), None)
+            grown = ("and still touching" if abs(gaps["last"]) <= TOUCH_M else f"and pressing {_mm_words(-gaps['last'])} into {timber}'s face" if timber
+                     else f"and grown {_mm_words(-gaps['last'])} into each other")
+            notes.append(N.note(BONDS, about, "fine", f"{bond['id']}'s two touch where it says ({where}) {tied} ({thick['first']}), {grown} {by} ({thick['last']}).", figures, phase=first))
+            continue
+        counts["no"] += 1
+        if gaps["first"] < -TOUCH_M:
+            text = (f"{bond['id']}'s two would pass {_mm_words(-gaps['first'])} into each other {tied} ({thick['first']}), {where}: they cannot both be put where the design has them.")
+            phase = first
+        else:
+            text = (f"{bond['id']}'s two do not come together where it says ({where}): {apart(gaps['first'])} {tied} ({thick['first']}), and {apart(gaps['last'])} {by} ({thick['last']}). "
+                    f"A bond needs them touching when they are tied.")
+            phase = first if gaps["first"] > TOUCH_M else last
+        if not tried:
+            note = N.note(BONDS, about, "no", text, figures, moves=[{"words": LOOK_TRIES}], phase=phase)
+            note["at"] = at_point
+            notes.append(note)
+            continue
+        if whole_was is None:
+            whole_was, copies = _whole_keys(worked), _copies_of(s)
+        moves = _gap_cures(s, folder, bond, said, members, whole_was, copies)
+        restate, why = _restated(s, folder, bond, said, members, whole_was)
+        if restate is not None:
+            moves.append(restate)
+        if not moves:
+            moves.append({"words": (why + " Nor does" if why else "Neither restating it nor") + " standing either stem off any face of its timber (gap_m) bring them together and pass its trial: move one of them, or take the bond away."})
+        elif why:
+            moves.append({"words": why})
+        note = N.note(BONDS, about, "no", text, figures, moves=moves, phase=phase)
+        note["at"] = at_point
+        notes.append(note)
+    return [{"id": BONDS, "asks": BONDS_ASK, "book": None, "bonds": counts}], notes
+
+
+def _span_points(s: Structure, cable: dict) -> list:
+    """A span's points every STEP_M and how far along it each is."""
+    points = structure.cable_points(s, cable, STEP_M)
+    along, out = 0.0, []
+    for k, p in enumerate(points):
+        along += math.dist(points[k - 1], p) if k else 0.0
+        out.append((along, p))
+    return out
+
+
+def _in_own_end(run: list, line, r: float, from_end: bool) -> int:
+    """How many of a span's points, counted from one end, lie in or against the timber that end is fixed to: the stretch of its own fixing, not a timber in its way."""
+    order = range(len(run)) if from_end else range(len(run) - 1, -1, -1)
+    count = 0
+    for k in order:
+        deepest, _ = _into_line([run[k][1]], line, STEP_M)
+        if deepest + r > -TOUCH_M:
+            count += 1
+        else:
+            break
+    return count
+
+
+def _stated_through(cable: dict) -> set:
+    """The timbers a span states it passes through (its `through`), each drilled for it."""
+    said = cable.get("through")
+    return {x for x in said if isinstance(x, str)} if isinstance(said, list) else set()
+
+
+def _span_hits(s: Structure, cable: dict, lines: dict, stems: dict) -> list:
+    """What a span runs through between its ends: each (what, kind, how far along the span, how far into it in mm, and for a timber the distance along it and how far off its centre line in mm)."""
+    run = _span_points(s, cable)
+    r = cable["diameter_mm"] / 2000.0
+    through = _stated_through(cable)
+    ends = [e["line"] for e in cable["ends"]]
+    skip = set()
+    for k, lid in enumerate(ends):
+        if lid in lines:
+            n = _in_own_end(run, lines[lid], r, k == 0)
+            skip |= set(range(n)) if k == 0 else set(range(len(run) - n, len(run)))
+    keep = [k for k in range(len(run)) if k not in skip]
+    if not keep:
+        return []
+    points = [run[k][1] for k in keep]
+    box = _box(points)
+    stretches = _point_stretches(points)
+    hits = []
+    for lid, line in lines.items():
+        if lid in through:  # stated to pass through it: a hole the pieces give, not a fault
+            continue
+        sampled = _line_stretches(line, STEP_M)
+        if _boxes_apart(box, _line_box(line.path, line.width, line.depth)) >= r + sampled[2]:
+            continue
+        deepest, i = _into_line(points, line, STEP_M, r - TOUCH_M + 1e-9, sampled, stretches)
+        if i is None or deepest + r <= TOUCH_M:
+            continue
+        p = points[i]
+        st, b = min(((st, b) for b, st in _stations_along(line)), key=lambda x: math.dist(p, x[0].point))
+        hits.append((lid, "line", run[keep[i]][0], (deepest + r) * 1000.0, b, math.dist(p, st.point) * 1000.0, deepest > 0, p))
+    for mid, (srun, size, along) in stems.items():
+        if along == cable["id"]:
+            continue
+        within = r + size / 2000.0 - TOUCH_M
+        st_stretches = _run_stretches(srun)
+        worst = None
+        for k in _near_points(stretches, st_stretches, within):
+            dist, at, _ = _nearest_within(points[k], st_stretches, within)
+            into = r + size / 2000.0 - dist
+            if into > TOUCH_M and (worst is None or into > worst[1]):
+                worst = (k, into, at)
+        if worst is not None:
+            hits.append((mid, "stem", run[keep[worst[0]]][0], worst[1] * 1000.0, worst[2], None, None, points[worst[0]]))
+    return sorted(hits, key=lambda h: h[2])
+
+
+@lru_cache(maxsize=256)
+def _stations_along_cached(path, step: float) -> tuple:
+    stations = list(path.stations(step))
+    out, b = [], 0.0
+    for k, st in enumerate(stations):
+        b += math.dist(stations[k - 1].point, st.point) if k else 0.0
+        out.append((b, st))
+    return tuple(out)
+
+
+def _stations_along(line) -> tuple:
+    return _stations_along_cached(line.path, STEP_M)
+
+
+SPAN_SEARCH_MOST = 400  # how many places on other timbers are tried, nearest first, for a span's end where no move along its own timber clears it. A choice of this tool, to keep a look quick
+SPAN_LEAST_M = 0.3  # a span moved shorter than this is not offered. A choice of this tool
+
+
+def _span_ends_moved(s: Structure, folder, cable: dict, lines: dict, stems: dict, copies: dict) -> list:
+    """A span's end moved, tried, after which it runs clear of every timber and stem it does not state it passes through: for each end the least move along its own timber, within
+    SPAN_END_MOST_M either way; where neither has one, the one end moved to the nearest place on another timber that clears it (nearest in space, the nearest SPAN_SEARCH_MOST tried).
+    A restring move for each that passes, the least move first."""
+
+    def clears(k, line_id, at):
+        ends = [dict(e) for e in cable["ends"]]
+        ends[k] = {"line": line_id, "at_m": at}
+        try:
+            points = structure.cable_points(s, {**cable, "ends": ends}, STEP_M)
+            return math.dist(points[0], points[-1]) >= SPAN_LEAST_M and not _span_hits(s, {**cable, "ends": ends}, lines, stems)
+        except StructureError:
+            return False
+
+    def move(k, line_id, at, moved_m, how):
+        key = "from" if k == 0 else "to"
+        command = f"python -m bower.table restring {folder} {cable['id']} --{key}={line_id}@{at:.4f}"
+        theirs = list(copies.get(cable["id"], []))
+        return {"_moved": moved_m, "do": "restring", "cable": cable["id"], key + "_end": {"line": line_id, "at_m": at}, "moved_mm": round(moved_m * 1000.0), "command": command,
+                "words": f"{how}: it then runs clear of every timber and stem. Tried against this check{' on ' + cable['id'] + ' itself (its copies ' + ', '.join(theirs) + ' move with it)' if theirs else ''}. {command}"}
+
+    out = []
+    for k, end in enumerate(cable["ends"]):
+        line = lines.get(end["line"])
+        if line is None:
+            continue
+        for n in range(1, int(SPAN_END_MOST_M / SPAN_END_STEP_M) + 1):
+            at = next((a for a in (round(end["at_m"] + sign * n * SPAN_END_STEP_M, 4) for sign in (1.0, -1.0)) if 0.0 <= a <= line.path.length and clears(k, end["line"], a)), None)
+            if at is not None:
+                out.append(move(k, end["line"], at, abs(at - end["at_m"]), f"Move {cable['id']}'s end on {end['line']} {_mm_words(abs(at - end['at_m']))} along it, from {end['at_m']:.2f} m to {at:.2f} m"))
+                break
+    if out:
+        return sorted(out, key=lambda mv: mv.pop("_moved"))
+    try:
+        points = structure.cable_points(s, cable, STEP_M)
+    except StructureError:
+        return []
+    here = (points[0], points[-1])
+    places = []
+    for k in (0, 1):
+        for lid, line in lines.items():
+            if lid == cable["ends"][1 - k]["line"]:
+                continue
+            for b, st in _stations_along(line):
+                if lid == cable["ends"][k]["line"] and abs(b - cable["ends"][k]["at_m"]) <= SPAN_END_MOST_M:
+                    continue  # already tried
+                places.append((math.dist(here[k], st.point), k, lid, round(b, 4)))
+    for d, k, lid, at in sorted(places)[:SPAN_SEARCH_MOST]:
+        if clears(k, lid, at):
+            end = cable["ends"][k]
+            how = (f"Move {cable['id']}'s end on {end['line']} from {end['at_m']:.2f} m to {at:.2f} m along it, {_mm_words(d)} from where it is" if lid == end["line"]
+                   else f"Move {cable['id']}'s end from {end['line']} ({end['at_m']:.2f} m along) to {lid}, {at:.2f} m along it, {_mm_words(d)} from where it is")
+            return [{k2: v for k2, v in move(k, lid, at, d, how).items() if k2 != "_moved"}]
+    return []
+
+
+def _spans_check(s: Structure, folder, worked: dict, tried: bool = True) -> tuple[list, list]:
+    """room.spans: does each cable spanned through the air run clear of every timber and stem between its ends?"""
+    spans = [c for c in s.cables if isinstance(c, dict) and c.get("kind") == "span" and isinstance(c.get("id"), str)]
+    if not spans:
+        return [], []
+    lines = {m.id: structure.as_filed(m) for m in s.lines}
+    stems = {mid: (run, worked["sizes"][mid], worked["members"][mid].get("along")) for mid, run in worked["runs"].items()}
+    counts = {word: 0 for word in N.SAYS}
+    notes, copies = [], None
+    for cable in spans:
+        try:
+            hits = _span_hits(s, cable, lines, stems)
+        except StructureError as e:
+            counts["unknown"] += 1
+            notes.append(N.note(SPANS, cable["id"], "unknown", f"{cable['id']} does not hold together, so nothing can be said of what it runs through: {e}"))
+            continue
+        ends = " and ".join(f"{e['line']} ({e['at_m']:.2f} m along)" for e in cable["ends"])
+        if not hits:
+            counts["fine"] += 1
+            stated = sorted(_stated_through(cable) & set(lines))
+            through = f", but for {_and(stated)}, which it is stated to pass through (a hole in each, which the pieces give)" if stated else ""
+            notes.append(N.note(SPANS, cable["id"], "fine", f"{cable['id']} runs clear of every timber and stem between its ends on {ends}{through}."))
+            continue
+        counts["no"] += 1
+        said = []
+        for what, kind, at, into, along, off, through, _ in hits:
+            if kind == "line":
+                said.append(f"{what}, {at:.2f} m along {cable['id']} and {along:.2f} m along {what}: "
+                            + (f"it passes {off:.0f} mm off {what}'s centre line, inside it, so a hole to drill there" if through else f"it cuts {into:.0f} mm into {what}'s face, {off:.0f} mm off its centre line"))
+            else:
+                said.append(f"the stem {what}, {at:.2f} m along {cable['id']} and {along:.2f} m along {what}, {into:.0f} mm into it at the thickness asked of it")
+        text = f"{cable['id']}, spanned between {ends}, runs through " + "; and ".join(said) + "."
+        figures = {"runs_through": [{"what": what, "kind": kind, "at_m": round(at, 3), "into_mm": round(into, 1), **({"along_m": round(along, 3), "off_centre_mm": round(off, 1), "through": through} if kind == "line" else {"along_m": round(along, 3)})}
+                                    for what, kind, at, into, along, off, through, _ in hits]}
+        if copies is None:
+            copies = _copies_of(s)
+        moves = _span_ends_moved(s, folder, cable, lines, stems, copies) if tried else [{"words": LOOK_TRIES}]
+        drill = any(h[1] == "line" and h[6] for h in hits)
+        drilled = sorted({h[0] for h in hits if h[1] == "line" and h[6]})
+        if tried and drill:
+            moves.append({"words": f"{'Or keep' if moves else 'Keep'} it where it is and state that it passes through {_and(drilled)} (the span's through), so that each is drilled where said: the pieces then give the hole."})
+        if tried and not moves:
+            moves.append({"words": f"No move of an end, along its own timber or to another, clears it, tried with this check: span it between other places."})
+        note = N.note(SPANS, [cable["id"], *dict.fromkeys(h[0] for h in hits)], "no", text, figures, moves=moves)
+        note["at"] = [round(c, 4) + 0.0 for c in hits[0][7]]
+        notes.append(note)
+    return [{"id": SPANS, "asks": SPANS_ASK, "book": None, "spans": counts}], notes

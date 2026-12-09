@@ -106,7 +106,7 @@ def test_each_room_note_and_offered_bond_is_at_its_place_on_the_first_stem():
     for s in (apart, beside):
         members = {m["id"]: m for m in s.living_members}
         lines = {x.id: x for x in s.lines}
-        (note,) = [n for n in room.check(s, "here")[1] if n["says"] == "no"]
+        (note,) = [n for n in room.check(s, "here")[1] if n["says"] == "no" and n["check"] == room.CHECK]  # the bond, drawn apart on the side face, is room.bonds' to tell
         stem = members[note["about"][0]]
         d = note["figures"]["diameter_mm"][0] if isinstance(note["figures"]["diameter_mm"], list) else note["figures"]["diameter_mm"]
         assert off_stem(s, stem, note["at"], d) < 0.006, note["at"]  # on the first stem
@@ -131,9 +131,9 @@ def answers(found) -> str:
 
 
 WAS = {  # room.check's checks, notes and paint, taken before lines could come and go
-    REPO.parent / "releases" / "crossed-willows-v1": "bba188213524b4ec",
+    REPO.parent / "releases" / "crossed-willows-v1": "87030c6204ee7786",  # retaken when room.bonds came to tell whether a bond's two touch (room.stems' answer unchanged), and when each note came to say who it waits on
     REPO.parent / "releases" / "trial-grove-stop1": "f8898481b7116f14",
-    REPO / "work" / "room-slow" / "grove-trees-1": "54ed6bafe1d1bb51",  # retaken when offers came to be tried against the check (only the offers and a together_m figure changed). The grove with a stem on each line: a working folder, not in git, passed over where absent
+    REPO / "work" / "room-slow" / "grove-trees-1": "16482ee112442bd8",  # retaken when each note came to say who it waits on (waits_on, nothing else changed); before that when offers came to be tried against the check (only the offers and a together_m figure changed). The grove with a stem on each line: a working folder, not in git, passed over where absent
 }
 
 
@@ -149,14 +149,15 @@ def test_room_is_asked_against_the_timber_there_in_its_year_and_a_stem_whose_tim
 
     s = crossed()
     s.living_members[0]["side"] = "width+"  # on a side face LM.A meets the rib R.B that crosses
-    assert [n["about"] for n in room.check(s)[1] if n["says"] == "no"] == [["LM.A"]]
+    assert [n["about"] for n in room.check(s)[1] if n["says"] == "no" and n["check"] == room.CHECK] == [["LM.A"]]  # the bond, drawn apart, is room.bonds' to tell
     s.line_phases = {"R.B": {"from": None, "until": "y10"}}  # R.B taken away in year 10, the year LM.A is to be 80 mm by
     checks, notes, _ = room.check(s)
-    assert not any(n["says"] == "no" for n in notes) and checks[0]["stems"] == {"fine": 2, "costs": 0, "no": 0, "unknown": 0}
+    assert not any(n["says"] == "no" for n in notes if n["check"] == room.CHECK) and checks[0]["stems"] == {"fine": 2, "costs": 0, "no": 0, "unknown": 0}
     gone = [n for n in notes if n["says"] == "unknown"]
     assert [n["about"] for n in gone] == [["LM.B"]] and gone[0]["text"].startswith("From year 10 LM.B has no timber along it: R.B is taken away then.") and gone[0]["phase"] == "y10"
+    assert gone[0]["waits_on"] == "engineer" and all(n["waits_on"] == "designer" for n in notes if n is not gone[0])  # what then holds it up is the engineer's
     s.line_phases = {"R.B": {"from": None, "until": None}, "R.A": {"from": "y5", "until": None}}  # there in year 10: the clash stands, and nothing is named
-    assert [n["about"] for n in room.check(s)[1] if n["says"] != "fine"] == [["LM.A"]]
+    assert [n["about"] for n in room.check(s)[1] if n["says"] != "fine" and n["check"] == room.CHECK] == [["LM.A"]]
 
 
 def side_by_side():
@@ -275,6 +276,156 @@ def test_the_memo_of_tried_offers_changes_no_answer_and_a_move_tries_again_only_
 def test_untried_offers_are_not_offered():
     (note,) = [n for n in room.check(side_by_side(), "here", tried=False)[1] if len(n["about"]) == 2]
     assert not [mv for mv in note["moves"] if "command" in mv] and "A look" in note["moves"][-1]["words"]
+
+
+# --- room.bonds: do a bond's two come together where it says ----------------------------------------------------------
+
+def bond_notes(s, tried=True):
+    return [n for n in room.check(s, "here", tried=tried)[1] if n["check"] == room.BONDS]
+
+
+def test_a_bond_whose_two_touch_when_tied_is_fine_with_both_gaps_given():
+    sys.path.insert(0, str(REPO / "tests"))
+    from test_structure import crossed
+
+    (note,) = bond_notes(crossed())  # LM.B stands its stock's 30 mm off the face, so their barks touch when tied in y0
+    assert note["says"] == "fine" and note["about"] == ["BD.1", "LM.A", "LM.B"] and note["phase"] == "y0"
+    assert note["figures"]["first"] == "y0" and note["figures"]["last"] == "y10" and abs(note["figures"]["gap_mm"]["first"]) <= 1.0 and note["figures"]["gap_mm"]["last"] < -1.0
+    assert "when tied in y0 (both at their stock's 30 mm)" in note["text"] and "by y10 (both at the 80 mm asked of them)" in note["text"]
+
+
+def test_a_bond_drawn_apart_is_a_no_with_a_tried_gap_that_taken_brings_them_together():
+    sys.path.insert(0, str(REPO / "tests"))
+    from test_structure import crossed
+
+    s = crossed()
+    s.living_members[1]["gap_m"] = 0.08  # LM.B stood 50 mm too far off its face
+    (note,) = bond_notes(s)
+    assert note["says"] == "no" and "50 mm apart when tied in y0" in note["text"], note["text"]
+    gaps = [mv for mv in note["moves"] if mv.get("do") == "retrain"]
+    assert gaps and all(mv["command"].startswith(f"python -m bower.table retrain here {mv['living']}") and f"--gap={mv['gap_m']:g}" in mv["command"] for mv in gaps)
+    for mv in gaps:  # each taken, as offered: the bond holds, and room says no new no
+        moved = crossed()
+        moved.living_members[1]["gap_m"] = 0.08
+        for m in moved.living_members:
+            if m["id"] == mv["living"]:
+                m["side"], m["gap_m"] = mv["side"], mv["gap_m"]
+        assert [n["says"] for n in bond_notes(moved)] == ["fine"] and not [n for n in room.check(moved, "here")[1] if n["says"] == "no"], mv
+
+
+def test_a_bond_stated_away_from_where_its_two_meet_is_offered_restated_where_they_touch():
+    sys.path.insert(0, str(REPO / "tests"))
+    from test_structure import crossed
+
+    s = crossed()
+    s.bonds[0]["joins"][0]["at_m"] = round(s.bonds[0]["joins"][0]["at_m"] - 0.4, 4)  # 0.4 m down LM.A from where they cross
+    (note,) = bond_notes(s)
+    assert note["says"] == "no" and "do not come together where it says" in note["text"]
+    (restate,) = [mv for mv in note["moves"] if mv.get("do") == "bond"]
+    assert restate["command"].startswith("python -m bower.table bond here BD.1 LM.A@") and "--plan=held@y0,grown_over@y5,tested@y10" in restate["command"]
+    s.bonds[0]["joins"] = restate["joins"]
+    assert [n["says"] for n in bond_notes(s)] == ["fine"]
+
+
+def test_a_bond_whose_two_pass_into_each_other_when_tied_is_told_once_by_room_bonds():
+    sys.path.insert(0, str(REPO / "tests"))
+    from test_structure import crossed
+
+    s = crossed()
+    s.living_members[1]["gap_m"] = 0.0
+    notes = room.check(s, "here")[1]
+    told = [n for n in notes if "BD.1" in n["about"]]
+    assert [(n["check"], n["says"], n["phase"]) for n in told] == [(room.BONDS, "no", "y0")] and "30 mm into each other when tied in y0" in told[0]["text"]
+
+
+def test_untried_bond_cures_are_not_offered():
+    sys.path.insert(0, str(REPO / "tests"))
+    from test_structure import crossed
+
+    s = crossed()
+    s.living_members[1]["gap_m"] = 0.08
+    (note,) = bond_notes(s, tried=False)
+    assert note["says"] == "no" and not [mv for mv in note["moves"] if "command" in mv] and note["moves"][-1]["words"] == room.LOOK_TRIES
+
+
+def test_a_stem_bonded_to_a_timber_is_not_told_it_runs_into_that_timber_at_the_bond():
+    sys.path.insert(0, str(REPO / "tests"))
+    from test_structure import crossed
+
+    s = crossed()
+    s.living_members[0]["side"] = "width+"  # LM.A on a side face meets the rib R.B that crosses
+    (no,) = [n for n in room.check(s, "here")[1] if n["check"] == room.CHECK and n["says"] == "no"]
+    at = no["figures"]["meets"][0]["at_m"]
+    s.bonds = [{"id": "BD.9", "joins": [{"living": "LM.A", "at_m": at}, {"line": "R.B", "at_m": 1.0}], "how": "crossed", "held_by": "tied", "bark": "left", "plan": [{"state": "held", "by": "y0"}]}]
+    assert not [n for n in room.check(s, "here")[1] if n["check"] == room.CHECK and n["says"] == "no"]  # meant to meet it there
+
+
+# --- room.spans: does a span run clear between its ends -------------------------------------------------------------
+
+def three_ribs(middle_to: float = 3.0, outer_z: float = 1.0):
+    """Three ribs along x, 0.2 m apart, the middle one running to `middle_to`, and a span from the first to the third across it."""
+    from bower.structure import Structure
+    up = (0.0, 0.0, 1.0)
+
+    def rib(line_id, y, z, to):
+        a = Anchor((0.0, y, z), (-1.0, y, z), (to / 3.0, y, z), up)
+        b = Anchor((to, y, z), (to * 2.0 / 3.0, y, z), (to + 1.0, y, z), up)
+        return Member(line_id, "primary", 0.06, 0.14, BezierPath((a, b)), family="rib")
+    return Structure(name="ribs", lines=[rib("R.A", 0.0, outer_z, 3.0), rib("R.B", 0.2, 1.0, middle_to), rib("R.C", 0.4, outer_z, 3.0)],
+                     phases=[{"id": "y0", "name": "Planted", "year": 0}, {"id": "y10", "name": "Year 10", "year": 10}],
+                     cables=[{"id": "S1", "kind": "span", "ends": [{"line": "R.A", "at_m": 1.0}, {"line": "R.C", "at_m": 2.0}], "diameter_mm": 6.0,
+                              "standing": {"status": "guess", "source": "made up for a test"}}])
+
+
+def span_notes(s):
+    return [n for n in room.check(s, "here")[1] if n["check"] == room.SPANS]
+
+
+def test_a_span_through_a_timber_says_where_and_how_far_off_its_centre_line_and_offers_an_end_moved():
+    s = three_ribs(middle_to=1.6)
+    (note,) = span_notes(s)
+    assert note["says"] == "no" and note["about"] == ["S1", "R.B"] and "a hole to drill there" in note["text"], note["text"]
+    (hit,) = note["figures"]["runs_through"]
+    assert hit["what"] == "R.B" and hit["through"] and abs(hit["along_m"] - 1.5) < 0.05 and hit["off_centre_mm"] < 30.0
+    moves = [mv for mv in note["moves"] if mv.get("do") == "restring"]
+    assert moves and all(mv["command"].startswith("python -m bower.table restring here S1 --") for mv in moves)
+    for mv in moves:  # each taken, as offered: the span runs clear
+        moved = three_ribs(middle_to=1.6)
+        k = 0 if "from_end" in mv else 1
+        moved.cables[0]["ends"][k] = mv["from_end" if k == 0 else "to_end"]
+        assert [n["says"] for n in span_notes(moved)] == ["fine"], mv
+
+
+def test_a_span_no_end_can_clear_says_so_and_a_clear_one_is_fine():
+    (note,) = span_notes(three_ribs())  # the middle rib runs the whole way: no end along its own timber clears it, and it may be stated through
+    assert note["says"] == "no" and not [mv for mv in note["moves"] if mv.get("do") == "restring" and "along it, from" in mv["words"]] and "state that it passes through R.B" in note["moves"][-1]["words"]
+    (fine,) = span_notes(three_ribs(middle_to=0.5))
+    assert fine["says"] == "fine"
+
+
+def test_a_span_through_a_stem_is_a_no():
+    s = three_ribs(outer_z=1.12)  # the span runs 50 mm over the middle rib's top, clear of it
+    assert [n["says"] for n in span_notes(s)] == ["fine"]
+    counts = {"diameter_mm": 80, "by": "y10", "standing": {"status": "given", "source": "a target made up for a test"}}
+    s.living_members = [{"id": "LM.B", "plant": "PL.B", "along": "R.B", "from_m": 0.0, "to_m": None, "side": "depth+", "gap_m": 0.0, "after": None, "tie_every_m": None, "counts": counts}]
+    (note,) = span_notes(s)
+    assert note["says"] == "no" and note["about"] == ["S1", "LM.B"] and note["figures"]["runs_through"][0]["kind"] == "stem", note
+
+
+
+def test_a_span_no_end_along_its_own_timber_clears_is_offered_an_end_on_another_and_one_stated_through_is_fine():
+    s = three_ribs()
+    s.lines = s.lines + [three_ribs().lines[2].__class__("R.D", "primary", 0.06, 0.14, BezierPath((Anchor((3.6, 0.2, 1.0), (3.6, 0.2, 0.7), (3.6, 0.2, 1.3), (1.0, 0.0, 0.0)), Anchor((3.6, 0.2, 2.0), (3.6, 0.2, 1.7), (3.6, 0.2, 2.3), (1.0, 0.0, 0.0)))), family="rib")]
+    (note,) = span_notes(s)
+    moves = [mv for mv in note["moves"] if mv.get("do") == "restring"]
+    assert len(moves) == 1 and moves[0]["moved_mm"] > 0 and "from where it is" in moves[0]["words"], note["moves"]
+    k = 0 if "from_end" in moves[0] else 1
+    s.cables[0]["ends"][k] = moves[0]["from_end" if k == 0 else "to_end"]
+    assert [n["says"] for n in span_notes(s)] == ["fine"]
+    s = three_ribs()
+    s.cables[0]["through"] = ["R.B"]  # stated to pass through it: drilled, and fine there
+    (fine,) = span_notes(s)
+    assert fine["says"] == "fine" and "stated to pass through" in fine["text"] and "R.B" in fine["text"]
 
 
 if __name__ == "__main__":

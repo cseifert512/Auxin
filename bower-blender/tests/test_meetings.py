@@ -218,7 +218,7 @@ def answers(found) -> str:
     return hashlib.sha256(json.dumps(found, sort_keys=True).encode()).hexdigest()[:16]
 
 
-WAS = {"crossed-willows-v1": "9936fd1bb638d873", "trial-grove-stop1": "d8d0467823433cb1"}  # meetings.at_table's checks, notes and paint, taken before lines could come and go; the grove's retaken when offers came to be tried against the check (only its offered joins changed), and again when a gap came to be the larger of the pieces' and the fine boxes' (two near meetings, 3.5 mm apart now 3.8 mm), and again when timbers passing within a section's depth came to be asked about, each with its tried nudges, and again when bound came to mean side by side
+WAS = {"crossed-willows-v1": "6c42628f378ddacc", "trial-grove-stop1": "74b65e614b78fbb4"}  # meetings.at_table's checks, notes and paint, taken before lines could come and go; the grove's retaken when offers came to be tried against the check (only its offered joins changed), and again when a gap came to be the larger of the pieces' and the fine boxes' (two near meetings, 3.5 mm apart now 3.8 mm), and again when timbers passing within a section's depth came to be asked about, each with its tried nudges, and again when bound came to mean side by side, and again when the nudges came to say what they do once and plainly, and again when each note came to say who it waits on (waits_on, nothing else changed)
 
 
 def test_with_no_line_phases_the_answer_is_as_it_was():
@@ -330,7 +330,7 @@ def test_no_offered_join_is_refused_when_taken():
     """Every join a note offers, stated as offered, is told as costs, never no; and the offer does not come back."""
     up = (0.0, 0.0, 1.0)
     side = Structure("side", [straight("P", (0.0, 0.0, 0.0), (2.0, 0.0, 0.0), up), straight("Q", (0.5, SIDE, 0.0), (2.5, SIDE, 0.0), up)])
-    for s in (crossed(), crossed(lift=SIDE + 0.03), side, end_into_side(0.0005)):
+    for s in (crossed(), crossed(lift=SIDE + 0.03), side):  # an end into a side is not here: seen along a bolt the two do not face each other, so no join is offered (the next test)
         _, notes, _ = M.check(s, folder="work")
         offers = [mv for n in notes for mv in n["moves"] if mv.get("do") == "join"]
         assert offers, s.name
@@ -341,47 +341,48 @@ def test_no_offered_join_is_refused_when_taken():
         assert not [mv for n in again for mv in n["moves"] if mv.get("do") == "join"]
 
 
-def test_an_end_run_into_the_side_of_another_is_offered_the_cut_that_lets_a_bolt_hold_it():
-    s = end_into_side(0.06)
-    (m,) = M.find(s)
-    assert m["word"] == "crossing" and m["ends"] == ["P"], m
-    _, notes, _ = M.check(s, folder="work")
-    (note,) = [n for n in notes if "P" in n["about"] and "B" in n["about"]]
-    assert not [mv for mv in note["moves"] if mv.get("do") == "join"]  # a bolt would be refused, and a lap does not fit an end
-    (cut,) = [mv for mv in note["moves"] if mv.get("do") == "reshape"]
-    assert cut["line"] == "P" and 60 <= cut["short_mm"] <= 62, cut
-    assert f"Stop the end of P {cut['short_mm']} mm short" in cut["words"] and cut["command"].startswith("python -m bower.table reshape work P --anchors='[[")
-    import json
-    anchors = json.loads(cut["command"].split("--anchors='")[1].rstrip("'"))
-    assert abs(anchors[-1][0][2] - (2.0 - SIDE / 2.0 + 0.06 - cut["short_mm"] / 1000.0)) < 1.5e-3 and anchors[0][0] == [0.0, 0.0, 0.0]  # the top end lowered by the cut, the foot left
-    shorter = end_into_side(0.06 - cut["short_mm"] / 1000.0)  # cut as offered: now it meets face to face, and bolted is offered and holds
-    _, notes, _ = M.check(shorter, folder="work")
-    (bolt,) = [mv for n in notes for mv in n["moves"] if mv.get("do") == "join"]
-    assert bolt["what"] == "bolted"
+def test_an_end_run_into_the_side_of_another_is_offered_running_on_and_a_lap_not_a_cut_to_a_bolt():
+    """Cut back, the post's end would butt the beam's side, and seen along a bolt the two would not face each other: the cure is the house rule's flush lap, the end run on past the beam."""
+    for into in (0.06, 0.0005):
+        s = end_into_side(into)
+        (m,) = M.find(s)
+        assert m["ends"] == ["P"], m
+        _, notes, _ = M.check(s, folder="work")
+        (note,) = [n for n in notes if "P" in n["about"] and "B" in n["about"]]
+        assert not [mv for mv in note["moves"] if mv.get("do") in ("join", "reshape")], note["moves"]  # neither a bolt nor the cut to one
+        (run,) = [mv for mv in note["moves"] if mv.get("then") == "lap"]
+        assert run["command"].startswith("python -m bower.table nudge work P 1 ") and run["and_then"].endswith("--what=lap --cut=half") and run["proud_mm"] >= 20
+        moved, _ = M._nudged(s, "P", 1, run["by_m"])
+        joins = [{"line": end.split("@")[0], "at_m": float(end.split("@")[1])} for end in run["and_then"].split()[6:8]]
+        moved.meetings = [{"id": run["and_then"].split()[5], "joins": joins, "what": "lap", "cut_share": 0.5}]
+        told = [n for n in M.check(moved, folder="work")[1] if n["about"][0] == moved.meetings[0]["id"]]
+        assert [n["says"] for n in told] == ["costs"], [(n["says"], n["text"]) for n in told]
 
 
-def test_the_cut_is_found_by_the_search_even_where_the_box_test_calls_the_end_clear():
-    """On the seat, with its two end meetings unstated, the box test called both ends of T.1 clear (a cut of nothing), so no cut was offered: the cut is measured by the search it is offered against."""
-    was = M._stop_short
+def test_the_cut_is_found_by_the_search_even_where_the_box_test_calls_the_end_clear_and_refused_where_it_leaves_no_bolt():
+    """On the seat the box test called both ends of T.1 clear (a cut of nothing): the cut is measured by the search. Cut back, the post would butt the beam's side, which leaves room for no bolt, so it is told why and not offered."""
+    was = M._stop_short, M._run_on, M._nudges
     M._stop_short = lambda s, m, line_id: 0.0
+    M._run_on = lambda *a, **k: [{"words": "No run on here."}]
+    M._nudges = lambda *a, **k: [{"words": "No nudge here."}]
     try:
         _, notes, _ = M.check(end_into_side(0.06), folder="work")
     finally:
-        M._stop_short = was
-    (cut,) = [mv for n in notes for mv in n["moves"] if mv.get("do") == "reshape"]
-    assert 60 <= cut["short_mm"] <= 62, cut
+        M._stop_short, M._run_on, M._nudges = was
+    (note,) = [n for n in notes if "P" in n["about"] and "B" in n["about"]]
+    last = note["moves"][-1]["words"]
+    assert not [mv for mv in note["moves"] if mv.get("do") == "reshape"] and "would leave it butting B's side" in last and "room for no bolt" in last, last
+    mm = int(last.split("stopping the end of P ")[1].split(" mm")[0])
+    assert 60 <= mm <= 62, last
 
 
-def test_a_cut_the_table_would_refuse_says_what_stands_in_the_way_and_is_not_offered_to_take():
+def test_a_sensor_near_the_end_does_not_stop_the_run_on_offered_for_an_end_in_a_side():
     s = end_into_side(0.06)
-    s.sensors = [{"id": "SN.1", "on": "P", "at_m": 1.99, "reads": "movement", "note": ""}]  # near the top of the post, where the cut goes
+    s.sensors = [{"id": "SN.1", "on": "P", "at_m": 1.99, "reads": "movement", "note": ""}]  # near the top of the post, where a cut would have gone
     assert not structure.faults(s), structure.faults(s)
     _, notes, _ = M.check(s, folder="work")
     (note,) = [n for n in notes if "P" in n["about"] and "B" in n["about"]]
-    (cut,) = [mv for mv in note["moves"] if "short_mm" in mv]
-    assert "do" not in cut and "command" not in cut  # not to be taken as things stand
-    assert cut["in_the_way"] and cut["in_the_way"][0].startswith("SN.1") and "SN.1" in cut["words"] and "Move that first" in cut["words"]
-    assert "python -m bower.table reshape work P --anchors=" in cut["words"]  # the cut, to make once it is cleared
+    assert [mv["line"] for mv in note["moves"] if mv.get("then") == "lap" and "command" in mv] == ["P"] and not [mv for mv in note["moves"] if "short_mm" in mv]
 
 
 def test_where_no_cut_parts_them_the_offer_says_why_and_does_not_stop_at_no_kind_fits():
@@ -408,6 +409,40 @@ def test_a_stated_meeting_says_its_place_without_brackets():
     _, notes, _ = M.check(s)
     (note,) = [n for n in notes if n["about"][0] == "MT.1"]
     assert "(" not in note["text"].split("bolted through")[0] and ", 1.00 m along X and 1.00 m along Y," in note["text"], note["text"]
+
+
+def butted(reverse=False):
+    """A post X along x and a rail Y square to it whose end stops against X's side, flush in height: seen along a bolt (upright) the two do not face each other."""
+    up = (0.0, 0.0, 1.0)
+    ends = ((1.0, -1.0, 1.0), (1.0, -SIDE / 2.0, 1.0))
+    y = straight("Y", *(ends[::-1] if reverse else ends), up)
+    s = Structure("butted", [straight("X", (0.0, 0.0, 1.0), (2.0, 0.0, 1.0), up), y])
+    s.meetings = [{"id": "MT.1", "joins": [{"line": "X", "at_m": 1.0}, {"line": "Y", "at_m": 0.0 if reverse else round(y.path.length, 4)}], "what": "bolted"}]
+    return s
+
+
+def test_bolted_where_the_two_do_not_face_each_other_is_a_no_cured_by_running_on_and_lapping():
+    s = butted()
+    (note,) = [n for n in M.check(s, folder="here")[1] if "MT.1" in n["about"]]
+    assert note["says"] == "no" and "do not face each other at all" in note["text"] and note["figures"]["facing_m"] < M.BOLT_FACE_LEAST_M and note["waits_on"] == "designer", note["text"]
+    (move,) = note["moves"]
+    assert move["command"].startswith("python -m bower.table nudge here Y 1 ") and move["and_then"].startswith("python -m bower.table join here MT.1 X@") and move["and_then"].endswith("--what=lap --cut=half")
+    assert move["proud_mm"] >= M.RUN_ON_MARGIN_M * 1000.0 and f"stands {move['proud_mm']} mm proud" in move["words"]
+    trial, _ = M._nudged(s, "Y", 1, move["by_m"])  # taken, as offered, and restated a lap
+    joins = [{"line": end.split("@")[0], "at_m": float(end.split("@")[1])} for end in move["and_then"].split()[6:8]]
+    trial.meetings = [{"id": "MT.1", "joins": joins, "what": "lap", "cut_share": 0.5}]
+    (after,) = [n for n in M.check(trial, folder="here")[1] if "MT.1" in n["about"]]
+    assert after["says"] == "costs" and "stated a lap" in after["text"], after["text"]
+
+
+def test_a_timber_run_on_at_its_start_names_what_the_table_would_leave_behind_and_is_not_offered_to_take():
+    s = butted(reverse=True)
+    s.lines.append(straight("Z", (0.0, -0.6, 1.0), (2.0, -0.6, 1.0), (0.0, 0.0, 1.0)))
+    y_len = s.lines[1].path.length
+    s.meetings.append({"id": "MT.2", "joins": [{"line": "Y", "at_m": round(y_len - 0.6 + SIDE / 2.0, 4)}, {"line": "Z", "at_m": 1.0}], "what": "lap"})
+    (note,) = [n for n in M.check(s, folder="here")[1] if "MT.1" in n["about"]]
+    (move,) = note["moves"]
+    assert "command" not in move and move["shifts"]["things"] == ["MT.2"] and "MT.2" in move["words"], move
 
 
 if __name__ == "__main__":
@@ -481,7 +516,7 @@ def test_a_stated_no_with_no_cure_says_why():
     s = Structure(s.name, s.lines, meetings=[{"id": "MT.1", "what": "bolted", "joins": [{"line": "X", "at_m": 1.0}, {"line": "Y", "at_m": 1.0}]}])
     was = M._nudges, M._kinds
     M._nudges = lambda *a, **k: [{"words": "No nudge of one anchor of either timber that parts them passes the trial: none tried here."}]
-    M._kinds = lambda m: []  # and no other kind fits
+    M._kinds = lambda m, s=None: []  # and no other kind fits
     try:
         _, notes, _ = M.check(s, None, "work/crossed")
     finally:
@@ -501,12 +536,11 @@ def test_an_end_that_cutting_back_cannot_free_is_offered_the_tried_sideways_nudg
     assert m["ends"] == ["B"]
     _, notes, _ = M.check(s, None, "work/end")
     (note,) = [n for n in notes if n["about"] == ["P", "B"] or n["about"] == ["B", "P"]]
-    nudge = next(mv for mv in note["moves"] if mv.get("do") == "nudge")
+    nudge = next(mv for mv in note["moves"] if mv.get("do") == "nudge" and "found" in mv)
     assert abs(nudge["found"]["gap_m"]) <= M.TOUCH_M and nudge["then"] == "bolted"
     moved, _ = M._nudged(s, nudge["line"], nudge["anchor"], nudge["by_m"])
     assert all(x["gap_m"] >= -M.TOUCH_M for x in M.find(moved))
-    cut = next((mv for mv in note["moves"] if mv.get("do") == "reshape"), None)
-    assert cut is not None and cut["short_mm"] < 200, cut  # the cut, found by the search, is short, not 760 mm
+    assert not [mv for mv in note["moves"] if mv.get("do") == "reshape"]  # cut back, it would butt the post's side, with room for no bolt
 
 
 def test_an_end_that_runs_along_the_other_is_offered_laying_them_flank_to_flank_not_cutting_back():
@@ -594,7 +628,7 @@ def test_a_binding_into_each_other_at_an_angle_is_a_no_with_the_nudge_and_the_re
     lap = next(mv for mv in note["moves"] if mv.get("do") == "join")
     assert lap["what"] == "lap" and "X notched 30 mm deep and Y 30 mm" in lap["words"]
     nudge = next(mv for mv in note["moves"] if mv.get("do") == "nudge")
-    assert nudge["and_then"] == "python -m bower.table join work/crossed MT.1 X@1.0000 Y@1.0000 --what=bolted" and "would still not hold as stated bound" in nudge["words"]
+    assert nudge["and_then"] == "python -m bower.table join work/crossed MT.1 X@1.0000 Y@1.0000 --what=bolted" and "so it would be a bolted meeting, not a bound one" in nudge["words"] and "Restate it then: " in nudge["words"]
 
 
 def test_a_binding_flank_to_flank_holds_and_one_a_few_degrees_apart_does_not():

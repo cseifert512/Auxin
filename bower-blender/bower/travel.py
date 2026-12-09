@@ -681,6 +681,8 @@ def _check(s: Structure, bk: Book | None, found: list | None = None) -> tuple[li
             "A piece is only what the structure says is held together: timbers that meet with nothing stated between them are not taken to be held.",
             "Loads are counted side by side on the bed, never stacked, and without the packing, straps or frames a load needs."] + ([why] if why else []) + (
             [first_year] if first_year else [])
+    for n in notes:  # who must answer: with no lorry in the book it waits on the maker's figures; with one, how a module is cut is the designer's
+        n.setdefault("waits_on", "maker" if fig is None else "designer")
     return [{"id": CHECK, "asks": ASKS, "book": bk.name if fig is not None else None, "modules": counts, "more": more}], notes, {}
 
 

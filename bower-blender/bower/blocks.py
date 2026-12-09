@@ -181,4 +181,6 @@ def check(s: Structure, folder=None) -> tuple[list, list, dict]:
     more = ["A block is a solid that is not ours (a wall, a building, a kerb): nothing of the structure may pass through it.",
             "How far off the structure stands from each is a measure: what is far enough is not this check's to say.",
             "What passes through is timber, cable, and each stem at the thickness the design asks of it, not a stem as it will grow."]
+    for n in notes:  # who must answer: what passes into a neighbour the table can move; a neighbour not known, or how near is near enough, is the site's
+        n.setdefault("waits_on", "designer" if n["says"] == "no" else "site")
     return [{"id": CHECK, "asks": ASKS, "book": None, "blocks": counts, "more": more}], notes, paint

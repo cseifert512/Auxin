@@ -348,4 +348,6 @@ def check(s: Structure, folder=None) -> tuple[list, list, dict]:
     more = ["A place is a box on the ground, from its floor up to its headroom; what comes into it is timber, cable, and each stem at the thickness the design asks of it (its stock's where it asks none), not a stem as it will grow.",
             "How far a thing comes in is how far it would have to move to clear the box: up, or out to the nearer side.",
             f"Into the box by {_mm(CLEAR_TOL_M)} or less is not said to come in: a tolerance of this tool's choosing, since the drawing is not that exact."]
+    for n in notes:  # who must answer: what comes into a place is the designer's to change at the table
+        n.setdefault("waits_on", "designer")
     return [{"id": CHECK, "asks": ASKS, "book": None, "places": counts, "more": more}], notes, paint

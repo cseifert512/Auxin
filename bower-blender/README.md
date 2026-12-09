@@ -942,6 +942,29 @@ nudge of the timber that is in it, in millimetres; nothing ever offers changing 
 (clear distance surface to surface, the stations, which way), and `parts` and the near
 picture both use it.
 
+**Bolted needs something to bolt through.** A meeting stated bolted is a no where, seen
+along the bolt, the two timbers do not face each other over at least 20 mm (this tool's
+own figure: a hole and wood round it); the measure is `pieces.facing_stretch`, the one
+the maker's check lays its holes out in. A branch that only butts a post end-on is the
+usual case. The cure follows the house rule, flush laps on one layer: run the branch's
+end on past the post and lap the two, cut half from each. The check tries it and says
+what it would take (how far, how deep the lap, how proud the end then stands); it is
+offered to take only once a timber run on at its start carries what is stated along it.
+
+**Do bonded stems touch?** (`room.bonds`) A bond between two stems, or a stem and a
+timber, is a no where the two do not come together where it says, at the thickness each
+has when it is tied and at the thickness asked by its last step. It says how far apart
+they are at both, and offers what was tried and brings them together: training a stem
+on another face of its timber or stood off it, or restating the bond where they do
+touch; where nothing does, it says so. On a trial seat all four stated bonds were 116 to
+205 mm apart when tied.
+
+**Does a cable in the air run clear?** (`room.spans`) A cable spanned between two
+timbers is a no where it runs through a third timber or a stem on the way, with where
+and how far inside. It offers the nearest move of one end that clears everything, tried,
+or stating that it is meant: `"through": [...]` on the span names the timbers it passes
+through, each then drilled where said.
+
 **Where two timbers nearly meet.** `--near=<line>,<line>` draws a close picture of where
 two timbers come nearest, seen square to the gap, with the gap as a dimension in
 millimetres ("52 mm clear") and a small view from above; the two are drawn full and the

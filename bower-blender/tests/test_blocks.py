@@ -31,7 +31,7 @@ def test_a_wall_clear_of_the_structure_is_a_measure_of_how_far_off_it_stands():
     checks, notes, paint = blocks.check(posts())
     assert checks[0]["id"] == blocks.CHECK and checks[0]["asks"] == blocks.ASKS and checks[0]["blocks"]["fine"] == 1 and paint == {}
     (note,) = notes
-    assert note.get("measure") and note["says"] == "fine" and note["about"][0] == "WALL"
+    assert note.get("measure") and note["says"] == "fine" and note["about"][0] == "WALL" and note["waits_on"] == "site"
     assert abs(note["figures"]["nearest"]["apart_m"] - (0.6 - SIDE / 2)) < 1e-6  # the posts' north faces, 0.55 m off
     assert abs(note["at"][1] - SIDE / 2) < 1e-6 and "0.55 m" in note["text"]
 
@@ -39,7 +39,7 @@ def test_a_wall_clear_of_the_structure_is_a_measure_of_how_far_off_it_stands():
 def test_a_post_leaning_into_the_wall_says_no_how_far_in_and_where_and_is_painted_there():
     checks, notes, paint = blocks.check(posts(lean=0.75))
     (no,) = [n for n in notes if n["says"] == "no"]
-    assert checks[0]["blocks"]["no"] == 1 and no["about"] == ["WALL", "P2"]
+    assert checks[0]["blocks"]["no"] == 1 and no["about"] == ["WALL", "P2"] and no["waits_on"] == "designer"  # the table moves what passes in
     (e,) = no["figures"]["enters"]
     assert e["what"] == "P2" and 0.05 < e["into_m"] <= 0.15 + 1e-6 and 0.6 <= no["at"][1] <= 0.9  # in the wall, at most half its thickness
     letters = paint["P2"]["says"]

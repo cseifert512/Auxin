@@ -748,7 +748,7 @@ def at_table(s: Structure, folder=None) -> tuple[list, list, dict, list]:
         return (*check(s, found, folder), found)
     was = _read_kept(path)
     _DISK.clear()
-    _DISK.update({"pairs": was.get("pairs", {}), "nudges": was.get("nudges", {}), "used": {"pairs": {}, "nudges": {}}, "asked": 0})
+    _DISK.update({"pairs": was.get("pairs", {}), "nudges": was.get("nudges", {}), "faces": was.get("faces", {}), "used": {"pairs": {}, "nudges": {}, "faces": {}}, "asked": 0})
     try:
         found = find(s)
         out = (*check(s, found, folder), found)
@@ -756,7 +756,7 @@ def at_table(s: Structure, folder=None) -> tuple[list, list, dict, list]:
         used, asked = _DISK["used"], _DISK["asked"]
         _DISK.clear()
     at_table.asked = asked  # how many pairs and nudges were worked out afresh on the last look (the rest were served from what was kept): for the tests
-    if (asked or set(used["pairs"]) != set(was.get("pairs", {})) or set(used["nudges"]) != set(was.get("nudges", {}))):
+    if (asked or any(set(used[kind]) != set(was.get(kind, {})) for kind in ("pairs", "nudges", "faces"))):
         _write_kept(path, used)
     return out
 
@@ -774,7 +774,7 @@ def _code_hash() -> str:
         from pathlib import Path
 
         h, here = hashlib.sha256(), Path(__file__).parent
-        for name in ("meetings.py", "room.py", "table.py", "structure.py", "centreline.py", "member.py", "notes.py"):
+        for name in ("meetings.py", "room.py", "table.py", "structure.py", "centreline.py", "member.py", "notes.py", "pieces.py"):
             path = here / name
             h.update(name.encode() + (path.read_bytes() if path.exists() else b""))
         _CODE.append(h.hexdigest())
@@ -958,7 +958,7 @@ def _offer(s: Structure, folder, m: dict, taken: set, nudges: bool = True) -> li
                 out += _nudges(s, folder, m, "layer")
         if m["gap_m"] > NEAR_M:  # further apart than a spacer: the nudges are the offers
             return out
-    kinds = _kinds(m)
+    kinds = _kinds(m, s)
     if kinds:
         what, why = kinds[0]
         over = round(together_m(m), 3)
@@ -1015,6 +1015,19 @@ def _no_kind(s: Structure, folder, m: dict, taken: set) -> list:
             out.insert(0, cut_move)
         else:
             why_not.insert(0, why)
+            if end_line and end_line != other and "room for no bolt" in why:  # the house rule's cure instead: run the end on past the other and lap them flush
+                length = structure.as_filed(lines[end_line]).path.length
+                mine = next(e for e in m["between"] if e["line"] == end_line)
+                theirs = next(e for e in m["between"] if e["line"] == other)
+                end_at = 0.0 if mine["at_m"] <= length / 2.0 else round(length, 4)
+                meeting_id = next(f"MT.{n}" for n in range(1, 100_000) if f"MT.{n}" not in taken)
+                pseudo = {"id": meeting_id, "what": "bolted", "joins": [{"line": end_line, "at_m": end_at}, {"line": other, "at_m": theirs["at_m"]}]}
+                ran = _run_on(s, folder, pseudo, m)
+                if ran and ran[0].get("command"):
+                    taken.add(meeting_id)
+                    out.insert(0, ran[0])
+                elif ran:
+                    why_not.insert(1, ran[0]["words"])
     if any("command" in x or x.get("in_the_way") for x in out):
         return out
     words = (f"No kind of meeting this check knows fits here as drawn: {a['line']} and {b['line']} pass {_mm(-m['gap_m'])} into each other at {_deg(m['angle_deg'])}, "
@@ -1040,6 +1053,14 @@ def _cut_back(s: Structure, folder, m: dict, end_line, other) -> tuple:
 
     cut, anchors = shortened
     mm = math.ceil(cut * 1000.0)
+    end_len = structure.as_filed(next(x for x in s.lines if x.id == end_line)).path.length
+    mine = next(e for e in m["between"] if e["line"] == end_line)
+    at_end = 0.0 if mine["at_m"] <= end_len / 2.0 else round(end_len, 4)  # measured from the end itself, so that the stretch is told from it
+    info = _facing(s, {"id": "?", "what": "bolted", "joins": [{"line": e["line"], "at_m": at_end if e["line"] == end_line else e["at_m"]} for e in (a, b)]})
+    after = max(0.0, info["from_end"][1] - cut) if info["from_end"] else info["face"]
+    if after is not None and after < BOLT_FACE_LEAST_M:  # cut back, it would butt the other's side: seen along a bolt they would not face each other
+        seen = "not face each other at all" if after <= 0.0 else f"face each other over only {_mm(after)}"
+        return None, f"Stopping the end of {end_line} {mm} mm short would leave it butting {other}'s side, and seen along a bolt the two would then {seen}: room for no bolt."
     command = f"python -m bower.table reshape {folder} {end_line} --anchors='{json.dumps(anchors, separators=(',', ':'))}'"
     head = (f"No kind of meeting this check knows fits here as drawn: the end of {end_line} runs {_mm(-m['gap_m'])} into {other} at {_deg(m['angle_deg'])}, which a lap does not fit (an end is in it) "
             f"and a bolt cannot hold (they are in each other's space). Stop the end of {end_line} {mm} mm short, along it, and it meets {other} face to face: then it can be stated bolted.")
@@ -1063,8 +1084,9 @@ def _cut_back(s: Structure, folder, m: dict, end_line, other) -> tuple:
 # --- a nudge, tried -------------------------------------------------------------------------
 
 
-def _kinds(m: dict) -> list:
-    """The kinds of meeting this check would take for what is found, in the order offered: each (what, why in words)."""
+def _kinds(m: dict, s: Structure | None = None) -> list:
+    """The kinds of meeting this check would take for what is found, in the order offered: each (what, why in words). Given the structure, bolted only where, an end being
+    in the meeting, the two face each other along a bolt (a crossing in the run of both always does)."""
     (a, b) = m["between"]
     over = round(together_m(m), 3)
     ends, into = set(m["ends"]), m["gap_m"] < -TOUCH_M
@@ -1083,6 +1105,10 @@ def _kinds(m: dict) -> list:
         if what == "bound":
             stated["over_m"] = over
         if _as_stated(stated, m)[0] != "no":  # never offered where this check would then refuse it
+            if what == "bolted" and s is not None and m["ends"]:
+                face = _facing_m(s, stated)
+                if face is not None and face < BOLT_FACE_LEAST_M:
+                    continue
             out.append((what, why))
     return out
 
@@ -1409,26 +1435,32 @@ def _nudges_tried(s: Structure, folder, m: dict, aim: str, stated_id=None) -> li
         if aim != "layer" and here["gap_m"] < -TOUCH_M:
             why_not.append(f"nudging anchor {k} of {mine['line']} does not bring them face to face: this check's measure goes from apart to {_mm(-here['gap_m'])} into each other there")
             continue
-        kinds = _kinds(here)
+        kinds = _kinds(here, trial)
         if aim == "layer":
             kinds = [x for x in kinds if x[0] == "lap"] or kinds
         if not kinds:
             why_not.append(f"nudging anchor {k} of {mine['line']} {_mm(d)} does it, but no kind of meeting this check knows fits what is then found")
             continue
         said = lies(s, way)
-        towards = "up" if said["up_down"] == "above" else "down" if said["up_down"] == "below" else f"towards the {said['compass']}"
+        towards = "up" if said["up_down"] == "above" else "down" if said["up_down"] == "below" else said["compass"]
         copies = sorted(moved - {mine["line"]})
         command = f"python -m bower.table nudge {folder} {mine['line']} {k} {by[0]:g} {by[1]:g} {by[2]:g}"
-        face = "face to face" if abs(here["gap_m"]) <= TOUCH_M else f"{_mm(here['gap_m'])} apart, as near as this check can bring them without its measure calling them in each other's space"
-        result = {"touch": f"it then touches {theirs['line']}" if abs(here["gap_m"]) <= TOUCH_M else f"it then comes within {_mm(here['gap_m'])} of {theirs['line']}, as near as this check can bring them without its measure calling them in each other's space",
-                  "apart": f"it then meets {theirs['line']} {face}, out of its space",
-                  "layer": f"it then crosses {theirs['line']} on one layer, centre to centre, {_mm(-here['gap_m'])} into it"}[aim]
-        words = (f"Nudge anchor {k} of {mine['line']} {_mm(d)} {towards}{' (its copies ' + ', '.join(copies) + ' with it)' if copies else ''}: {result}, "
-                 f"so {kinds[0][0]} ({kinds[0][1]}). Tried against this check, the stems' room and the table's own rules. {command}")
+        if aim == "layer":
+            result = f"the two then cross on one layer, {_mm(-here['gap_m'])} into each other"
+        elif abs(here["gap_m"]) <= TOUCH_M:
+            result = "the two then touch without passing into each other"
+        else:
+            result = f"the two then stand {_mm(here['gap_m'])} apart, the nearest this check can bring them"
+        words = (f"Nudge anchor {k} of {mine['line']} {_mm(d)} {towards}{' (its copies ' + ', '.join(copies) + ' with it)' if copies else ''}: {result}, {WOULD[kinds[0][0]]}. "
+                 f"Tried against this check, the stems' room and the table's own rules. {command}")
         return [{"do": "nudge", "line": mine["line"], "anchor": k, "by_m": by, "then": kinds[0][0], "found": {key: here[key] for key in ("between", "gap_m", "angle_deg", "word", "over_m", "ends", "lap") if key in here},
                  "at": m["at"], "command": command, "words": words}]
     aims = {"touch": "brings them face to face", "apart": "parts them", "layer": "brings them onto one layer"}
     return [{"at": m["at"], "words": f"No nudge of one anchor of either timber that {aims[aim]} passes the trial: " + "; ".join(why_not) + "."}] if why_not else []
+
+
+WOULD = {"bolted": "at an angle, so it would be a bolted meeting", "bound": "side by side, so it would be a bound meeting",
+         "lap": "so it would be a lap", "splice": "end to end, so it would be a splice"}  # what a meeting found after a nudge would be, in words
 
 
 def _cures(s: Structure, folder, st: dict, m: dict) -> list:
@@ -1438,7 +1470,7 @@ def _cures(s: Structure, folder, st: dict, m: dict) -> list:
     (a, b) = m["between"]
     sid, what = st.get("id"), st.get("what")
     out, why_not = [], []
-    for kind, why in _kinds(m):
+    for kind, why in _kinds(m, s):
         if kind == what:
             continue
         restated = {**st, "what": kind}
@@ -1466,12 +1498,12 @@ def _cures(s: Structure, folder, st: dict, m: dict) -> list:
             move, then = nudge[0], nudge[0]["then"]
             holds = _as_stated(st, move["found"])[0] != "no"
             if holds and then != what:
-                move["words"] = move["words"].replace(f"so {then} (", f"so {sid} holds as stated {what} (as found, it could also be {then}: ", 1)
+                move["words"] = move["words"].replace(f", {WOULD[then]}.", f", and {sid} then holds as the {what} meeting it is stated.", 1)
             elif not holds:  # moved, it is still not what it is stated: the restatement to make after it, tried on what the nudge leaves
                 (la, at_a), (lb, at_b) = _ends_of(st)
                 over = round(together_m(move["found"]), 3)
                 restate = f"python -m bower.table join {folder} {sid} {la}@{at_a:.4f} {lb}@{at_b:.4f} --what={then}" + (f" --over={over:g}" if then == "bound" else "")
-                move["words"] += f" {sid} would still not hold as stated {what} once nudged, so restate it then as {then}: {restate}"
+                move["words"] = move["words"].replace(f", {WOULD[then]}.", f", {WOULD[then]}, not a {what} one.", 1) + f" Restate it then: {restate}"
                 move["and_then"] = restate
             out.append(move)
         elif nudge:
@@ -1581,6 +1613,171 @@ def _shortened(s: Structure, m: dict, end_line: str, other: str, cut: float):
     return hi, filed
 
 
+BOLT_FACE_LEAST_M = 0.02  # the least stretch over which two bolted timbers face each other, seen along the bolt: a hole and wood round it. A choice of this tool
+RUN_ON_MARGIN_M = 0.02  # how far a timber run on past another stands clear of its far face, so that the lap is cut across the whole of it. A choice of this tool
+RUN_ON_MOST_M = 0.5  # how far a timber's end is tried run on, at most
+
+
+def _facing(s: Structure, st: dict) -> dict:
+    """How far a meeting's two face each other seen along a bolt, square to both: {"face": metres or None, "from_end": [least, most] metres from the end of the timber that ends there, or None,
+    "by": which measure gave it}. The maker's own (pieces.facing_stretch, which the holes are set out by) where it can be read; otherwise this check's own, the overlap of the two
+    seen along that line. Kept on disk while at_table looks, and in this process."""
+    lines = {x.id: x for x in s.lines}
+    ends = _ends_of(st)
+    if ends is None or any(lid not in lines for lid, _ in ends):
+        return {"face": None, "from_end": None, "by": None}
+
+    def work():
+        try:
+            from . import pieces
+        except ImportError:
+            return _own_facing(s, ends)
+        try:
+            face, where = pieces.facing_stretch(s, st)
+            return {"face": face, "from_end": where.get("from_end_m"), "by": "pieces.facing_stretch"}
+        except (ValueError, StructureError, ZeroDivisionError):
+            return {"face": None, "from_end": None, "by": None}
+
+    key = (tuple((lid, round(at, 6)) for lid, at in ends), tuple(_stable(lines[lid]) for lid, _ in ends))
+    if key in _FACES:
+        return _FACES[key]
+    answer = _kept_or("faces", _disk_key("face", [list(k) for k in key[0]], list(key[1])), work)
+    _FACES[key] = answer
+    return answer
+
+
+_FACES: dict = {}  # what _facing gave, by the two lines as filed and the places on them
+
+
+def _facing_m(s: Structure, st: dict) -> float | None:
+    return _facing(s, st)["face"]
+
+
+OWN_FACE_STEP_M = 0.004  # the grid this check's own facing measure looks on, used only where the maker's cannot be read
+
+
+def _own_facing(s: Structure, ends) -> dict:
+    """This check's own measure of how far two timbers face each other seen along a bolt square to both: each timber's solid within PIECE_M of the meeting, seen along that line
+    on a grid of OWN_FACE_STEP_M, and the longest way across where both are seen."""
+    lines = {x.id: structure.as_filed(x) for x in s.lines}
+    (la, at_a), (lb, at_b) = ends
+    a, b = lines[la], lines[lb]
+    sa, sb = a.path.station_at(at_a), b.path.station_at(at_b)
+    axis = _cross(sa.tangent, sb.tangent)
+    n = math.sqrt(sum(c * c for c in axis))
+    if n < math.sin(math.radians(RUNNING_DEG)):
+        return {"face": None, "from_end": None, "by": "this check's own overlap"}
+    axis = tuple(c / n for c in axis)
+    u1 = tuple(c / max(1e-12, math.sqrt(sum(x * x for x in v))) for v in [_cross(axis, (1.0, 0.0, 0.0) if abs(axis[0]) < 0.9 else (0.0, 1.0, 0.0))] for c in v)
+    u2 = _cross(axis, u1)
+
+    def seen(line, at):
+        cells = set()
+        lo, hi = max(0.0, at - PIECE_M), min(line.path.length, at + PIECE_M)
+        for k in range(int((hi - lo) / OWN_FACE_STEP_M) + 1):
+            st = line.path.station_at(lo + k * OWN_FACE_STEP_M)
+            for i in range(-4, 5):
+                for j in range(-4, 5):
+                    p = tuple(c + w * line.width / 2.0 * i / 4 + d * line.depth / 2.0 * j / 4 for c, w, d in zip(st.point, st.width_axis, st.depth_axis))
+                    cells.add((round(sum(x * y for x, y in zip(p, u1)) / OWN_FACE_STEP_M), round(sum(x * y for x, y in zip(p, u2)) / OWN_FACE_STEP_M)))
+        return cells
+
+    both = seen(a, at_a) & seen(b, at_b)
+    if not both:
+        return {"face": 0.0, "from_end": None, "by": "this check's own overlap"}
+    face = max(math.dist(p, q) for p in both for q in both) * OWN_FACE_STEP_M if len(both) < 400 else OWN_FACE_STEP_M * max(max(x for x, _ in both) - min(x for x, _ in both), max(y for _, y in both) - min(y for _, y in both))
+    return {"face": face, "from_end": None, "by": "this check's own overlap"}
+
+
+def _run_on(s: Structure, folder, st: dict, m: dict) -> list:
+    """For a stated bolted meeting whose two do not face each other, where one ends at the other: the flush lap on one layer this timber's house rule asks for. The ending timber run on past
+    the other, its end anchor moved along its own way by the least that carries its section clear across the other and RUN_ON_MARGIN_M more, tried against this check and the stems' room;
+    then the meeting restated a lap cut half. One move with the restatement to make after it, or one that says why there is none."""
+    (la, at_a), (lb, at_b) = _ends_of(st)
+    lines = {x.id: x for x in s.lines}
+    ending = [(lid, at, other) for (lid, at), other in (((la, at_a), lb), ((lb, at_b), la)) if min(at, structure.as_filed(lines[lid]).path.length - at) <= END_REACH_M]
+    if not ending:
+        return [{"at": m["at"], "words": f"Neither {la} nor {lb} ends where {st['id']} is, so neither can be run on past the other: move one, or restate it as another kind."}]
+    end_id, end_at, other_id = ending[0]
+    end_line, other = structure.as_filed(lines[end_id]), structure.as_filed(lines[other_id])
+    at_start = end_at <= end_line.path.length / 2.0
+    st_end = end_line.path.station_at(0.0 if at_start else end_line.path.length)
+    out_way = tuple(-c for c in st_end.tangent) if at_start else tuple(st_end.tangent)
+    half = math.hypot(end_line.width, end_line.depth) / 2.0
+    stations = list(other.path.stations(0.005))
+
+    def where(e):  # how far the end, run on straight by e, is outside the other timber, and whether it is past the other's centre line
+        p = tuple(c + w * e for c, w in zip(st_end.point, out_way))
+        q = min(stations, key=lambda x: math.dist(p, x.point))
+        return structure.off_section(p, q, other), sum((a - b) * w for a, b, w in zip(p, q.point, out_way)) > 0.0
+
+    entered, clear = False, None
+    e = 0.0
+    while e <= RUN_ON_MOST_M:
+        off, past = where(e)
+        entered = entered or off < 0.0
+        if entered and past and off >= half:
+            clear = e
+            break
+        e += FINE_STEP_M
+    if clear is None:
+        return [{"at": m["at"], "words": f"Run on along its own way, {end_id} never passes through {other_id} within {RUN_ON_MOST_M:g} m, so it cannot be lapped over it: move one of them so that they cross, or restate it as another kind."}]
+    by_m = clear + RUN_ON_MARGIN_M
+    k = 0 if at_start else len(lines[end_id].path.anchors) - 1
+    by = tuple(round(w * by_m, 4) for w in out_way)
+    try:
+        trial, moved = _nudged(s, end_id, k, by)
+    except (ValueError, StructureError) as error:
+        return [{"at": m["at"], "words": f"Running {end_id} on past {other_id} does not hold together: {error}."}]
+    grown = structure.as_filed(next(x for x in trial.lines if x.id == end_id)).path.length - end_line.path.length if at_start else 0.0
+    shifted = []  # run on at its start, every distance along it grows: what is stationed along it, which the table keeps where it was in metres
+    if at_start and grown > 0.0:
+        def on_end(j):
+            return isinstance(j, dict) and j.get("line") == end_id
+        moved_meetings = []
+        for x in _stated(s):
+            if x is not st and any(on_end(j) for j in x.get("joins") or []):
+                shifted.append(x.get("id"))
+                x = {**x, "joins": [{**j, "at_m": j["at_m"] + grown} if on_end(j) and isinstance(j.get("at_m"), (int, float)) else j for j in x["joins"]]}
+            moved_meetings.append(x)
+        trial = replace(trial, meetings=moved_meetings)
+        shifted += [c.get("id") for c in s.cables if isinstance(c, dict) and ((c.get("kind") == "span" and any(on_end(e) for e in c.get("ends") or []))
+                                                                           or (c.get("kind") == "along" and c.get("line") == end_id and ((c.get("from_m") or 0.0) > 0.0 or c.get("to_m") is not None)))]
+        shifted += [b.get("id") for b in s.bonds if isinstance(b, dict) and any(on_end(j) for j in b.get("joins") or [])]
+        shifted += [x.get("id") for x in s.living_members if isinstance(x, dict) and x.get("along") == end_id]
+    here = _pair_at(trial, la, lb, m["at"], max(NEAR_M, PIECE_M))
+    lap = {"id": st["id"], "what": "lap", "joins": st["joins"], "cut_share": 0.5}
+    if here is None or _as_stated(lap, here)[0] == "no":
+        return [{"at": m["at"], "words": f"Run on {_mm(by_m)}, {end_id} still does not pass into {other_id} where a lap could be cut, tried: move one of them, or restate it as another kind."}]
+    harm = _harm(s, trial, moved, (la, lb), mean_into=True, stated_id=st["id"])
+    if harm:
+        return [{"at": m["at"], "words": f"Running {end_id} on {_mm(by_m)} past {other_id}, to lap them, does not pass its trial: " + "; ".join(harm) + "."}]
+    new_end = structure.as_filed(next(x for x in trial.lines if x.id == end_id))
+    p_end = new_end.path.station_at(0.0 if at_start else new_end.path.length).point
+    q = min((x for x in structure.as_filed(next(y for y in trial.lines if y.id == other_id)).path.stations(FINE_STEP_M)), key=lambda x: math.dist(p_end, x.point))
+    proud = max(0.0, structure.off_section(p_end, q, other))
+    ats = {e["line"]: e["at_m"] for e in here["between"]}
+    command = f"python -m bower.table nudge {folder} {end_id} {k} {by[0]:g} {by[1]:g} {by[2]:g}"
+    restate = f"python -m bower.table join {folder} {st['id']} {la}@{ats[la]:.4f} {lb}@{ats[lb]:.4f} --what=lap --cut=half"
+    copies = sorted(moved - {end_id})
+    words = (f"Run {end_id} on past {other_id}: nudge its end anchor {k} {_mm(by_m)} along its own way{' (its copies ' + ', '.join(copies) + ' with it)' if copies else ''}, "
+             f"so that it crosses the whole of {other_id} and the middle of its end stands {_mm(proud)} proud of {other_id}'s far side, where the look changes; then lap the two flush on one layer, cut half from each "
+             f"(a lap {_mm(-here['gap_m'])} deep in all). Tried against this check, the stems' room and the table's own rules")
+    move = {"do": "nudge", "line": end_id, "anchor": k, "by_m": list(by), "then": "lap", "proud_mm": round(proud * 1000.0), "at": m["at"], "and_then": restate}
+    if shifted:  # not to be taken as it stands: the table would leave these where they were in metres, on a timber now longer at its start
+        move["shifts"] = {"by_m": round(grown, 4), "things": shifted}
+        move["words"] = (words + f", with every distance along {end_id} grown by {_mm(grown)}. The table keeps {_and_words(shifted)} where {'it is' if len(shifted) == 1 else 'they are'} in metres along {end_id}, "
+                         f"so it is not offered to take until a timber run on at its start carries them with it. {command} Restate it then: {restate}")
+        return [move]
+    move.update({"command": command, "words": f"{words}. {command} Restate it then: {restate}"})
+    return [move]
+
+
+def _and_words(names: list) -> str:
+    names = [str(x) for x in names]
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
 def _as_stated(stated: dict, m: dict) -> tuple[str, str]:
     """What a stated meeting takes, set against what is found at its place."""
     (a, b), what, gap = m["between"], stated.get("what"), m["gap_m"]
@@ -1681,11 +1878,22 @@ def check(s: Structure, found: list | None = None, folder=None) -> tuple[list, l
         claimed[m["id"]] = st
         says, text = _as_stated(st, m)
         figures = {"meeting": st["id"], "what": st.get("what"), "found": {k: m[k] for k in ("id", "between", "at", "gap_m", "angle_deg", "over_m", "word", "ends", "jointed_at")}}
+        facing = None
+        if st.get("what") == "bolted" and says != "no":  # a bolt needs the two to face each other, seen along it
+            facing = _facing_m(s, st)
+            if facing is not None and facing < BOLT_FACE_LEAST_M:
+                (a, b) = m["between"]
+                seen = "do not face each other at all" if facing <= 0.0 else f"face each other over only {_mm(facing)}"
+                says, text = "no", (f"{st['id']} is stated bolted, but seen along the bolt (square to both) {a['line']} and {b['line']} {seen}, {a['at_m']:.2f} m along {a['line']} and {b['at_m']:.2f} m along {b['line']}: "
+                                    f"there is room for no bolt. A bolt needs them to face each other over at least {_mm(BOLT_FACE_LEAST_M)} (this tool's own choice: a hole and wood round it).")
+                figures["facing_m"] = facing
+            else:
+                facing = None
         if st.get("what") == "lap" and says == "costs":
             figures["notch_m"] = [round(LAP_SHARE * -m["gap_m"], 4), round((1 - LAP_SHARE) * -m["gap_m"], 4)]
         a, b = m["between"]
         text, figures = _while(s, m, text, figures)
-        cures = _cures(s, folder, st, m) if says == "no" else []
+        cures = (_run_on(s, folder, st, m) if facing is not None else _cures(s, folder, st, m)) if says == "no" else []
         notes.append(_placed(N.note(CHECK, [st["id"]] + list(dict.fromkeys([a["line"], b["line"]])), says, text, figures, moves=cures), m))
         for end in m["between"]:
             heard(end["line"], end["from_m"], end["to_m"], says)
@@ -1738,4 +1946,6 @@ def check(s: Structure, found: list | None = None, folder=None) -> tuple[list, l
         paint[line.id] = {"step_m": round(length / steps, 5), "says": "".join(letters)}
     tally = {word: sum(1 for m in found if m["word"] == word) for word in ("crossing", "touching", "running_together", "near")}
     checks = [{"id": CHECK, "asks": ASKS, "book": None, "lines": counts, "meetings": tally}] if s.lines else []
+    for n in notes:  # who must answer: where timbers meet is the designer's to change at the table
+        n.setdefault("waits_on", "designer")
     return checks, notes, paint
