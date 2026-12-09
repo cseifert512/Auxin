@@ -257,7 +257,7 @@ def test_the_commands_say_what_they_did_in_words():
             return done.returncode, done.stdout + done.stderr
 
         code, said = run("draw", str(working), "P.3", "--like=P.1", "--module=P", "--anchors=" + json.dumps([[0.3, 0.0, 0.0], [0.4, 0.1, 1.5], [0.8, 0.2, 2.5]]))
-        assert code == 0 and said.startswith("Drew P.3, and its copies Q.3, T.3; put feet where ends stand on the ground (P.3.start.foot, Q.3.start.foot, T.3.start.foot)."), said
+        assert code == 0 and said.startswith("Drew P.3, and its copies Q.3, T.3; P.3: its depth+ face looks ") and "; put feet where ends stand on the ground (P.3.start.foot, Q.3.start.foot, T.3.start.foot)." in said.splitlines()[0], said
         code, said = run("remove", str(working), "P.3")
         assert code == 1 and "P.3 cannot be removed while things hang on it: it is in module P" in said and "Traceback" not in said, said
         code, said = run("remove", str(working), "P.3", "--with")
@@ -266,7 +266,7 @@ def test_the_commands_say_what_they_did_in_words():
         code, said = run("site", str(working), "--latitude=52.2", "--north=12")
         assert code == 0 and said.startswith("Said where it stands: latitude_deg 52.2, north_deg 12.0.") and table.read(working).site["north_deg"] == 12.0, said
         code, said = run("draw", str(working), "P.3", "--like=P.1")
-        assert code == 1 and "draw is given --like" in said and "Traceback" not in said, said
+        assert code == 1 and "draw is given --anchors=" in said and "Traceback" not in said, said
 
 
 def test_the_table_needs_no_scipy():
@@ -646,7 +646,7 @@ def test_the_command_line_waits_a_little_for_a_slow_voice_and_leaves_it_answerin
         found = table.look(working, registry=registry, wait_s=0.3)
         assert time.perf_counter() - began < 1.9 and not found["voices"]["plants"]["answered"] and found["voices"]["plants"]["why"].startswith("still working")
         assert any("is still working" in n["text"] for n in found["notes"] if n["check"] == "voice.plants")
-        assert "The plants voice is still working" in table.changes_in_words(None, found, working)
+        assert "Still working: the plants voice. Its answer will be in the next said" in table.changes_in_words(None, found, working)
         table.look(working, registry=registry, wait_s=0.0)  # asked again while it works: not started twice
         for _ in range(300):
             if (voices.answer_of(working, "plants") or {}).get("of") == N.state(working):
@@ -654,6 +654,71 @@ def test_the_command_line_waits_a_little_for_a_slow_voice_and_leaves_it_answerin
             time.sleep(0.05)
         found = table.look(working, registry=registry, wait_s=0.0)
         assert found["voices"]["plants"]["answered"] and (working.parent / "runs.txt").read_text() == "x" and not (working / "voice.plants.asking").exists()
+
+
+
+RIB_1, RIB_2 = [[2, 0, 0], [1.2, 0, 2.4], [0, 0, 3.2]], [[-1, 1.732, 0], [-0.6, 1.039, 2.4], [0, 0, 3.2]]
+
+
+def test_a_structure_is_begun_from_nothing_and_drawn_bedded_and_seen():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = Path(tmp) / "working" / "ribs"
+        table.new(working, name="two ribs", latitude=51.5)
+        _refused(lambda: table.new(working), "is there already")
+        found = table.look(working, registry={})
+        (empty,) = [n for n in found["notes"] if n["check"] == table.EMPTY]
+        assert "nothing here yet" in empty["text"] and [m["do"] for m in empty["moves"]] == ["draw", "bed", "view"] and not any(n["check"] == table.SOUND for n in found["notes"])
+        before = _files(working)
+        _refused(lambda: table.draw(working, "R.1", None, RIB_1), "is given its section", "and its word")
+        assert table.draw(working, "R.1", None, RIB_1, section="60x140", word="rib") == ["R.1", "R.1.start.foot"]
+        line = table.read(working).lines[0]
+        assert (line.width, line.depth, line.family) == (0.06, 0.14, "rib")
+        said = table.did_words(table.journal(working)[-1])
+        assert "its depth+ face on the inside of the bend" in said and "its depth+ face looks" in said, said
+        table.draw(working, "R.2", None, RIB_2, section="60x140", word="rib", depth_towards="up")
+        assert "its depth turned up at its start" in table.did_words(table.journal(working)[-1])
+        _refused(lambda: table.draw(working, "R.3", None, RIB_2, section="60x140", word="rib", depth_towards="sideways"), "--depth-towards is x,y,z or up or middle")
+        assert table.bed(working, "bed.1", "2,0", 0.3) == ["bed.1"]
+        assert next(x for x in table.parts(working)["lines"] if x["id"] == "R.1")["ends"][0]["bed"] == "bed.1"
+        table.plant(working, "P.ivy", "hedera-helix", "bed.1", "R.1")
+        _refused(lambda: table.unbed(working, "bed.1"), "plants are in it or in its copies: P.ivy")
+        table.back(working)
+        assert table.unbed(working, "bed.1") == ["bed.1"]
+        table.back(working)
+        table.phase(working, "PH.1", 5, "grown")
+        assert table.view(working, "front", "6,-7,1.6", "0,0,1.6", lens_mm=30, phase="PH.1", note="from the path") == ["front"]
+        v = table.read(working).views[0]
+        assert v == {"id": "front", "projection": "persp", "location_m": [6.0, -7.0, 1.6], "target_m": [0.0, 0.0, 1.6], "lens_mm": 30.0, "year": 5, "note": "from the path"}
+        assert "front  from (6, -7, 1.6) towards (0, 0, 1.6), 30 mm, year 5" in table.parts_in_words(table.parts(working))
+        _refused(lambda: table.view(working, "side", "0,0,1", "0,0,1"), "looks at the place it stands")
+        assert table.unview(working, "front") == ["front"]
+        for _ in range(6):
+            table.back(working)
+        assert _files(working) == before
+
+
+def test_lines_are_made_a_module_with_what_hangs_on_them_and_its_copies_placed():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = Path(tmp) / "working" / "pair"
+        table.new(working)
+        table.draw(working, "R.1", None, RIB_1, section="60x140", word="rib")
+        table.draw(working, "R.2", None, RIB_2, section="60x140", word="rib")
+        table.bed(working, "bed.1", "2,0", 0.3)
+        table.sense(working, "SN.1", "R.1", "strain", at_m=1.0)
+        before = _files(working)
+        _refused(lambda: table.module(working, "tripod", ["R.1", "R.9"], []), "R.9 is not lines of")
+        made = table.module(working, "tripod", ["R.1", "R.2"], [{"id": "B", "at": [8, 0, 0], "turned": 60}])
+        assert {"A", "B", "B.R.1", "B.R.2", "B.bed.1", "B.SN.1", "B.R.1.start.foot"} <= set(made)
+        s = table.read(working)
+        assert structure.faults(s) == [] and {m["id"]: m["type"] for m in s.modules} == {"A": "tripod", "B": "tripod"}
+        assert structure.copies(s)["R.1"] == [("B.R.1", 1)] and table._pairs(s)["SN.1"] == [["B.SN.1", 1]]
+        assert table.did_words(table.journal(working)[-1]).startswith("Made R.1, R.2 module A, of the type tripod, standing at (0.5, 0.866), with its copy B.")
+        _refused(lambda: table.module(working, "other", ["R.1"], []), "R.1 is in a module already (A)")
+        table.draw(working, "R.3", None, [[0.5, -1.2, 0], [0.4, -0.6, 2.4], [0, 0, 3.2]], section="60x140", word="rib", module="A")  # drawn in the module, drawn in its copy
+        assert "B.R.3" in {m.id for m in table.read(working).lines}
+        table.back(working)
+        table.back(working)
+        assert _files(working) == before
 
 
 if __name__ == "__main__":

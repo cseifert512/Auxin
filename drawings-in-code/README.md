@@ -444,7 +444,8 @@ library can carry today, which is little:
   what the library has and is not used as the plant's own. Where a kind has its own density, the dry mass of its
   trained stems is given as a measure for the years a thickness is known, and no further.
 
-It is not in the table's registry yet: it joins when the table prints a measure apart from a verdict.
+It is in the table's registry (`bower-blender/bower/voices.py`), asked whenever the structure has plants, and its
+calendar prints as a measure with its rows under the note.
 
 ## The design's bonds
 

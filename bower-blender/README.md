@@ -502,6 +502,7 @@ Anything else changes the same folder, while the window is open or not, and the 
 follows it:
 
 ```
+python -m bower.table new work/seat --name="a seat" --latitude=51.5 --north=0   # a table with a site and nothing on it
 python -m bower.table parts work/grove                      # what is there: modules, lines and their faces in words, beds, plants, stems, years (parts <folder> <id> for one thing; --json)
 python -m bower.table look work/grove                       # ask the checks, the plants' too, and print what they say (--about=<id> --check=<check id> --more)
 python -m bower.table said work/grove                       # print what was last said, asking nothing again
@@ -515,6 +516,11 @@ python -m bower.table remove work/grove A.X.1 --with        # a line, and with -
 python -m bower.table join work/grove MT.1 A.E.1@4.86 A.E.2@4.86 --what=bound --over=1   # say what holds two timbers (lap, bolted, bound, splice)
 python -m bower.table unjoin work/grove MT.1
 python -m bower.table site work/grove --latitude=51.5 --north=0   # where it stands: north in degrees clockwise from +Y
+python -m bower.table bed work/grove C.bed --at=1.2,0 --radius=0.3   # a bed (unbed takes it away, refused while a plant is in it)
+python -m bower.table view work/grove south --from=0,-7,1.6 --to=0,0,1.5 --lens=35   # a view pictures are taken from (unview)
+python -m bower.table module work/grove tree A.X.1,A.X.2 --copies='[{"id":"B","at":[5.4,0,0],"turned":180}]'   # make lines one module type and place its copies
+python -m bower.table stays work/grove A.X.1 --until=y10    # timber there only for some years (--from= --until=, --always clears it)
+python -m bower.table sense work/grove SN.1 A.E.1 --at=4.2 --reads=movement   # a sensor on a line, a stem or a bond (unsense)
 python -m bower.table take work/grove 3                     # take the third move the checks offered at the last look (several numbers, or --check=<check id> for all of one check's)
 python -m bower.table back work/grove                       # take the last change back, whoever made it
 python -m bower.table phase work/grove y10 10 "Year 10"     # and the moves for a trained tree: see Trees trained along the timber
@@ -579,9 +585,24 @@ that acts at one place. A note may carry `"measure": true`: it states what is th
 judges nothing. It prints as `[measure]` and is tallied apart from the four words.
 
 **Timber that is there only for some years.** A line may be there from one year and taken
-away at another (`"lines": {"P.X": {"phases": {"from": null, "until": "y10"}}}` in
-`structure.json`; a line with no entry is always there). The standing sieve then asks
-year by year over the timber that is there. No move at the table sets it yet.
+away at another (`stays`; held as `"lines": {"P.X": {"phases": {"from": null, "until":
+"y10"}}}` in `structure.json`; a line with no entry is always there). The standing sieve
+then asks year by year over the timber that is there, the meetings and room checks know
+which timbers are ever there together, and a phase a line's stay names cannot be taken
+away.
+
+**Starting from nothing.** `new` makes a table with a site, flat ground and nothing on it.
+The first line has no other to be like, so `draw` then needs `--section=` and `--word=`,
+and the section's facing is given by `--depth-towards=` (a point, `up` or `middle`); left
+out, the depth lies in the plane of the curve with its depth+ face on the inside of the
+bend. Beds, views and modules have moves of their own (`bed`, `view`, `module`); there is
+no `unmodule` yet. Known gap: the first line drawn has no middle to face towards, so its
+move's line can say "away" where `parts` later says "towards".
+
+**Waiting for a voice.** At the command line `look`, `take` and every move wait two seconds
+for the voices (`--wait=<seconds>`; `0` never waits, `all` waits for each). A voice still
+working is named in one line and left running in a process of its own; its answer is there
+at the next `said` or `look`. The standing sieve takes about five seconds on a full grove.
 
 **Seeing it without Blender.** `python -m bower.sketch <folder> --out=<file.png>` draws the
 folder in about a second from its files alone: every line as its real swept section,
@@ -622,8 +643,8 @@ Two kinds of check answer. The checks here ask:
   join, tip and foot of a trained stem, by its height above the ground, against the heights
   a person tends from the ground, from steps and from a tower or lift. It offers the `train`
   and `bond` commands that would bring a place lower. The heights are stand-in guesses.
-- **Can each module travel to site on a lorry** (`bower/travel.py`, run by itself with
-  `python -m bower.travel <folder>`; not yet joined into `look`): the smallest box each
+- **Can each module travel to site on a lorry** (`bower/travel.py`; also run by itself with
+  `python -m bower.travel <folder>`): the smallest box each
   piece lies in, turned any way it could be laid, and its weight, against a lorry bed, the
   widths and lengths at which a load must be notified, and a lift. A piece is only what the
   structure says is held together: timbers that meet with nothing stated between them are
@@ -641,7 +662,9 @@ and `BOWER_STANDING_BOOK_DIR` point a check at another folder of books; the test
 them at an empty one and carry their own figures, so they pass on a fresh clone.
 
 The other kind is a voice: a check that lives outside this code and answers by command
-(`bower/voices.py`). There are three.
+(`bower/voices.py`). There are four: standing, the plants', the sun's, and what the planting
+gives back (`../drawings-in-code/table/gives.mjs`: its calendar of leaf and flower prints
+as a measure, with the twelve months as rows).
 
 The standing sieve (`python bower/standing.py <folder>`, about two seconds on 24 lines,
 most of it starting Python) asks whether the timber stands by itself and how far it moves.
