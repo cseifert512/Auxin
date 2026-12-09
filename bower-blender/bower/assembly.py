@@ -290,7 +290,24 @@ def order(s: Structure, book: Book, most_mm, plants=None) -> dict:
                     step["cases"][case]["propped_moves_mm"] = _solve(whole, up, {case: list(propped[case])}, mat, push, (case,), stated)[case]["moves_mm"]
                 release(len(steps), case, skip=lift if step["cases"][case]["propped"] else ())
     never = [x for x in all_ids if x not in up and not any(x in st["pieces"] for st in steps)]
-    return {"schema": SCHEMA, "of": s.name, "steps": steps, "never": never, "still_propped": {case: sorted(propped[case], key=lambda x: rank[x]) for case in FEET},
+    joined = {x: set() for x in up}  # what is up at the end, and what each piece is joined to
+    for m in s.meetings:
+        ends = [j.get("line") for j in (m.get("joins") or []) if isinstance(j, dict)] if isinstance(m, dict) else []
+        if len(ends) == 2 and all(e in joined for e in ends) and ends[0] != ends[1]:
+            joined[ends[0]].add(ends[1])
+            joined[ends[1]].add(ends[0])
+    to_the_end = {case: {} for case in FEET}
+    for case in FEET:
+        for line in sorted(propped[case], key=lambda x: rank[x]):
+            group, todo = {line}, [line]
+            while todo:
+                for y in joined[todo.pop()] - group:
+                    group.add(y)
+                    todo.append(y)
+            r = _solve(whole, up, {case: [x for x in propped[case] if x != line]}, mat, push, (case,), stated)[case]
+            to_the_end[case][line] = {"falls": r["falls"], "moves_mm": r["moves_mm"], "group": sorted(group, key=lambda x: rank[x]), "whole": len(group) == len(up),
+                                      "outside": sorted((x for x in up if x not in group), key=lambda x: rank[x])}
+    return {"schema": SCHEMA, "of": s.name, "steps": steps, "never": never, "still_propped": {case: sorted(propped[case], key=lambda x: rank[x]) for case in FEET}, "to_the_end": to_the_end,
             "untried": untried, "tried_per_step": TRIED_PER_STEP, "most_movement_mm": most_mm,
             "cases": {case: f"every joint stiff and {FEET_WORDS[case]}" for case in FEET}, "feet": len(s.feet), "feet_stated": len(stated),
             "chosen_by": "the fewest props with every foot a pin, step by step; ties by the fixed order"}
@@ -371,31 +388,90 @@ def check(s: Structure, book: Book | None, folder=None, *, most_mm, plants=None)
     head = (("Its one foot does not state how it holds, so it is tried stiff and as a pin." if n_feet == 1 else f"Of the {n_feet} feet, none states how it holds, so each is tried stiff and as a pin.") if not n_stated else
             ("Its one foot states how it holds, and is held so in both cases." if n_feet == 1 else f"All {n_feet} feet state how they hold, and each is held so in both cases.") if n_stated == n_feet else
             f"Of the {n_feet} feet, {n_stated} state{'s' if n_stated == 1 else ''} how {'it holds and is' if n_stated == 1 else 'they hold and are'} held so in both cases; the rest are tried stiff and as pins.")
-    lines = [head] + lines
     tail = []
     if most_mm is None:
         tail.append("The book has no figure for how far a part-built piece may move, so every piece that leans is listed with how far, and only a fall calls for a prop.")
-    tail.append("Every step is solved twice, with every joint stiff: feet holding stiff, and feet that only pin. A prop holds a piece's two ends as pins. The order is chosen to need the fewest props with pinned feet, step by step, ties broken by the fixed order (most to bear on, then a module's first copy, then by name).")
+    tail.append("Every step is solved twice, with every joint stiff: feet holding stiff, and feet that only pin. A prop holds a piece's two ends as pins.")
+    tail.append("The order is chosen to need the fewest props with pinned feet, step by step, ties broken by the fixed order (most to bear on, then a module's first copy, then by name).")
     if any(st["taken_away"] for st in found["steps"]):
         tail.append("A piece taken away is asked in that year's two bounds, as standing.living asks them, with no prop standing.")
     if found["untried"]:
         tail.append(f"Of the pieces that could go up at each step, only the first {TRIED_PER_STEP} were tried: {found['untried']} choice{' was' if found['untried'] == 1 else 's were'} not.")
-    notes = [N.note(CHECK, [], "fine", " ".join(lines + tail), {k: found[k] for k in ("steps", "untried", "tried_per_step", "most_movement_mm", "cases", "chosen_by", "feet", "feet_stated")}, rests) | {"measure": True}]
     props = {case: props_needed(found["steps"], case) for case in FEET}
+    by_id = {m.id: m for m in s.lines}
+    feet_at = {}  # where each footed piece's foot is: as the foot says, else that end of its line
+    for f in s.feet:
+        if isinstance(f, dict) and f.get("line") in by_id and f.get("line") not in feet_at:
+            anchors = by_id[f["line"]].path.anchors
+            feet_at[f["line"]] = list(f["at_m"]) if isinstance(f.get("at_m"), (list, tuple)) and len(f["at_m"]) == 3 else list((anchors[0] if f.get("end") == "start" else anchors[-1]).co)
+    ends = found["to_the_end"]
 
-    def said(case, lead):
-        p = props[case]
-        if not p["steps_propped"]:
-            return f"{lead}, none of the {total} steps needs a prop"
-        return f"{lead}, {p['steps_propped']} of the {total} steps need{'s' if p['steps_propped'] == 1 else ''} a prop, at most {p['most_at_once']} at once ({_names(p['at_once'])})"
+    def why(line: str, case: str) -> str:
+        e = ends[case][line]
+        if e["moves_mm"] is not None:  # it would stand, but move more than the book allows
+            return f"since without it {line} moves {_mm(e['moves_mm'])}, more than the book's {most_mm:g} mm"
+        if e["whole"]:
+            return f"since without it all that is up falls {'on pins' if case == 'pinned' else 'even on stiff feet'}" if not e["falls"] or len(e["falls"]) > 3 else f"since without it {_names(e['falls'])} fall{'s' if len(e['falls']) == 1 else ''}"
+        g = e["group"]
+        return f"since {g[0]} is joined to nothing else" if len(g) == 1 else f"since {_names(g)} are joined only to each other"
 
-    text = said("fixed", "With feet holding stiff") + "; " + said("pinned", "with feet that only pin") + "."
-    notes.append(N.note(CHECK, [], "fine", text, props, rests) | {"measure": True})
-    if found["never"]:
-        notes.append(N.note(CHECK, found["never"], "no", f"{_names(found['never'])} can never be placed: {'it has' if len(found['never']) == 1 else 'they have'} nothing to bear on, no foot and no stated meeting with a piece that goes up.", {}, rests,
-                            [{"do": "meet", "words": "State a meeting with a piece that goes up, or give it a foot."}]))
+    def case_said(case: str, lead: str) -> str:
+        items = [(k, st) for k, st in enumerate(found["steps"]) if st["cases"][case].get("propped")]
+        if not items:
+            return f"{lead} none needs a prop"
+        said = []
+        for k, st in items[:4]:
+            c = st["cases"][case]
+            said.append(f"{_names(st['pieces'])} until step {c['prop_until']}" if c["prop_until"] else f"{_names(st['pieces'])} to the end, {why(st['pieces'][0], case)}" if st["pieces"][0] in ends[case] else f"{_names(st['pieces'])} to the end")
+        more = f" and {len(items) - 4} more" if len(items) > 4 else ""
+        return f"{lead} {len(items)} {'does' if len(items) == 1 else 'do'}: {', '.join(said)}{more}"
+
+    text = f"{total} step{'s' if total != 1 else ''}; " + case_said("fixed", "with feet holding stiff") + "; " + case_said("pinned", "on pins") + "."
+    gone_falls = [st for st in found["steps"] if st["taken_away"] and not st["cases"]["fixed"]["stands"]]
+    if gone_falls:
+        text = text[:-1] + f"; taking {_names([st['pieces'][0] for st in gone_falls])} away, what is left falls even on stiff feet."
+    if len(text) > 400:
+        text = text[:396].rsplit(" ", 1)[0] + " ..."
+    figures = {k: found[k] for k in ("steps", "untried", "tried_per_step", "most_movement_mm", "cases", "chosen_by", "feet", "feet_stated", "to_the_end")} | {"props": props}
+    notes = [N.note(CHECK, [], "fine", text, figures, rests) | {"measure": True, "more": [head] + lines + tail}]
     tally = {"fine": 0, "costs": 0, "no": len(found["never"]), "unknown": 0}
-    return [{"id": CHECK, "asks": ASKS, "book": book.name, "lines": {**tally, "fine": len(s.lines) - len(found["never"])}}], notes, {}
+    for line in dict.fromkeys(x for case in FEET for x in ends[case]):
+        cases = [case for case in FEET if line in ends[case]]
+        e = ends[cases[0]][line]
+        group_feet = [f for f in s.feet if isinstance(f, dict) and f.get("line") in e["group"]]
+        stated_pins = group_feet and all(isinstance(f.get("detail"), dict) and f["detail"].get("holds") == "pin" for f in group_feet)
+        says = "costs" if "fixed" in cases or stated_pins else "unknown"
+        where = "even on stiff feet" if "fixed" in cases else "on pinned feet"
+        lead = f"{line} stays propped to the end {where}, {why(line, cases[0])}."
+        if says == "unknown":
+            lead += " Whether it must rests on how the feet hold, which is not stated."
+        cures = []
+        if not e["whole"] and e["outside"]:
+            cures.append(f"state a meeting from {_names(e['group'])} to a piece already up ({', '.join(e['outside'][:3]) + ', ...' if len(e['outside']) > 3 else _names(e['outside'])})")
+        if "fixed" not in cases:
+            footed = [x for x in ([line] + e["group"]) if x in feet_at]
+            footed = list(dict.fromkeys(footed))
+            if footed and footed[0] == line:
+                cures.append(f"state {line}'s foot as holding stiff")
+            elif footed:
+                cures.append(f"state a foot of {', '.join(footed[:3]) + ', ...' if len(footed) > 3 else ('either ' + _names(footed).replace(' and ', ' or ') if len(footed) == 2 else _names(footed).replace(' and ', ' or '))} as holding stiff")
+        if not cures:
+            cures.append("state a meeting to a piece that braces it, or a stiffer join")
+        moves = [{"do": "meet" if c.startswith("state a meeting") else "foot", "words": c[0].upper() + c[1:] + "."} for c in cures]
+        n = N.note(CHECK, [line], says, lead + " Could: " + "; or ".join(cures) + ".", {"cases": cases, **e}, rests, moves)
+        if line in feet_at and feet_at[line] is not None:
+            n["at"] = feet_at[line]
+        notes.append(n)
+        tally[says] += 1
+    if found["never"]:
+        for line in found["never"]:
+            n = N.note(CHECK, [line], "no", f"{line} can never be placed: it has nothing to bear on, no foot and no stated meeting with a piece that goes up.", {}, rests,
+                       [{"do": "meet", "words": "State a meeting with a piece that goes up, or give it a foot."}])
+            first = next((m for m in s.lines if m.id == line), None)
+            if first is not None:
+                n["at"] = [round(c, 4) for c in first.path.anchors[0].co]
+            notes.append(n)
+    return [{"id": CHECK, "asks": ASKS, "book": book.name, "lines": {**tally, "fine": len(s.lines) - tally["no"] - tally["costs"] - tally["unknown"]}}], notes, {}
 
 
 # --- the voice ----------------------------------------------------------------------------
@@ -473,6 +549,8 @@ def main(argv, as_voice: bool = False) -> int:
     print(ASKS)
     for n in notes:
         print(f"  [{'measure' if n.get('measure') else n['says']}] {n['text']}")
+        for line in n.get("more") or []:
+            print(f"      {line}")
     return 0
 
 

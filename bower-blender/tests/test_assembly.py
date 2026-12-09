@@ -63,13 +63,19 @@ def test_two_posts_and_a_beam_need_no_prop_on_stiff_feet_and_on_pins_fall_out_of
     assert sorted(x for st in found["steps"] for x in st["pieces"]) == ["A.beam", "P.1", "P.2"]
     assert found["still_propped"]["fixed"] == [] and found["still_propped"]["pinned"], found["still_propped"]  # feet in one line: on pins it turns about them
     checks, notes, paint = A.check(s, a_book(), most_mm=None)
-    order, props = notes
-    assert order["measure"] and order["text"].startswith("Of the 2 feet, none states how it holds, so each is tried stiff and as a pin. 1. P.1 on its foot: stands (alone, moves ")
-    assert "if its foot holds it stiff; on a foot that only pins it, falls: prop it until step 2." in order["text"]
-    assert "The order is chosen to need the fewest props with pinned feet, step by step, ties broken by the fixed order" in order["text"]
-    assert props["measure"] and props["text"].startswith("With feet holding stiff, none of the 3 steps needs a prop; with feet that only pin, ") and paint == {}
-    assert props["figures"]["fixed"]["steps_propped"] == 0 and props["figures"]["pinned"]["steps_propped"] == 2
+    order, propped = notes
+    assert order["measure"] and order["text"] == "3 steps; with feet holding stiff none needs a prop; on pins 2 do: P.1 until step 2, A.beam to the end, since without it A.beam, P.1 and P.2 fall.", order["text"]
+    assert order["more"][0] == "Of the 2 feet, none states how it holds, so each is tried stiff and as a pin." and order["more"][1].startswith("1. P.1 on its foot: stands (alone, moves ")
+    assert order["more"][1].endswith("if its foot holds it stiff; on a foot that only pins it, falls: prop it until step 2.")
+    assert any(x.startswith("The order is chosen to need the fewest props with pinned feet, step by step, ties broken by the fixed order") for x in order["more"]) and paint == {}
+    assert order["figures"]["props"]["fixed"]["steps_propped"] == 0 and order["figures"]["props"]["pinned"]["steps_propped"] == 2
+    # the piece propped to the end has a note of its own, at a foot where it has one, with an offer of a cure in words
+    assert propped["about"] == ["A.beam"] and propped["says"] == "unknown" and "at" not in propped  # the beam has no foot
+    assert checks[0]["lines"] == {"fine": 2, "costs": 0, "no": 0, "unknown": 1}
+    assert propped["text"].endswith("Could: state a foot of either P.1 or P.2 as holding stiff.") and propped["moves"] == [{"do": "foot", "words": "State a foot of either P.1 or P.2 as holding stiff."}]
     assert A.order(s, a_book(), None) == found  # the same folder gives the same order every time
+    s.feet[0]["detail"] = {"holds": "stiff", "what": "a flitch cast in"}
+    assert A.order(s, a_book(), None)["still_propped"]["pinned"] == []  # and the cure cures it
 
 
 def test_an_upright_post_on_a_pin_falls_and_on_a_stated_stiff_foot_stands():
@@ -78,11 +84,12 @@ def test_an_upright_post_on_a_pin_falls_and_on_a_stated_stiff_foot_stands():
     s.feet = [foot("B.post")]
     (st,) = A.order(s, a_book(), None)["steps"]
     assert st["cases"]["fixed"]["stands"] and not st["cases"]["pinned"]["stands"] and st["cases"]["pinned"]["propped"] and st["cases"]["pinned"]["prop_until"] is None
-    assert "on a foot that only pins it, falls: prop it to the end." in A.check(s, a_book(), most_mm=None)[1][0]["text"]
+    order, own = A.check(s, a_book(), most_mm=None)[1]
+    assert order["more"][1].endswith("on a foot that only pins it, falls: prop it to the end.") and own["about"] == ["B.post"] and own["text"].endswith("Could: state B.post's foot as holding stiff.")
     s.feet[0]["detail"] = {"holds": "stiff", "what": "a steel flitch cast in"}  # a foot that states how it holds is held so in both cases
     (st,) = A.order(s, a_book(), None)["steps"]
     assert st["cases"]["pinned"]["stands"] and not st["cases"]["pinned"]["propped"]
-    assert A.check(s, a_book(), most_mm=None)[1][0]["text"].startswith("Its one foot states how it holds, and is held so in both cases.")
+    assert A.check(s, a_book(), most_mm=None)[1][0]["more"][0] == "Its one foot states how it holds, and is held so in both cases."
 
 
 def tripod() -> Structure:
@@ -107,15 +114,17 @@ def test_a_lone_leaning_rib_on_a_pin_is_propped_until_the_piece_it_laps_to_close
     assert not first["pinned"]["stands"] and first["pinned"]["prop_until"] == 3  # C.rib, lapped to it, is up at step 3
     assert not any(st["cases"]["pinned"]["propped"] for st in steps[1:])
     notes = A.check(s, a_book(), most_mm=None)[1]
-    assert "1. A.rib on its foot: stands (alone, moves " in notes[0]["text"] and "on a foot that only pins it, falls: prop it until step 3." in notes[0]["text"]
-    assert notes[1]["text"] == "With feet holding stiff, none of the 3 steps needs a prop; with feet that only pin, 1 of the 3 steps needs a prop, at most 1 at once (A.rib)."
+    assert notes[0]["more"][1].startswith("1. A.rib on its foot: stands (alone, moves ") and notes[0]["more"][1].endswith("on a foot that only pins it, falls: prop it until step 3.")
+    assert len(notes) == 1 and notes[0]["text"] == "3 steps; with feet holding stiff none needs a prop; on pins 1 does: A.rib until step 3."
     # alone, a rib that leans more than the book allows is propped to the end even on a stiff foot
     alone = Structure("alone", [s.lines[0]])
     alone.feet = [foot("A.rib")]
     found = A.order(alone, a_book(), 0.1)
     (st,) = found["steps"]
     assert st["cases"]["fixed"]["propped"] and st["cases"]["fixed"]["prop_until"] is None and found["still_propped"]["fixed"] == ["A.rib"] and st["cases"]["fixed"]["moves_mm"] > 0.1
-    assert ", more than the book's 0.1 mm) if its foot holds it stiff: prop it to the end;" in A.check(alone, a_book(), most_mm=0.1)[1][0]["text"]
+    order, own = A.check(alone, a_book(), most_mm=0.1)[1]
+    assert ", more than the book's 0.1 mm) if its foot holds it stiff: prop it to the end;" in order["more"][1]
+    assert own["about"] == ["A.rib"] and own["says"] == "costs" and own["at"] == list(alone.lines[0].path.anchors[0].co) and own["text"].startswith("A.rib stays propped to the end even on stiff feet, since without it A.rib moves 1.9 mm, more than the book's 0.1 mm.")
 
 
 def test_a_piece_taken_away_is_asked_in_both_bounds_and_says_why_the_trees_were_not():
@@ -132,6 +141,19 @@ def test_a_piece_taken_away_is_asked_in_both_bounds_and_says_why_the_trees_were_
     assert words.startswith(f"{len(steps)}. D.post taken away in year 5: timber alone stands, moves ") and words.endswith("with the trees at their most, not asked: the plants' voice could not be asked (it did not answer).")
 
 
+def test_no_note_is_over_four_hundred_characters():
+    for folder in (REPO / "work" / "trial-d9-seat", REPO / "work" / "trial-d9-screen", REPO / "work" / "trial-d9-grove"):
+        if not folder.exists() or not (REPO / "book" / "standing.json").exists():
+            continue
+        book = books.read(REPO / "book" / "standing.json")
+        notes = A.check(structure.read(folder, sound=False), book, None, most_mm=None, plants="not asked in a test")[1]
+        assert all(len(n["text"]) <= 400 for n in notes), [(folder.name, len(n["text"])) for n in notes]
+    many = Structure("many", [straight(f"P.{k}", (3.0 * k, 0.0, 0.0), (3.0 * k, 0.0, 2.5)) for k in range(12)])  # twelve lone posts: twelve props on pins
+    many.feet = [foot(m.id) for m in many.lines]
+    notes = A.check(many, a_book(), most_mm=None)[1]
+    assert all(len(n["text"]) <= 400 for n in notes) and " and 8 more" in notes[0]["text"] and len(notes) == 13
+
+
 def test_the_voice_answers_in_the_standing_voice_s_shape():
     import subprocess
 
@@ -143,7 +165,8 @@ def test_the_voice_answers_in_the_standing_voice_s_shape():
     out = json.loads(run.stdout.decode("utf-8"))
     assert run.returncode == 0 and set(out) == {"schema", "voice", "of", "made_by", "took_s", "checks", "notes", "paint"}
     assert out["schema"] == "bower.voice/1" and out["voice"] == "assembly" and len(out["made_by"]) == 12 and out["made_by"] == A.MADE_BY
-    assert out["checks"][0]["id"] == "site.order" and [n["check"] for n in out["notes"]] == ["site.order", "site.order"] and str(REPO) not in run.stdout.decode("utf-8")
+    assert out["checks"][0]["id"] == "site.order" and out["notes"][0]["check"] == "site.order" and str(REPO) not in run.stdout.decode("utf-8")
+    assert all(len(n["text"]) <= 400 for n in out["notes"]), [len(n["text"]) for n in out["notes"]]
 
 
 def test_a_piece_with_nothing_to_bear_on_can_never_be_placed():
@@ -162,7 +185,7 @@ def test_pieces_joined_in_the_shop_go_up_as_one_lift():
     assert sorted(map(sorted, (st["pieces"] for st in steps))) == [["A.beam", "P.1"], ["P.2"]], steps
     lift = next(st for st in steps if len(st["pieces"]) == 2)
     assert lift["shop"] == ["MT.1"]
-    text = A.check(s, a_book(), most_mm=None)[1][0]["text"]
+    text = " ".join(A.check(s, a_book(), most_mm=None)[1][0]["more"])
     assert "as one lift (joined in the shop: MT.1)" in text
 
 
