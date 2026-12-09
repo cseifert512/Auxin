@@ -77,6 +77,11 @@ END_BEYOND = (0.0065, 0.009)  # ...the gravel beyond between these two distances
 END_UNDER = (0.008, 0.009)  # ...and the ground under the last END_ZONE of boards between these
 SCRIBE_GAP = 0.008  # a branch's strakes are scribed to the edge of the boards they meet, this far off them (the boards' own gap)
 TWIST_RUN = 1.5  # ...and each strake's end is laid to those boards' top there, easing back to its own run's level over this
+DECK_EXIT, DECK_EXIT_GRADE = 0.5, 0.04  # a path leaving the deck sideways stays at the deck's level this far past its edge, then rises at 1 in 25 at most
+GATE_KEEP = 1.5  # metres from the park's edge within which paths keep their old edge fall
+JOIN_RELEASE = 1.5  # a branch running beside the channel it joins keeps that channel's level until their gravel is this far apart
+PLACE_BLEND = 30.0  # a place over a path blends from the path's ground to its own level over this many times their difference
+BERM_CLEAR = 0.4  # a seat's raised ground tapers out over this much before any path's edge
 PROMENADE_TOP = 0.004  # the city's promenade floor as the website draws it (drawn_ground_q10), above the city floor
 GATE_IN = 0.8  # metres a path runs straight in from its gate, square to nothing but its own heading, before it turns
 
@@ -652,6 +657,7 @@ class Site:
                 self.edging_spots.append((name, float(p["s"][r[0]]), "boardwalk"))
                 self.edging_spots.append((name, float(p["s"][r[-1]]), "boardwalk"))
         self._spur_heads()
+        self._deck_exits()
         self.board_ends = self._board_ends()
         self.board_strips = self._board_strips()
         if self._meet_boards():
@@ -835,11 +841,74 @@ class Site:
                 if host is None:
                     continue
                 step = float(p["level"][k]) - self.level_at(host, pt)
-                if abs(step) > 0.002:
-                    run = max(BOARD_RAMP, 1.5 * abs(step) / MAX_GRADE)  # a smoothstep is 1.5 times steeper than its mean
-                    d_in = p["s"] - p["s"][0] if end == "start" else p["s"][-1] - p["s"]
-                    p["level"] = p["level"] - step * (1 - smooth(0.0, run, d_in))
-                self.spur_heads.append({"path": name, "end": end, "host": host, "step_m": round(step, 3)})
+                # all the way along where the two run together (their gravel touching or overlapping) the branch takes
+                # the host's level at the nearest point, and lets go of it over JOIN_RELEASE as they part, so the two
+                # level lines agree wherever their walking widths meet; then the end is pinned to the host exactly
+                hp = self.paths[host]
+                d, t, _ = to_polyline(p["points"][:, 0], p["points"][:, 1], hp["points"])
+                host_lev = np.interp(t * hp["s"][-1], hp["s"], hp["level"])
+                touch = np.interp(t * hp["s"][-1], hp["s"], hp["width"]) / 2 + p["width"] / 2
+                wq = 1 - smooth(touch, touch + JOIN_RELEASE, d)
+                d_in = p["s"] - p["s"][0] if end == "start" else p["s"][-1] - p["s"]
+                order = np.argsort(d_in)  # from this end inward
+                stop = (wq[order] < 1e-3) | (p["boardwalk"][order] >= BOARD_FROM)  # boards keep their own levels (they are met in _meet_boards)
+                reach = float(d_in[order][np.argmax(stop)]) if stop.any() else float(d_in.max())
+                wq = np.where(d_in <= reach, wq, 0.0)  # only the stretch from this end to where they first part
+                if stop.any() and p["boardwalk"][order][np.argmax(stop)] >= BOARD_FROM:
+                    # stopped by its own boards while still beside the host: let go before them, at no more than MAX_GRADE
+                    # (a branch whose boards begin while it is still beside its host, as a gate spur's do: its boards are
+                    # met board to board in _meet_boards and _scribe, and its gravel lead only eased at its end, below)
+                    wq = np.zeros_like(wq)
+                p["level"] = p["level"] + wq * (host_lev - p["level"])
+                rest = float(p["level"][k]) - self.level_at(host, pt)
+                if abs(rest) > 0.002:
+                    run = max(BOARD_RAMP, 1.5 * abs(rest) / MAX_GRADE)  # a smoothstep is 1.5 times steeper than its mean
+                    p["level"] = p["level"] - rest * (1 - smooth(0.0, run, d_in))
+                # and nowhere steeper than MAX_GRADE along the branch from there: where letting go of the host left a
+                # steeper stretch, the branch's level is carried on from the held part at MAX_GRADE until it meets its own
+                lev = p["level"].copy()
+                ss = p["s"]
+                seq = np.argsort(d_in)
+                for i0, i1 in zip(seq[:-1], seq[1:]):
+                    g = MAX_GRADE * abs(ss[i1] - ss[i0])
+                    lev[i1] = np.clip(lev[i1], lev[i0] - g, lev[i0] + g)
+                p["level"] = lev
+                self.spur_heads.append({"path": name, "end": end, "host": host, "step_m": round(step, 3), "together_m": round(float(reach), 2)})
+
+    def _deck_exits(self):
+        """A path that leaves the deck sideways crosses the deck's edge along a slant, so its walking lines step off the
+        boards at different places: it is held level at the deck's level until all of them are DECK_EXIT past the
+        deck's edge, then rises at no more than MAX_GRADE (carried on until it meets its own level line)."""
+        self.deck_exits = []
+        for name, p in self.paths.items():
+            if p["s"][-1] < 2.0 or name in ("centre", "north"):
+                continue  # the trunks leave square off the deck's ends, and their levels are the ones the rest are held to
+            de0, _ = self.deck_out(p["points"][:1, 0], p["points"][:1, 1])
+            if not (np.isfinite(de0[0]) and de0[0] <= 0.05):
+                continue
+            tg = np.gradient(p["points"], axis=0)
+            tg = tg / np.maximum(np.linalg.norm(tg, axis=1, keepdims=True), 1e-9)
+            nl = np.stack([-tg[:, 1], tg[:, 0]], -1)
+            last, exits = 0.0, []
+            for fr in (-0.5, -0.3, 0.0, 0.3, 0.5):
+                L = p["points"] + nl * (fr * p["width"])[:, None]
+                de, _ = self.deck_out(L[:, 0], L[:, 1])
+                on = np.where(np.isfinite(de) & (de <= 0.0))[0]
+                on = on[on < len(p["s"]) // 2]
+                if len(on):
+                    last = max(last, float(p["s"][on.max()]))
+                    exits.append(float(p["s"][on.max()]))
+            if len(exits) < 2 or max(exits) - min(exits) < 0.3:
+                continue  # it leaves square off the deck's end (the north channel): all its lines step off together
+            hold = last + DECK_EXIT
+            lev = p["level"].copy()
+            a = float(lev[0])
+            lev[p["s"] <= hold] = a
+            for i in range(1, len(lev)):
+                g = DECK_EXIT_GRADE * (p["s"][i] - p["s"][i - 1])
+                lev[i] = np.clip(lev[i], lev[i - 1] - g, lev[i - 1] + g)
+            p["level"] = lev
+            self.deck_exits.append({"path": name, "level_held_to_s": round(hold, 2)})
 
     def _meet_boards(self):
         """Where a run of boards starts or ends on boards laid before it (a branch leaving a boardwalk), its end is eased
@@ -1862,8 +1931,17 @@ class Site:
         order = list(self.paths.values())
         if self.boundary is not None:  # the trunks last, so that where a channel shares one's centreline the trunk's levels hold
             order = [p for n, p in self.paths.items() if n not in ("centre", "north")] + [self.paths["centre"], self.paths["north"]]
+        # how far outside every path's gravel each point is (negative inside one): a path's edge falls away only where
+        # no other path's gravel goes on, so where two paths overlap one's edge makes no dip in the other's walking line
+        geo, all_edge = [], np.full(x.shape, np.inf)
         for path in order:
             dpth, tpth, _ = to_polyline(x, y, path["points"], reach=3.5)
+            geo.append((dpth, tpth))
+            if np.isfinite(dpth).any():
+                hw0 = np.interp(tpth * path["s"][-1], path["s"], path["width"]) / 2
+                bw0 = np.interp(tpth * path["s"][-1], path["s"], path.get("board_in", np.zeros(len(path["s"]))))
+                all_edge = np.minimum(all_edge, np.where(np.isfinite(dpth) & (bw0 < 0.1), dpth - hw0, np.inf))
+        for path, (dpth, tpth) in zip(order, geo):
             if not np.isfinite(dpth).any():
                 continue
             ss = tpth * path["s"][-1]
@@ -1879,9 +1957,16 @@ class Site:
             w = (1 - smooth(hw, hw + 1.2, dpth)) * (1 - smooth(BOARD_HOLD, BOARD_HOLD + 0.4, d_in))
             w = np.where(np.isfinite(dpth), w, 0.0)
             # the gravel's surface is the path's level; just outside it the ground sits 2.5 cm lower
-            h = h * (1 - w) + (level - 0.005 * smooth(0.0, 0.1, d_in) - 0.025 * smooth(hw - 0.02, hw + 0.25, dpth)) * w
+            # (not within GATE_KEEP of the park's edge: the gate mouths keep the edge they were set against)
+            keep = 1 - smooth(GATE_KEEP, GATE_KEEP + 0.5, d_bound) if self.boundary is not None else 0.0
+            drop = smooth(hw - 0.02, hw + 0.25, dpth) * np.maximum(smooth(-0.02, 0.25, all_edge), keep)
+            h = h * (1 - w) + (level - 0.005 * smooth(0.0, 0.1, d_in) - 0.025 * drop) * w
             under = np.isfinite(dpth) & (d_in > 0.1) & (dpth < hw + 0.05)
             h = np.where(under, np.minimum(h, level - 0.005 - 0.035 * smooth(BOARD_HOLD, BOARD_HOLD + 0.2, d_in)), h)
+        # a level place that lies over a path takes the path's ground across the path's width, and blends from it to its
+        # own level beyond the path's edge over a run long enough to keep 1 in 30 on average (1 in 20 at the steepest
+        # of the easing), so it makes no step in anyone's walking line; where no path crosses it, it stays level
+        path_h, d_pe = h.copy(), near_edge.copy()
         for pl in getattr(self, "places", {}).values():
             ol = np.asarray(pl["outline"])
             de, _, _ = to_polyline(x, y, np.vstack([ol, ol[:1]]), reach=3.0)
@@ -1890,7 +1975,11 @@ class Site:
             take(de)
             gravel = np.where(np.isfinite(de), smin(gravel, de, GRAVEL_FILLET), gravel)
             w = np.where(np.isfinite(de), 1 - smooth(0.0, 1.2, de), 0.0)
-            h = h * (1 - w) + (pl["level"] - 0.025 * smooth(-0.02, 0.25, de)) * w
+            gap = path_h - pl["level"]
+            run = np.clip(np.abs(gap) * PLACE_BLEND, 0.4, 3.0)
+            wp = np.where(np.isfinite(d_pe), 1 - smooth(0.0, run, np.maximum(d_pe, 0.0)), 0.0)
+            target = pl["level"] + gap * wp
+            h = h * (1 - w) + (target - 0.025 * smooth(-0.02, 0.25, de) * (1 - wp)) * w
         out["d_gravel"] = gravel
         # the berms: under every seat on the ground the land itself swells, rising and falling with the ribbon, from
         # behind its dark kick (set KICK_IN back under the front edge) to its back edge, and running back from there into
@@ -1928,6 +2017,7 @@ class Site:
             H = np.where(near, hb * prof * ends, 0.0)
             base = np.interp(sb, sp["s"], sp["base_z"])
             fall = np.where(near, (1 - smooth(SEAT_W / 2 + 0.3, SEAT_W / 2 + BERM_RUN + 0.2, v)) * ends * smooth(-k - 0.3, -k, v), 0.0)
+            fall = fall * smooth(0.0, BERM_CLEAR, np.where(np.isfinite(d_pe), d_pe, 9.0))  # never into a path's walking width
             lift = np.maximum(base + H - h, 0.0) * fall
             h = h + np.where(near, lift, 0.0)
             berm = np.maximum(berm, np.where(near, lift, 0.0))

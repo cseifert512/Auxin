@@ -2441,6 +2441,8 @@ def main():
         views = {"junction_from_above": ((-5.2, -12.4, jz + 3.2), (-5.4, -9.9, jz)),
                  "west_gate_boardwalk_west_end_from_above": ((p[0] - d[0] * 2.2 + nl[0] * 0.9, p[1] - d[1] * 2.2 + nl[1] * 0.9, lv + 3.0), (p[0], p[1], lv)),
                  "north_gate_from_above": ((-2.4, 14.6, 2.6), (-2.5, 18.0, lev)),
+                 "north_junction_from_above": ((-2.0, 11.5, site.h1(-2.0, 11.5) + 3.5), (-2.0, 15.2, site.h1(-2.0, 15.2))),
+                 "north_path_walker_eye": ((-1.2, 12.0, site.h1(-1.2, 12.0) + 1.6), (-2.3, 16.5, site.h1(-2.3, 16.5))),
                  "north_gate_outer_edge_from_promenade": ((c[0] + o[0] * 2.6, c[1] + o[1] * 2.6, 0.25), (c[0] + o[0] * 0.4, c[1] + o[1] * 0.4, 0.02))}
         for key, (eye, at) in views.items():
             cd = bpy.data.cameras.new(f"fix_{key}")
