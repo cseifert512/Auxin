@@ -426,6 +426,24 @@ function grownBeside(folder, of) {
   return f;
 }
 
+test("a grown foot that is one figure for several stems is said so, and gives no word for this stem's own count", async () => {
+  const f = copyOfRelease();
+  made.push(f);
+  const file = grownBeside(f, stateOfFolder(f));
+  const r = json(file);
+  for (const m of r.members) {
+    m.footIs = 'plant';
+    m.footOf = 3;
+    for (const p of m.phases) p.bonds = []; // only the foot, so the foot alone would decide
+  }
+  writeFileSync(file, JSON.stringify(r));
+  const out2 = await speak(f, null, { grown: file });
+  const n = one(out2, 'living.thick', 'LM.A');
+  assert.match(n.text, /one figure for the plant's 3 stems: the thickest, so not this stem's own/);
+  assert.ok(!n.rests_on.some((x) => x.id === 'grown.LM.A.y10.foot'), 'the shared foot rests nothing');
+  assert.equal(n.figures.grown.says, 'unknown');
+});
+
 test('a grown run for this very state adds a second figure, a guess, and gives the word a median could not', async () => {
   const f = copyOfRelease();
   made.push(f);

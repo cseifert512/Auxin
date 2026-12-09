@@ -34,15 +34,16 @@ const root = resolve(here, '..');
 /** The simulator's modules this reads, from the Horti-code-ture folder beside this one or HORTI_DIR. */
 export async function openSimulator(dir = process.env.HORTI_DIR ?? resolve(root, '../Horti-code-ture')) {
   const core = (file) => import(pathToFileURL(resolve(dir, 'packages/core/src', file)).href);
-  const [planting, description, load, joinSens, growthSens, joinModel] = await Promise.all([
+  const [planting, description, load, joinSens, growthSens, joinModel, engine] = await Promise.all([
     core('sim/planting.ts'),
     core('bower/description.ts'),
     core('node/load-taxa.ts'),
     core('sim/join-sensitivity.ts'),
     core('sim/growth-sensitivity.ts'),
     core('sim/join-model.ts'),
+    core('sim/engine.ts'),
   ]);
-  return { dir, planting, description, load, joinSens, growthSens, joinModel };
+  return { dir, planting, description, load, joinSens, growthSens, joinModel, engine };
 }
 
 // --- reading the runs ------------------------------------------------------------------------
@@ -188,7 +189,17 @@ export async function bondsReport(folder, { plantingYear = PLANTING_YEAR_ASSUMED
     growth[end] = g.runs[0] ?? null;
   }
   growth.as_modelled = runs.as_modelled ?? null;
-  const nothingGrown = whyNothingGrown(joins.runs.length, bonds);
+  // with no stems bound the join runs grow nothing, so the planting is grown plainly instead: as modelled and at each
+  // end of its growth models' extension, the library's own Simulation run to each year's end as joinSensitivity runs it
+  const trainedPlan = inputs.plan.plants.some((p) => p.train);
+  const plain = !joins.runs.length && trainedPlan ? {} : null;
+  if (plain) {
+    for (const end of ['as_modelled', 'low', 'high']) {
+      plain[end] = feetByYear(new S.engine.Simulation(make(end === 'as_modelled' ? library : S.growthSens.taxaAtBandEnd(library, end))), plantingYear, until);
+      onRun(`plain run (no stems are bound, so no join is asked): ${end === 'as_modelled' ? 'as modelled' : `every plant at the ${end} end of its extension`}`);
+    }
+  }
+  const nothingGrown = whyNothingGrown(joins.runs.length + (plain ? 1 : 0), bonds, trainedPlan);
 
   const plants = new Map((structure.plants ?? []).map((p) => [p.id, p]));
   const taxonName = (id) => {
@@ -235,6 +246,30 @@ export async function bondsReport(folder, { plantingYear = PLANTING_YEAR_ASSUMED
 
   // each living member's thickness by phase: at its plant's foot, and at each bond it is an end of
   const footAt = (run, plantId, year) => run?.joins.flatMap((j) => j.footByYear).find((y) => y.year === year)?.foot.find((f) => f.plantId === plantId)?.mm ?? null;
+  // which of a plant's stems a foot figure is: a plain run reads each lead's own stems (the engine's axis.led), the join
+  // runs give one figure for the plant (join-sensitivity.ts footOf: the thickest of its main stems)
+  const planOf = (plantId) => inputs.plan.plants.find((x) => x.plantId === plantId);
+  const stemsOfPlant = (plantId) => living.filter((x) => x.plant === plantId && !(x.after && living.find((y) => y.id === x.after)?.plant === plantId)).length;
+  const leadOfMember = (m) => {
+    const leads = planOf(m.plant)?.train?.leads;
+    if (!leads) return null;
+    const i = leads.findIndex((l) => l.along.includes(m.along));
+    return i < 0 ? null : { i, stems: leads[i].stems ?? 1 };
+  };
+  const footIsOf = (m) => {
+    const lead = leadOfMember(m);
+    if (plain && lead) return { footIs: lead.stems > 1 ? 'lead' : 'stem', footOf: lead.stems };
+    const n = stemsOfPlant(m.plant);
+    return { footIs: n > 1 ? 'plant' : 'stem', footOf: n };
+  };
+  const plainFoot = (m, year) => {
+    const lead = leadOfMember(m);
+    const get = (run) => {
+      const at = run.get(year)?.get(m.plant);
+      return at ? (lead ? (at.leads.get(lead.i) ?? null) : at.plant) : null;
+    };
+    return { low: get(plain.low), as_modelled: get(plain.as_modelled), high: get(plain.high), joinRuns: null };
+  };
   const girthAt = (run, joinId, end, year) => run?.joins.find((j) => j.joinId === joinId)?.girth.find((g) => g.year === year)?.mm[end] ?? null;
   const band = (get) => {
     const g = { low: get(growth.low), as_modelled: get(growth.as_modelled), high: get(growth.high) };
@@ -247,15 +282,15 @@ export async function bondsReport(folder, { plantingYear = PLANTING_YEAR_ASSUMED
     const phases = (structure.phases ?? []).map((p) => {
       if (p.year === 0) return { phase: p.id, year: 0, foot: null, bonds: [] };
       const year = plantingYear + p.year - 1;
-      return { phase: p.id, year: p.year, foot: band((run) => footAt(run, m.plant, year)), bonds: ofBonds.map((o) => ({ id: o.id, ...band((run) => girthAt(run, o.id, o.end, year)) })) };
+      return { phase: p.id, year: p.year, foot: plain ? plainFoot(m, year) : band((run) => footAt(run, m.plant, year)), bonds: ofBonds.map((o) => ({ id: o.id, ...band((run) => girthAt(run, o.id, o.end, year)) })) };
     });
     const byYear = Array.from({ length: lastPhase }, (_, i) => i + 1).map((n) => {
       const year = plantingYear + n - 1;
-      return { year: n, foot: band((run) => footAt(run, m.plant, year)), bonds: ofBonds.map((o) => ({ id: o.id, ...band((run) => girthAt(run, o.id, o.end, year)) })) };
+      return { year: n, foot: plain ? plainFoot(m, year) : band((run) => footAt(run, m.plant, year)), bonds: ofBonds.map((o) => ({ id: o.id, ...band((run) => girthAt(run, o.id, o.end, year)) })) };
     });
     const counts = m.counts ? { mm: m.counts.diameter_mm, by: m.counts.by, year: phaseOfId(m.counts.by), standing: m.counts.standing } : null;
     const handed = inputs.plan.plants.find((x) => x.plantId === m.plant)?.stock?.diameterMm ?? null;
-    return { id: m.id, plant: m.plant, taxon: plant?.taxon, along: m.along, stock: plant?.stock ?? null, stockTaken: handed !== null, counts, thickeningStanding: thickeningStanding(plant?.taxon), bonds: ofBonds, phases, byYear, madeMm: ofBonds.map((o) => bondRows.find((b) => b.id === o.id)?.madeMm?.[o.end] ?? null) };
+    return { id: m.id, plant: m.plant, taxon: plant?.taxon, along: m.along, ...footIsOf(m), stock: plant?.stock ?? null, stockTaken: handed !== null, counts, thickeningStanding: thickeningStanding(plant?.taxon), bonds: ofBonds, phases, byYear, madeMm: ofBonds.map((o) => bondRows.find((b) => b.id === o.id)?.madeMm?.[o.end] ?? null) };
   });
 
   const report = {
@@ -271,6 +306,7 @@ export async function bondsReport(folder, { plantingYear = PLANTING_YEAR_ASSUMED
     simulator: simulatorCommit(S.dir),
     conversionNotes: inputs.notes,
     ...(nothingGrown ? { grown: false, nothingGrown } : { grown: true }),
+    ...(plain ? { grownWith: 'plain', noJoinAsked: 'No join was asked: no stems are bound, so the planting was grown plainly, as modelled and at each end of the extension its growth models give.' } : { grownWith: 'joins' }),
     bonds: bondRows,
     members: memberRows,
     names: Object.fromEntries([...plants.values()].map((p) => [p.id, taxonName(p.taxon)])),
@@ -345,13 +381,41 @@ export function partings(report) {
 }
 
 /**
- * Why nothing was grown, or null where something was. The simulator's join runs (joinSensitivity), the only runs this
- * makes, run nothing where the planting binds no stems (Horti-code-ture packages/core/src/sim/join-sensitivity.ts), and
- * a stem-to-timber bond is not a bind.
+ * Why nothing was grown, or null where something was. This path (npm run bonds) grows a planting with stems bound in
+ * the join runs, and one with trained stems and no bind in plain runs; a planting with no trained stem it does not grow.
  */
-export function whyNothingGrown(runs, bonds) {
+export function whyNothingGrown(runs, bonds, trained = false) {
   if (runs > 0) return null;
-  return `Nothing was grown: the simulator runs a planting here only where it binds stems, and ${bonds.length ? `none of its ${bonds.length} bond${bonds.length === 1 ? ' is' : 's are'} stem to stem` : 'it has no bonds'}. So no thickness is predicted for any stem; a stem with no figure is not grown, not dead.`;
+  return `Nothing was grown: npm run bonds grows trained stems, and ${trained ? 'its runs made nothing' : 'this planting has no stem trained along the structure'}. So no thickness is predicted for any stem; a stem with no figure is not grown, not dead.`;
+}
+
+/** Each year's end, for each plant: its foot (the thickest main stem, as join-sensitivity.ts footOf reads it) and each lead's own (the stems the engine marks led from the stool, axis.led), mm. */
+export function feetByYear(sim, plantingYear, until) {
+  const out = new Map();
+  for (let year = plantingYear; year <= Number(until.slice(0, 4)); year++) {
+    const end = `${year}-12-31`;
+    sim.runUntil(end < until ? end : until);
+    const at = new Map();
+    for (const plant of sim.plants.values()) {
+      if (plant.status !== 'alive') {
+        at.set(plant.id, { plant: null, leads: new Map() });
+        continue;
+      }
+      const roots = plant.axisIds.map((id) => sim.axes.get(id)).filter((a) => a && a.parent === null && a.removedDay === null && a.alive > 0 && a.removedDayAt[0] === null);
+      const leads = new Map();
+      for (const a of roots.filter((x) => x.led)) leads.set(a.led.lead, Math.max(leads.get(a.led.lead) ?? 0, 2 * a.radiusMm[0]));
+      at.set(plant.id, { plant: roots.length ? Math.max(...roots.map((a) => 2 * a.radiusMm[0])) : null, leads });
+    }
+    out.set(year, at);
+  }
+  return out;
+}
+
+/** What a member's foot figure is a figure of, where it is not its own stem's alone: a sentence, or null. */
+export function footWords(m) {
+  if (m.footIs === 'plant' && m.footOf > 1) return `At the foot: one figure for the plant's ${m.footOf} stems, the thickest (the join runs give the foot per plant), so it is not this stem's own.`;
+  if (m.footIs === 'lead' && m.footOf > 1) return `At the foot: the thickest of the ${m.footOf} stems led this way, so it is not this stem's own.`;
+  return null;
 }
 
 /** A thickness band in words: one figure where nothing moves it, else low to high with the run as modelled. */
@@ -407,9 +471,12 @@ export function formatBonds(r) {
   o.push('');
   o.push('STEMS: how thick, against what the structure counts on');
   if (r.nothingGrown) o.push(`  ${r.nothingGrown}`);
-  o.push('  The structure does not say where along a stem its count is meant, so each is given at the foot (the plant\'s thickest main stem on its own roots) and at each of its bonds. A band runs from the lowest to the highest of the runs at the ends of the growth models\' extension and of the join assumptions; a single figure is one that none of them moves, which says the figures it rests on have no range, not that it is known.');
+  if (r.noJoinAsked) o.push(`  ${r.noJoinAsked}`);
+  o.push('  The structure does not say where along a stem its count is meant, so each is given at the foot (' + (r.grownWith === 'plain' ? 'its own stem where it is led from the stool, else ' : '') + 'the plant\'s thickest main stem on its own roots) and at each of its bonds. A band runs from the lowest to the highest of the runs at the ends of the growth models\' extension and of the join assumptions; a single figure is one that none of them moves, which says the figures it rests on have no range, not that it is known.');
   for (const m of r.members) {
     o.push(`  ${m.id}: ${m.plant} (${r.names[m.plant]}) along ${m.along}. How a stem thickens is ${status(m.thickeningStanding)} in its growth model, so every predicted thickness is too.`);
+    const foot = footWords(m);
+    if (foot) o.push(`    ${foot}`);
     if (m.counts) o.push(`    counts on ${m.counts.mm} mm by ${m.counts.by} (year ${m.counts.year}): ${status(m.counts.standing?.status ?? 'no standing')}, ${m.counts.standing?.source ?? ''}.`);
     if (m.stock?.diameter_mm) {
       const atBonds = m.bonds.map((o2, k) => (m.madeMm[k] === null ? null : `${r0(m.madeMm[k])} mm at ${o2.id}`)).filter(Boolean).join(' and ');

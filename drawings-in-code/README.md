@@ -487,6 +487,25 @@ and `bonds.json`:
   side worked out;
 - where the plan and the prediction part, in a few lines.
 
+**Leads.** A bed leads the simulator on to one place on the structure, its nearest joint or member end. A stool whose
+stems go to several lines (the grove: one bed, three blades for each plant), or a single stem on a line the bed does
+not lead on to, is converted with `train.leads` instead of `train.along`: for each stem led from the bed, the lines of
+its chain in the stem's order (a member that grows on from another, `after`, is the next line of its chain, not a lead
+of its own) and where on its first line it is first tied (`fromM`, the member's `from_m`, counted from the line's
+first point as the simulator counts it). Each stem grows free and straight from the bed to that place, then is tied
+along its chain. The lead is the stem's own: nothing is added to the building for it, and a note says each one and its
+length. `stemLeadM` in `pipeline/structure.mjs` is the one measure of a lead, used by these notes and by the plants'
+voice ("0.4 m of lead, then 5.8 m tied to A.E.1"). A plant with one stem on its bed's own line converts as it always
+did (`npm run test:structure` holds the crossed willows to the plan made before leads).
+
+**No bonds.** The join runs grow a planting only where it binds stems. Where no stems are bound but some are trained,
+the planting is grown plainly instead, as modelled and at each end of its growth models' extension, and every stem's
+thickness by year is read as after the join runs; the report says in one line that no join was asked. "Nothing was
+grown" is said only of a planting with no trained stem. The join runs give the foot per plant (the thickest of its
+main stems); a plain run reads each led stem's own (the simulator marks a stem led from the stool with its lead). Where
+a figure stands for several stems, the report and the plants' voice say so ("one figure for the plant's 3 stems: the
+thickest"), and it gives no word for one stem's own count.
+
 It also draws `plan-and-prediction.png` (`pipeline/bonds-chart.py`, Python with PIL): each bond's planned ladder in
 black against the predicted band in grey, each stem's thickness by year against its count, red where they part.
 `bonds-<id>.png` sets that beside two stills of the grown structure at the phase where the bond's plan and

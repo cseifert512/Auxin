@@ -979,12 +979,19 @@ function grownRun(file, of) {
 
 /** What a grown run says of one member at one phase: a band at its foot and at each of its bonds, or null. */
 function grownAt(run, memId, phaseId) {
-  const row = run?.members?.find((x) => x.id === memId)?.phases?.find((p) => p.phase === phaseId);
+  const mem = run?.members?.find((x) => x.id === memId);
+  const row = mem?.phases?.find((p) => p.phase === phaseId);
   if (!row) return null;
   const band = (b) => (b && isNum(b.low) && isNum(b.high) ? { low: b.low, high: b.high } : null);
-  const out = { foot: band(row.foot), bonds: (row.bonds ?? []).map((b) => ({ id: b.id, ...band(b) })).filter((b) => isNum(b.low)) };
+  // a foot figure that is not this stem's own: the plant's thickest of several stems (the join runs), or the thickest
+  // of several stems led one way (a plain run). Said, and kept out of the word for this stem's own count
+  const shared = (mem.footIs === 'plant' || mem.footIs === 'lead') && mem.footOf > 1 ? { of: mem.footIs, stems: mem.footOf } : null;
+  const out = { foot: band(row.foot), bonds: (row.bonds ?? []).map((b) => ({ id: b.id, ...band(b) })).filter((b) => isNum(b.low)), shared };
   return out.foot || out.bonds.length ? out : null;
 }
+
+/** Words for a foot figure that is not one stem's own (grownAt `shared`). */
+const sharedWords = (sh) => (sh.of === 'plant' ? `one figure for the plant's ${sh.stems} stems: the thickest` : `the thickest of the ${sh.stems} stems led this way`);
 
 /** The same low and high rule over a grown run's bands: fine if every low is at or above the target, no if any high falls short. */
 export function grownWord(g, targetMm) {
@@ -1377,13 +1384,14 @@ export async function speak(folder, lib = null, { grown = null, today = null } =
         // range of stems has
         const g = grownAt(G.run, mem.id, phase.id);
         if (g) {
-          const word = grownWord(g, counts_.diameter_mm);
-          const where = [...(g.foot ? [`at the foot ${bandMm(g.foot)}`] : []), ...g.bonds.map((b) => `at ${b.id} ${bandMm(b)}`)];
+          // a foot figure shared by several stems says nothing of this stem's own count
+          const word = grownWord(g.shared ? { ...g, foot: null } : g, counts_.diameter_mm);
+          const where = [...(g.foot ? [`at the foot ${bandMm(g.foot)}${g.shared ? ` (${sharedWords(g.shared)}, so not this stem's own)` : ''}`] : []), ...g.bonds.map((b) => `at ${b.id} ${bandMm(b)}`)];
           const source = `npm run bonds (drawings-in-code/pipeline/bonds.mjs), grown from this state of the folder; the simulator ${G.run.simulator ?? 'at a commit not said'}, seed ${G.run.seed ?? 'not said'}`;
           const cite = (id, b) => ({ id, value: [r1(b.low), r1(b.high)], unit: 'mm', status: 'guess', their_status: 'provisional_design_assumption', read: false, source });
           const decided = found.says === 'fine' || found.says === 'no' || !!recorded;
           if (!decided) { // what the word rests on: where a measured range decides, the run is told and rests nothing
-            if (g.foot) thick.rests_on.push(cite(`grown.${mem.id}.${phase.id}.foot`, g.foot));
+            if (g.foot && !g.shared) thick.rests_on.push(cite(`grown.${mem.id}.${phase.id}.foot`, g.foot));
             for (const b of g.bonds) thick.rests_on.push(cite(`grown.${mem.id}.${phase.id}.${b.id}`, b));
           }
           thick.figures.grown = { foot: g.foot, bonds: g.bonds, says: word, standing: 'guess', source };

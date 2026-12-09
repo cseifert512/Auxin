@@ -18,8 +18,12 @@ import { speak } from '../table/plants.mjs';
 const here = dirname(fileURLToPath(import.meta.url));
 const willows = resolve(here, '../../releases/crossed-willows-v1');
 const grove = resolve(here, '../../bower-blender/work/grown-1/grove-trees-1');
-const S = await openSimulator();
-const library = S.load.loadGrowable(resolve(S.dir, 'species'), { band: null });
+// The plant library's simulator needs its packages (zod): in a checkout where npm install has not been run in
+// Horti-code-ture, the tests that read a plan as the simulator does skip, saying so; the rest still run.
+const S = await openSimulator().catch(() => null);
+const NOT_INSTALLED = 'skipped: the plant library is not installed (run npm install in Horti-code-ture)';
+const needs = S ? {} : { skip: NOT_INSTALLED };
+const library = S ? S.load.loadGrowable(resolve(S.dir, 'species'), { band: null }) : null;
 const json = (file) => JSON.parse(readFileSync(file, 'utf8'));
 const made = [];
 after(() => {
@@ -56,7 +60,7 @@ function stool(more = () => {}) {
   return folder;
 }
 
-test('the crossed willows convert exactly as before leads were made: the plan, the building and the notes', async () => {
+test('the crossed willows convert exactly as before leads were made: the plan, the building and the notes', needs, async () => {
   const before = json(join(here, 'fixtures', 'crossed-willows-v1.converted.json'));
   const now = await simulatorInputs(willows, { horti: S.planting, description: S.description });
   assert.deepEqual(now.plan, before.plan);
@@ -65,7 +69,7 @@ test('the crossed willows convert exactly as before leads were made: the plan, t
   assert.ok(now.plan.plants.every((p) => p.train.along && !p.train.leads), 'each willow is on its own bed\'s line: along, as before');
 });
 
-test('one stool, three stems on three ribs: three leads, each from where its stem is first tied, read by the simulator without refusal', async () => {
+test('one stool, three stems on three ribs: three leads, each from where its stem is first tied, read by the simulator without refusal', needs, async () => {
   const folder = stool();
   const inputs = await simulatorInputs(folder, { horti: S.planting, description: S.description });
   const [p] = inputs.plan.plants;
@@ -86,7 +90,7 @@ test('one stool, three stems on three ribs: three leads, each from where its ste
   }
 });
 
-test('a stem that grows on from another is the next member of its lead\'s chain, in the stem\'s order, not a lead of its own', async () => {
+test('a stem that grows on from another is the next member of its lead\'s chain, in the stem\'s order, not a lead of its own', needs, async () => {
   const folder = stool((s, t) => {
     const rb = t.members.find((m) => m.id === 'R.B');
     t.members.push({ ...rb, id: 'R.E', points_m: [t.members.find((m) => m.id === 'R.C').points_m.at(-1), [-1, -1.2, 3.2]] });
@@ -102,7 +106,7 @@ test('a lead counts from its line\'s first point, as the simulator\'s does', () 
   assert.ok(Math.abs(leadFreeM([0, 0, 0], pts, 1) - 1) < 1e-12);
 });
 
-test('the plants\' voice says the same lead the conversion writes', async () => {
+test('the plants\' voice says the same lead the conversion writes', needs, async () => {
   const folder = stool();
   const s = json(join(folder, 'structure.json'));
   const t = json(join(folder, 'centrelines.json'));
@@ -113,16 +117,17 @@ test('the plants\' voice says the same lead the conversion writes', async () => 
   }
 });
 
-test('the 24-stem grove converts with no refusal from the simulator\'s reading of the plan', { skip: existsSync(join(grove, 'structure.json')) ? false : 'skipped: bower-blender/work/grown-1/grove-trees-1 is not in this checkout' }, async () => {
+test('the 24-stem grove converts with no refusal from the simulator\'s reading of the plan', { skip: !S ? NOT_INSTALLED : existsSync(join(grove, 'structure.json')) ? false : 'skipped: bower-blender/work/grown-1/grove-trees-1 is not in this checkout' }, async () => {
   const inputs = await simulatorInputs(grove, { horti: S.planting, description: S.description });
   assert.ok(inputs.plan.plants.every((p) => p.train.leads?.length === 3));
   const sc = readAsTheSimulatorDoes(inputs);
   assert.equal(sc.plantings.length, 8);
 });
 
-test('a planting with no stem-to-stem bond is said to have grown nothing, not to have stems that are not standing', async () => {
+test('npm run bonds says it grew nothing only for a planting with no trained stem, and blames itself, not the simulator', async () => {
   const { whyNothingGrown } = await import('./bonds.mjs');
   assert.equal(whyNothingGrown(9, []), null);
-  assert.match(whyNothingGrown(0, []), /^Nothing was grown: .*it has no bonds\. .*not grown, not dead\.$/);
-  assert.match(whyNothingGrown(0, [{ grown: false }]), /none of its 1 bond is stem to stem/);
+  assert.equal(whyNothingGrown(1, [], true), null, 'trained stems and no bind: grown plainly, so something was grown');
+  assert.match(whyNothingGrown(0, [], false), /^Nothing was grown: npm run bonds grows trained stems, and this planting has no stem trained along the structure\. .*not grown, not dead\.$/);
+  assert.doesNotMatch(whyNothingGrown(0, [], false), /simulator/);
 });
