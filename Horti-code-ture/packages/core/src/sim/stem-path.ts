@@ -266,6 +266,11 @@ export interface LieOptions {
   reverse?: boolean;
   /** Sideways shift across the member, for stems sharing it. */
   sideOffsetM?: number;
+  /**
+   * How far out from the face the stem's contact line is laid, square to it, m: a stem held off the wood, as one led
+   * over another where the two cross (`TrainingPlan.offFaceM`). Its way away is still the face's.
+   */
+  offFaceM?: number;
   /** The face it lies on (`chooseFace`); left out, the face on the side the route lies on. */
   face?: Face;
 }
@@ -277,11 +282,11 @@ export interface LieOptions {
  * the next is the business of `Timber.wrap`, which takes it round the outside.
  */
 export function liePath(edge: SupportEdge, options: LieOptions = {}): StemPath {
-  const { reverse = false, sideOffsetM = 0 } = options;
+  const { reverse = false, sideOffsetM = 0, offFaceM = 0 } = options;
   const n = Math.max(2, Math.ceil(edge.axis.length / 0.02));
   const fr = frames(edge, n);
   const k = options.face ?? routeFace(fr);
-  const depth = faceDepth(edge.section, k);
+  const depth = faceDepth(edge.section, k) + offFaceM;
   const points: Vec3[] = [];
   const away: Vec3[] = [];
   for (let i = 0; i <= n; i++) {

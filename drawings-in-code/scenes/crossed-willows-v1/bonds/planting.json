@@ -9,10 +9,21 @@
    "train": {
     "along": [
      "R.A"
+    ],
+    "faceToward": [
+     0,
+     -1,
+     0
     ]
    },
    "stock": {
-    "lengthM": 3.5
+    "lengthM": 3.5,
+    "diameterMm": {
+     "value": 30,
+     "unit": "mm",
+     "status": "given",
+     "source": "a buying decision, given at the table by hand"
+    }
    }
   },
   {
@@ -22,10 +33,22 @@
    "train": {
     "along": [
      "R.B"
-    ]
+    ],
+    "faceToward": [
+     0,
+     -1,
+     0
+    ],
+    "offFaceM": 0.03
    },
    "stock": {
-    "lengthM": 3.5
+    "lengthM": 3.5,
+    "diameterMm": {
+     "value": 30,
+     "unit": "mm",
+     "status": "given",
+     "source": "a buying decision, given at the table by hand"
+    }
    }
   }
  ],

@@ -11,8 +11,12 @@
 //   a line              a member, its section the line's own; every line is primary timber
 //   a cable             a cable, its diameter the structure's
 //   a bed               a root station where it stands
-//   a plant             a plant in its bed, going in with the length of stem its stock gives (`stock.lengthM`)
-//   a living member     the plant's main stem, led along the line or cable it follows (`train.along`)
+//   a plant             a plant in its bed, going in with the length of stem its stock gives (`stock.lengthM`) and,
+//                       where the stock's diameter is given, that diameter at its foot, with its standing
+//                       (`stock.diameterMm`)
+//   a living member     the plant's main stem, led along the line or cable it follows (`train.along`), on the face of
+//                       the line its `side` names (`train.faceToward`, the way that face looks at the middle of the
+//                       line, from the line's own depth axis) and held its `gap_m` off it (`train.offFaceM`)
 //   a bond, stem to stem   a bind at the middle of its two ends (`ends_m`), in its own three words, made in the phase
 //                          its plan first holds it, on the day the plants go in for the first phase
 //   a bond, stem to timber    nothing: the simulator has no join between a stem and timber (`notGrown` says why)
@@ -99,6 +103,24 @@ export function bowerOf({ structure, centrelines }) {
   };
 }
 
+/**
+ * The way the face of a line that a living member's `side` names looks, at the middle of the line: the line's own depth
+ * axis there, or its width axis (depth x tangent: bower-blender's section frame has width x depth = tangent), signed.
+ * Null where the line gives no depth axis or the side is not one of the four.
+ */
+export function faceOf(centrelines, lineId, side) {
+  const m = centrelines.members.find((x) => x.id === lineId);
+  const [way, sign] = { 'depth+': ['depth', 1], 'depth-': ['depth', -1], 'width+': ['width', 1], 'width-': ['width', -1] }[side] ?? [];
+  if (!m || !way || !m.depth_axes?.length || m.points_m.length < 2) return null;
+  const i = Math.min(m.points_m.length - 2, Math.floor((m.points_m.length - 1) / 2));
+  const d = m.depth_axes[Math.min(i, m.depth_axes.length - 1)];
+  const t = m.points_m[i + 1].map((c, k) => c - m.points_m[i][k]);
+  const n = Math.hypot(...t);
+  const tu = t.map((c) => c / n);
+  const w = [d[1] * tu[2] - d[2] * tu[1], d[2] * tu[0] - d[0] * tu[2], d[0] * tu[1] - d[1] * tu[0]];
+  return (way === 'depth' ? d : w).map((c) => round(sign * c));
+}
+
 /** The day of the year perennials go in (`plantingOn`, Horti-code-ture packages/core/src/sim/planting.ts PLANTING_DAY). */
 async function plantingDay(horti) {
   if (!horti) return '03-12';
@@ -110,26 +132,37 @@ async function plantingDay(horti) {
  * planting module, for its planting day; without it, the day it plants perennials on.
  */
 export async function plantingOf(read, { plantingYear = PLANTING_YEAR_ASSUMED, horti = null } = {}) {
-  const { structure } = read;
+  const { structure, centrelines } = read;
   const living = structure.living_members ?? [];
   const notes = [];
   const plants = (structure.plants ?? []).map((p) => {
     const own = living.filter((m) => m.plant === p.id);
     for (const m of own) {
       if ((m.from_m ?? 0) > 1e-6 || m.to_m !== null) notes.push(`${m.id} runs from ${m.from_m} m to ${m.to_m ?? 'the end'} along ${m.along}: the simulator leads a stem along whole lines, from the plant's bed to the far end, so it is grown along the whole of ${m.along}`);
-      if ((m.gap_m ?? 0) > 1e-6) notes.push(`${m.id} stands ${round(m.gap_m * 1000, 0)} mm off its face; the simulator lays a stem on the face, so the gap is not grown (the bond's place is the middle of its two ends)`);
       if (m.after) notes.push(`${m.id} grows on from ${m.after}: the simulator leads it on from the plant's bed, as the plant's main stem`);
     }
     const along = [...new Set(own.map((m) => m.along))];
+    // the side and the gap: the simulator holds every main stem of a plant the same way, so a plant's members must agree
+    const onLines = own.filter((m) => m.side && centrelines.members.some((x) => x.id === m.along));
+    const faces = onLines.map((m) => ({ m, to: faceOf(centrelines, m.along, m.side) }));
+    for (const { m, to } of faces) if (!to) notes.push(`${m.id} lies on the ${m.side} face of ${m.along}, which gives no depth axis to find that face by: the simulator lays it on the face with most room`);
+    const sides = [...new Set(faces.filter((f) => f.to).map((f) => f.to.join(',')))];
+    const gaps = [...new Set(onLines.map((m) => m.gap_m ?? 0))];
+    if (sides.length > 1) notes.push(`${p.id}'s living members lie on different sides of their lines (${onLines.map((m) => `${m.id} ${m.side}`).join(', ')}); the simulator lays every main stem of a plant on one side, so it is grown on the side of ${onLines[0].id}`);
+    if (gaps.length > 1) notes.push(`${p.id}'s living members stand different gaps off their faces (${onLines.map((m) => `${m.id} ${round((m.gap_m ?? 0) * 1000, 0)} mm`).join(', ')}); the simulator holds every main stem of a plant the same gap off, so it is grown at the gap of ${onLines[0].id}`);
+    const faceToward = faces.find((f) => f.to)?.to ?? null;
+    const offFaceM = onLines.length ? (onLines[0].gap_m ?? 0) : 0;
     const length = p.stock?.length_m;
-    if (p.stock?.diameter_mm) notes.push(`${p.id} goes in as stock ${p.stock.diameter_mm} mm thick: the simulator takes the stock's length and not its thickness, and thickens the stem from its own model from the day it goes in, so every thickness it predicts starts thinner than the stock`);
+    const diameter = p.stock?.diameter_mm;
+    if (diameter && p.stock?.standing?.status !== 'given') notes.push(`${p.id} goes in as stock ${diameter} mm thick, but the structure does not give that as given (its standing is ${p.stock?.standing?.status ?? 'not said'}): the simulator is handed only what the design gives, so it starts the stem as thin as a growing tip`);
+    const stockDiameter = diameter && p.stock?.standing?.status === 'given' ? { value: diameter, unit: 'mm', status: 'given', source: p.stock.standing.source ?? 'the structure' } : null;
     if (p.cut && p.cut !== 'not_cut') notes.push(`${p.id} is to be ${p.cut}: the simulator has no such cut yet (Horti-code-ture/docs/LIVING_STRUCTURE_JOINS.md, step 5), so it is grown not cut`);
     return {
       plantId: p.id,
       taxonId: p.taxon,
       stationId: p.bed,
-      ...(along.length ? { train: { along } } : {}),
-      ...(typeof length === 'number' && length > 0 ? { stock: { lengthM: length } } : {}),
+      ...(along.length ? { train: { along, ...(faceToward ? { faceToward } : {}), ...(offFaceM > 0 ? { offFaceM } : {}) } } : {}),
+      ...(typeof length === 'number' && length > 0 ? { stock: { lengthM: length, ...(stockDiameter ? { diameterMm: stockDiameter } : {}) } } : {}),
     };
   });
   const day = await plantingDay(horti);
@@ -150,9 +183,38 @@ export async function plantingOf(read, { plantingYear = PLANTING_YEAR_ASSUMED, h
   return { plan, notes };
 }
 
+/**
+ * Lines whose section the simulator turns otherwise than the structure. The simulator's Bower description gives a
+ * section its width and depth and no turn: it turns the depth up, square to the line (Horti-code-ture
+ * packages/core/src/sim/stem-path.ts, `frames`), where the structure gives each line its own depth axis. Where the
+ * two differ at the middle of a line, the faces a stem lies on are not where the structure has them.
+ */
+export function sectionNotes({ centrelines }) {
+  const notes = [];
+  for (const m of centrelines.members) {
+    if (!m.depth_axes?.length || m.points_m.length < 2 || !m.width_m || !m.depth_m || Math.abs(m.width_m - m.depth_m) < 1e-6) continue;
+    const i = Math.min(m.points_m.length - 2, Math.floor((m.points_m.length - 1) / 2));
+    const t = m.points_m[i + 1].map((c, k) => c - m.points_m[i][k]);
+    const tn = Math.hypot(...t);
+    const tu = t.map((c) => c / tn);
+    // up, squared to the line; for an upright line the simulator takes a side of its own, which is not checked here
+    const up = [-tu[2] * tu[0], -tu[2] * tu[1], 1 - tu[2] * tu[2]];
+    const un = Math.hypot(...up);
+    if (un < 1e-3) continue;
+    const d = m.depth_axes[Math.min(i, m.depth_axes.length - 1)];
+    const along = Math.abs(d[0] * up[0] + d[1] * up[1] + d[2] * up[2]) / un;
+    if (along > 0.95) continue;
+    const mm = (v) => round(v * 1000, 0);
+    notes.push(
+      `${m.id} is ${mm(m.width_m)} by ${mm(m.depth_m)} mm with its depth along (${d.map((c) => round(c, 2)).join(', ')}) at its middle; the simulator is given a section's size and not how it is turned, and turns its depth up, square to the line, so it has ${m.id} turned a quarter round from the structure: its faces stand ${mm(m.width_m / 2)} mm off the line where the structure's stand ${mm(m.depth_m / 2)} mm, and the other way about, and the drawing shows it so. Where stems stand against each other is not moved by it`,
+    );
+  }
+  return notes;
+}
+
 /** Both of the simulator's inputs for a structure folder. */
 export async function simulatorInputs(folder, options = {}) {
   const read = readStructure(folder);
   const { plan, notes } = await plantingOf(read, options);
-  return { read, bower: bowerOf(read), plan, notes, bonds: bondsOf(read.structure) };
+  return { read, bower: bowerOf(read), plan, notes: [...sectionNotes(read), ...notes], bonds: bondsOf(read.structure) };
 }

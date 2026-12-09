@@ -23,7 +23,7 @@ import {
   wisteriaRoutine,
 } from './scenarios.ts';
 import { v3 } from '../math/vec3.ts';
-import { CUT_STUB, JOIN_BARK, JOIN_HELD_BY, JOIN_METHOD, STEMS_LED_UP, TIE_RELEASE } from '../vocab.ts';
+import { CUT_STUB, DESIGN_STANDING, JOIN_BARK, JOIN_HELD_BY, JOIN_METHOD, STEMS_LED_UP, TIE_RELEASE } from '../vocab.ts';
 import { refuseAcrossTaxa } from './joins.ts';
 import { param } from './model.ts';
 import type { BindPlan, CutPlan, GardenerEvent, Planting, Scenario, TrainingPlan } from './types.ts';
@@ -55,10 +55,26 @@ export const plantingPlanSchema = z.strictObject({
              * others: from the plant's station to their far end (`TrainingPlan.along`). The station must lead on to one.
              */
             along: z.array(z.string().min(1)).min(1).optional(),
+            /**
+             * How far off the face of those members the stems are held, m: a gap the design leaves, as for a stem led
+             * over another where the two cross (`TrainingPlan.offFaceM`). Left out: on the face.
+             */
+            offFaceM: z.number().min(0).max(1).optional(),
+            /** Which side of those members the stems lie on: the face that looks most nearly this way (`TrainingPlan.faceToward`). */
+            faceToward: z.tuple([z.number(), z.number(), z.number()]).optional(),
           })
           .optional(),
-        /** What goes in the ground, where the plan says: the length of stem the plant is bought with, m. A buying decision. */
-        stock: z.strictObject({ lengthM: z.number().positive() }).optional(),
+        /**
+         * What goes in the ground, where the plan says: the length of stem the plant is bought with, m, and where the
+         * design gives it, its diameter at the foot, mm, with its standing (`DESIGN_STANDING`) and where it was given.
+         * Buying decisions, not figures about the plant's kind.
+         */
+        stock: z
+          .strictObject({
+            lengthM: z.number().positive(),
+            diameterMm: z.strictObject({ value: z.number().positive(), unit: z.literal('mm'), status: z.enum(DESIGN_STANDING), source: z.string().min(1) }).optional(),
+          })
+          .optional(),
       }),
     )
     .min(1),
@@ -316,8 +332,8 @@ export function plantingOn(bower: Bower, plan: PlantingPlan, options: PlantingOp
     }
     const annual = taxon.profile.ukCultivation === 'annual_replant';
     checkAlong(bower, plan, p);
-    const train: Partial<TrainingPlan> = { ...(p.train?.extent ? { extent: p.train.extent } : {}), ...(p.train?.stemsLedUp ? { stemsLedUp: p.train.stemsLedUp } : {}), ...(p.train?.along ? { along: p.train.along } : {}) };
-    plantings.push({ plantId: p.plantId, taxonId: p.taxonId, stationId: p.stationId, date: `${plantingYear}-${annual ? ANNUAL_PLANTING_DAY : PLANTING_DAY}`, tieToTimber: care === 'trained', ...(p.train ? { train } : {}), ...(p.stock ? { stockLengthM: p.stock.lengthM } : {}) });
+    const train: Partial<TrainingPlan> = { ...(p.train?.extent ? { extent: p.train.extent } : {}), ...(p.train?.stemsLedUp ? { stemsLedUp: p.train.stemsLedUp } : {}), ...(p.train?.along ? { along: p.train.along } : {}), ...(p.train?.offFaceM ? { offFaceM: p.train.offFaceM } : {}), ...(p.train?.faceToward ? { faceToward: v3(...p.train.faceToward) } : {}) };
+    plantings.push({ plantId: p.plantId, taxonId: p.taxonId, stationId: p.stationId, date: `${plantingYear}-${annual ? ANNUAL_PLANTING_DAY : PLANTING_DAY}`, tieToTimber: care === 'trained', ...(p.train ? { train } : {}), ...(p.stock ? { stockLengthM: p.stock.lengthM } : {}), ...(p.stock?.diameterMm ? { stockDiameterMm: p.stock.diameterMm.value } : {}) });
     if (care !== 'trained') continue;
     const routine = MODELLED_ROUTINE[p.taxonId];
     if (routine) events.push(...routineEvents(routine, p.plantId, plantingYear, years, taxon.model));

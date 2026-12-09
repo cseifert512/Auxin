@@ -370,6 +370,16 @@ export type TrainingExtentKind = (typeof TRAINING_EXTENT)[number];
 export const STEMS_LED_UP = ['first', 'all'] as const;
 export type StemsLedUp = (typeof STEMS_LED_UP)[number];
 
+/**
+ * The standing of a figure a design gives about what is planted, such as the diameter of the stock bought: a decision
+ * about the building and its planting, taken as it is given, never a finding about the plant's kind. It is not an
+ * evidence status (`EVIDENCE_STATUS`), which says how far a figure about a plant can be trusted; the building side
+ * writes it `given` (bower-blender's structure folders, `standing.status`).
+ *   given  as the design gives it: a buying or building decision, with its source
+ */
+export const DESIGN_STANDING = ['given'] as const;
+export type DesignStanding = (typeof DESIGN_STANDING)[number];
+
 // ---------------------------------------------------------------------------
 // Qualitative relationships between taxa: KEY.md section 3
 // ---------------------------------------------------------------------------

@@ -62,14 +62,16 @@ export interface JoinRead {
   conductsFrom: JoinStateAhead;
   /** ISO date it conducts from; null where it never does. */
   conducts: string | null;
-  /** Diameter of each stem at the join at the last year's end it stood, mm. */
-  atJoin: { year: number; mm: [number, number] } | null;
+  /** Diameter of each stem at the join at the last year's end it stood, mm, and how far apart their barks were then. */
+  atJoin: { year: number; mm: [number, number]; gapMm: number } | null;
   /** Diameter at the foot of each plant of the join at the end, mm: its thickest main stem on its own roots; null where it has none. */
   foot: { plantId: string; mm: number | null }[];
   /** Diameter of each stem at the join on the day it was made, mm; null where it was never made. */
   madeMm: [number, number] | null;
+  /** How far apart the two stems' barks stood where they were bound, on the day, mm (`Join.bindGapMm`); null where it was never made. */
+  madeGapMm: number | null;
   /** Diameter of each stem at the join at each year's end it stood, mm. */
-  girth: { year: number; mm: [number, number] }[];
+  girth: { year: number; mm: [number, number]; gapMm: number }[];
   /** Diameter at the foot of each plant of the join at each year's end of the run, mm, as `foot`. */
   footByYear: { year: number; foot: { plantId: string; mm: number | null }[] }[];
 }
@@ -150,7 +152,7 @@ function read(sim: Simulation, setting: JoinRunSetting, feet: Map<string, JoinRe
     const foot = own.map((plantId) => ({ plantId, mm: footOf(sim, plantId) }));
     const years = feet.get(own[0]!) ?? [];
     const footByYear = years.map((y, i) => ({ year: y.year, foot: own.flatMap((p) => feet.get(p)?.[i]?.foot ?? []) }));
-    if (!j) return { joinId: id, made: null, takes: null, seasons: null, ifTakes: null, states: [], conductsFrom: from, conducts: null, atJoin: null, foot, madeMm: null, girth: [], footByYear };
+    if (!j) return { joinId: id, made: null, takes: null, seasons: null, ifTakes: null, states: [], conductsFrom: from, conducts: null, atJoin: null, foot, madeMm: null, madeGapMm: null, girth: [], footByYear };
     const d = conductsFromDay(j, from);
     const g = j.girth[j.girth.length - 1];
     return {
@@ -162,10 +164,11 @@ function read(sim: Simulation, setting: JoinRunSetting, feet: Map<string, JoinRe
       states: scheduleOf(j).map((s) => ({ state: s.state, date: isoOf(cal, s.day), afterRun: s.day > lastDay, forestalled: s.forestalled })),
       conductsFrom: from,
       conducts: d === null ? null : isoOf(cal, d),
-      atJoin: g ? { year: g.year, mm: g.mm } : null,
+      atJoin: g ? { year: g.year, mm: g.mm, gapMm: g.gapMm } : null,
       foot,
       madeMm: [j.bindMm[0], j.bindMm[1]],
-      girth: j.girth.map((x) => ({ year: x.year, mm: x.mm })),
+      madeGapMm: j.bindGapMm,
+      girth: j.girth.map((x) => ({ year: x.year, mm: x.mm, gapMm: x.gapMm })),
       footByYear,
     };
   });

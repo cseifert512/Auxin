@@ -1497,7 +1497,10 @@ function openSpecimen(request: SpecimenRequest): void {
   showDay(day);
 
   const label = t.data.plants[0]?.label ?? id;
-  const about = `${example !== null ? (desk.current?.bower.name ?? example) : `${label} on the specimen frame`}, ${request.care}, in year ${t.yearOf(day) - t.yearOf(0) + 1} of ${request.years} · ${t.dateLabel(day)}`;
+  // years since planting, as a structure's phases count them (year n on the planting day n years on), not the calendar
+  // year of the run: until 9 December 2026 this said "in year 11 of 11" on the day a phase calls year 10
+  const since = (n: number) => (n === 0 ? 'in the year it was planted' : `${n} year${n === 1 ? '' : 's'} after planting`);
+  const about = `${example !== null ? (desk.current?.bower.name ?? example) : `${label} on the specimen frame`}, ${request.care}, ${since(t.yearsSincePlanting(day))} · ${t.dateLabel(day)}`;
   el('specimen-caption').hidden = false;
   el('specimen-caption').textContent = subject.kind === 'none' ? `${about} · the whole plant` : `${about} · ${describeSubject(t.data, subject, day)}`;
   const note = el('specimen-note');

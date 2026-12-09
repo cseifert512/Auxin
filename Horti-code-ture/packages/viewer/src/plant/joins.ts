@@ -423,13 +423,37 @@ function perimeter(poly: readonly [number, number][]): number {
 /** How near a stem's contact a member's face is for the stem to lie on it, m. Geometry, not a number about the plant. */
 const LIES_ON_M = 0.003;
 
-/** The pieces of member or cable that both ends of a join lie on (either end, where they lie on different ones), in the three.js frame. */
+/**
+ * How far off the nearest timber a stem's contact may stand and the tie still be put round that timber too, m: a stem
+ * the gardener holds off the face (`TrainingPlan.offFaceM`) is tied to the member across the gap. Geometry, not a
+ * number about the plant.
+ */
+const HELD_OFF_M = 0.15;
+/** How far from a join's ends the pieces of the members it is tied to are taken, m: further than a tie reaches. Geometry. */
+const FRAME_REACH_M = 0.4;
+
+/**
+ * The members or cables the ends of a join lie on, or are held off (either end, where they lie on different ones): for
+ * each end, what is nearest its contact, and anything as near to a few millimetres. Every straight piece of those
+ * members near the join is taken, not only the piece the contact is on, so that a plane through the join that runs
+ * slant across a member meets it in whichever pieces it does: taking only the one piece, a strip of the band away from
+ * the contact lost the member, and the band was drawn as a fin off the stems instead of round the member (until 9
+ * December 2026). In the three.js frame.
+ */
 function frameAt(ends: readonly End[], blocks: readonly Block[]): FrameBlock[] {
-  const out: FrameBlock[] = [];
   const core = (v: { x: number; y: number; z: number }) => new V3(v.x, v.z, -v.y);
+  const held = ends.filter((e) => e.away.lengthSq() > 0.25).map((e) => ({ x: e.contact.x, y: -e.contact.z, z: e.contact.y }));
+  const hosts = new Set<string>();
+  for (const at of held) {
+    const near = blocks.map((b) => ({ b, d: blockDistance(b, at) }));
+    const least = Math.min(...near.map((n) => n.d));
+    if (least > HELD_OFF_M) continue;
+    for (const n of near) if (n.d < least + LIES_ON_M) hosts.add(n.b.hostId);
+  }
+  const out: FrameBlock[] = [];
   for (const b of blocks) {
-    const near = ends.some((e) => e.away.lengthSq() > 0.25 && blockDistance(b, { x: e.contact.x, y: -e.contact.z, z: e.contact.y }) < LIES_ON_M);
-    if (near) out.push({ a: core(b.a), t: core(b.t), u: core(b.u), v: core(b.v), len: b.len, hu: b.hu, hv: b.hv, round: b.round });
+    if (!hosts.has(b.hostId) || !held.some((at) => blockDistance(b, at) < FRAME_REACH_M)) continue;
+    out.push({ a: core(b.a), t: core(b.t), u: core(b.u), v: core(b.v), len: b.len, hu: b.hu, hv: b.hv, round: b.round });
   }
   return out;
 }
@@ -609,6 +633,10 @@ export class JoinRig {
     const crossed = s.join.how === 'crossed' && ta.dot(tb) < 0.995;
     const across = crossed ? ta.clone().add(tb).normalize() : ta.clone();
     const along = crossed ? ta.clone().sub(tb).normalize() : new V3().crossVectors(out, ta).normalize();
+    // the band is built in the frame (along, out, across), and its faces wound for one that is right-handed: at a
+    // crossing, which of the two stems is the lower decides which way `along` points, and the other way the band was
+    // wound inside out, so that only its inside and its edges were drawn (a sliver at the waist) until 9 December 2026
+    if (new V3().crossVectors(along, out).dot(across) < 0) along.negate();
     // down the crossing, where the stems and members part below it: a loose tie slides that way
     const down = crossed && Math.abs(across.y) > 0.3 ? -Math.sign(across.y) : 0;
     const ca = s.lower.contact.clone().addScaledVector(out, ra);
@@ -747,7 +775,8 @@ export class JoinRig {
         const n = across.clone().multiplyScalar(sign);
         for (let k = 0; k < BAND_AROUND; k++) b.vertex(inner[j]![k]!, n, s, flex);
         for (let k = 0; k < BAND_AROUND; k++) b.vertex(outer[j]![k]!, n, s, flex);
-        b.grid(edgeAt, 2, BAND_AROUND, true, sign < 0);
+        // wound to face `n`: from the inner ring to the outer, round the way the band goes, faces against `across`
+        b.grid(edgeAt, 2, BAND_AROUND, true, sign > 0);
       }
     }
   }

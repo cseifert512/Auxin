@@ -92,6 +92,35 @@ describe('LIVING_STRUCTURE_JOINS.md, Drawing it: the tie goes round the stems an
     rig.dispose();
   });
 
+  it('draws the faces of the band outwards, whichever of the two stems is the lower: its outside is seen, not its inside', () => {
+    // three.js draws a triangle whose corners run anticlockwise as seen: the side its winding faces is the side drawn.
+    // Each face of the band is wound to face the way its normals say, with the join's ends in either order.
+    const reversed: RenderJoin = { ...join, ends: [join.ends[1]!, join.ends[0]!] };
+    for (const j of [join, reversed]) {
+      const data = only(j);
+      const rig = rigOf(data, blocks);
+      rig.update(new RenderTimeline(data), j.tie!.onDay + 200);
+      const g = (rig.group.getObjectByName('joins:ties') as THREE.Mesh).geometry;
+      const pos = g.getAttribute('position');
+      const nor = g.getAttribute('normal');
+      const idx = g.getIndex()!;
+      let against = 0;
+      let counted = 0;
+      for (let k = 0; k < idx.count; k += 3) {
+        const [a, b, c] = [0, 1, 2].map((m) => idx.getX(k + m));
+        const p = [a, b, c].map((i) => new THREE.Vector3().fromBufferAttribute(pos, i!));
+        const wound = new THREE.Vector3().crossVectors(p[1]!.clone().sub(p[0]!), p[2]!.clone().sub(p[0]!));
+        if (wound.length() < 1e-12) continue;
+        const n = [a, b, c].reduce((sum, i) => sum.add(new THREE.Vector3().fromBufferAttribute(nor, i!)), new THREE.Vector3());
+        counted++;
+        if (wound.normalize().dot(n.normalize()) < 0) against++;
+      }
+      expect(counted).toBeGreaterThan(100);
+      expect(against).toBe(0);
+      rig.dispose();
+    }
+  });
+
   it('draws a tie the stems have outgrown sunk into their bark, and still not into the lath', () => {
     const tight: RenderJoin = { ...join, tie: { ...join.tie!, holds: [{ day: join.tie!.onDay, holdsMm: 1 }] } };
     const data = only(tight);
@@ -109,6 +138,45 @@ describe('LIVING_STRUCTURE_JOINS.md, Drawing it: the tie goes round the stems an
     rig.dispose();
     loose.dispose();
   });
+});
+
+describe('LIVING_STRUCTURE_JOINS.md, Drawing it: the tie goes round wide slanted members where they cross, and round a stem held off one', () => {
+  it('draws the band round both ribs and both stems across its whole width, not as a fin off the stems', async () => {
+    // two ribs 220 mm wide leaning in to cross in their plane, flush in one layer, crossing in the middle of a straight
+    // piece of each (27 of them), and a willow led up each; the second
+    // held 30 mm off its rib's face to lie over the first (TrainingPlan.offFaceM), as a design leaves room for it
+    const rib = (id: string, x0: number, x1: number) => ({ id, tier: 'primary', role: 'rib', section: { shape: 'rect', widthMm: 80, depthMm: 220 }, points: Array.from({ length: 28 }, (_, k) => [x0 + ((x1 - x0) * k) / 27, 0, (2.4 * k) / 27]) });
+    const frame = readBower({ schemaVersion: 1, id: 'x', name: 'two ribs crossed', frame: 'x east, y north, z up, metres', members: [rib('A', 0, 1.6), rib('B', 1.6, 0)], stations: [{ id: 'a', position: [0.1, -0.3, 0] }, { id: 'b', position: [1.5, -0.3, 0] }] }, 'two ribs');
+    const plan = parsePlantingPlan({
+      schemaVersion: 1,
+      name: 'two willows crossed',
+      plants: [
+        { plantId: 'A', taxonId: 'salix-alba', stationId: 'a', train: { along: ['A'], faceToward: [0, -1, 0] }, stock: { lengthM: 2.4 } },
+        { plantId: 'B', taxonId: 'salix-alba', stationId: 'b', train: { along: ['B'], faceToward: [0, -1, 0], offFaceM: 0.03 }, stock: { lengthM: 2.4 } },
+      ],
+      binds: [{ id: 'X', plants: ['A', 'B'], at: [0.8, -0.05, 1.2], how: 'crossed', heldBy: 'tied', bark: 'left', year: 2027, date: '03-12' }],
+    });
+    const data = toRenderData(growPlanting({ bower: frame.bower, plan, viewpoints: [] }, growable(), 'trained', 2).sim);
+    const x = data.joins![0]!;
+    const rig = rigOf(data, new Timber(frame.bower).blocks);
+    rig.update(new RenderTimeline(data), x.day + 100);
+    const tie = tieOf(rig);
+    // the ribs lean in alike, so the band's width runs up the crossing: its lowest and highest strips each go round the
+    // two ribs, from over the stems in front to behind the ribs' back face (the section is turned with its 80 mm
+    // through the plane, so that face is 40 mm behind the line), the same depth front to back and the same width across
+    const ys = tie.map((v) => v.y);
+    const [lo, hi] = [Math.min(...ys), Math.max(...ys)];
+    const strip = (from: number, to: number) => tie.filter((v) => v.y >= lo + from * (hi - lo) && v.y <= lo + to * (hi - lo));
+    const depth = (vs: THREE.Vector3[]) => Math.max(...vs.map((v) => v.z)) - Math.min(...vs.map((v) => v.z));
+    const across = (vs: THREE.Vector3[]) => Math.max(...vs.map((v) => v.x)) - Math.min(...vs.map((v) => v.x));
+    const [bottom, top] = [strip(0, 0.2), strip(0.8, 1)];
+    expect(Math.min(...bottom.map((v) => v.z))).toBeLessThan(-0.035);
+    expect(Math.min(...top.map((v) => v.z))).toBeLessThan(-0.035);
+    expect(Math.abs(depth(top) - depth(bottom))).toBeLessThan(0.01);
+    expect(Math.abs(across(top) - across(bottom))).toBeLessThan(0.02);
+    expect(across(top)).toBeGreaterThan(0.2);
+    rig.dispose();
+  }, 60_000);
 });
 
 describe('LIVING_STRUCTURE_JOINS.md, Drawing it: the bark closing over as it grows over', () => {

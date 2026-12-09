@@ -424,7 +424,8 @@ describe('the wisteria reference scenario', () => {
         expect(s.routeShare - w.routeShare, s.plantId).toBeLessThan(care === 'trained' ? 0.02 : 0.06);
         expect(s.runsSelf + s.runsTied, s.plantId).toBeGreaterThanOrEqual(w.runsSelf + w.runsTied);
       }
-    });
+      // four ten-year runs: about 40 s alone, and past the 120 s default when the whole suite runs beside it
+    }, 300_000);
   }
 
   it('builds the same framework however stiff or heavy its shoots are: their mechanics draw on none of its random numbers', () => {

@@ -136,6 +136,8 @@ export interface Axis {
    * the stub's cut end: the stretch between went with the cut.
    */
   cutFrom?: { day: number; by: string };
+  /** Wood it went in with, for a stem planted as stock of a given girth (`Planting.stockDiameterMm`). */
+  stock?: Stock;
 }
 
 /**
@@ -420,6 +422,20 @@ export interface TrainingPlan {
    * shortest way to the top of the support, by whatever has room. A decision about this plant on this building.
    */
   along?: readonly string[];
+  /**
+   * How far off the face of the members it is led along the gardener holds such a stem, m: its contact line is laid
+   * this far out from the face, square to it, so that its bark stands that far off the wood. A gap a design leaves on
+   * purpose, as for a stem led over another where the two cross. Left out or 0: on the face. Only the main stems led
+   * along the members `along` names are held off them, and only where they lie along one; a stem coiling round a member
+   * is not. A decision about this plant on this building.
+   */
+  offFaceM?: number;
+  /**
+   * Which side of the members `along` names such a stem is laid on: the face that looks most nearly this way, in the
+   * frame of the Bower. Left out: the face with the most room (`chooseFace`). A decision about this plant on this
+   * building, as where a design has drawn the stem.
+   */
+  faceToward?: Vec3;
 }
 
 /** The plan of a plant nobody has said anything about: to the top of the support, the first stem making the height. */
@@ -440,6 +456,24 @@ export interface Planting {
    * nursery cane its growth model assumes (`architecture.nurseryCaneM`).
    */
   stockLengthM?: number;
+  /**
+   * The diameter of that stock at its foot, mm, as the design gives it: a buying decision, not a figure about the
+   * plant's kind. The stem goes in with this girth, tapering along the stock (`Stock`), and thickens from it by its
+   * growth model. Left out: it goes in as thin as a growing tip, as its growth model has every new stem.
+   */
+  stockDiameterMm?: number;
+}
+
+/**
+ * Wood a stem went in with: a stock bought with its girth, `radiusMm` at its foot and `lengthM` long. It tapers along
+ * its length as the pipe model has a stem of that length that bears nothing above it (`stockRadiusMm` in engine.ts).
+ * `fromM` is how far along the stock the axis's first point stands: 0 for the stem planted, more for the part above
+ * a cut that lives on as an axis of its own.
+ */
+export interface Stock {
+  radiusMm: number;
+  lengthM: number;
+  fromM: number;
 }
 
 /**

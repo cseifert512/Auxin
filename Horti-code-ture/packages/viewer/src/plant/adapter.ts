@@ -228,6 +228,18 @@ export class RenderTimeline {
     return this.yearCache.year;
   }
 
+  /**
+   * Whole years from the day the first plant went in to `day`, as a structure's phases count them: year n is reached on
+   * the planting day n years on, after n growing seasons. 0 before the first anniversary, and before planting.
+   */
+  yearsSincePlanting(day: number): number {
+    if (!this.data.plants.length) return 0;
+    const p = this.calendar.dateOf(Math.min(...this.data.plants.map((x) => x.plantedDay)));
+    const d = this.calendar.dateOf(Math.floor(day));
+    const before = d.month < p.month || (d.month === p.month && d.dayOfMonth < p.dayOfMonth);
+    return Math.max(0, d.year - p.year - (before ? 1 : 0));
+  }
+
   /** "12 May 2031" */
   dateLabel(day: number): string {
     const d = this.calendar.dateOf(Math.floor(day));

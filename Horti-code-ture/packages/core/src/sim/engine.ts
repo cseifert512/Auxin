@@ -245,7 +245,7 @@ export class Simulation {
       pendingLaterals: [],
       pendingWhips: [],
       pendingRegrowth: [],
-      training: { tieToTimber: p.tieToTimber ?? false, by: p.tieToTimber ? 'planting' : null, extent: p.train?.extent ?? DEFAULT_TRAINING.extent, stemsLedUp: p.train?.stemsLedUp ?? DEFAULT_TRAINING.stemsLedUp, ...(p.train?.along ? { along: p.train.along } : {}) },
+      training: { tieToTimber: p.tieToTimber ?? false, by: p.tieToTimber ? 'planting' : null, extent: p.train?.extent ?? DEFAULT_TRAINING.extent, stemsLedUp: p.train?.stemsLedUp ?? DEFAULT_TRAINING.stemsLedUp, ...(p.train?.along ? { along: p.train.along } : {}), ...(p.train?.offFaceM ? { offFaceM: p.train.offFaceM } : {}), ...(p.train?.faceToward ? { faceToward: p.train.faceToward } : {}) },
       summerPrunedYear: null,
       seasonStarted: null,
       budding: null,
@@ -266,9 +266,18 @@ export class Simulation {
     this.noteGenericShoot(plant);
     this.noteGenericSideShoot(plant);
     this.noteGenericLeaf(plant);
-    // the plant arrives as a cane already some way up: the stock the planting names, or the cane its model assumes
+    // the plant arrives as a cane already some way up: the stock the planting names, or the cane its model assumes;
+    // stock of a given girth goes in with it (`stockRadiusMm`)
     const cane = this.newTrunkStem(plant, 0);
-    if (cane) this.advance(plant, cane, p.stockLengthM ?? param(model, 'architecture.nurseryCaneM'));
+    if (cane) {
+      const lengthM = p.stockLengthM ?? param(model, 'architecture.nurseryCaneM');
+      if (p.stockDiameterMm) {
+        cane.stock = { radiusMm: p.stockDiameterMm / 2, lengthM, fromM: 0 };
+        // the foot laid before the stock was known goes in with it too
+        cane.radiusMm[0] = Math.max(cane.radiusMm[0]!, this.stockRadiusMm(plant, cane, 0));
+      }
+      this.advance(plant, cane, lengthM);
+    }
   }
 
   /**
@@ -637,7 +646,9 @@ export class Simulation {
     axis.bornDayAt.push(this.day);
     axis.removedDayAt.push(null);
     axis.lengthAt.push(n > 0 ? axis.lengthAt[n - 1]! + seg : 0);
-    axis.radiusMm.push(axis.role === 'side_shoot' && axis.plannedM !== undefined ? this.sideShootRadiusMm(model, axis.plannedM - axis.lengthAt[n]!) : Math.sqrt(param(model, 'thickening.tipRadiusSquaredMm2')));
+    const tipMm = axis.role === 'side_shoot' && axis.plannedM !== undefined ? this.sideShootRadiusMm(model, axis.plannedM - axis.lengthAt[n]!) : Math.sqrt(param(model, 'thickening.tipRadiusSquaredMm2'));
+    // a point of stock goes in with the stock's girth there
+    axis.radiusMm.push(axis.stock ? Math.max(tipMm, this.stockRadiusMm(plant, axis, n)) : tipMm);
     axis.alive = n + 1;
     if (n === 0) return;
     this.alongStem(plant, axis, n, seg);
@@ -1015,7 +1026,9 @@ export class Simulation {
     // the face of the member it lies on: the one with room, and where faces tie the one it arrives on. A coil goes
     // round every face, and starts on the one it arrives at, so that it begins where the stem is whichever way it winds
     const arrive = axis.away[axis.away.length - 1];
-    const face = mode === 'twine' && arrive && length(arrive) > 0.5 ? faceToward(edge, arrive, reverse) : chooseFace(edge, this.timber.wood, arrive);
+    // A main stem led along members the plan names lies on the side of them the plan gives, where it gives one.
+    const side = mode === 'along' ? this.sideOf(plant, axis, edge) : null;
+    const face = side ? faceToward(edge, side, reverse) : mode === 'twine' && arrive && length(arrive) > 0.5 ? faceToward(edge, arrive, reverse) : chooseFace(edge, this.timber.wood, arrive);
     const laid =
       mode === 'twine'
         ? twinePath(edge, {
@@ -1029,7 +1042,7 @@ export class Simulation {
             ...(came === null && axis.parent === null ? { startAdvance: (lane * 2 * Math.PI) / 3 } : { bulge: lane * 0.9 }),
             face,
           })
-        : liePath(edge, { reverse, face, sideOffsetM: lane === 0 ? 0 : lane % 2 ? LANE_M * Math.ceil(lane / 2) : -LANE_M * Math.ceil(lane / 2) });
+        : liePath(edge, { reverse, face, sideOffsetM: lane === 0 ? 0 : lane % 2 ? LANE_M * Math.ceil(lane / 2) : -LANE_M * Math.ceil(lane / 2), offFaceM: this.offFaceOf(plant, axis, edge) });
     // from where the stem is, round the outside of the wood on to that face, and along it
     const path = this.timber.wrap(laid, this.lastOf(axis));
     const toNode = graph.otherEnd(edge, nodeId);
@@ -1051,6 +1064,26 @@ export class Simulation {
     // nothing else the plant decides.)
     else if (axis.intent !== 'free' && plant.rng.arch.chance(param(model, 'routing.roleDropChance')) && !this.ledUp(plant, axis)) axis.intent = 'free';
     return true;
+  }
+
+  /**
+   * How far off the face of `edge`'s member this stem is laid, m: the training plan's `offFaceM`, for a main stem led
+   * along the members the plan names; 0 for every other stem and member.
+   */
+  private offFaceOf(plant: Plant, axis: Axis, edge: SupportEdge): number {
+    const off = plant.training.offFaceM ?? 0;
+    return off > 0 && this.ledAlong(plant, axis, edge) ? off : 0;
+  }
+
+  /** The way the face this stem lies on along `edge`'s member looks, where the training plan gives one (`faceToward`); otherwise null. */
+  private sideOf(plant: Plant, axis: Axis, edge: SupportEdge): Vec3 | null {
+    const to = plant.training.faceToward;
+    return to && length(to) > 1e-9 && this.ledAlong(plant, axis, edge) ? to : null;
+  }
+
+  /** Whether this is a main stem on a member the training plan leads its main stems along. */
+  private ledAlong(plant: Plant, axis: Axis, edge: SupportEdge): boolean {
+    return axis.parent === null && axis.role === 'leader' && (plant.training.along?.includes(edge.host.id) ?? false);
   }
 
   /**
@@ -2610,7 +2643,9 @@ export class Simulation {
     switch (e.type) {
       case 'train_leader': {
         const along = e.train?.along ?? plant.training.along;
-        const plan: TrainingPlan = { extent: e.train?.extent ?? plant.training.extent, stemsLedUp: e.train?.stemsLedUp ?? plant.training.stemsLedUp, ...(along ? { along } : {}) };
+        const offFaceM = e.train?.offFaceM ?? plant.training.offFaceM;
+        const faceTo = e.train?.faceToward ?? plant.training.faceToward;
+        const plan: TrainingPlan = { extent: e.train?.extent ?? plant.training.extent, stemsLedUp: e.train?.stemsLedUp ?? plant.training.stemsLedUp, ...(along ? { along } : {}), ...(offFaceM ? { offFaceM } : {}), ...(faceTo ? { faceToward: faceTo } : {}) };
         plant.training = { tieToTimber: e.tieToTimber, by: e.tieToTimber ? e.id : null, ...plan };
         let resumed = 0;
         if (e.tieToTimber) {
@@ -3338,6 +3373,7 @@ export class Simulation {
       removedDayAt: axis.removedDayAt.slice(keep),
       lengthAt: axis.lengthAt.slice(keep).map((l) => l - base),
       radiusMm: axis.radiusMm.slice(keep),
+      ...(axis.stock ? { stock: { ...axis.stock, fromM: axis.stock.fromM + base } } : {}),
       alive: axis.alive - keep,
       removedDay: null,
       targetLengthM: axis.targetLengthM - base,
@@ -3524,7 +3560,7 @@ export class Simulation {
       for (let i = 0; i < a.alive; i++) {
         const was = a.radiusMm[i]!;
         const r2 = r2s[i]!;
-        a.radiusMm[i] = kept > 0 ? Math.sqrt(Math.max(was * was, r2 + kept * was * was)) : Math.max(was, Math.sqrt(r2));
+        a.radiusMm[i] = a.stock ? withStock(was, r2, kept, this.stockRadiusMm(this.plants.get(a.plantId)!, a, i)) : kept > 0 ? Math.sqrt(Math.max(was * was, r2 + kept * was * was)) : Math.max(was, Math.sqrt(r2));
       }
     }
   }
@@ -3655,7 +3691,7 @@ export class Simulation {
         if (i < axis.alive - 1) r2 += perM * (axis.lengthAt[i + 1]! - axis.lengthAt[i]!);
         r2 += from?.get(i) ?? 0;
         const was = axis.radiusMm[i]!;
-        axis.radiusMm[i] = kept > 0 ? Math.sqrt(Math.max(was * was, r2 + kept * was * was)) : Math.max(was, Math.sqrt(r2));
+        axis.radiusMm[i] = axis.stock ? withStock(was, r2, kept, this.stockRadiusMm(plant, axis, i)) : kept > 0 ? Math.sqrt(Math.max(was * was, r2 + kept * was * was)) : Math.max(was, Math.sqrt(r2));
       }
       // only the permanent framework thickens what bears it: spurs and the year's shoots are too slight to count
       if (axis.parent && (axis.role === 'leader' || axis.role === 'lateral')) {
@@ -3664,6 +3700,26 @@ export class Simulation {
         m.set(axis.parent.pointIndex, (m.get(axis.parent.pointIndex) ?? 0) + share * r2);
       }
     }
+  }
+
+  /**
+   * The radius of the stock a stem went in with at its point `i`, mm (`Planting.stockDiameterMm`): 0 for a stem with
+   * none, and beyond the stock's length. A stock is a stem grown before planting; the design gives its diameter at the
+   * foot and its length, not its shape, so it is given the taper the pipe model gives a stem of its length that bears
+   * nothing above it (`thicken`): its cross-section at a point, as a share of that at its foot, is the share of the
+   * stock's tip and length that stands beyond the point, (tip + perMetre x length beyond) / (tip + perMetre x length).
+   * This is the growth model's own shape of a stem, and so is as provisional as its thickening numbers; only the foot
+   * figure is the design's.
+   */
+  private stockRadiusMm(plant: Plant, axis: Axis, i: number): number {
+    const stock = axis.stock;
+    if (!stock) return 0;
+    const at = stock.fromM + axis.lengthAt[i]!;
+    if (at > stock.lengthM + 1e-9) return 0;
+    const { model } = this.taxon(plant);
+    const tip = param(model, 'thickening.tipRadiusSquaredMm2');
+    const perM = param(model, 'thickening.radiusSquaredPerMetreMm2');
+    return stock.radiusMm * Math.sqrt((tip + perM * Math.max(0, stock.lengthM - at)) / (tip + perM * stock.lengthM));
   }
 
   summarise(plant: Plant, year: number): YearSummary {
@@ -3699,6 +3755,24 @@ export class Simulation {
     for (const id of held) heldM += this.scenario.bower.graph.edges.get(id)!.curve.length;
     return { year, plantId: plant.id, frameworkM, whipM, spurs, sideShoots, floralBudsInitiated: stats.initiated, flowersOpened: stats.opened, fruitsSet: stats.fruits, floralBudsLostToPruning: stats.lost, runsSelf, runsTied, runsFromAir, routeShare: this.routeTotalM > 0 ? heldM / this.routeTotalM : 0, highestM };
   }
+}
+
+/**
+ * A point of a stem planted as stock, thickened (`thicken`, `thickenNetwork`): `was` its radius, `r2` the radius
+ * squared the pipe model gives it for what it carries, `kept` the share of last year's pipes kept (0 except at a
+ * tree's year end), `stockMm` the stock's radius there (`stockRadiusMm`), all mm.
+ *
+ * How the pipe model treats wood that was there before it: the stock is wood laid down before planting, and its
+ * cross-section stays in the stem. The model's pipes are laid over it, as a stem's later rings are laid over its
+ * earlier ones, so the two cross-sections add: the stem's girth at any point is never less than what it was planted
+ * with, plus what the model adds, and the model runs on its own part exactly as it would on a stem planted bare. Kept
+ * pipes are a share of the model's own part, never of the stock: the stock is not a year's pipes, and is kept whole.
+ * Nothing about the model's figures changes; a stem planted with no stock diameter never comes here.
+ */
+function withStock(was: number, r2: number, kept: number, stockMm: number): number {
+  const stock2 = stockMm * stockMm;
+  const own2 = Math.max(0, was * was - stock2);
+  return Math.sqrt(Math.max(was * was, stock2 + r2 + kept * own2));
 }
 
 /** What tells the decisions of a shoot that took hold from the air from every other decided at the same place. */

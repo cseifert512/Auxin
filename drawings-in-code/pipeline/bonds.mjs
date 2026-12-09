@@ -224,7 +224,10 @@ export async function bondsReport(folder, { plantingYear = PLANTING_YEAR_ASSUMED
         return [state, { low: at('seasons_low'), as_modelled: at('as_modelled'), high: at('seasons_high') }];
       }),
     );
-    return { ...row, plants: b.plants, at: b.at, made: mid?.made ?? null, madeMm: mid?.madeMm ?? null, takes: mid?.takes ?? null, share, seasonsTo, steps, byPhase, reached };
+    // the room between the two barks at the bind, on the day and at each year's end, as the simulator has the stems
+    const gaps = (mid?.girth ?? []).map((g) => ({ year: g.year - plantingYear + 1, mm: g.gapMm }));
+    const touch = gaps.find((g) => g.mm <= 0)?.year ?? null;
+    return { ...row, plants: b.plants, at: b.at, made: mid?.made ?? null, madeMm: mid?.madeMm ?? null, madeGapMm: mid?.madeGapMm ?? null, gaps, touchesBy: touch, takes: mid?.takes ?? null, share, seasonsTo, steps, byPhase, reached };
   });
 
   // each living member's thickness by phase: at its plant's foot, and at each bond it is an end of
@@ -248,7 +251,8 @@ export async function bondsReport(folder, { plantingYear = PLANTING_YEAR_ASSUMED
       return { year: n, foot: band((run) => footAt(run, m.plant, year)), bonds: ofBonds.map((o) => ({ id: o.id, ...band((run) => girthAt(run, o.id, o.end, year)) })) };
     });
     const counts = m.counts ? { mm: m.counts.diameter_mm, by: m.counts.by, year: phaseOfId(m.counts.by), standing: m.counts.standing } : null;
-    return { id: m.id, plant: m.plant, taxon: plant?.taxon, along: m.along, stock: plant?.stock ?? null, counts, thickeningStanding: thickeningStanding(plant?.taxon), bonds: ofBonds, phases, byYear, madeMm: ofBonds.map((o) => bondRows.find((b) => b.id === o.id)?.madeMm?.[o.end] ?? null) };
+    const handed = inputs.plan.plants.find((x) => x.plantId === m.plant)?.stock?.diameterMm ?? null;
+    return { id: m.id, plant: m.plant, taxon: plant?.taxon, along: m.along, stock: plant?.stock ?? null, stockTaken: handed !== null, counts, thickeningStanding: thickeningStanding(plant?.taxon), bonds: ofBonds, phases, byYear, madeMm: ofBonds.map((o) => bondRows.find((b) => b.id === o.id)?.madeMm?.[o.end] ?? null) };
   });
 
   const report = {
@@ -315,7 +319,7 @@ export function partings(report) {
       if (!xs.length) continue;
       const hi = Math.max(...xs);
       const lo = Math.min(...xs);
-      const thin = m.stock?.diameter_mm && m.madeMm.some((x) => x !== null && x < m.stock.diameter_mm) ? ` The simulator starts the stem thinner than its ${m.stock.diameter_mm} mm stock, so this leans short.` : '';
+      const thin = m.stock?.diameter_mm && !m.stockTaken ? ` The simulator was not given the stock's ${m.stock.diameter_mm} mm, and starts the stem thinner, so this leans short.` : '';
       if (hi < m.counts.mm) out.push({ about: m.id, verdict: 'short', where, words: `${m.id}, ${m.counts.mm} mm by year ${m.counts.year}, ${where}: ${mmBand(b)} predicted, short in every run.${thin}` });
       else if (lo < m.counts.mm) out.push({ about: m.id, verdict: 'depends', where, words: `${m.id}, ${m.counts.mm} mm by year ${m.counts.year}, ${where}: ${mmBand(b)} predicted, reached only in some runs.` });
     }
@@ -355,8 +359,19 @@ export function formatBonds(r) {
       continue;
     }
     const names = b.plants.map((p) => `${p} (${r.names[p]})`).join(' and ');
-    const stock = b.plants.map((p) => r.members.find((m) => m.plant === p)?.stock?.diameter_mm).filter(Boolean);
-    o.push(`  made in the run: ${names} bound ${b.made ? `on ${b.made}` : 'never'}${b.madeMm ? `, over stems of ${b.madeMm.map(r0).join(' and ')} mm` : ''}${stock.length ? ` (the stock is given as ${[...new Set(stock)].join(' and ')} mm: see what the simulator was not given)` : ''}.`);
+    const stock = b.plants.map((p) => r.members.find((m) => m.plant === p)).filter((m) => m?.stock?.diameter_mm);
+    const thinner = b.madeMm && stock.length && b.madeMm.some((x) => x < Math.min(...stock.map((m) => m.stock.diameter_mm)) - 0.5);
+    const stockWords = !stock.length ? '' : stock.every((m) => m.stockTaken) ? (thinner ? ` (the stock is given as ${[...new Set(stock.map((m) => m.stock.diameter_mm))].join(' and ')} mm at its foot; the simulator tapers it along its length as its pipe model has a stem that long, a provisional design assumption, so it is thinner here)` : '') : ` (the stock is given as ${[...new Set(stock.map((m) => m.stock.diameter_mm))].join(' and ')} mm: see what the simulator was not given)`;
+    o.push(`  made in the run: ${names} bound ${b.made ? `on ${b.made}` : 'never'}${b.madeMm ? `, over stems of ${b.madeMm.map(r0).join(' and ')} mm` : ''}${stockWords}.`);
+    if (b.madeGapMm !== null && b.madeGapMm !== undefined) {
+      const g = r0(b.madeGapMm);
+      const apart = g > 0 ? `${g} mm between the barks` : g < 0 ? `the stems ${-g} mm into each other` : 'the barks touching';
+      const against = b.gapMm === null ? '' : Math.abs(b.madeGapMm - b.gapMm) < 2 ? `, as the building side worked out` : `, where the building side worked out ${r0(b.gapMm)} mm${thinner ? ' with the stock as thick at the bond as at its foot' : ''}`;
+      const over = b.reached?.grown_over?.as_modelled ?? null;
+      const early = g > 0 && over !== null && (b.touchesBy === null || b.touchesBy > over) ? `, after the join model has it grown over (year ${over} as modelled): it counts its seasons from the bind, not from when the barks meet, so for stems bound apart its states come before the wood could knit` : '';
+      const touches = g > 0 ? (b.touchesBy !== null ? `; as the stems thicken the barks first meet by year ${b.touchesBy} (as modelled)${early}` : `; the barks do not meet by the end of the run (as modelled)${early}`) : '';
+      o.push(`  where they are bound on the day, in the run: ${apart}${against}${touches}.`);
+    }
     o.push(`  the figures the join runs on, each ${status(b.seasonsTo.grown_over.status)}: growing seasons from the bind to grown over ${b.seasonsTo.grown_over.value.join(' to ')}, to merged wood ${b.seasonsTo.merged_wood.value.join(' to ')}, to a shared ring ${b.seasonsTo.shared_ring.value.join(' to ')}; the share that takes ${b.share.value} (${status(b.share.status)}).`);
     for (const s of b.steps) o.push(`  ${s.words}`);
     o.push(`  state at each phase (low / as modelled / high timing; if it does not take): ${b.byPhase.map((p) => `year ${p.year}: ${WORDS[p.low]} / ${WORDS[p.as_modelled]} / ${WORDS[p.high]}; ${WORDS[p.parts]}`).join(' | ')}`);
@@ -367,7 +382,14 @@ export function formatBonds(r) {
   for (const m of r.members) {
     o.push(`  ${m.id}: ${m.plant} (${r.names[m.plant]}) along ${m.along}. How a stem thickens is ${status(m.thickeningStanding)} in its growth model, so every predicted thickness is too.`);
     if (m.counts) o.push(`    counts on ${m.counts.mm} mm by ${m.counts.by} (year ${m.counts.year}): ${status(m.counts.standing?.status ?? 'no standing')}, ${m.counts.standing?.source ?? ''}.`);
-    if (m.stock?.diameter_mm) o.push(`    year 0: goes in as stock ${m.stock.diameter_mm} mm thick (${status(m.stock.standing?.status ?? 'no standing')}); the simulator has it ${m.madeMm.filter((x) => x !== null).map(r0).join(' and ') || 'not measured'} mm at its bonds on the day.`);
+    if (m.stock?.diameter_mm) {
+      const atBonds = m.bonds.map((o2, k) => (m.madeMm[k] === null ? null : `${r0(m.madeMm[k])} mm at ${o2.id}`)).filter(Boolean).join(' and ');
+      o.push(
+        m.stockTaken
+          ? `    year 0: goes in as stock ${m.stock.diameter_mm} mm thick at its foot (${status(m.stock.standing?.status ?? 'no standing')}); the simulator starts it so, tapering along its ${m.stock.length_m} m as its pipe model has a stem that long (${status(m.thickeningStanding)})${atBonds ? `: ${atBonds} on the day` : ''}, and thickens it from there.`
+          : `    year 0: goes in as stock ${m.stock.diameter_mm} mm thick (${status(m.stock.standing?.status ?? 'no standing')}); the simulator was not given it, and has it ${m.madeMm.filter((x) => x !== null).map(r0).join(' and ') || 'not measured'} mm at its bonds on the day.`,
+      );
+    }
     for (const p of m.phases.filter((x) => x.year > 0)) {
       const atBonds = p.bonds.map((o2) => `at ${o2.id} ${mmBand(o2)}`).join('; ');
       const mark = m.counts && p.year === m.counts.year ? `   <- counts on ${m.counts.mm} mm` : '';

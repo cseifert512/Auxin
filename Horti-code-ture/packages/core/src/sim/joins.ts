@@ -16,7 +16,7 @@
  * it. Adding or moving a join moves nothing else in a run: it draws from none of a plant's streams.
  */
 import type { Calendar } from '../calendar.ts';
-import { type Vec3, addScaled, distance, lerp } from '../math/vec3.ts';
+import { type Vec3, add, addScaled, distance, dot, scale, sub } from '../math/vec3.ts';
 import { type ProvenanceEntry, collectProvenance } from '../provenance.ts';
 import type { JoinState, TieRelease } from '../vocab.ts';
 import { JOIN_CONDUCTS_FROM, JOIN_STATES_AHEAD, PIPE_SPLIT_POWER, type JoinSetting, type JoinStateAhead, type JoinWay, joinTiming, joinWayKey, seasonsAtEnd } from './join-model.ts';
@@ -57,7 +57,10 @@ export interface Join {
   eventId: string;
   taxonId: string;
   ends: [JoinEnd, JoinEnd];
-  /** Between the two stems' centre lines where they were bound, on the day. */
+  /**
+   * Where the two stems meet where they were bound, on the day: on the line where their centre lines come nearest,
+   * halfway across the room between their barks (`bindGapMm`), so on the barks where they touch.
+   */
   position: Vec3;
   /** The place the bind was planned at: what its draws were made from. */
   plannedAt: Vec3;
@@ -75,8 +78,18 @@ export interface Join {
   tie: Tie | null;
   /** Diameter of each stem at the join on the day it was made, mm. */
   bindMm: [number, number];
-  /** Diameter of each stem at the join at each year's end while it stands, mm: what the tie and the report read. */
-  girth: { year: number; mm: [number, number] }[];
+  /**
+   * How far apart the two stems' barks stood where they were bound, on the day, mm: the nearest their centre lines come
+   * near the join, less the two radii there. 0 where they touch; less than 0 where one passes into the other, which
+   * the simulator does not prevent (it lays each stem along its own support).
+   */
+  bindGapMm: number;
+  /**
+   * Diameter of each stem at the join at each year's end while it stands, mm: what the tie and the report read; and how
+   * far apart their barks stand there then (`gapMm`, as `bindGapMm`: less than 0 where the model has one pass into the
+   * other, as it does once they thicken into each other, which is when a real pair would press).
+   */
+  girth: { year: number; mm: [number, number]; gapMm: number }[];
   /** Diameter of each stem one point below the join on its own stem, at the same year ends, mm; null where there is none. */
   below: { year: number; mm: [number | null, number | null] }[];
 }
@@ -110,6 +123,67 @@ const FRAMEWORK = new Set(['leader', 'lateral']);
 
 /** Where a stem point's centre line is: on its contact, out along `away` by its radius. */
 const centreOf = (axis: Axis, i: number): Vec3 => addScaled(axis.contact[i]!, axis.away[i]!, axis.radiusMm[i]! / 1000);
+
+/** The nearest points of segments p0-p1 and q0-q1 to each other. */
+function nearestOnSegments(p0: Vec3, p1: Vec3, q0: Vec3, q1: Vec3): [Vec3, Vec3] {
+  const d1 = sub(p1, p0);
+  const d2 = sub(q1, q0);
+  const r = sub(p0, q0);
+  const a = dot(d1, d1);
+  const e = dot(d2, d2);
+  const f = dot(d2, r);
+  const clamp = (x: number) => Math.min(1, Math.max(0, x));
+  let s = 0;
+  let t = 0;
+  if (a <= 1e-18 && e <= 1e-18) return [p0, q0];
+  if (a <= 1e-18) t = clamp(f / e);
+  else {
+    const c = dot(d1, r);
+    if (e <= 1e-18) s = clamp(-c / a);
+    else {
+      const b = dot(d1, d2);
+      const den = a * e - b * b;
+      s = den > 1e-18 ? clamp((b * f - c * e) / den) : 0;
+      t = (b * s + f) / e;
+      if (t < 0) {
+        t = 0;
+        s = clamp(-c / a);
+      } else if (t > 1) {
+        t = 1;
+        s = clamp((b - c) / a);
+      }
+    }
+  }
+  return [addScaled(p0, d1, s), addScaled(q0, d2, t)];
+}
+
+/** Points either side of a join's end its stems are looked at over, for where they come nearest. */
+const MEET_SPAN = 3;
+
+/**
+ * Where two stems meet near points `i` of `a` and `j` of `b`: the nearest their centre lines come over a few points
+ * either side, the room between their barks there (mm; less than 0 where they pass into each other), and the place
+ * halfway across that room, on the line between the two nearest points of the centre lines.
+ */
+export function meetingOf(a: Axis, i: number, b: Axis, j: number): { gapMm: number; at: Vec3 } {
+  let best: { m: number; p: Vec3; q: Vec3; ra: number; rb: number } | null = null;
+  const lo = (k: number) => Math.max(0, k - MEET_SPAN);
+  const hi = (x: Axis, k: number) => Math.min(x.alive - 1, k + MEET_SPAN);
+  for (let u = lo(i); u <= Math.max(lo(i), hi(a, i) - 1); u++) {
+    for (let v = lo(j); v <= Math.max(lo(j), hi(b, j) - 1); v++) {
+      const u1 = Math.min(u + 1, a.alive - 1);
+      const v1 = Math.min(v + 1, b.alive - 1);
+      const [p, q] = nearestOnSegments(centreOf(a, u), centreOf(a, u1), centreOf(b, v), centreOf(b, v1));
+      const m = distance(p, q);
+      if (!best || m < best.m) best = { m, p, q, ra: a.radiusMm[distance(p, centreOf(a, u)) <= distance(p, centreOf(a, u1)) ? u : u1]!, rb: b.radiusMm[distance(q, centreOf(b, v)) <= distance(q, centreOf(b, v1)) ? v : v1]! };
+    }
+  }
+  const { m, p, q, ra, rb } = best!;
+  const gapMm = m * 1000 - ra - rb;
+  // across the room between the barks, halfway; where the centre lines meet, the middle of the two
+  const at = m > 1e-9 ? add(p, scale(sub(q, p), (ra / 1000 + gapMm / 2000) / m)) : p;
+  return { gapMm, at };
+}
 
 /** The nearest standing point of a stem to a place. */
 export function nearestPoint(axis: Axis, at: Vec3): { i: number; m: number } {
@@ -219,6 +293,7 @@ export class JoinBook {
     const stateDays = {} as Record<JoinStateAhead, number>;
     for (const s of JOIN_STATES_AHEAD) stateDays[s] = seasonEndDay(world.calendar, model, world.day, seasons[s]);
     const diameterAt = (x: typeof a) => 2 * x.axis.radiusMm[x.i]!;
+    const meeting = meetingOf(a.axis, a.i, b.axis, b.i);
     const tie: Tie | null =
       plan.way.heldBy === 'tied' ? { onDay: world.day, holds: [{ day: world.day, holdsMm: plan.tieHoldsMm ?? Math.max(diameterAt(a), diameterAt(b)) }], offDay: null } : null;
     const join: Join = {
@@ -229,7 +304,7 @@ export class JoinBook {
         { plantId: a.axis.plantId, axisId: a.axis.id, pointIndex: a.i },
         { plantId: b.axis.plantId, axisId: b.axis.id, pointIndex: b.i },
       ],
-      position: lerp(centreOf(a.axis, a.i), centreOf(b.axis, b.i), 0.5),
+      position: meeting.at,
       plannedAt: plan.at,
       day: world.day,
       way: plan.way,
@@ -240,6 +315,7 @@ export class JoinBook {
       partedBy: null,
       tie,
       bindMm: [diameterAt(a), diameterAt(b)],
+      bindGapMm: meeting.gapMm,
       girth: [],
       below: [],
     };
@@ -319,7 +395,8 @@ export class JoinBook {
       if (join.partedDay !== null) continue;
       const mm = this.diameters(world, join);
       if (!mm) continue;
-      join.girth.push({ year, mm });
+      const [a, b] = join.ends.map((e) => world.axes.get(e.axisId)!);
+      join.girth.push({ year, mm, gapMm: meetingOf(a!, join.ends[0].pointIndex, b!, join.ends[1].pointIndex).gapMm });
       const under = (end: JoinEnd) => {
         const axis = world.axes.get(end.axisId)!;
         return end.pointIndex > 0 && end.pointIndex - 1 < axis.alive ? 2 * axis.radiusMm[end.pointIndex - 1]! : null;

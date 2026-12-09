@@ -53,6 +53,10 @@ test('the conversion of crossed-willows-v1 binds at BD.1\'s place with its metho
     assert.equal(p.stationId, given.bed);
     assert.deepEqual(p.train.along, [m.along]);
     assert.equal(p.stock.lengthM, given.stock.length_m);
+    // its stock's diameter as the design gives it, with its standing; on the side of its line the member names, held its gap off
+    assert.deepEqual(p.stock.diameterMm, { value: given.stock.diameter_mm, unit: 'mm', status: 'given', source: given.stock.standing.source });
+    assert.deepEqual(p.train.faceToward, [0, -1, 0]);
+    assert.equal(p.train.offFaceM, m.gap_m > 0 ? m.gap_m : undefined);
   }
   // the lines as members, the beds as stations
   assert.deepEqual(bower.members.map((m) => m.id), read.centrelines.members.map((m) => m.id));
@@ -69,6 +73,37 @@ test('the conversion of crossed-willows-v1 binds at BD.1\'s place with its metho
   }
   assert.equal(sim.joins.joins[0].id, 'BD.1');
   assert.equal(sim.calendar.dateOf(sim.joins.joins[0].day).iso, `${PLANTING_YEAR_ASSUMED}-${S.planting.PLANTING_DAY}`);
+});
+
+test('the stems at BD.1 go in at the girth of their stock and cross one over the other, bark to bark as the building side worked them out (step 4: "what the simulator was not given")', async () => {
+  const { bower, plan, read, notes } = await simulatorInputs(willows, { horti: S.planting });
+  const design = S.description.readBower(bower, 'converted');
+  const library = S.load.loadGrowable(resolve(S.dir, 'species'), { band: null });
+  const sim = new Simulation(S.planting.plantingOn(design.bower, S.planting.parsePlantingPlan(plan), { taxa: library, plantingYear: PLANTING_YEAR_ASSUMED, years: 1 })).runUntil(`${PLANTING_YEAR_ASSUMED}-${S.planting.PLANTING_DAY}`);
+  const leaderOf = (plantId) => [...sim.axes.values()].find((a) => a.plantId === plantId && a.role === 'leader' && a.parent === null);
+  // each stem at its stock's diameter at the foot on the day it goes in
+  for (const p of read.structure.plants) assert.ok(2 * leaderOf(p.id).radiusMm[0] >= p.stock.diameter_mm - 1e-9);
+  // bound on the day: the barks do not pass into each other. The building side worked out its gap with the stock as
+  // thick at the bond as at its foot; the simulator tapers the stock, so the lower stem is thinner there by
+  // (stock - its diameter at the bond), and the gap wider by as much, and by nothing else
+  const join = sim.joins.joins[0];
+  const bond = read.structure.bonds[0];
+  const stock = read.structure.plants[0].stock.diameter_mm;
+  const lower = read.structure.living_members.findIndex((m) => !(m.gap_m > 0));
+  assert.ok(join.bindGapMm > -0.5, `the stems pass ${-join.bindGapMm} mm into each other at the bind`);
+  assert.ok(Math.abs(join.bindGapMm - (bond.gap_mm + stock - join.bindMm[lower])) < 1, `bark to bark ${join.bindGapMm} mm, where the building side's ${bond.gap_mm} mm and the taper give ${bond.gap_mm + stock - join.bindMm[lower]}`);
+  // the bind sits between them: halfway across the room between the barks
+  const centre = (e) => {
+    const a = sim.axes.get(e.axisId);
+    const i = e.pointIndex;
+    return ['x', 'y', 'z'].map((k) => a.contact[i][k] + a.away[i][k] * a.radiusMm[i] / 1000);
+  };
+  const [ca, cb] = join.ends.map(centre);
+  const span = Math.hypot(...ca.map((c, k) => c - cb[k]));
+  const fromA = Math.hypot(...ca.map((c, k) => c - [join.position.x, join.position.y, join.position.z][k]));
+  assert.ok(Math.abs(fromA - (join.bindMm[0] / 2000 + join.bindGapMm / 2000)) < 0.002 && fromA < span);
+  // and neither is still said to be left out
+  assert.ok(!notes.some((n) => /thick: the simulator takes the stock's length and not its thickness|off its face; the simulator lays a stem on the face/.test(n)));
 });
 
 test('the report gives a line for each step of BD.1\'s plan, its predicted state as a band against the plan (step 4: "report each bond\'s predicted state as a band against its plan")', async () => {
