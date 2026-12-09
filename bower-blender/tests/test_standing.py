@@ -845,6 +845,32 @@ def test_a_stem_that_grows_on_from_another_is_joined_to_it():
     frame = keep["y10"]["upper"][5]
     assert "the stem LM.L2 growing on from LM.L" in frame.joint_labels
 
+def test_a_sensor_s_worth_is_the_gap_between_the_bounds():
+    s, _ = _leaning_pair()
+    s.sensors = [{"id": "SN.1", "on": "LM.L", "at_m": 0.3, "reads": "strain"}, {"id": "SN.2", "on": "LM.L", "at_m": 2.0, "reads": "strain"}]
+    keep = {}
+    standing.living(s, [], GREEN, BOOK, keep)
+    _, notes = standing.sensors(s, [], GREEN, BOOK, keep)
+    by = {n["about"][0]: n for n in notes}
+    assert by["SN.1"]["says"] == "fine" and by["SN.1"]["measure"] and "It would tell the trees taking part: 77% against 18%." in by["SN.1"]["text"], by["SN.1"]["text"]
+    assert by["SN.2"]["says"] == "costs" and "sees only" in by["SN.2"]["text"]  # little in both bounds, and close: too little
+
+
+def test_the_year_says_what_kind_of_sharing_it_is():
+    s, (_, notes) = _leaning_pair()
+    y10 = next(n for n in notes if n["phase"] == "y10")
+    assert "The trees' share bridges: BD.1 joins LM.L (along P.L) to LM.R (along P.R)." in y10["text"]
+    own, _ = _leaning_pair()
+    own.bonds = [dict(own.bonds[0], id=f"BD.{k}", joins=[{"living": f"LM.{k}", "at_m": 2.0}, {"line": f"P.{k}", "at_m": 2.0}]) for k in "LR"]  # each stem bonded to its own post only
+    _, along = standing.living(own, [], GREEN, BOOK)
+    y10 = next(n for n in along if n["phase"] == "y10")
+    assert "All of the trees' share is stems tied along the timber they are trained on: no stem or bond joins two timbers or two stems." in y10["text"]
+    with tempfile.TemporaryDirectory() as tmp:
+        tripod = _tripod(Path(tmp))
+    _, tri = standing.living(tripod, [], GREEN, BOOK)
+    y10 = next(n for n in tri if n["phase"] == "y10")
+    assert "LM.3 stands on its root where P.3 was" in y10["text"] and "BD.12 joins LM.1 (along P.1) to LM.2 (along P.2)" in y10["text"]
+
 def test_cables_are_said_to_be_left_out():
     s, _ = _leaning_pair()
     s.cables = [{"id": "CB.1", "kind": "span"}, {"id": "CB.2", "kind": "along", "line": "P.L"}]

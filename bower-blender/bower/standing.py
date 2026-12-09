@@ -1845,6 +1845,32 @@ def bound_of(s: Structure, meetings, mat: dict, plants: dict, phase: str, year: 
     return out, built, solved_by, len(runs), len(bonds), frame
 
 
+def sharing_words(s: Structure, counting: list, year: int, alone=()) -> tuple[str, dict]:
+    """What kind of share the trees take in a year, from the model: whether any stem or bond bridges two timbers, two stems, or stands on a root where its timber was, or whether all of it is stems tied along the timber they are trained on."""
+    members = {m["id"]: m for m in s.living_members if isinstance(m, dict)}
+    along = {mid: members[mid].get("along") for mid in counting if mid in members}
+    bridges = []
+    for mid in counting:  # a stem growing on from another that lies along another timber joins the two
+        parent = members.get(mid, {}).get("after")
+        if parent in along and along[parent] != along[mid]:
+            bridges.append(f"{mid} grows on from {parent}, from {along[parent]} to {along[mid]}")
+    for bond in _tested_bonds(s, year):
+        ends = bond.get("joins") or []
+        lines = [along.get(e.get("living")) if "living" in e else e.get("line") for e in ends]
+        stems = [e.get("living") for e in ends if "living" in e]
+        if len(lines) == 2 and None not in lines and lines[0] != lines[1]:
+            if len(stems) == 2:
+                bridges.append(f"{bond.get('id')} joins {stems[0]} (along {lines[0]}) to {stems[1]} (along {lines[1]})")
+            else:
+                bridges.append(f"{bond.get('id')} joins {stems[0]} (along {lines[0]}) to the timber {lines[1]}")
+    rooted = [f"{mid} stands on its root where {along.get(mid)} was" if members.get(mid, {}).get("after") is None else f"{mid} stands where {along.get(mid)} was, held by the stem it grows from and its bonds" for mid in alone]
+    figures = {"bridges": bridges + rooted}
+    if not bridges and not rooted:
+        return "All of the trees' share is stems tied along the timber they are trained on: no stem or bond joins two timbers or two stems.", figures
+    said = bridges + rooted
+    return "The trees' share bridges: " + "; ".join(said[:4]) + (f"; and {len(said) - 4} more" if len(said) > 4 else "") + ".", figures
+
+
 def living(s: Structure, meetings, plants, book: Book, keep: dict | None = None) -> tuple[list, list]:
     """standing.living: for each phase, the movement and first frequency of the structure with timber alone and with the trees at their most."""
     phases = sorted((p for p in s.phases if isinstance(p, dict) and isinstance(p.get("year"), int)), key=lambda p: p["year"])
@@ -1940,6 +1966,9 @@ def living(s: Structure, meetings, plants, book: Book, keep: dict | None = None)
             parts.append(f"The trees could take up to {_pct(off)} off the movement by year {year}, {HOPE_WORDS}.")
         if f_low and f_up:
             parts.append(f"First frequency {f_low:.1f} Hz with timber alone and {f_up:.1f} Hz with the trees at their most: {TAKING_PART}.")
+        kind_words, kind_figures = sharing_words(s, count_here, year, up_frame.alone)
+        parts.append(kind_words)
+        figures["sharing"] = kind_figures
         notes.append(N.note(LIVING, count_here, "unknown", " ".join(parts), figures, rests, phase=pid) | {"more": more})
         tally["unknown"] += 1
     return [{"id": LIVING, "asks": ASKS_LIVING, "book": book.name, "phases": tally}], notes
@@ -2117,6 +2146,11 @@ def sensors(s: Structure, meetings, plants, book: Book, keep: dict | None = None
             tally["unknown"] += 1
             continue
         weak = {name: v for name, v in shares.items() if v < share_fig.value}
+        both = "lower" in shares and "upper" in shares  # trained stems in play: a sensor's worth is how far apart the two bounds read at its place
+        f_apart = reads == "movement" and both and final["lower"].get("frequency_hz") and final["upper"].get("frequency_hz") and abs(final["upper"]["frequency_hz"] / final["lower"]["frequency_hz"] - 1) > SAME_MODE and not weak  # a frequency is read only where the place moves in both
+        tells_here = both and (abs(shares["upper"] - shares["lower"]) >= share_fig.value or f_apart)
+        if both and (tells_here or len(weak) < 2):
+            weak = {}  # it tells the bounds apart, or sees enough in one of them: too little only where it sees little in both
         f_band = [final[name]["frequency_hz"] for name in ("lower", "upper") if final.get(name, {}) and final[name].get("frequency_hz")]
         band = (f" a first frequency of {f_band[0]:.1f} Hz with timber alone" + (f" and {f_band[1]:.1f} Hz with the trees at their most" if len(f_band) > 1 else "") + ";") if reads == "movement" and f_band else ""
         seen_words = " and ".join(f"{_pct(v)} ({'timber alone' if name == 'lower' else 'trees at their most'})" for name, v in shares.items())
@@ -2130,6 +2164,10 @@ def sensors(s: Structure, meetings, plants, book: Book, keep: dict | None = None
         else:
             when = f"by {last['name'].lower()}" if last["id"] else "as drawn"
             text = f"{sid} ({reads}, {where}): {when}," + (f" it would read{band}" if band else "") + f" its place sees {seen_words} of {what}."
+            if tells_here:
+                lo_w = f"{final['lower']['frequency_hz']:.1f} Hz against {final['upper']['frequency_hz']:.1f} Hz" if f_apart else f"{_pct(shares['lower'])} against {_pct(shares['upper'])}"
+                text += f" It would tell the trees taking part: {lo_w}."
+                figures["tells_apart"] = True
             notes.append(N.note(SENSORS, [sid], "fine", text, figures, rests) | {"at": point, "more": more, "measure": True})
             tally["fine"] += 1
     if s.living_members and not any(tells):
@@ -2196,6 +2234,7 @@ VOICE_SCHEMA = "bower.voice/1"
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+MADE_BY = __import__("hashlib").sha256(Path(__file__).read_bytes()).hexdigest()[:12]  # a stamp of this voice's own code: an answer kept from other code is asked again
 
 
 def _scrub(text: str, folder: Path | None = None) -> str:
@@ -2288,7 +2327,7 @@ def answer(folder) -> dict:
     if trouble is not None:
         notes = [N.note(CHECK, [], "unknown", trouble)]
         checks = [{"id": CHECK, "asks": ASKS, "book": None, "lines": {w: 0 for w in N.SAYS}}]
-    return {"schema": VOICE_SCHEMA, "voice": VOICE, "of": of, "took_s": round(time.perf_counter() - began, 3), "checks": checks, "notes": notes, "paint": paint}
+    return {"schema": VOICE_SCHEMA, "voice": VOICE, "of": of, "made_by": MADE_BY, "took_s": round(time.perf_counter() - began, 3), "checks": checks, "notes": notes, "paint": paint}
 
 
 def main(argv) -> int:
