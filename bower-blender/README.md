@@ -656,6 +656,29 @@ structure would read. What living wood is like it asks of the plants' voice and 
 plant figure itself; where a kind's green wood has no weight the stems are weightless in
 both bounds and each note says which bound that flatters. Its word there is always unknown.
 
+Where timber is there only for some years, every one of these is asked year by year over
+the timber that is there. A stem whose timber has been taken away is left out of "living
+wood carrying nothing", and in "everything hoped for" stands as a member of its own along
+the path the timber gave it, held by its root (taken as a pin, a guess) and its bonds, its
+ties gone with the timber. So the sentence the brief turns on can be read off: "In year 10,
+with P.3 gone: timber alone falls as a mechanism; with the trees at their most it stands
+and moves 0.17 mm. Nothing says the trees will carry that." Whether a year may lean on
+living wood at all is the designer's and an engineer's to decide; nothing here decides it.
+
+**What each sensor would read** (`standing.sensors`): for a sensor that reads movement, the
+first natural frequency in each bound, year by year, and how much of the first mode's
+movement its place sees; for one that reads strain, the same for bending. A place that sees
+little reads costs and names where on the same thing sees most. With trained stems and no
+such sensor, it says nothing on the structure would show whether the trees take part.
+
+**Which joins would do most** (`standing.joins`): the meetings check finds every place two
+timbers pass within reach with nothing stated; the sieve joins each in turn and ranks them
+by what the join does (a mechanism removed, then movement cut), and offers the three that
+do most as numbered moves with the command the meetings check gives. On the grove as
+frozen: binding a blade to its diagonal where they pass 10.6 mm apart takes that pair's
+greatest movement from 17.8 to 9.5 mm. A sieve's ranking under the timber's own weight;
+its word is always unknown.
+
 The sun's (`node ../drawings-in-code/table/sun.mjs
 <folder>`) asks the plant library's light model whether each plant gets the light its kind
 needs where it is put, with the timber as drawn in the way and nothing in leaf; it needs

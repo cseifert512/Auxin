@@ -42,7 +42,7 @@ def a_book(folder) -> Path:
 
     record = {"schema": books.SCHEMA, "name": "a test's standing", "figures": {
         "timber.class": figure(24, "guess"), "timber.E_mean_n_per_m2": figure(11.5e9), "timber.G_mean_n_per_m2": figure(0.65e9),
-        "timber.density_kg_per_m3": figure(420), "timber.fm_k_n_per_m2": figure(24e6), "timber.km": figure(0.7), "gravity_m_per_s2": figure(9.81), "push.share": figure(0.005)}}
+        "timber.density_kg_per_m3": figure(420), "timber.fm_k_n_per_m2": figure(24e6), "timber.km": figure(0.7), "gravity_m_per_s2": figure(9.81), "push.share": figure(0.005), "sensor.share": figure(0.2, "guess")}}
     path = Path(folder) / "standing.json"
     path.write_text(json.dumps(record), encoding="utf-8")
     return path
@@ -651,6 +651,191 @@ def test_stems_joined_by_a_tested_bond():
     # without the bond no stem ever counts (nothing can pass load to it): the trees add nothing in any year
     _, (_, apart) = _leaning_pair(bonded=False)
     assert all("no stem counts" in n["text"] for n in apart)
+
+
+def _propped_pair(folder: Path):
+    """The leaning pair with a prop between the posts at two thirds of their height, the prop taken away at year 10: written as a working copy, the key put in by hand."""
+    from bower.centreline import Anchor, BezierPath
+    from bower.member import Member
+
+    s, _ = _leaning_pair()
+    at = s.lines[0].path.length * 2 / 3
+    a, b = (np.array(m.path.station_at(at).point) for m in s.lines)
+    third = (b - a) / 3
+    s.lines.append(Member("P.X", "secondary", 0.08, 0.1, BezierPath([Anchor(tuple(a), tuple(a - third), tuple(a + third), (0.0, 0.0, 1.0)), Anchor(tuple(b), tuple(b - third), tuple(b + third), (0.0, 0.0, 1.0))])))
+    s.meetings = [{"id": f"M.{k}", "what": "bolted", "joins": [{"line": f"P.{k}", "at_m": at}, {"line": "P.X", "at_m": 0.0 if k == "L" else float(np.linalg.norm(b - a))}]} for k in "LR"]
+    structure.write(s, folder / s.name, replace=True, sound=False)
+    path = folder / s.name / structure.STRUCTURE_FILE
+    record = json.loads(path.read_text(encoding="utf-8"))
+    record["lines"] = {"P.X": {"phases": {"from": None, "until": "y10"}}}
+    path.write_text(json.dumps(record, indent=1) + chr(10), encoding="utf-8")
+    return structure.read(folder / s.name, sound=False)
+
+
+def test_a_prop_taken_away_at_year_ten():
+    with tempfile.TemporaryDirectory() as tmp:
+        s = _propped_pair(Path(tmp))
+    assert structure.lines_in(s, "y5") == ["P.L", "P.R", "P.X"] and structure.lines_in(s, "y10") == ["P.L", "P.R"]
+    checks, notes, paint = standing.check(s, [])
+    timber = [n for n in notes if n["check"] == standing.CHECK and n["about"] == []]
+    assert [n["figures"]["phases"] for n in timber] == [["y0", "y5"], ["y10"]]
+    assert timber[0]["text"].startswith("From year 0 to year 5, with P.X in:") and timber[1]["text"].startswith("From year 10, with P.X taken away:")
+    assert all(n["says"] in ("no", "unknown") for n in notes) and any("living wood" in m for m in checks[0]["more"])
+    held = [{(c["joints"], c["feet"]): c for c in n["figures"]["cases"]}["stiff", "fixed"] for n in timber]
+    assert held[0]["stands"] and held[1]["stands"] and held[1]["move"]["m"] > 3 * held[0]["move"]["m"], held  # the prop gone, the posts lean on their feet alone
+    lost = next(n for n in notes if n["check"] == standing.LOST)
+    assert lost["text"].startswith("Of the timber there in year 10, the last:")
+    _, living = standing.living(s, [], GREEN, BOOK)
+    by = {n["phase"]: n for n in living}
+    assert "with P.X gone" in by["y10"]["text"] and "gone" not in by["y5"]["text"]
+    low = {(c["joints"], c["feet"]): c for c in by["y10"]["figures"]["lower"]["cases"]}
+    up = {(c["joints"], c["feet"]): c for c in by["y10"]["figures"]["upper"]["cases"]}
+    propped = {(c["joints"], c["feet"]): c for c in by["y5"]["figures"]["lower"]["cases"]}
+    assert propped["stiff", "fixed"]["move_m"] < up["stiff", "fixed"]["move_m"] < low["stiff", "fixed"]["move_m"]  # the trees at their most lie between the prop and nothing
+    for n in timber + [by["y5"], by["y10"]]:
+        print(f"    {n['text'][:330]}")
+
+
+def _by_hand(s, folder: Path, **keys):
+    """Write a working copy, put keys no move makes yet into its structure.json by hand, and read it back."""
+    structure.write(s, folder / s.name, replace=True, sound=False)
+    path = folder / s.name / structure.STRUCTURE_FILE
+    record = json.loads(path.read_text(encoding="utf-8"))
+    record.update(keys)
+    path.write_text(json.dumps(record, indent=1) + chr(10), encoding="utf-8")
+    return structure.read(folder / s.name, sound=False)
+
+
+def _tripod(folder: Path, sensors=()):
+    """Three posts leaning to one apex, a willow along each, the three stems bonded near the apex (tested by year 10), and P.3 taken away at year 10."""
+    corners = [(1.2 * math.cos(math.radians(90 + 120 * k)), 1.2 * math.sin(math.radians(90 + 120 * k))) for k in range(3)]
+    apex = (0.0, 0.0, 3.0)
+    lines = [bar(f"P.{k + 1}", (x, y, 0.0), apex, (f"P.{k + 1}.foot", "apex")) for k, (x, y) in enumerate(corners)]
+    stock = {"diameter_mm": 30, "length_m": 3.5, "age_years": 3, "standing": {"status": "given", "source": "a test"}}
+    run = lines[0].path.length
+    s = structure.Structure("tripod", lines, feet=[foot(f"P.{k + 1}", x, y) for k, (x, y) in enumerate(corners)],
+                            beds=[{"id": f"bed.{k + 1}", "at_m": [0.8 * x, 0.8 * y, 0], "radius_m": 0.3, "depth_m": 0.6} for k, (x, y) in enumerate(corners)],
+                            plants=[{"id": f"PL.{k}", "taxon": "salix-alba", "bed": f"bed.{k}", "climbs": [], "stock": stock, "cut": "not_cut"} for k in (1, 2, 3)],
+                            phases=[{"id": "y0", "name": "Planted", "year": 0}, {"id": "y5", "name": "Year 5", "year": 5}, {"id": "y10", "name": "Year 10", "year": 10}],
+                            living_members=[{"id": f"LM.{k}", "plant": f"PL.{k}", "along": f"P.{k}", "from_m": 0.0, "to_m": None, "side": "depth+", "gap_m": 0.0, "after": None, "tie_every_m": 0.25,
+                                             "counts": {"diameter_mm": 80, "by": "y5", "standing": {"status": "given", "source": "a test"}}} for k in (1, 2, 3)])
+    s.bonds = [{"id": f"BD.{a}{b}", "joins": [{"living": f"LM.{a}", "at_m": run - 0.3}, {"living": f"LM.{b}", "at_m": run - 0.3}], "how": "crossed", "held_by": "tied", "bark": "left",
+                "plan": [{"state": "held", "by": "y0"}, {"state": "tested", "by": "y10", "test": {"what": "a test"}}]} for a, b in ((1, 2), (2, 3), (3, 1))]
+    return _by_hand(s, folder, lines={"P.3": {"phases": {"from": None, "until": "y10"}}}, **({"sensors": list(sensors)} if sensors else {}))
+
+
+def test_a_stem_outlives_its_post():
+    with tempfile.TemporaryDirectory() as tmp:
+        s = _tripod(Path(tmp))
+    _, notes, _ = standing.check(s, [])
+    timber = {n["figures"]["phases"][0]: {(c["joints"], c["feet"]): c for c in n["figures"]["cases"]} for n in notes if n["check"] == standing.CHECK and n["about"] == []}
+    assert all(c["stands"] for c in timber["y0"].values())  # years 0 to 5: three legs stand, on pins or held
+    assert not timber["y10"]["stiff", "pinned"]["stands"] and not timber["y10"]["pinned", "pinned"]["stands"]  # year 10: two legs on pins fall
+    _, living = standing.living(s, [], GREEN, BOOK)
+    y10 = next(n for n in living if n["phase"] == "y10")
+    up = {(c["joints"], c["feet"]): c for c in y10["figures"]["upper"]["cases"]}
+    print(f"    tripod, year 10: {y10['text']}")
+    print(f"    trees at their most, on pins: " + "; ".join(f"{j} joints {'stands, ' + str(round(up[j, 'pinned']['move_m'] * 1000, 2)) + ' mm' if up[j, 'pinned']['stands'] else 'falls'}" for j in ('stiff', 'pinned')))
+    assert y10["figures"]["upper"]["standing_alone"] == ["LM.3"] and any("ties went with the timber" in m for m in y10["more"])
+    assert "with P.3 gone" in y10["text"]
+    # what the model says, not tuned: the third stem, rooted as a pin and bonded near the apex, holds the two legs up on pins
+    assert up["stiff", "pinned"]["stands"] and "timber alone falls as a mechanism; with the trees at their most it stands and moves" in y10["text"] and "Nothing says the trees will carry that." in y10["text"]
+
+
+def test_what_each_sensor_would_read():
+    run = None
+    with tempfile.TemporaryDirectory() as tmp:
+        bare = _tripod(Path(tmp) / "a")
+        run = bare.lines[0].path.length
+        s = _tripod(Path(tmp) / "b", sensors=[{"id": "SN.top", "on": "LM.1", "at_m": run - 0.4, "reads": "movement"}, {"id": "SN.foot", "on": "LM.1", "at_m": 0.1, "reads": "movement"},
+                                             {"id": "SN.bend", "on": "P.1", "at_m": 0.2, "reads": "strain"}, {"id": "SN.sap", "on": "BD.12", "reads": "sap"}])
+    keep = {}
+    standing.living(s, [], GREEN, BOOK, keep)
+    checks, notes = standing.sensors(s, [], GREEN, BOOK, keep)
+    by = {n["about"][0]: n for n in notes}
+    assert checks[0]["id"] == standing.SENSORS and all(len(n["at"]) == 3 for n in notes)
+    top, low = by["SN.top"], by["SN.foot"]
+    assert top["says"] == "fine" and top["measure"] and "Hz" in top["text"] and len(top["more"]) == 3, top["text"]
+    assert low["says"] == "costs" and low["moves"][0]["on"] == "LM.1" and low["moves"][0]["at_m"] > 1.0, low["text"]  # near its root it sees little of the first mode; further up, much
+    assert by["SN.sap"]["says"] == "unknown" and "nothing to say" in by["SN.sap"]["text"]
+    assert by["SN.bend"]["says"] in ("fine", "costs") and "bending" in by["SN.bend"]["text"]
+    for n in notes:
+        print(f"    {n['says']}: {n['text']}")
+    # with no sensor that reads movement or strain, one note says nothing would show the trees taking part, and where one would go
+    _, alone = standing.sensors(bare, [], GREEN, BOOK)
+    assert len(alone) == 1 and alone[0]["says"] == "unknown" and "nothing on it would show whether the trees take part" in alone[0]["text"] and alone[0]["figures"]["most"]["on"]
+
+
+def test_a_sensor_on_the_two_leaning_posts():
+    s, _ = _leaning_pair()
+    with tempfile.TemporaryDirectory() as tmp:
+        s = _by_hand(s, Path(tmp), sensors=[{"id": "SN.1", "on": "BD.1", "reads": "movement"}])
+    keep = {}
+    standing.living(s, [], GREEN, BOOK, keep)
+    _, notes = standing.sensors(s, [], GREEN, BOOK, keep)
+    assert len(notes) == 1 and notes[0]["says"] in ("fine", "costs") and "trees at their most" in notes[0]["text"]
+    print(f"    {notes[0]['says']}: {notes[0]['text']}")
+
+
+def test_which_join_would_do_most():
+    from bower import meetings as M
+
+    s = structure.Structure("pass", [bar("A", (0, 0, 0), (1.0, 0, 3)), bar("B", (2.0, 0.14, 0), (1.0, 0.14, 3))], feet=[foot("A", 0.0), foot("B", 2.0, 0.14)])
+    found = M.find(s)
+    assert [m["word"] for m in found] == ["near"] and abs(found[0]["gap_m"] - 0.02) < 1e-3  # two leaning posts passing 20 mm apart at their tops
+    checks, notes = standing.joins(s, found, BOOK, "work/pass")
+    note = notes[0]
+    assert checks[0]["id"] == standing.JOINS and note["says"] == "unknown" and any("designer's to state" in m for m in checks[0]["more"])
+    move = note["moves"][0]
+    assert move["command"] == "python -m bower.table join work/pass MT.1 A@3.1623 B@3.1623 --what=bolted" and len(move["at"]) == 3
+    joined = note["figures"]["ranked"][0]["move_m"]
+    # the same place stated as a joint, and solved as the timber check solves it: the spring across the join gives the same
+    stated = structure.Structure("pass", s.lines, feet=s.feet, meetings=[{"id": "MT.1", "what": "bolted", "joins": [{"line": "A", "at_m": 3.1623}, {"line": "B", "at_m": 3.1623}]}])
+    held = {(c["joints"], c["feet"]): c for c in standing.run_cases(stated, [], (), BOOK)["cases"]}["stiff", "fixed"]
+    alone = note["figures"]["base"]["move_m"]
+    assert abs(joined / held["lines"][held["worst_move"]]["move_m"] - 1) < 0.02 and alone > 20 * joined, (joined, held["lines"][held["worst_move"]]["move_m"], alone)
+    print(f"    two posts 20 mm apart: {note['text']}")
+    # nothing open: one line
+    _, closed = standing.joins(stated, M.find(stated), BOOK, "work/pass")
+    assert "already stated" in closed[0]["text"] and not closed[0]["moves"]
+
+
+def test_which_joins_would_do_most_on_the_grove():
+    if not GROVE.exists():
+        print("    passed over: no trial-grove-stop1")
+        return
+    from bower import meetings as M
+
+    s = structure.read(GROVE)
+    found = M.find(s)
+    began = time.perf_counter()
+    checks, notes = standing.joins(s, found, BOOK, "work/grove")
+    took = time.perf_counter() - began
+    note = notes[0]
+    offered = {mv["meeting"]: mv["command"] for n in M.check(s, found, "work/grove")[1] for mv in n.get("moves") or [] if mv.get("do") == "join"}
+    assert len(note["moves"]) == 3 and all(offered[mv["meeting"]] == mv["command"] for mv in note["moves"])  # the very command the meetings check offers, so the table numbers it for take
+    assert note["text"].count("its copy in B") == 3  # the paired blades of A have their copies in B
+    assert took < 2.5, took
+    print(f"    grove ({took:.2f} s): {note['text']}")
+
+
+def test_with_no_phases_on_any_line_the_answer_is_as_before():
+    if not WILLOWS.exists():
+        print("    passed over: no crossed-willows-v1")
+        return
+    s = structure.read(WILLOWS)
+    assert s.line_phases == {} and standing.stretches(s) is None
+    checks, notes, paint = standing.check(s, WILLOWS_MEETING)
+    timber, frame = standing._check_timber(s, WILLOWS_MEETING, (), BOOK)[:2], None
+    lost = standing.lost_check(s, standing.run_cases(s, WILLOWS_MEETING, (), BOOK), BOOK)
+    for n in notes + lost[1]:
+        n["figures"].pop("took_s", None)  # how long losing each piece took is the one figure that differs from run to run
+    assert checks == timber[0] + lost[0] and notes == timber[1] + lost[1]
+    # and the same structure with a key that leaves every line there always answers the same
+    from dataclasses import replace
+    always = replace(s, line_phases={m.id: {"from": None, "until": None} for m in s.lines})
+    spans = standing.stretches(always)
+    assert spans is None or len(spans) == 1
 
 
 def test_no_green_wood_figure():
