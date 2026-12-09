@@ -480,3 +480,141 @@ def count(weighed: dict) -> tuple[str, dict]:
     figures = {"ribs": n, "glue_lines": glue, "glue_lines_straight": straight, "not_counted": left, "bend_two_ways": two,
                "thinnest_mm": None if thin is None else thin[0], "thinnest": None if thin is None else thin[1], "thinnest_in": None if thin is None else thin[2]}
     return text + ".", figures
+
+
+# --- how a rib is laminated: the plan for the press ---------------------------------------
+
+PLAN_SCHEMA = "bower.making-plan/1"
+FORM_STEP_M = 0.25  # the press form is given at stations this far apart along the piece, and at each end and the tightest bend
+LENGTH_STEP_M = 0.005  # a lamella's developed length is summed over steps this long
+TRIM = "lamella.end_trim_mm"  # what the book would call the trim allowed at each end of a lamella, where it has one
+FLAT_TURN_DEG = 1.0  # a section within this of square to its plane (or of lying in it) all along is formed flat: a choice of this tool
+NOT_HERE_PLAN = {"springback": "no springback allowance: the book has no figure for it", "glue": "no glue: the book names none",
+                 "open_time": "no open time: the book has no figure for it", "pressure": "no press pressure: the book has no figure for it"}
+
+
+def _offset_length(path, way: str, off_m: float) -> float:
+    """The developed length of a board whose middle runs `off_m` from the centre line along the section's depth (or width) axis, as the solids' frame carries it."""
+    sts = path.stations(LENGTH_STEP_M)
+    pts = [tuple(p + off_m * a for p, a in zip(st.point, st.depth_axis if way == "deep" else st.width_axis)) for st in sts]
+    return sum(math.dist(a, b) for a, b in zip(pts, pts[1:]))
+
+
+def plan(line: Member, book: Book) -> dict:
+    """How a rib is laminated, worked out from its line each time and never stored: the stack, the press form, and what the book does not say.
+
+    A piece is made from the first of its lines (bower/pieces.py), so this takes that line.
+    Everything is in the piece's own frame as `pieces.frame` gives it: origin at its start, x
+    along its chord, z the normal of its best plane, in millimetres.
+
+        stack     for each way (depth: lamellae; width: layers) the count and thickness the book's
+                  rule gives (`laminate`), and each board's developed length from the depth- (or
+                  width-) face to the other, to the mm; with the book's end trim added where it
+                  has a figure for it
+        form      flat: stations along the piece (every FORM_STEP_M, each end, the tightest bend)
+                  with x, y of the inside and the outside face and the tangent's angle. Out of its
+                  plane or twisting: the same stations in three dimensions, the section's turn at
+                  each, and a line saying a flat bed cannot form it
+        tightest  the tightest radius of the centre line and where
+        not_here  what a press needs that the book has no figure for. Nothing is invented
+    """
+    from . import pieces
+    from .structure import as_filed
+
+    filed = as_filed(line)
+    path = filed.path
+    origin, rot = pieces.frame(filed)
+    local = lambda v: [round(float(sum(r * c for r, c in zip(row, v))) * 1000.0, 1) + 0.0 for row in rot]  # noqa: E731
+    at = lambda p: local(tuple(a - b for a, b in zip(p, origin)))  # noqa: E731
+    found = laminate(filed, book)
+    trim = book.get(TRIM) if TRIM in book else None
+    not_here = []
+    stack = {}
+    for way, side, standard, word in WAYS:
+        w, size = found[way], getattr(filed, side)
+        entry = {"says": w["says"], "count": w["count"], "thickness_mm": None if w["mm"] is None else round(w["mm"], 1), "by": w["by"], "size_mm": round(size * 1000.0, 1)}
+        if w["count"]:
+            t = size / w["count"]
+            lengths = [round(_offset_length(path, way, -size / 2.0 + (k + 0.5) * t) * 1000.0) for k in range(w["count"])]
+            entry["lengths_mm"] = lengths  # from the depth- (width-) face to the depth+ (width+) face
+            if trim is not None:
+                entry["cut_lengths_mm"] = [n + round(2 * trim.value) for n in lengths]
+        else:
+            entry["lengths_mm"] = None
+        stack[word] = entry
+    if trim is None:
+        not_here.append(f"no end trim: the book has no figure for it ({TRIM}), so none is added to the lengths")
+    along = bends(filed)
+    k = [math.hypot(p["kd"], p["kw"]) for p in along]
+    tight = max(range(len(along)), key=lambda i: k[i])
+    tightest = {"radius_m": None if k[tight] < 1e-9 else round(1.0 / k[tight], 3), "at_m": round(along[tight]["s"], 3)}
+    marks = sorted({0.0, path.length, along[tight]["s"], *(FORM_STEP_M * n for n in range(1, int(path.length / FORM_STEP_M - 1e-9) + 1))})
+    out_mm = float(max(abs(p[2]) for p in pieces._flat(filed, origin, rot))) * 1000.0
+    turns = [t for _, t in pieces._twist(filed, rot) if t is not None]
+    in_plane = lambda t: min(abs(((t - target) + 90.0) % 180.0 - 90.0) for target in (0.0, 90.0))  # noqa: E731
+    flat = out_mm <= pieces.FLAT_BED_MM and all(in_plane(t) <= FLAT_TURN_DEG for t in turns) and (not turns or max(turns) - min(turns) <= FLAT_TURN_DEG)
+    bends_in = "deep" if not turns or abs(abs(turns[0]) - 90.0) <= FLAT_TURN_DEG else "wide"  # the axis that lies in the plane: the way it is bent on the bed
+    stations = []
+    for s in marks:
+        st = path.station_at(s)
+        p = along[min(range(len(along)), key=lambda i: abs(along[i]["s"] - s))]
+        axis, half = (st.depth_axis, filed.depth / 2.0) if bends_in == "deep" else (st.width_axis, filed.width / 2.0)
+        toward = p["kd"] if bends_in == "deep" else p["kw"]
+        sign = 1.0 if toward >= 0.0 else -1.0  # the inside of the bend is the face the bend turns towards (the + face where it runs straight)
+        inside = tuple(c + sign * half * a for c, a in zip(st.point, axis))
+        outside = tuple(c - sign * half * a for c, a in zip(st.point, axis))
+        face = ("depth" if bends_in == "deep" else "width") + ("+" if sign > 0 else "-")
+        tangent = local(st.tangent)
+        row = {"at_m": round(s, 3), "inside_face": face}
+        if flat:
+            ci, co = at(inside), at(outside)
+            row.update({"inside_xy_mm": ci[:2], "outside_xy_mm": co[:2], "tangent_deg": round(math.degrees(math.atan2(tangent[1], tangent[0])), 2)})
+        else:
+            tt = st.tangent
+            zt = tuple(a - dot(tuple(rot[2]), tt) * b for a, b in zip(rot[2], tt))
+            turn = None if norm(zt) < 1e-9 else round(math.degrees(math.atan2(dot(cross(unit(zt), st.depth_axis), tt), dot(unit(zt), st.depth_axis))), 2)
+            row.update({"centre_mm": at(st.point), "inside_mm": at(inside), "outside_mm": at(outside), "tangent": [round(c / 1000.0, 5) + 0.0 for c in tangent], "turn_deg": turn})
+        stations.append(row)
+    form = {"flat": flat, "bent_in": "depth" if bends_in == "deep" else "width", "out_of_plane_mm": round(out_mm, 1), "turn_from_deg": None if not turns else round(turns[0], 1), "turn_to_deg": None if not turns else round(turns[-1], 1), "stations": stations}
+    if not flat:
+        why = []
+        if out_mm > pieces.FLAT_BED_MM:
+            why.append(f"its centre line leaves its plane by {out_mm:.0f} mm")
+        if turns and max(turns) - min(turns) > FLAT_TURN_DEG:
+            why.append(f"its section turns from {turns[0]:.0f} to {turns[-1]:.0f} degrees from the plane's normal along it")
+        elif turns and in_plane(turns[0]) > FLAT_TURN_DEG:
+            why.append(f"its section stands {turns[0]:.0f} degrees from the plane's normal, neither square to the bed nor flat on it")
+        rule = book.get("twist.most_deg_per_m") if "twist.most_deg_per_m" in book else None
+        how = f"the book says the line gives a rib {rule.value:g} degrees of twist a metre at most, and nothing of how such a form is made" if rule else "nothing in the book says how a form out of one plane is made"
+        form["says"] = f"A flat bed cannot form it: {' and '.join(why)}. {how[0].upper() + how[1:]}."
+    held = {key: [book.get(f).cited() for f in book.figures if f.startswith(key + ".")] for key in NOT_HERE_PLAN}
+    for key, words in NOT_HERE_PLAN.items():
+        if not held[key]:
+            not_here.append(words)
+    not_here.append("no machine's format")
+    return {"schema": PLAN_SCHEMA, "line": line.id, "section_mm": [round(filed.width * 1000.0, 1), round(filed.depth * 1000.0, 1)], "length_m": round(path.length, 4),
+            "frame": {"origin_m": [round(float(c), 6) + 0.0 for c in origin], "x": [round(float(c), 6) + 0.0 for c in rot[0]], "y": [round(float(c), 6) + 0.0 for c in rot[1]], "z": [round(float(c), 6) + 0.0 for c in rot[2]]},
+            "stack": stack, "trim": None if trim is None else trim.cited(), "tightest": tightest, "form": form,
+            "book": {key: v for key, v in held.items() if v}, "rests_on": [book.get(f).cited() for f in ("bend.fine_ratio", "bend.least_ratio", "lamella.thinnest_mm", "lamella.standard_mm", "layer.standard_mm")], "not_here": not_here}
+
+
+def plan_words(p: dict) -> list:
+    """Three or four lines of a plan, for a person at the press."""
+    lam, lay = p["stack"]["lamellae"], p["stack"]["layers"]
+    out = []
+    if lam["count"] is None:
+        out.append("  to laminate: no rule in the book allows its bend in its depth, so there is no stack")
+    else:
+        lengths = lam.get("cut_lengths_mm") or lam["lengths_mm"]
+        cut = "cut" if "cut_lengths_mm" in lam else "developed, no end trim (the book has no figure)"
+        layers = "" if lay["count"] is None else f"; in its width {lay['count']} layer{'s' if lay['count'] != 1 else ''} of {lay['thickness_mm']:.1f} mm"
+        out.append(f"  to laminate: {lam['count']} lamellae of {lam['thickness_mm']:.1f} mm through its depth{layers}; lamellae {min(lengths)} to {max(lengths)} mm long, {cut}")
+    t, f = p["tightest"], p["form"]
+    tight = "straight" if t["radius_m"] is None else f"tightest radius {t['radius_m']:.2f} m at {t['at_m']:.2f} m"
+    if f["flat"]:
+        out.append(f"  the form: on a flat bed, bent in its {f['bent_in']}, {len(f['stations'])} stations (x, y of the inside and outside faces in its own frame); {tight}")
+    else:
+        out.append(f"  the form: {len(f['stations'])} stations in three dimensions with the section's turn at each; {tight}")
+        out.append(f"  {f['says']}")
+    out.append("  not here: " + "; ".join(p["not_here"]))
+    return out

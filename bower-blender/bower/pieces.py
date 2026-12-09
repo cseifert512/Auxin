@@ -162,6 +162,7 @@ def _making(line, book: Book | None) -> dict | None:
     for way, side, _, word in making.WAYS:
         w = found[way]
         out[way] = {"says": w["says"], "radius_m": None if w["radius_m"] is None else round(w["radius_m"], 3), "at_m": round(w["at_m"], 2), word: w["count"], "mm": None if w["mm"] is None else round(w["mm"], 1), "own": w["default"]}
+    out["plan"] = making.plan(line, book)  # how it is laminated: the stack, the press form, what the book does not say (bower/making.py)
     return out
 
 
@@ -365,6 +366,9 @@ def words(pieces: list) -> str:
             r = lambda x: "straight" if x["radius_m"] is None else f"radius {x['radius_m']:.2f} m at {x['at_m']:.1f} m"  # noqa: E731
             lines.append(f"  making says {mk['says']}: in its depth {r(deep)}, {deep['lamellae']} lamellae of {deep['mm']} mm; in its width {r(wide)}, {wide['layers']} layers of {wide['mm']} mm; "
                          f"{'fits' if mk['fits_bed'] else 'does not fit'} the {mk['bed_m']:g} m bed")
+            from . import making
+
+            lines += making.plan_words(mk["plan"])
         for f in p["features"]:
             lines.append(f"  {_feature_words(f)}")
         for o in p["open"]:

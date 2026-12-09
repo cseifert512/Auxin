@@ -195,6 +195,57 @@ def test_no_offer_is_given_that_the_check_would_not_then_be_better_for():
     assert offered >= 4
 
 
+def _in_frame(plan: dict, point) -> tuple:
+    """A point where the structure stands, in a plan's own frame, in mm."""
+    f = plan["frame"]
+    d = [a - b for a, b in zip(point, f["origin_m"])]
+    return tuple(sum(a * b for a, b in zip(d, f[k])) * 1000.0 for k in ("x", "y", "z"))
+
+
+def test_a_straight_piece_has_lamellae_all_one_length_and_its_form_on_a_line():
+    book = a_book()
+    straight = Member("s", "primary", 0.06, 0.14, path_of([Anchor((0.0, 0.0, 0.0), (0.0, 0.0, -1.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0)), Anchor((0.0, 0.0, 3.0), (0.0, 0.0, 2.0), (0.0, 0.0, 4.0), (1.0, 0.0, 0.0))]), family="rib")
+    p = making.plan(straight, book)
+    assert p["schema"] == "bower.making-plan/1" and p["stack"]["lamellae"]["count"] == 6 and p["stack"]["layers"]["count"] == 2
+    assert p["stack"]["lamellae"]["lengths_mm"] == [3000] * 6 and p["tightest"]["radius_m"] is None
+    assert p["form"]["flat"] and [s["at_m"] for s in p["form"]["stations"]][:3] == [0.0, 0.25, 0.5] and p["form"]["stations"][-1]["at_m"] == 3.0
+    assert all(abs(s["inside_xy_mm"][1] - p["form"]["stations"][0]["inside_xy_mm"][1]) < 0.11 and abs(s["tangent_deg"]) < 0.01 for s in p["form"]["stations"])  # on a line along x
+    assert any("end trim" in x for x in p["not_here"]) and "no machine's format" in p["not_here"] and any("springback" in x for x in p["not_here"])
+    assert "cut_lengths_mm" not in p["stack"]["lamellae"]
+    trimmed = making.plan(straight, a_book(**{"lamella.end_trim_mm": 50}))
+    assert trimmed["stack"]["lamellae"]["cut_lengths_mm"] == [3100] * 6 and not any("end trim" in x for x in trimmed["not_here"])
+
+
+def test_an_arc_has_lamellae_longer_outside_and_its_form_on_two_concentric_arcs():
+    book = a_book()
+    radius, length = 2.4, 3.0
+    p = making.plan(_arc(radius, length), book)
+    lam = p["stack"]["lamellae"]
+    t = lam["thickness_mm"] / 1000.0
+    angle = length / radius
+    # lengths run from the depth- face (outside: the depth+ face of an arc drawn right is on the inside) to the depth+ face, each along its lamella's middle
+    assert abs((lam["lengths_mm"][0] - lam["lengths_mm"][-1]) - angle * (0.14 - t) * 1000.0) <= 1.0, lam["lengths_mm"]
+    assert abs(lam["lengths_mm"][len(lam["lengths_mm"]) // 2] - length * 1000.0) < 10.0
+    assert p["form"]["flat"] and abs(p["tightest"]["radius_m"] - radius) < 0.01
+    centre = _in_frame(p, (radius, 0.0, 0.0))
+    for s in p["form"]["stations"]:
+        assert s["inside_face"] == "depth+"
+        assert abs(math.dist(s["inside_xy_mm"], centre[:2]) - (radius - 0.07) * 1000.0) < 1.0
+        assert abs(math.dist(s["outside_xy_mm"], centre[:2]) - (radius + 0.07) * 1000.0) < 1.0
+
+
+def test_a_twisting_piece_says_a_flat_bed_cannot_form_it():
+    book = a_book()
+    line = _arc(name="t")
+    line = replace(line, path=path_of(Anchor(a.co, a.handle_left, a.handle_right, tuple(math.cos(k * 0.5) * d + math.sin(k * 0.5) * w for d, w in zip(a.depth_axis, cross(a.depth_axis, _tangent(line, k)))))
+                                      for k, a in enumerate(line.path.anchors)))
+    p = making.plan(line, book)
+    assert not p["form"]["flat"] and p["form"]["says"].startswith("A flat bed cannot form it: its section turns")
+    assert "Nothing in the book says how a form out of one plane is made." in p["form"]["says"]
+    assert all(len(s["centre_mm"]) == 3 and s["turn_deg"] is not None for s in p["form"]["stations"])
+    assert any(x.startswith("  A flat bed cannot form it") for x in making.plan_words(p))
+
+
 def _tangent(line: Member, k: int):
     path = line.path
     return path.station_at(path._lengths[k * BezierPath.TABLE_STEPS]).tangent
