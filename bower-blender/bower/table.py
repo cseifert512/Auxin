@@ -83,6 +83,7 @@ Pure Python (no bpy).
     python -m bower.table reshape <working folder> <line> --flat   its curve laid in one plane by the making check's rule, its ends kept, on its copies too
     python -m bower.table reshape <working folder> <line> --turn=<degrees>   its section turned that much about its centre line at every anchor, its twist kept (the turn the making check offers)
     python -m bower.table reshape <working folder> <line> [--anchors='<json>'] [--depth-towards=...]   a new curve (an anchor giving its own facing keeps it; the rest carried with least turn); --depth-towards sets the facing at the START only, carried with least turn as draw does, which is not --turn. What hangs on it stays
+    python -m bower.table look <working folder> --stops [--all] [--json]   what stops it, under who must answer: you (with a move, or none), a growth run, the plant library, the fabricator, an engineer, the site; and what no rule sorts (said takes it too)
     python -m bower.table details <working folder>   what the book of details holds: bolts (join --with=), cable fixings (string, span, restring --fixing=), foot shoes (foot --shoe=)
     python -m bower.table grow <working folder> [--drawing] [--planting-year=] [--seed=]   grow its planting (drawings-in-code/table/grow.mjs): minutes; not a move, nothing in the design changes; the plants' voice is asked again after
     python -m bower.table branch <working folder> <new line> <parent>@<m> --to=x,y,z [--over=<m, 0.6>] [--side=<face; the one nearest the target>] [--section=<w>x<d mm; the parent's>] [--via=x,y,z]   a fork: flank to flank with its parent up to m, then away with no kink; the stretch stated bound, made in the shop
@@ -1051,6 +1052,121 @@ def looked(folder) -> dict:
     where they are of an earlier state of the folder."""
     found = N.read(folder)
     return found if N.fresh(folder, found) else look(folder)
+
+
+STOPS = (  # who must answer what stops a design, in the order they are said; a note's own "waits_on" wins over every rule
+    ("designer", "yours, with a move"),
+    ("designer_no_move", "yours, with no move the table can make (the tool's own gaps)"),
+    ("growth", "a growth run (python -m bower.table grow)"),
+    ("library", "the plant library"),
+    ("maker", "the fabricator (the book of making figures)"),
+    ("engineer", "an engineer"),
+    ("site", "the site or the client"),
+    ("unsorted", "not sorted (no rule says who answers it: stamp the note with waits_on)"),
+)
+STOPS_SHOWN = 5  # items said under a group before the rest are counted (--all lists every one)
+NOT_KNOWN = re.compile(r"\b((?:how|what|whether|who)\b[^.;:]*?) (?:is|are) not known")
+LIBRARY_FIGURE = re.compile(r"\b(?:mechanics|extension)\.[A-Za-z0-9_.\-]*[A-Za-z0-9_]")
+BOOK_FIGURE = re.compile(r"[Tt]he book has no figure for ([^.;:]+)")
+
+
+def _first_sentence(text: str) -> str:
+    text = " ".join(str(text).split())
+    cut = re.search(r"(?<=[.?!])\s(?=[A-Z])", text)
+    return text[:cut.start()] if cut else text
+
+
+def _takeable(command) -> bool:
+    return isinstance(command, str) and bool(command.strip()) and "<" not in command
+
+
+def _waits_on(note: dict, offered: list) -> str:
+    """Who must answer one open note, by its own `waits_on` or else by the rules (bower-blender/README.md, "What stops it")."""
+    said = note.get("waits_on")
+    if said in ("designer", "growth", "library", "maker", "engineer", "site"):
+        return "designer" if said == "designer" and offered else "designer_no_move" if said == "designer" else said
+    check, text = str(note.get("check", "")), str(note.get("text", ""))
+    commands = [m.get("command") for m in note.get("moves") or [] if isinstance(m, dict)]
+    if any(_takeable(c) and c.split()[3:4] == ["grow"] for c in commands) or (check.startswith("grown.") and "no grown run" in text.lower()):
+        return "growth"
+    if offered:
+        return "designer"
+    if check.startswith(("plants.", "living.", "bond.", "gives.")) and "a test would" in text.lower():
+        return "engineer"
+    if check.startswith(("plants.", "living.", "bond.", "gives.")) and (note.get("missing") or LIBRARY_FIGURE.search(text + json.dumps(note.get("figures") or {})) or any(w in text.lower() for w in ("library", " not known", "nothing is known", "nothing measured"))):
+        return "library"
+    if check.startswith(("making.", "make.")) and ("book has no figure" in text.lower() or "no book of making figures" in text.lower()):
+        return "maker"
+    if check.startswith("standing."):
+        return "engineer"
+    if check.startswith(("place.", "block.", "site.", "counts.")) and any(w in text.lower() for w in ("not given", "does not hold", "no planting date", "is not there")):
+        return "site"
+    if any(isinstance(m, dict) and m.get("words") and not _takeable(m.get("command")) for m in note.get("moves") or []):
+        return "designer_no_move"
+    return "unsorted"
+
+
+def stops(found: dict) -> dict:
+    """Everything open (each no and unknown, every want not held) under who must answer it: {group: [{"n": offer numbers, "about", "check", "says", "text", "missing": [figures]}]}, in STOPS' order."""
+    notes = found.get("notes") or []
+    numbers = {}
+    for o in found.get("offers") or []:
+        if o.get("n"):
+            for i in o.get("notes") or [o.get("note")]:
+                if isinstance(i, int):
+                    numbers.setdefault(i, []).append(o["n"])
+    out = {key: [] for key, _ in STOPS}
+    for i, n in enumerate(notes):
+        if n.get("says") not in ("no", "unknown") or n.get("check") == SOUND and n.get("says") != "no":
+            continue
+        group = _waits_on(n, numbers.get(i, []))
+        item = {"n": numbers.get(i, []), "about": list(n.get("about") or []), "check": n.get("check"), "says": n.get("says"), "text": n.get("text", "")}
+        if group == "library":
+            missing = n.get("missing")
+            figures = [m if isinstance(m, str) else str(m.get("figure") or m.get("id") or m) for m in (missing if isinstance(missing, list) else [missing] if missing else [])]
+            figures += [f for f in LIBRARY_FIGURE.findall(item["text"] + json.dumps(n.get("figures") or {})) if f not in figures]
+            taxon = (n.get("figures") or {}).get("taxon") if isinstance(n.get("figures"), dict) else None
+            said = NOT_KNOWN.findall(item["text"])
+            item["missing"] = figures or [re.sub(r"\b\d+(?:\.\d+)? mm ", "", f) + (f" ({taxon})" if taxon else "") for f in said[:1]] or [_first_sentence(item["text"]) + (f" ({taxon})" if taxon else "")]
+        if group == "maker":
+            item["missing"] = [m.strip() for m in BOOK_FIGURE.findall(item["text"])] or [_first_sentence(item["text"])]
+        out[group].append(item)
+    return out
+
+
+def stops_words(found: dict, folder=None, everything: bool = False) -> str:
+    """`look --stops`: one sentence of the whole, then one line a group with its count and up to STOPS_SHOWN items in each note's own first sentence (every one with `everything`); the library and the fabricator name each missing figure once, with how many notes wait on it; what no rule sorts is listed whole."""
+    groups = stops(found)
+    total = sum(len(v) for v in groups.values())
+    if not total:
+        return "Nothing is open: no check says no or unknown, and every want is held."
+    phrases = {"designer": "{k} {are} yours with a move", "designer_no_move": "{k} {are} yours with no move", "growth": "{k} wait{s} on a growth run", "library": "{k} on the plant library",
+               "maker": "{k} on the fabricator", "engineer": "{k} on an engineer", "site": "{k} on the site or client", "unsorted": "{k} {are} not sorted"}
+    parts_ = [phrases[key].format(k=len(groups[key]), are="is" if len(groups[key]) == 1 else "are", s="s" if len(groups[key]) == 1 else "") for key, _ in STOPS if groups[key]]
+    out = [f"Of {total} thing{'s' if total != 1 else ''} open, " + (", ".join(parts_[:-1]) + ", and " + parts_[-1] if len(parts_) > 1 else parts_[0]) + "."]
+    for key, words in STOPS:
+        items = groups[key]
+        if not items:
+            continue
+        out.append(f"{words[:1].upper() + words[1:]} ({len(items)}):")
+        if key in ("library", "maker"):
+            counted = {}
+            for x in items:
+                for figure in x["missing"]:
+                    counted[figure] = counted.get(figure, 0) + 1
+            out += [f"  {figure}: {k} note{'s' if k != 1 else ''} wait{'s' if k == 1 else ''} on it" for figure, k in counted.items()]
+            if not everything:
+                continue
+        shown = items if everything or key == "unsorted" else items[:STOPS_SHOWN]
+        for x in shown:
+            mark = f"[{', '.join(str(n) for n in x['n'])}] " if x["n"] else ""
+            about = f"{', '.join(x['about'][:3])}{' ...' if len(x['about']) > 3 else ''}: " if x["about"] else ""
+            out.append(f"  {mark}[{x['says']}] {about}{x['text'] if key == 'unsorted' else _first_sentence(x['text'])}  [{x['check']}]")
+        if len(items) > len(shown):
+            out.append(f"  and {len(items) - len(shown)} more (--all lists every one)")
+    if groups["designer"] and folder is not None:
+        out.append(f"Moves are taken by number: python -m bower.table take {folder} <n>.")
+    return "\n".join(out)
 
 
 def needs_words(found: dict, folder=None) -> str:
@@ -4318,6 +4434,10 @@ def _filters(args: list) -> tuple[dict, list]:
             given["more"] = True
         elif a == "--needs":
             given["needs"] = True
+        elif a == "--stops":
+            given["stops"] = True
+        elif a == "--json":
+            given["json"] = True
         elif a.startswith(("--about=", "--check=", "--phase=")):
             key, value = a[2:].split("=", 1)
             if key in given:
@@ -4379,7 +4499,7 @@ if __name__ == "__main__":
                 if found is None:
                     raise TableError(f"nothing has been looked at in {args[1]} yet: python -m bower.table look {args[1]} runs the checks")
                 first = [] if N.fresh(args[1], found) else [f"These notes are of an earlier state of the folder: it has changed since they were written. python -m bower.table look {args[1]} runs the checks again."]
-            shown = needs_words(found, folder=args[1]) if given.get("needs") else in_words(found, phase=year, more=given.get("more", False), folder=args[1], about=given.get("about"), check=given.get("check"))
+            shown = (json.dumps(stops(found), indent=1) if given.get("json") else stops_words(found, folder=args[1], everything=everything)) if given.get("stops") else needs_words(found, folder=args[1]) if given.get("needs") else in_words(found, phase=year, more=given.get("more", False), folder=args[1], about=given.get("about"), check=given.get("check"))
             print("\n".join(first + [shown]))
         elif len(args) == 2 and args[0] == "counts":
             s = read(args[1])

@@ -1500,3 +1500,39 @@ def test_a_span_is_changed_in_place_and_a_stating_move_says_what_it_stated():
 
 def test_a_making_check_beyond_making_check_has_a_place_to_be_registered():
     assert table.MORE_MAKING == () or all(callable(x) for x in table.MORE_MAKING)
+
+
+def test_stops_sorts_what_is_open_under_who_must_answer_it():
+    def note(check, about, says, text, *commands, **more):
+        return {**N.note(check, about, says, text, moves=[{"do": "x", "command": c, "words": f"do {c}"} for c in commands]), **more}
+    notes = [note("timber.meet", ["MT.1"], "no", "MT.1 is stated bound, but they are apart. More.", "python -m bower.table unjoin F MT.1"),
+             note("grown.hides", ["wall"], "unknown", "No grown run for this folder, so nothing says what it hides.", "python -m bower.table grow F"),
+             note("living.bend", ["LM.1"], "unknown", "Its tightest bend is 1.3 m; how tightly a 30 mm stem of this kind bends is not known."),
+             note("living.bend", ["LM.2"], "unknown", "Its tightest bend is 1.0 m; how tightly a 30 mm stem of this kind bends is not known."),
+             note("plants.cover", ["p1"], "unknown", "Cover is not said.", missing=["mechanics.tendril_reach_mm"]),
+             note("making.twist", ["R1"], "unknown", "It swings. The book has no figure for how the line gives a rib twist, so nothing can be said."),
+             note("standing.timber", [], "unknown", "It falls whenever its joints are pins."),
+             note("place.clear", ["bench"], "unknown", "bench is not given as a box on the ground."),
+             note("room.stems", ["LM.5"], "unknown", "What then holds it up is not this check's to say."),
+             note("standing.timber", ["R2"], "unknown", "Stamped otherwise.", waits_on="site"),
+             note("reach.tend", ["R3"], "unknown", "Nobody can reach it.", moves_words=True),
+             note("c", ["A"], "fine", "All is well.")]
+    notes[-2]["moves"] = [{"do": "x", "words": "Say how it is reached."}]
+    found = {"checks": [], "notes": notes}
+    found["offers"] = table._numbered(notes)
+    groups = table.stops(found)
+    assert [x["check"] for x in groups["designer"]] == ["timber.meet"] and groups["designer"][0]["n"] == [1]
+    assert [x["check"] for x in groups["growth"]] == ["grown.hides"]
+    assert len(groups["library"]) == 3 and groups["library"][2]["missing"] == ["mechanics.tendril_reach_mm"]
+    assert [x["check"] for x in groups["maker"]] == ["making.twist"] and groups["maker"][0]["missing"] == ["how the line gives a rib twist, so nothing can be said"]
+    assert [x["text"] for x in groups["engineer"]] == ["It falls whenever its joints are pins."]
+    assert [x["about"] for x in groups["site"]] == [["bench"], ["R2"]]  # waits_on wins over the rule
+    assert [x["check"] for x in groups["designer_no_move"]] == ["reach.tend"] and [x["check"] for x in groups["unsorted"]] == ["room.stems"]
+    words = table.stops_words(found, "F").splitlines()
+    assert words[0] == "Of 11 things open, 1 is yours with a move, 1 is yours with no move, 1 waits on a growth run, 3 on the plant library, 1 on the fabricator, 1 on an engineer, 2 on the site or client, and 1 is not sorted.", words[0]
+    assert "  how tightly a stem of this kind bends: 2 notes wait on it" in words and "  mechanics.tendril_reach_mm: 1 note waits on it" in words
+    assert "  [1] [no] MT.1: MT.1 is stated bound, but they are apart.  [timber.meet]" in words
+    assert "  [unknown] LM.5: What then holds it up is not this check's to say.  [room.stems]" in words  # never dropped
+    assert table.stops_words({"checks": [], "notes": [notes[-1]]}) == "Nothing is open: no check says no or unknown, and every want is held."
+    code, printed = run("said", str(Path(tempfile.gettempdir()) / "no-such-folder"), "--stops")
+    assert "Traceback" not in printed
