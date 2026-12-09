@@ -84,9 +84,10 @@ ON_TIP_M = 1e-3  # a tie this close to the tip is the tip's
 MEET_M = 0.005  # two stems this much further apart than where their bond has them still meet, for a lower place to join them
 
 
-def book_of_care() -> Book | None:
-    """The book of care figures, or None where this checkout has none. One that is there and faulty is refused, in words."""
-    return read_book(BOOK_FILE) if BOOK_FILE.exists() else None
+def book_of_care(path=None) -> Book | None:
+    """The book of care figures (book/care.json, or the one at `path`), or None where there is none. One that is there and faulty is refused, in words."""
+    path = BOOK_FILE if path is None else Path(path)
+    return read_book(path) if path.exists() else None
 
 
 # --- where the places are -------------------------------------------------------------------

@@ -7,8 +7,10 @@ that folder is not there. The book figures here are made up for the tests.
 """
 from __future__ import annotations
 
+import json
 import math
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -17,7 +19,8 @@ sys.path.insert(0, str(REPO))
 
 from bower import notes as N  # noqa: E402
 from bower import reach, structure  # noqa: E402
-from bower.book import Book, Figure  # noqa: E402
+from bower import book as books  # noqa: E402
+from bower.book import Book  # noqa: E402
 from bower.centreline import Anchor, BezierPath  # noqa: E402
 from bower.member import Member  # noqa: E402
 from bower.structure import Structure  # noqa: E402
@@ -27,8 +30,13 @@ MADE_UP = "made up for a test"
 
 
 def book(ground=1.6, steps=2.6, tower=3.6, limit=3.6, leave_out=()) -> Book:
+    """A book of care figures chosen for a test, written in the book's form to a folder of its own and read back as the table reads one."""
     values = dict(zip(reach.FIGURES, (ground, steps, tower, limit)))
-    return Book("care", {f: Figure(f, v, "m", "guess", MADE_UP) for f, v in values.items() if f not in leave_out})
+    figures = {f: {"value": v, "unit": "m above the ground", "status": "guess", "source": MADE_UP, "read": False} for f, v in values.items() if f not in leave_out}
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "care.json"
+        path.write_text(json.dumps({"schema": books.SCHEMA, "name": "a test's care", "figures": figures}), encoding="utf-8")
+        return reach.book_of_care(path)
 
 
 def _straight(name: str, a, b, depth_axis=(0.0, 1.0, 0.0)) -> Member:
@@ -146,11 +154,11 @@ def test_the_check_says_what_it_does_not_look_at():
 
 
 def test_it_is_quick_enough_for_the_table():
-    s = post(n=24)
-    reach.check(s, book())
+    s, given = post(n=24), book()
+    reach.check(s, given)
     began = time.perf_counter()
     for _ in range(5):
-        reach.check(s, book())
+        reach.check(s, given)
     took = (time.perf_counter() - began) / 5
     print(f"    24 lines, a stem on each: {took * 1000:.1f} ms")
     assert took < 0.1, took
@@ -161,11 +169,27 @@ def test_the_crossed_willows_answer():
         print("    passed over: no crossed-willows-v1 here")
         return
     s = structure.read(WILLOWS)
-    checks, found, paint = reach.check(s, reach.book_of_care())
-    assert checks[0]["places"]["fine"] + checks[0]["places"]["costs"] == 19
+    checks, found, paint = reach.check(s, book(ground=1.8, steps=2.7, tower=8.0, limit=8.0))
+    assert checks[0]["bands"] == {"ground": 10, "steps": 5, "tower": 4}, checks[0]["bands"]
     assert set(paint) == {"LM.A", "LM.B"}
     for n in found:
         print(f"    {n['says']:7s} {', '.join(n['about']) or 'all'}: {n['text']}")
+
+
+def _the_real_book(path=None) -> str:
+    """Whether book/care.json (or the book at `path`) is well formed, or that there is none here: the one test that reads a book it did not write."""
+    found = reach.book_of_care(path)  # refused, in words, where it is there and faulty
+    if found is None:
+        return "skipped: no book in this checkout"
+    assert all(f in found for f in reach.FIGURES), [f for f in reach.FIGURES if f not in found]
+    assert reach._figures(found)[0] is not None, reach._figures(found)[1]
+    return f"read {len(found.figures)} figures"
+
+
+def test_the_real_book_is_well_formed_where_there_is_one():
+    print(f"    {_the_real_book()}")
+    with tempfile.TemporaryDirectory() as tmp:  # and with no book there, it passes and says so
+        assert _the_real_book(Path(tmp) / "care.json") == "skipped: no book in this checkout"
 
 
 if __name__ == "__main__":
