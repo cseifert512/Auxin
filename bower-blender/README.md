@@ -729,6 +729,20 @@ with P.3 gone: timber alone falls as a mechanism; with the trees at their most i
 and moves 0.17 mm. Nothing says the trees will carry that." Whether a year may lean on
 living wood at all is the designer's and an engineer's to decide; nothing here decides it.
 
+**As grown.** Where the planting has been grown and the plants' voice gives each stem's
+thickness by year for the folder as it now is, each year's note gives a third reading
+between the two bounds: the structure with the stems as the simulator grew them. The voice
+gives the foot only, and the foot's figure taken all along a stem flatters it; the note
+says so. A stem still counts only once a bond to it is planned as tested.
+`--bound=grown` writes that model for an engineer.
+
+**What each foot has to hold** (`standing.feet`) and **what each stated join has to carry**
+(`standing.forces`), as measures: the most a foot must push up or hold down, hold sideways
+and which way, and take in turning, with the case that gives each; the force along and
+across a stated join and the moment through it. A foot that must be held DOWN is said
+first, since that is what changes a footing. Under the structure's own weight and the
+sideways share alone, so a floor under the real figure and never the figure.
+
 **The model an engineer is handed.** `python -m bower.engineer <folder> [--phase=<id>]
 [--bound=timber|hoped] [--out=<file.json>]` writes the very model the sieve solves, for one
 year and one bound, so that an engineer can load it into a solver of their own and

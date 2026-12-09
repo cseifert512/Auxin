@@ -199,6 +199,20 @@ def model(folder, phase_id: str | None = None, bound: str = "timber", plants=Non
         move = np.linalg.norm(kind.shifts[:, :3], axis=1)
         k = int(np.argmax(move))
         ours.update(greatest_movement_m=_r(move[k], 9), at_node=f"N{k + 1}", on=frame.node_line[k], at_m=_r(frame.node_at[k], 3), first_frequency_hz=S.first_frequency(kind, built))
+        names = ["own weight"] + [f"own weight, pushed {w}" for w in S.PUSH_WORDS]
+        ours["feet"] = [{"node": f"N{i + 1}", "at": _vec(frame.points[i], 4), "units": "N and Nm, the push the support gives the structure: Fx, Fy, Fz, Mx, My, Mz about the node",
+                         "by_load": {names[c]: _vec(r, 3) for c, r in enumerate(rows)}} for i, rows in S.foot_holds(frame, built, kind).items()]
+        ours["forces"] = []
+        for label in dict.fromkeys(frame.joint_labels):
+            if not (any(label.startswith(f"the {w} joint ") for w in S.STATED) or label.startswith("the bond ")):
+                continue
+            by_case = {}
+            for key, sv in solved_by.items():
+                got = S.join_carries(frame, built, sv, label) if sv.stands else None
+                if got:
+                    by_case[S.CASE_WORDS[key]] = {names[c]: {"along_n": _r(g[0], 3), "across_n": _r(g[1], 3), "moment_nm": _r(g[2], 3)} for c, g in enumerate(got) if g}
+            ours["forces"].append({"join": label, "along": "the first timber it names", "by_case": by_case})
+        ours["feet_and_forces_leave_out"] = S.FLOOR_WORDS
     ours["other_cases"] = [{"case": c["words"], "stands": c["stands"], **({} if c["stands"] else {"mechanism": c["how"], "moving_lines": c["falls_lines"]})} for c in cases if (c["joints"], c["feet"]) != ("stiff", "fixed")]
 
     assumed_count = sum(1 for j in joins if j["states"] == "assumed")

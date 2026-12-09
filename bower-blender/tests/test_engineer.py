@@ -117,6 +117,8 @@ def test_the_model_rebuilt_gives_the_sieve_s_movement():
     assert abs(theirs / ours - 1) < 0.01, (theirs, ours)
     assert m["joins"] and all(j["states"] == "stated" for j in m["joins"])  # the structure states its bolt
     print(f"    two posts bolted at the top: {theirs * 1000:.4f} mm rebuilt, {ours * 1000:.4f} mm the sieve's")
+    up = sum(f["by_load"]["own weight"][2] for f in m["ours"]["feet"])
+    assert len(m["ours"]["feet"]) == 2 and up > 0 and [f["join"] for f in m["ours"]["forces"]] and m["ours"]["forces"][0]["by_case"]
     pushed = rebuild(m, "own weight, pushed east")
     assert pushed > 0 and "sideways" in m["loads"]["own weight, pushed east"]
     if not WILLOWS.exists():

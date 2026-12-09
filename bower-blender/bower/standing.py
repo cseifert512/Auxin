@@ -1408,6 +1408,231 @@ def lost_check(s: Structure, found_cases: dict, book: Book) -> tuple[list, list,
     return [{"id": LOST, "asks": ASKS_LOST, "book": book.name, "lines": tally}], [note], paint
 
 
+# --- what each foot holds and each join carries ---------------------------------------------
+
+FEET = "standing.feet"
+ASKS_FEET = "What does each foot have to hold?"
+FORCES = "standing.forces"
+ASKS_FORCES = "What does each stated join have to carry?"
+FLOOR_WORDS = "Under its own weight and the sideways share alone: no wind, snow or people, so a floor under the real figure, never the figure."
+COMPASS = ("east", "north-east", "north", "north-west", "west", "south-west", "south", "south-east")
+
+
+def _kn(newtons: float) -> str:
+    v = abs(newtons) / 1000.0
+    return f"{v:.2g}" if v >= 0.01 else f"{v:.1g}" if v >= 1e-6 else "0"
+
+
+def _compass(x: float, y: float) -> str:
+    return COMPASS[int(round(math.degrees(math.atan2(y, x)) / 45.0)) % 8]
+
+
+def _residual(built: dict, answer: Solved, c: int) -> np.ndarray:
+    """What holds each freedom where it is, beyond what the beams and the load do: at a held point, its support's push; at a joined point, the joint's (6n)."""
+    return built["K"] @ answer.shifts.ravel() - built["loads"][c][0]
+
+
+def _load_words(c: int) -> str:
+    return "own weight" if c == 0 else f"pushed {PUSH_WORDS[c - 1]}"
+
+
+def foot_holds(frame: Frame, built: dict, solved: Solved) -> dict:
+    """For each foot (and root) point that carries its own support: under each load (its weight, then each way it is pushed), the push its support gives it (Fx, Fy, Fz, Mx, My, Mz about the point), N and Nm."""
+    Kr, Tc, free = solved.reduced
+    Tc = Tc.tocsr()
+    out = {}
+    for c, answer in enumerate(getattr(solved, "by_load", None) or [solved]):
+        if not answer.stands:
+            continue
+        rr = Tc.T @ _residual(built, answer, c)
+        for i in list(frame.feet) + list(frame.roots):
+            row = [Tc.getrow(6 * i + d) for d in range(6)]
+            if any(r.nnz != 1 or abs(r.data[0] - 1.0) > 1e-12 for r in row[:3]):
+                continue  # held through another point of its joint, which carries its support
+            out.setdefault(i, []).append([float(rr[r.indices[0]]) if r.nnz == 1 and abs(r.data[0] - 1.0) < 1e-12 else 0.0 for r in row])
+    return out
+
+
+def _tangent(frame: Frame, i: int) -> np.ndarray:
+    X = np.asarray(frame.points)
+    for b in frame.beams:
+        if i in (b[0], b[1]) and frame.node_line[b[0]] == frame.node_line[b[1]] == frame.node_line[i]:
+            d = X[b[1]] - X[b[0]]
+            return d / (np.linalg.norm(d) or 1.0)
+    return np.array([0.0, 0.0, 1.0])
+
+
+def join_carries(frame: Frame, built: dict, solved: Solved, label: str) -> list | None:
+    """Under each load, what a joint carries from its first timber to its second: (force along the first, force across, moment), N and Nm, summed over its pairs about their middle."""
+    pairs = [pair for pair, lab in zip(frame.joints, frame.joint_labels) if lab == label]
+    if not pairs:
+        return None
+    Kr, Tc, free = solved.reduced
+    Tc = Tc.tocsr()
+    X = np.asarray(frame.points)
+    centre = X[[i for pair in pairs for i in pair]].mean(axis=0)
+    along = _tangent(frame, pairs[0][0])
+
+    def own(i):  # the point carries its own shift: it leads its group
+        row = Tc.getrow(6 * i)
+        return row.nnz == 1 and abs(row.data[0] - 1.0) < 1e-12 and all(Tc.getrow(6 * i + d).indices[0] == row.indices[0] + d for d in (1, 2) if Tc.getrow(6 * i + d).nnz == 1)
+
+    followers, seen = [], set()
+    for a, b in pairs:  # the push the joint gives the point that follows (on the second timber, or back from it)
+        node, sign = (a, -1.0) if own(b) and not own(a) else (b, 1.0)
+        if node not in seen:
+            seen.add(node)
+            followers.append((node, sign))
+    out = []
+    for c, answer in enumerate(getattr(solved, "by_load", None) or [solved]):
+        if not answer.stands:
+            out.append(None)
+            continue
+        r = _residual(built, answer, c).reshape(-1, 6)
+        f, m = np.zeros(3), np.zeros(3)
+        for node, sign in followers:
+            f += sign * r[node, :3]
+            m += sign * (r[node, 3:] + np.cross(X[node] - centre, r[node, :3]))
+        ax = float(np.dot(f, along))
+        out.append((ax, float(np.linalg.norm(f - ax * along)), float(np.linalg.norm(m))))
+    return out
+
+
+def _foot_name(s: Structure, frame: Frame, i: int) -> str:
+    line = frame.node_line[i]
+    f = next((f for f in s.feet if isinstance(f, dict) and f.get("line") == line), None)
+    return f"{f['id']} ({line}'s foot)" if f else f"the root of {line}"
+
+
+def _foot_words(rows: list) -> tuple[str, dict, bool]:
+    up = max(range(len(rows)), key=lambda c: rows[c][2])
+    down = min(range(len(rows)), key=lambda c: rows[c][2])
+    side = max(range(len(rows)), key=lambda c: math.hypot(rows[c][0], rows[c][1]))
+    turn = max(range(len(rows)), key=lambda c: float(np.linalg.norm(rows[c][3:])))
+    lifts = rows[down][2] < 0
+    sx, sy = -rows[side][0], -rows[side][1]  # the way the structure pushes the foot
+    parts = []
+    if lifts:
+        parts.append(f"must hold it down by {_kn(rows[down][2])} kN ({_load_words(down)})")
+    if rows[up][2] > 0:
+        parts.append(f"push up {_kn(rows[up][2])} kN ({_load_words(up)})")
+    if math.hypot(sx, sy) > 0:
+        parts.append(f"hold {_kn(math.hypot(sx, sy))} kN sideways, the structure pushing it {_compass(sx, sy)} ({_load_words(side)})")
+    if float(np.linalg.norm(rows[turn][3:])) >= 1e-3:
+        parts.append(f"take {_kn(float(np.linalg.norm(rows[turn][3:])))} kNm turning ({_load_words(turn)})")
+    else:
+        parts.append("take no turning (it is a pin)")
+    figures = {"up_kn": round(rows[up][2] / 1000, 4), "down_kn": round(min(rows[down][2], 0.0) / 1000, 4), "side_kn": round(math.hypot(sx, sy) / 1000, 4), "side_way": _compass(sx, sy),
+               "turning_knm": round(float(np.linalg.norm(rows[turn][3:])) / 1000, 4), "by_load": [[round(v / 1000, 5) for v in r] for r in rows]}
+    return ", ".join(parts), figures, lifts
+
+
+def timber_bounds(s: Structure, found, book: Book) -> dict:
+    """Timber alone in the first and the last year (or as drawn), solved as the living bounds are, for what the feet hold and the joins carry."""
+    mat, push = material(book), (book.value(PUSH_FIGURE) if PUSH_FIGURE in book else None)
+    phases = sorted((p for p in s.phases if isinstance(p, dict) and isinstance(p.get("year"), int)), key=lambda p: p["year"])
+    spans = stretches(s)
+    out = {}
+    for p in ([phases[0], phases[-1]] if phases else [{"id": None, "year": 0}]):
+        here, met = s, found
+        if spans is not None and p["id"] is not None:
+            ids = next(i for pids, i in spans if p["id"] in pids)
+            here, met = in_phase(s, ids), meetings_in(found, ids)
+        out[p["id"]] = {"lower": bound_of(here, met, mat, {}, p["id"], p["year"], False, shear_ratio_figure(book).value, s, push=push)}
+    return out
+
+
+def feet_and_forces(s: Structure, keep: dict, book: Book) -> tuple[list, list]:
+    """standing.feet and standing.forces, from bounds already solved (`keep`, by phase: lower and upper, as living keeps them)."""
+    if not s.lines or not keep:
+        return [], []
+    phases = sorted((p for p in s.phases if isinstance(p, dict) and isinstance(p.get("year"), int)), key=lambda p: p["year"])
+    ids = [p["id"] for p in phases if p["id"] in keep] or [next(iter(keep))]
+    first, last = ids[0], ids[-1]
+    name = {p["id"]: p.get("name") or p["id"] for p in phases}
+    rests = [book.get(f) for f in FIGURES] + ([book.get(PUSH_FIGURE)] if PUSH_FIGURE in book else [])
+    readings = [(first, "lower", "timber alone")]
+    if keep.get(last, {}).get("upper"):
+        readings += [(last, "lower", "timber alone"), (last, "upper", "the trees at their most")]
+    case = ("stiff", "fixed")
+    held = {}
+    for pid, bound, words in readings:
+        cases, built, solved_by, _, _, frame = keep[pid][bound]
+        sv = solved_by.get(case)
+        if sv is None or not sv.stands:
+            continue
+        for i, rows in foot_holds(frame, built, sv).items():
+            held.setdefault(_foot_name(s, frame, i), []).append((pid, words, rows, [round(float(c), 4) for c in frame.points[i]]))
+    feet_notes = []
+    for foot, said in held.items():
+        texts, figures, lifts = [], {}, False
+        for pid, words, rows, at in said:
+            w, fig, lf = _foot_words(rows)
+            lifts |= lf
+            texts.append(f"{name.get(pid, pid) if pid else 'as drawn'}, {words}: {w}")
+            figures[f"{pid or 'as drawn'}.{words}"] = fig
+        text = f"{foot}{' must be held down' if lifts else ''}. With every joint stiff and every foot held, " + "; ".join(texts) + ". " + FLOOR_WORDS
+        text = text[0].upper() + text[1:]
+        note = N.note(FEET, [foot.split(" ")[0]], "fine", text, figures, rests) | {"at": said[0][3], "measure": True, "lifts": lifts}
+        feet_notes.append(note)
+    feet_notes.sort(key=lambda n: not n["lifts"])
+    for n in feet_notes:
+        n.pop("lifts")
+
+    force_notes, unstated = [], 0
+    for pid, bound in ((first, "lower"), (last, "upper")):
+        if bound not in keep.get(pid, {}):
+            continue
+        cases, built, solved_by, _, _, frame = keep[pid][bound]
+        labels = list(dict.fromkeys(frame.joint_labels))
+        for label in labels:
+            stated = any(label.startswith(f"the {w} joint ") for w in STATED)
+            bond = label.startswith("the bond ")
+            if bound == "lower" and pid == first and not stated and not bond and not label.startswith("the stem "):
+                unstated += 1
+            if not (stated and bound == "lower") and not (bond and bound == "upper"):
+                continue
+            per_case = {}
+            for (joints, feet), sv in solved_by.items():
+                if not sv.stands:
+                    continue
+                got = join_carries(frame, built, sv, label)
+                if got:
+                    worst = max((c for c in range(len(got)) if got[c]), key=lambda c: max(abs(got[c][0]), got[c][1], got[c][2] * 4))
+                    per_case[joints, feet] = (worst, got[worst])
+            if not per_case:
+                continue
+            X = np.asarray(frame.points)
+            pairs = [pair for pair, lab in zip(frame.joints, frame.joint_labels) if lab == label]
+            at = [round(float(c), 4) for c in X[[i for pr in pairs for i in pr]].mean(axis=0)]
+            kindest = per_case.get(("stiff", "fixed")) and ("stiff", "fixed")
+            worst_case = max(per_case, key=lambda k: max(abs(per_case[k][1][0]), per_case[k][1][1], per_case[k][1][2] * 4))
+            pin = next((k for k in (("pinned", "fixed"), ("pinned", "pinned")) if k in per_case), None)
+            first_line = frame.node_line[pairs[0][0]]
+
+            def said(k):
+                c, (ax, sh, mo) = per_case[k]
+                return f"{CASE_WORDS[k]}, {_kn(ax)} kN along {first_line}, {_kn(sh)} kN across and {_kn(mo)} kNm ({_load_words(c)})"
+
+            parts = [f"at best ({said(kindest)})" if kindest else None, f"at worst ({said(worst_case)})" if worst_case != kindest else None, f"as a pin ({said(pin)})" if pin and pin not in (kindest, worst_case) else None]
+            ident = label.split(" ")[3] if stated else label.split(" ")[2]
+            text = f"{label[4].upper() + label[5:] if stated else 'The bond ' + ident}{'' if bound == 'lower' else ' (' + name.get(pid, '') + ', the trees at their most)'} carries: " + "; ".join(x for x in parts if x) + ("; in the other cases it falls, so there is nothing to read" if len(per_case) == 1 else "") + ". " + FLOOR_WORDS
+            figures = {f"{j}.{f}": {"load": _load_words(c), "along_kn": round(ax / 1000, 4), "across_kn": round(sh / 1000, 4), "moment_knm": round(mo / 1000, 4)} for (j, f), (c, (ax, sh, mo)) in per_case.items()}
+            figures["size"] = max(max(abs(v[1][0]), v[1][1], v[1][2] * 4) for v in per_case.values())
+            force_notes.append(N.note(FORCES, [ident], "fine", text, figures, rests) | {"at": at, "measure": True})
+    force_notes.sort(key=lambda n: -n["figures"]["size"])
+    checks = []
+    if feet_notes:
+        checks.append({"id": FEET, "asks": ASKS_FEET, "book": book.name, "more": ["Each foot's push is the reaction in the case where every joint is stiff and every foot held (with feet as pins there is no turning, and the rest shares out differently).", FLOOR_WORDS]})
+    if force_notes or unstated:
+        more = [FLOOR_WORDS]
+        if unstated:
+            more.append(f"{unstated} place{'s' if unstated != 1 else ''} where the sieve joins timbers itself (nothing states a joint there) {'are' if unstated != 1 else 'is'} left out.")
+        checks.append({"id": FORCES, "asks": ASKS_FORCES, "book": book.name, "more": more})
+    return checks, feet_notes + force_notes
+
+
+
 # --- which joins would do most ---------------------------------------------------------------
 
 JOINS = "standing.joins"
@@ -2414,6 +2639,10 @@ def answer(folder) -> dict:
             if s.sensors or s.living_members:
                 more_checks, more_notes = sensors(s, found, plants, book, kept, _folder_words(folder))
                 checks, notes = checks + more_checks, notes + more_notes
+            if not kept:  # no living bounds: the timber alone, as drawn or in each year
+                kept = timber_bounds(s, found, book)
+            more_checks, more_notes = feet_and_forces(s, kept, book)
+            checks, notes = checks + more_checks, notes + more_notes
         except Exception as error:  # noqa: BLE001  a voice answers in words, never with a traceback
             if isinstance(asking, subprocess.Popen) and asking.poll() is None:
                 asking.kill()

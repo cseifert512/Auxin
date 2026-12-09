@@ -984,6 +984,58 @@ def test_the_living_voice_on_the_grove_in_time():
         shutil.rmtree(work, ignore_errors=True)
 
 
+def _bolted_posts(folder: Path):
+    """Two posts leaning together and bolted at the top (as in test_engineer)."""
+    s = structure.Structure("pass", [bar("A", (0, 0, 0), (1.0, 0, 3)), bar("B", (2.0, 0.14, 0), (1.0, 0.14, 3))], feet=[foot("A", 0.0), foot("B", 2.0, 0.14)],
+                            meetings=[{"id": "MT.1", "what": "bolted", "joins": [{"line": "A", "at_m": 3.1623}, {"line": "B", "at_m": 3.1623}]}])
+    structure.write(s, folder / "pass", replace=True, sound=False)
+    return structure.read(folder / "pass", sound=False)
+
+
+def test_what_each_foot_holds_sums_to_the_weight():
+    with tempfile.TemporaryDirectory() as tmp:
+        s = _bolted_posts(Path(tmp))
+    from bower import meetings
+    found = meetings.find(s)
+    checks, notes = standing.feet_and_forces(s, standing.timber_bounds(s, found, BOOK), BOOK)
+    mat = standing.material(BOOK)
+    weight = mat["rho"] * mat["g"] * 0.08 * 0.12 * 2 * math.sqrt(10.0) / 1000.0  # kN, the two posts by hand
+    feet = [n for n in notes if n["check"] == standing.FEET]
+    assert len(feet) == 2 and all(n["measure"] and len(n["at"]) == 3 for n in feet)
+    rows = [next(iter(n["figures"].values()))["by_load"] for n in feet]
+    up = sum(r[0][2] for r in rows)
+    assert abs(up / weight - 1) < 0.001, (up, weight)
+    share = BOOK.value(standing.PUSH_FIGURE)
+    for c, (dx, dy) in enumerate(((1, 0), (-1, 0), (0, 1), (0, -1)), start=1):  # each way the book pushes it
+        side = (sum(r[c][0] for r in rows), sum(r[c][1] for r in rows))
+        assert abs(-(side[0] * dx + side[1] * dy) / (share * weight) - 1) < 0.001 and abs(side[0] * dy - side[1] * dx) < 1e-6 * weight, (c, side)
+    forces = [n for n in notes if n["check"] == standing.FORCES]
+    assert [n["about"] for n in forces] == [["MT.1"]] and forces[0]["at"] and "no wind, snow or people" in forces[0]["text"]
+    print(f"    {feet[0]['text']}")
+    print(f"    {forces[0]['text']}")
+
+
+def test_a_tripod_leg_lifted_by_a_push_is_said_first():
+    with tempfile.TemporaryDirectory() as tmp:
+        s = _tripod(Path(tmp))
+    from bower import meetings
+    found = meetings.find(s)
+    kept = {}
+    hard = _pushed_hard(BOOK)
+    standing.living(s, found, GREEN, hard, kept)
+    _, notes = standing.feet_and_forces(s, kept, hard)
+    feet = [n for n in notes if n["check"] == standing.FEET]
+    lifted = [n for n in feet if "must be held down" in n["text"]]
+    assert lifted and feet[0] is lifted[0] and feet.index(lifted[-1]) == len(lifted) - 1, [n["text"] for n in feet]
+    print(f"    {feet[0]['text']}")
+
+
+def _pushed_hard(book):
+    """The book with a sideways share big enough to lift a tripod's leg (its own weight alone never does)."""
+    import dataclasses
+    from bower.book import Book
+    return Book(book.name, {**book.figures, standing.PUSH_FIGURE: dataclasses.replace(book.get(standing.PUSH_FIGURE), value=0.5)})
+
 if __name__ == "__main__":
     tests = [fn for name, fn in sorted(globals().items()) if name.startswith("test_")]
     for fn in tests:
