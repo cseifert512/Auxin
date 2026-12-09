@@ -302,6 +302,186 @@ def _features(s: Structure, found: list, line) -> tuple[list, list, list]:
     return feats, opened, missing
 
 
+# --- what a machine cuts in it, in the piece's own frame -----------------------------------
+
+FEATURES_SCHEMA = "bower.features/1"
+
+
+def _unit(v) -> np.ndarray:
+    v = np.asarray(v, dtype=float)
+    n = np.linalg.norm(v)
+    return v / n if n > 1e-12 else v
+
+
+def _extent(st, size: tuple, u) -> float:
+    """Half the extent of a line's rectangular section along a direction, at a station: (width, depth) in m."""
+    return abs(float(np.dot(u, st.width_axis))) * size[0] / 2.0 + abs(float(np.dot(u, st.depth_axis))) * size[1] / 2.0
+
+
+def lap_notch(s: Structure, meeting: dict, line_id: str) -> dict | None:
+    """The notch a stated lap cuts in one of its two timbers, in site coordinates, or None where the two run together (no crossing to cut) or do not pass into each other.
+
+    Both timbers are taken as straight through the meeting (their stations at the stated
+    places). `normal` is the lap's normal (square to both centre lines), pointing out of this
+    timber towards the other. The PASS is how deep the two notches are together: from this
+    timber's face on the other's side to the other's face on this side, along the normal (where
+    the other is thinner and lies within this one's thickness, more than the overlap: it then
+    stands below this face, by `other_below_face_m`);
+    the stated `cut_share` of the pass is cut from the first timber the meeting names, the rest
+    from the second, so the two notches' bottoms are one plane square to the normal. A notch is a
+    box: its bottom centre (where the other's centre line crosses this one's, seen along the
+    normal, on the bottom plane), the normal, the other timber's way across this one in the
+    bottom plane, the other's width across that way, and how deep it is (null where no share is
+    stated: never guessed).
+    """
+    ends = [(e["line"], float(e["at_m"])) for e in meeting["joins"]]
+    mine = 0 if ends[0][0] == line_id else 1
+    lines = {m.id: structure.as_filed(m) for m in s.lines}
+    a_line, b_line = lines[ends[mine][0]], lines[ends[1 - mine][0]]
+    sa, sb = a_line.path.station_at(ends[mine][1]), b_line.path.station_at(ends[1 - mine][1])
+    pa, pb, ta, tb = (np.asarray(x, dtype=float) for x in (sa.point, sb.point, sa.tangent, sb.tangent))
+    cross = np.cross(ta, tb)
+    if np.linalg.norm(cross) < math.sin(math.radians(M.RUNNING_DEG)):
+        return None
+    n = _unit(cross)
+    side = float(np.dot(pb - pa, n))
+    if abs(side) <= M.TOUCH_M:  # flush: the first named is cut from the normal's side
+        n = n if mine == 0 else -n
+    elif side < 0:
+        n = -n
+    ha, hb = _extent(sa, (a_line.width, a_line.depth), n), _extent(sb, (b_line.width, b_line.depth), n)
+    c = float(np.dot(pb - pa, n))
+    pass_m = ha + hb - c
+    if pass_m <= M.TOUCH_M:
+        return None
+    along = _unit(ta - np.dot(ta, n) * n)
+    across = np.cross(n, along)
+    other = _unit(tb - np.dot(tb, n) * n)
+    if np.dot(other, across) < 0:
+        other = -other
+    skew = math.degrees(math.atan2(float(np.dot(other, along)), float(np.dot(other, across))))  # 0 where the other runs square across this one
+    e2 = np.cross(n, other)
+    wide_b = 2.0 * _extent(sb, (b_line.width, b_line.depth), e2)
+    wide_a = 2.0 * _extent(sa, (a_line.width, a_line.depth), across)
+    # where the other's centre line crosses this one's, seen along the normal
+    d = pb - pa
+    denom = float(np.dot(other, across))
+    u = float(np.dot(d, along)) - float(np.dot(d, across)) / denom * float(np.dot(other, along))
+    share = meeting.get("cut_share")
+    stated = isinstance(share, (int, float)) and not isinstance(share, bool) and 0.0 <= share <= 1.0
+    mine_share = (float(share) if mine == 0 else 1.0 - float(share)) if stated else None
+    depth = None if mine_share is None else mine_share * pass_m
+    bottom_at = ha - (depth if depth is not None else pass_m / 2.0)  # along the normal from this centre line; where no share is stated, the middle of the pass stands in for the bottom's place only
+    face_normals = {"width+": sa.width_axis, "width-": tuple(-x for x in sa.width_axis), "depth+": sa.depth_axis, "depth-": tuple(-x for x in sa.depth_axis)}
+    face = max(face_normals, key=lambda f: float(np.dot(face_normals[f], n)))
+    return {"at_m": ends[mine][1] + u, "centre": pa + u * along + bottom_at * n, "normal": n, "along": along, "across": across, "skew_deg": skew,
+            "length_m": wide_b / max(1e-9, math.cos(math.radians(skew))), "width_m": wide_b, "across_m": wide_a, "pass_m": pass_m, "depth_m": depth, "share": mine_share,
+            "face": face, "other_below_face_m": max(0.0, ha - (c + hb)), "bottom_tilt_deg": math.degrees(math.acos(min(1.0, abs(float(np.dot(face_normals[face], n)))))), "other": b_line.id}
+
+
+def _in_frame(origin, rot, p=None, v=None) -> list:
+    if p is not None:
+        return [round(float(x) * 1000.0, 3) + 0.0 for x in rot @ (np.asarray(p, dtype=float) - origin)]
+    return [round(float(x), 6) + 0.0 for x in rot @ np.asarray(v, dtype=float)]
+
+
+def machine_features(s: Structure, line, origin=None, rot=None) -> dict:
+    """Everything to cut in or fix to one piece, each in the piece's own frame (bower.features/1): laps' notches, holes, end cuts, its feet. What is not stated is said in `not_here`, never guessed."""
+    if origin is None:
+        origin, rot = frame(line)
+    filed = structure.as_filed(line)
+    lid, length = line.id, filed.path.length
+    feats, not_here = [], []
+    lines = {m.id: m for m in s.lines}
+    for st in s.meetings:
+        if not isinstance(st, dict) or not any(isinstance(j, dict) and j.get("line") == lid for j in st.get("joins") or []):
+            continue
+        if structure.meeting_faults(st, {m.id: structure.as_filed(m) for m in s.lines}):
+            not_here.append(f"{st.get('id')}: the meeting is not stated soundly, so nothing is cut for it")
+            continue
+        ends = [(e["line"], float(e["at_m"])) for e in st["joins"]]
+        other = ends[1] if ends[0][0] == lid else ends[0]
+        here_at = ends[0][1] if ends[0][0] == lid else ends[1][1]
+        if st["what"] == "lap":
+            notch = lap_notch(s, st, lid)
+            if notch is None:
+                not_here.append(f"{st['id']}: a lap with {other[0]} where the two run together or do not pass into each other: no notch is given")
+                continue
+            feats.append({"kind": "notch", "for": st["id"], "other": other[0], "at_m": round(notch["at_m"], 4), "face": notch["face"],
+                          "length_mm": round(notch["length_m"] * 1000.0, 1), "width_mm": round(notch["width_m"] * 1000.0, 1), "depth_mm": None if notch["depth_m"] is None else round(notch["depth_m"] * 1000.0, 1),
+                          "skew_deg": round(notch["skew_deg"], 2), "bottom_tilt_deg": round(notch["bottom_tilt_deg"], 2), "pass_mm": round(notch["pass_m"] * 1000.0, 1), "other_below_face_mm": round(notch["other_below_face_m"] * 1000.0, 1),
+                          "bottom_centre_mm": _in_frame(origin, rot, p=notch["centre"]), "normal": _in_frame(origin, rot, v=notch["normal"]), "along": _in_frame(origin, rot, v=notch["along"]), "across": _in_frame(origin, rot, v=notch["across"])})
+            if notch["depth_m"] is None:
+                not_here.append(f"{st['id']}: how the {notch['pass_m'] * 1000.0:.0f} mm pass with {other[0]} is shared between the two is not stated (cut_share), so the notch's depth is not given")
+        elif st["what"] == "bolted":
+            sa, sb = filed.path.station_at(here_at), structure.as_filed(lines[other[0]]).path.station_at(other[1])
+            axis = _unit(np.asarray(sb.point) - np.asarray(sa.point)) if math.dist(sa.point, sb.point) > 1e-6 else _unit(np.cross(sa.tangent, sb.tangent))
+            feats.append({"kind": "hole", "for": st["id"], "other": other[0], "at_m": round(here_at, 4), "through": "a bolt", "centre_mm": _in_frame(origin, rot, p=sa.point), "axis": _in_frame(origin, rot, v=axis),
+                          "stated": ["where it is", "that it is bolted"], "not_stated": ["the bolt's diameter", "the hole's diameter", "how many bolts"]})
+            not_here.append(f"{st['id']}: the bolt's diameter and how many are not stated")
+        else:
+            not_here.append(f"{st['id']}: a {st['what']} joint with {other[0]}: what to cut for it is not stated")
+    for cable in s.cables:
+        if not isinstance(cable, dict):
+            continue
+        if cable.get("kind") == "along" and cable.get("line") == lid:
+            a = 0.0 if cable.get("from_m") is None else float(cable["from_m"])
+            b = length if cable.get("to_m") is None else float(cable["to_m"])
+            for at in (a, b):
+                st_ = filed.path.station_at(at)
+                side = cable.get("side")
+                axis = None
+                if side in structure.SIDES:
+                    which, sign = structure.SIDES[side]
+                    axis = _in_frame(origin, rot, v=tuple(sign * x for x in (st_.depth_axis if which == "depth" else st_.width_axis)))
+                feats.append({"kind": "hole", "for": cable["id"], "at_m": round(at, 4), "through": "a cable's fixing", "face": side if side in structure.SIDES else None, "centre_mm": _in_frame(origin, rot, p=st_.point), "axis": axis,
+                              "stated": ["where it is"] + (["the face it is on"] if axis else []), "not_stated": ["the fixing's make", "the hole's diameter and depth"] + ([] if axis else ["the face it is on"])})
+            not_here.append(f"{cable['id']}: the make of its fixings and their holes are not stated")
+        elif cable.get("kind") == "span":
+            for end in cable.get("ends") or []:
+                if isinstance(end, dict) and end.get("line") == lid and isinstance(end.get("at_m"), (int, float)):
+                    st_ = filed.path.station_at(float(end["at_m"]))
+                    feats.append({"kind": "hole", "for": cable["id"], "at_m": round(float(end["at_m"]), 4), "through": "a span's end", "face": None, "centre_mm": _in_frame(origin, rot, p=st_.point), "axis": None,
+                                  "stated": ["where it is"], "not_stated": ["the face it is on", "the fixing's make", "the hole's diameter and depth"]})
+                    not_here.append(f"{cable['id']}: which face its end is fixed on, and how, is not stated")
+    for end, cut in (("start", line.start_cut), ("end", line.end_cut)):
+        if cut is None:
+            continue
+        st_ = filed.path.station_at(0.0 if end == "start" else length)
+        nn = rot @ _unit(cut)
+        tt = rot @ np.asarray(st_.tangent, dtype=float)
+        feats.append({"kind": "end_cut", "at_m": 0.0 if end == "start" else round(length, 4), "end": end, "normal": [round(float(x), 6) + 0.0 for x in nn],
+                      "in_plane_deg": round(math.degrees(math.atan2(nn[1], nn[0]) - math.atan2(tt[1], tt[0])), 2), "out_of_plane_deg": round(math.degrees(math.asin(max(-1.0, min(1.0, float(nn[2]))))) - math.degrees(math.asin(max(-1.0, min(1.0, float(tt[2]))))), 2)})
+    for foot in s.feet:
+        if isinstance(foot, dict) and foot.get("line") == lid:
+            at = 0.0 if foot.get("end") == "start" else length
+            feats.append({"kind": "foot", "for": foot.get("id"), "at_m": round(at, 4), "end": foot.get("end"), "detail": foot.get("detail") if foot_stated(foot) else None})
+            if not foot_stated(foot):
+                not_here.append(f"{foot.get('id')}: how the foot holds and what it is are not stated")
+    feats.sort(key=lambda f: (f["at_m"], f["kind"]))
+    return {"schema": FEATURES_SCHEMA, "frame": "the piece's own: origin at its start, x along the chord, z the normal of its best plane; points in mm, directions as unit vectors", "features": feats, "not_here": not_here}
+
+
+def features_words(piece: dict) -> str:
+    fs = (piece.get("making") or {}).get("features") or {}
+    out = [f"{piece['id']}: {len(fs.get('features', []))} features to cut or fix"]
+    for f in fs.get("features", []):
+        if f["kind"] == "notch":
+            depth = "depth not stated" if f["depth_mm"] is None else f"{f['depth_mm']:.1f} mm deep"
+            out.append(f"  {f['at_m']:.3f} m: notch for {f['for']} ({f['other']}) in its {f['face']} face, {f['length_mm']:.1f} mm along, {depth} of a {f['pass_mm']:.1f} mm pass, the other {f['skew_deg']:+.1f} degrees from square across"
+                       + (f", its bottom {f['bottom_tilt_deg']:.1f} degrees from the face" if f["bottom_tilt_deg"] >= 0.5 else "")
+                       + (f"; {f['other']} stands {f['other_below_face_mm']:.1f} mm below this face" if f["other_below_face_mm"] >= 0.5 else ""))
+        elif f["kind"] == "hole":
+            out.append(f"  {f['at_m']:.3f} m: hole for {f['through']} ({f['for']})" + (f" in its {f['face']} face" if f.get("face") else "") + f"; not stated: {', '.join(f['not_stated'])}")
+        elif f["kind"] == "end_cut":
+            out.append(f"  its {f['end']}: cut {f['in_plane_deg']:+.1f} degrees in its plane and {f['out_of_plane_deg']:+.1f} out of it from square")
+        elif f["kind"] == "foot":
+            out.append(f"  its {f['end']}: foot {f['for']}, " + (_detail_words(f["detail"]) if f["detail"] else "its detail not stated"))
+    if fs.get("not_here"):
+        out.append("  not here: " + "; ".join(fs["not_here"]))
+    return "\n".join(out)
+
+
 # --- the pieces ---------------------------------------------------------------------------
 
 
@@ -333,7 +513,7 @@ def of(s: Structure, found: list | None = None, book: Book | None = None, making
             "out_of_plane_mm": round(out_mm, 2),
             "one_flat_bed": out_mm <= FLAT_BED_MM,
             "twist_deg": _twist(line, rot),
-            "making": _making(line, making),
+            "making": {**(_making(line, making) or {}), "features": machine_features(s, line, origin, rot)},
             "features": feats,
             "open": opened,
             "not_held": missing,
@@ -381,7 +561,7 @@ def words(pieces: list) -> str:
         elif twists:
             lines.append(f"  its section's depth turns from {twists[0]:.0f} to {twists[-1]:.0f} degrees from the plane's normal along it, {min(twists):.0f} to {max(twists):.0f} at the extremes")
         mk = p["making"]
-        if mk is None:
+        if mk is None or "says" not in mk:  # only the features, where there is no making book
             lines.append("  making: no making book in this checkout, so nothing is said of lamellae or bed")
         else:
             deep, wide = mk["deep"], mk["wide"]
@@ -444,7 +624,7 @@ def schedule(s: Structure, pieces: list, folder=None) -> dict:
     rows, lamella_m, in_way = [], {}, []
     for p in pieces:
         n, mk = len(p["copies"]), p["making"]
-        plan = mk["plan"] if mk else None
+        plan = mk.get("plan") if mk else None
         counted = {}
         for f in p["features"]:
             key = f.get("what") if f["kind"] == "meeting" else f["kind"]
@@ -461,7 +641,7 @@ def schedule(s: Structure, pieces: list, folder=None) -> dict:
             lamella_m[key] = round(lamella_m.get(key, 0.0) + n * sum(lam["lengths_mm"]) / 1000.0, 3)
         elif plan is not None:
             in_way.append(f"no rule in the book allows the bend of {p['id']}, so it has no stack")
-    if not any(p["making"] for p in pieces):
+    if not any((p["making"] or {}).get("plan") for p in pieces):
         in_way.append("there is no book of making figures, so no piece has a stack")
     opened = {}
     for p in pieces:
@@ -551,7 +731,7 @@ def schedule_words(sc: dict) -> str:
 def main(argv) -> int:
     args = [a for a in argv if not a.startswith("--")]
     opts = dict((a[2:].split("=", 1) + [""])[:2] for a in argv if a.startswith("--"))
-    wrong = sorted(set(opts) - {"piece", "json", "schedule"})
+    wrong = sorted(set(opts) - {"piece", "json", "schedule", "features"})
     if len(args) != 1 or wrong:
         print(f"bower.pieces does not know {', '.join('--' + w for w in wrong)}." if wrong else __doc__.split("\n\n")[1])
         return 2
@@ -569,6 +749,9 @@ def main(argv) -> int:
     if "schedule" in opts:
         sc = schedule(s, pieces, args[0])
         print(json.dumps(sc, indent=1) if "json" in opts else schedule_words(sc))
+        return 0
+    if "features" in opts and "json" not in opts:
+        print("\n".join(features_words(p) for p in pieces))
         return 0
     print(json.dumps(pieces, indent=1) if "json" in opts else words(pieces))
     return 0

@@ -14,6 +14,8 @@ import tempfile
 from dataclasses import replace
 from pathlib import Path
 
+import numpy as np
+
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -453,6 +455,68 @@ def test_each_line_s_answer_is_kept_and_asked_again_only_when_what_it_reads_chan
     # with no working folder, nothing is kept and every line is asked
     making.check(small(), book)
     assert len(making.check.asked) == 4
+
+
+def _notches_in_space(s):
+    """Every notch of every piece, rebuilt in site coordinates from its feature and the piece's own place alone."""
+    out = {}
+    for p in pieces.of(s):
+        place = next(pl for pl in p["places"] if pl["line"] == p["id"])
+        r, o = np.asarray(place["rotation"]), np.asarray(place["origin_m"])
+        for f in p["making"]["features"]["features"]:
+            if f["kind"] != "notch":
+                continue
+            q = r @ (np.asarray(f["bottom_centre_mm"]) / 1000.0) + o
+            nrm, al, ac = (r @ np.asarray(f[k]) for k in ("normal", "along", "across"))
+            sk = math.radians(f["skew_deg"])
+            e1 = math.cos(sk) * ac + math.sin(sk) * al
+            out.setdefault(f["for"], {})[p["id"]] = {"q": q, "n": nrm, "e1": e1, "e2": np.cross(nrm, e1), "f": f}
+    return out
+
+
+def test_every_notch_rebuilt_in_space_holds_its_meeting_lies_along_the_other_and_the_two_make_one_cut():
+    from bower import structure
+
+    folder = Path(__file__).resolve().parents[1] / "work" / "check-d9-fable-19" / "trial-d9-screen"
+    if not folder.exists():
+        print("    passed over: no check-d9-fable-19/trial-d9-screen on this machine")
+        return
+    s = structure.read(folder, sound=False)
+    lines = {m.id: structure.as_filed(m) for m in s.lines}
+    built = _notches_in_space(s)
+    laps = [m for m in s.meetings if m["what"] == "lap"]
+    assert laps and sorted(built) == sorted(m["id"] for m in laps)
+    tol = 0.0005
+    for m in laps:
+        (a, at_a), (b, at_b) = ((e["line"], e["at_m"]) for e in m["joins"])
+        sa, sb = lines[a].path.station_at(at_a), lines[b].path.station_at(at_b)
+        point = (np.asarray(sa.point) + np.asarray(sb.point)) / 2.0  # the meeting's point, from the structure alone
+        na, nb = built[m["id"]][a], built[m["id"]][b]
+        for me, other, st_me, st_other, line_me in ((na, nb, sa, sb, lines[a]), (nb, na, sb, sa, lines[b])):
+            f = me["f"]
+            assert f["depth_mm"] is not None and f["other"] == (b if me is na else a)
+            # it holds the meeting's point: within the other timber's width across, and between the two bottoms' far faces along the normal
+            assert abs(float(np.dot(point - me["q"], me["e2"]))) <= f["width_mm"] / 2000.0 + tol, (m["id"], f)
+            up = float(np.dot(point - me["q"], me["n"]))
+            assert -other["f"]["depth_mm"] / 1000.0 - tol <= up <= f["depth_mm"] / 1000.0 + tol, (m["id"], up)
+            # it lies along the other timber within a degree
+            cosang = abs(float(np.dot(me["e1"], st_other.tangent)))
+            assert math.degrees(math.acos(min(1.0, cosang))) <= 1.0, (m["id"], f)
+            # its depth reaches this timber's face on the other's side
+            top = me["q"] + f["depth_mm"] / 1000.0 * me["n"]
+            reach = float(np.dot(top - np.asarray(st_me.point), me["n"]))
+            assert abs(reach - pieces._extent(st_me, (line_me.width, line_me.depth), me["n"])) <= tol, (m["id"], reach)
+        # the two make one cut: normals opposed, one bottom plane, depths adding to the pass with no gap and no overlap over 0.5 mm
+        assert float(np.dot(na["n"], nb["n"])) <= -math.cos(math.radians(1.0)), m["id"]
+        assert abs(float(np.dot(na["q"] - nb["q"], na["n"]))) <= tol, (m["id"], float(np.dot(na["q"] - nb["q"], na["n"])))
+        assert abs(na["f"]["pass_mm"] - nb["f"]["pass_mm"]) <= 0.5 and abs(na["f"]["depth_mm"] + nb["f"]["depth_mm"] - na["f"]["pass_mm"]) <= 0.5
+        share = m["cut_share"]
+        assert abs(na["f"]["depth_mm"] - share * na["f"]["pass_mm"]) <= 0.1  # the first named takes the stated share
+    # the CLI gives the same, under making.features, and nothing stated is left in not_here for the laps
+    for p in pieces.of(s):
+        fs = p["making"]["features"]
+        assert fs["schema"] == "bower.features/1" and not any("cut_share" in x for x in fs["not_here"])
+        assert all(f["detail"] for f in fs["features"] if f["kind"] == "foot")
 
 
 def test_a_set_of_several_lamella_thicknesses_says_why():

@@ -762,6 +762,22 @@ only unstated feet both ways; `what` is free words until there is a book of foot
 A module's copies follow. On a screen designed at the table, stating every lap's cut and
 every foot takes the schedule from 23 open items to one: a twist the book cannot judge.
 
+**Cuts a machine can make.** `python -m bower.pieces <folder> --piece=<id> --json` carries
+`making.features` (schema `bower.features/1`): everything to cut in the piece or fix to
+it, each in the piece's own frame. A lap's `notch` has where it is along the centre line,
+its face, its length, width and depth (the depth from the stated cut), the skew of the
+other timber across the face, the tilt of its bottom, and the bottom's centre and three
+axes as numbers; a `hole` is a bolt, a cable's fixing or a span's end, with what is and is
+not stated of it; an `end_cut` is an end cut to another's side; the `foot` carries its
+stated detail. What nobody has stated is listed under `not_here` and never guessed.
+`--features` prints them in words: "0.557 m: notch for MT.2 (B1) in its width+ face, 62.7
+mm along, 25.8 mm deep of a 51.5 mm pass, the other -13.5 degrees from square across".
+The test that matters rebuilds each notch as a box in space from the feature and the
+piece's frame alone: on a screen with nine laps, both notches of every lap hold the
+meeting's point, lie along the other timber within 0.05 degrees, and their bottoms meet
+to a thousandth of a millimetre. Timber is taken as straight through a notch. Where a
+thinner timber sits below the other's face, each notch says by how much.
+
 **The years on one sheet.** `python -m bower.sketch <folder> --years --sheet` draws one
 picture per phase from one camera and one framing, with the year under each and what the
 structure says changes in it ("T.1 is taken away; BD.1 is to be tested; three stems are
