@@ -604,6 +604,20 @@ for the voices (`--wait=<seconds>`; `0` never waits, `all` waits for each). A vo
 working is named in one line and left running in a process of its own; its answer is there
 at the next `said` or `look`. The standing sieve takes about five seconds on a full grove.
 
+**One piece at a time, for whoever makes it.** `python -m bower.pieces <folder>
+[--piece=<line id>] [--json]` says what each piece of timber is in its own coordinates,
+worked out from the structure every time and never stored: its section and length; its
+centre line laid in its own best-fit plane and how far it leaves that plane, so a reader
+sees at once whether one flat bed forms it; how its section turns along it; what the
+making check says of it; and, measured along it and by face, every foot, stated meeting,
+cable, tie and sensor. A module's copies are one piece made several times, each with the
+place that puts it back on site. A meeting that is found but not stated is listed as open,
+never as a feature, and a lap's depth is unknown until something states how the overlap is
+shared. On the grove as frozen: 24 blades are 12 pieces made twice; the 4 reach pieces lie
+flat and do not twist; the 8 arch and branch pieces leave their own plane by 130.6 mm and
+twist. "One flat bed" means within 2 mm, this tool's choice and no making line's figure.
+Not here: tolerances, any machine's format, the make of a fixing.
+
 **Seeing it without Blender.** `python -m bower.sketch <folder> --out=<file.png>` draws the
 folder in about a second from its files alone: every line as its real swept section,
 trained stems, bonds, beds, plants and a standing figure for scale, painted with what the
