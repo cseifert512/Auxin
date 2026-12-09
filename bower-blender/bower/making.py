@@ -326,6 +326,60 @@ def _hanging(s: Structure | None, line_id: str) -> str:
     return names(parts) + (": each would have to be looked at again" if len(parts) > 1 or met and len(met) > 1 else ": it would have to be looked at again")
 
 
+SECTION_STEP_MM = 5.0  # a slimmer section is offered in whole steps of this: a choice of this tool
+LEAST_DEPTH = "section.least_depth_mm"  # what the book would call the least depth a rib may be made to, where it has one
+SLIMMER_UNSEEN = "a slimmer rib moves more: try it and read what the sieve says"
+
+
+def reshape_takes_section() -> bool:
+    """Whether the table's reshape takes --section yet (its `reshape` has a `section` argument): read from table.py's text, not imported."""
+    import ast
+    from pathlib import Path
+
+    try:
+        tree = ast.parse((Path(__file__).with_name("table.py")).read_text(encoding="utf-8"))
+    except (OSError, SyntaxError):
+        return False
+    return any(isinstance(n, ast.FunctionDef) and n.name == "reshape" and any(a.arg == "section" for a in n.args.args + n.args.kwonlyargs) for n in tree.body)
+
+
+def _slimmer(line: Member, found: dict, book: Book, folder, then_words, best) -> tuple | None:
+    """A slimmer section for a rib whose depth forces thin lamellae: the deepest that takes the line's own standard lamella at its tightest bend, its curve and facing kept. Tried against this check before it is offered; (sentence, move, key) or None."""
+    w = found["deep"]
+    if w["says"] == "fine" or w["radius_m"] is None:
+        return None
+    t = book.value("lamella.standard_mm") / 1000.0
+    depth = line.depth
+    if LEAST_DEPTH in book:
+        floor, floor_words = book.value(LEAST_DEPTH) / 1000.0, f"no shallower than the book's least depth, {book.value(LEAST_DEPTH):.0f} mm"
+    else:
+        floor, floor_words = depth / 2.0, f"the book has no least depth for a rib, so no section under half its present depth ({depth * 500.0:.0f} mm) is offered"
+    d = None
+    for n in range(math.floor(depth * 1000.0 / SECTION_STEP_MM - 1e-9), 0, -1):  # the deepest, in whole steps under the present depth, whose own lamellae bend within the fine rule at its tightest
+        x = n * SECTION_STEP_MM / 1000.0
+        if x < floor - 1e-9:
+            break
+        if boards(w["radius_m"] - x / 2.0, x, t * 1000.0, book)["says"] == "fine":
+            d = x
+            break
+    if d is None:
+        return None
+    k = boards(None, d, t * 1000.0, book)["count"]
+    t = d / k
+    member = replace(line, depth=d)
+    then = laminate(member, book)
+    wd = weigh(then)
+    if then["deep"]["says"] != "fine" or _key(wd) >= best:
+        return None
+    size = f"{line.width * 1000.0:.0f}x{d * 1000.0:.0f}"
+    words = (f"Make its section {size} mm (from {line.width * 1000.0:.0f}x{depth * 1000.0:.0f}), its curve and facing kept: its own {k} {'lamella' if k == 1 else 'lamellae'} of {t * 1000.0:.0f} mm "
+             f"bend to its tightest within the fine rule; {then_words(then, wd)}. {floor_words[0].upper() + floor_words[1:]}. The standing sieve has not seen it: {SLIMMER_UNSEEN}.")
+    move = {"do": "reshape", "line": line.id, "section_mm": [round(line.width * 1000.0, 1), round(d * 1000.0, 1)], "then": {"says": then["says"], **{k_: v for k_, v in wd.items() if k_ != "rank"}}, "words": words}
+    if reshape_takes_section():
+        move["command"] = f"python -m bower.table reshape {folder} {line.id} --section={size}"
+    return f"With a slimmer section, {size} mm, it would take {_takes(then)}.", move, _key(wd)
+
+
 def _keeping(line: Member, found: dict, book: Book, along: list, folder, s: Structure | None = None) -> tuple[list, list]:
     """What would take less and keep the curve: sentences for the note, and moves, each tried against this check before it is offered."""
     now = weigh(found)
@@ -375,9 +429,14 @@ def _keeping(line: Member, found: dict, book: Book, along: list, folder, s: Stru
         moves.append({"do": "reshape", "line": line.id, "anchors": anchors,  # in words only, with no command, until the table's reshape keeps each anchor's facing as given
                       "plane_normal": [round(c, 4) + 0.0 for c in normal], "moved_mm": round(_moved_mm(line, member), 1), "then": {"says": then["says"], **{k: v for k, v in w.items() if k != "rank"}},
                       "words": f"{words}: {then_words(then, w, 'the curve' if leaves else 'the same curve')}."})
+    slimmer = _slimmer(line, found, book, folder, then_words, best)
+    if slimmer is not None:
+        said.append(slimmer[0])
+        moves.append(slimmer[1])
+        best = min(best, slimmer[2])
     for way, side, standard, word in WAYS:
         w = found[way]
-        if w["says"] == "fine":
+        if w["says"] == "fine" or (way == "deep" and slimmer is not None):
             continue
         half = w["size_mm"] / 2000.0
         slim = boards(w["radius_m"] - half / 2.0, half, book.value(standard), book)

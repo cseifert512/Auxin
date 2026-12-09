@@ -161,17 +161,35 @@ def test_a_bend_no_rule_allows_is_still_no_and_hard_work_is_still_said():
     assert "Only the loosest rule in the book allows that" in _laminate_note(found, "a")["text"] and "hard work" in _laminate_note(found, "a")["text"]
 
 
-def test_a_slimmer_section_is_told_in_words_only():
+def test_a_slimmer_section_is_offered_and_the_check_then_says_what_it_said():
     book = a_book()
-    # 45 by 60 on a radius of 3.6 m: its own lamellae are 3 of 20 mm, which want 4 m; as two of 30 mm each is 2 of 15 mm, which want 3 m
+    # 45 by 60 on a radius of 3.6 m: its own lamellae are 3 of 20 mm, which want 4 m; 45 by 35 takes its own 2 of 17.5 mm, which want 3.5 m
     slender = replace(_arc(radius=3.6), width=0.045, depth=0.06)
-    note = _laminate_note(making.check(_alone(slender), book)[1], "a")
-    (slim,) = [m for m in note["moves"] if m["do"] == "slimmer"]
-    assert "command" not in slim and "two ribs of 30 mm in its depth" in slim["words"] and "2 lamellae of 15 mm" in slim["words"]
-    assert slim["words"] in note["text"] and note["moves"][-1]["do"] == "ease"
-    # 140 deep is no better as two of 70: the line's own lamellae are 23 mm either way
+    note = _laminate_note(making.check(_alone(slender), book, folder="f")[1], "a")
+    (slim,) = [m for m in note["moves"] if m.get("section_mm")]
+    assert slim["do"] == "reshape" and slim["section_mm"] == [45.0, 35.0] and [m["do"] for m in note["moves"]][-1] == "ease"
+    assert "The standing sieve has not seen it: a slimmer rib moves more: try it and read what the sieve says." in slim["words"]
+    assert "the book has no least depth for a rib, so no section under half its present depth (30 mm) is offered" in slim["words"].lower()
+    assert ("command" in slim) == making.reshape_takes_section()  # a command only once the table's reshape takes --section
+    then = [n for n in making.check(_alone(replace(slender, depth=0.035)), book)[1] if n["check"] == making.LAMINATE and "a" in n["about"]]  # no note: the bend is fine
+    found = making.laminate(replace(slender, depth=0.035), book)
+    assert found["deep"]["says"] == "fine" and making.weigh(found)["glue_lines"] == slim["then"]["glue_lines"] and slim["then"]["says"] == found["says"]
+    assert not then
+    # with the table's move there, the offer is a command
+    was = making.reshape_takes_section
+    making.reshape_takes_section = lambda: True
+    try:
+        note = _laminate_note(making.check(_alone(slender), book, folder="f")[1], "a")
+        (slim,) = [m for m in note["moves"] if m.get("section_mm")]
+        assert slim["command"] == "python -m bower.table reshape f a --section=45x35"
+    finally:
+        making.reshape_takes_section = was
+    # a book's least depth above it: no section is offered, and the two ribs are told in words
+    note = _laminate_note(making.check(_alone(slender), a_book(**{"section.least_depth_mm": 40}))[1], "a")
+    assert not [m for m in note["moves"] if m.get("section_mm")] and [m for m in note["moves"] if m["do"] == "slimmer"]
+    # 140 deep has no shallower section down to half its depth whose own lamellae bend that tight
     note = _laminate_note(making.check(_alone(_arc(radius=3.6)), book)[1], "a")
-    assert not [m for m in note["moves"] if m["do"] == "slimmer"]
+    assert not [m for m in note["moves"] if m.get("section_mm") or m["do"] == "slimmer"]
 
 
 def test_no_offer_is_given_that_the_check_would_not_then_be_better_for():
