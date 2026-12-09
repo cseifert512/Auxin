@@ -76,7 +76,13 @@ def test_lifted_further_than_near_they_do_not_meet():
     assert M.find(s) == []
     _, notes, paint = M.check(s)
     assert len(notes) == 2 and all("touches no other timber" in n["text"] and n["says"] == "unknown" for n in notes)
-    assert set(paint["X"]["says"]) == {"u"}
+    assert paint == {}  # a lone timber keeps its note and is not painted
+
+
+def test_a_lone_post_is_not_painted():
+    post = Structure("post", [straight("POST", (0.0, 0.0, 0.0), (0.0, 0.0, 2.5), (1.0, 0.0, 0.0))])
+    checks, notes, paint = M.check(post)
+    assert paint == {} and [n["says"] for n in notes] == ["unknown"] and checks[0]["lines"]["unknown"] == 1
 
 
 def test_parallel_timbers_side_by_side_run_together_over_their_length():
@@ -172,6 +178,11 @@ def test_crossed_willows_cross_once_near_two_and_a_half_metres_along_each():
     assert all(abs(e["at_m"] - 2.52) < 0.01 for e in m["between"]), m["between"]
     assert abs(m["gap_m"] + 0.22) < 1e-3  # their whole depth: they lie flush in one layer
     assert not m["ends"]
+    _, _, paint = M.check(s)
+    for rib in ("R.A", "R.B"):  # painted only around where they cross, and nothing said elsewhere
+        step, said = N.said_along(paint, rib)
+        painted = [k * step for k, word in enumerate(said) if word != "fine"]
+        assert painted and all(abs(at - 2.52) <= M.PAINT_LEAST_M for at in painted), (rib, painted)
 
 
 def test_the_grove_search_has_not_become_slow_by_an_order():

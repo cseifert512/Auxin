@@ -67,6 +67,7 @@ FINE_STEP_M = 0.02  # how far apart each line is sampled where the coarse look f
 SELF_APART = 3.0  # pieces of one line closer together along it than this many section diagonals (and NEAR_M) never meet each other. A choice of this tool
 END_REACH_M = FINE_STEP_M  # a meeting that comes this close to a line's end takes in that end. A choice of this tool
 BEND_SLACK_M = 0.005  # how far a line may bow off the straight within one coarse step and still be looked at closely: covers a bend down to a radius of about half a metre. A choice of this tool
+PAINT_LEAST_M = 0.2  # a meeting is painted over at least this length of a line, so that it can be seen. A choice of this tool
 STATED_REACH_M = 0.2  # a found meeting within this along each line of a stated one is at its place. A choice of this tool
 PIECE_M = 0.5  # how far either way of a meeting a line is taken as straight, to see whether one ends short of the other. A choice of this tool
 
@@ -618,6 +619,9 @@ def check(s: Structure, found: list | None = None, folder=None) -> tuple[list, l
             pass
 
     def heard(line_id, lo, hi, says):
+        if hi - lo < PAINT_LEAST_M:  # widened about its middle so that it can be seen
+            mid = (lo + hi) / 2.0
+            lo, hi = mid - PAINT_LEAST_M / 2.0, mid + PAINT_LEAST_M / 2.0
         said.setdefault(line_id, []).append((lo, hi, says))
         met[line_id] = N.worst([w for w in (met.get(line_id), says) if w])
 
@@ -641,7 +645,7 @@ def check(s: Structure, found: list | None = None, folder=None) -> tuple[list, l
                                 moves=[{"words": "Move the meeting to where the two timbers meet, or bring the timbers together there."}]))
             for line_id, at in ends:
                 if line_id in swept:
-                    heard(line_id, at - STATED_REACH_M, at + STATED_REACH_M, "no")
+                    heard(line_id, at, at, "no")
             continue
         m = min(here, key=lambda m: sum(abs(at - e["at_m"]) for (_, at), e in zip(ends, m["between"])))
         claimed[m["id"]] = st
@@ -680,14 +684,13 @@ def check(s: Structure, found: list | None = None, folder=None) -> tuple[list, l
         if line.id not in met:
             counts["unknown"] += 1
             notes.append(N.note(CHECK, line.id, "unknown", "It touches no other timber: it stands by its foot alone, or it is not yet joined.", moves=[{"words": "Join it to another timber, or say what holds it."}]))
-            paint[line.id] = {"step_m": round(length / steps, 5), "says": "u" * (steps + 1)}
-            continue
+            continue  # its note says so; nowhere on it is anything said, so it is not painted
         counts[met[line.id]] += 1
         letters = []
         for k in range(steps + 1):
             at = length * k / steps
             here = [w for lo, hi, w in said[line.id] if lo - length / steps / 2 <= at <= hi + length / steps / 2]
-            letters.append(N.LETTER[N.worst(here)] if here else "f")
+            letters.append(N.LETTER[N.worst(here)] if here else "f")  # f: nothing said here, the line keeps its own colour (as blender_table shows it) and any other check's word wins
         paint[line.id] = {"step_m": round(length / steps, 5), "says": "".join(letters)}
     tally = {word: sum(1 for m in found if m["word"] == word) for word in ("crossing", "touching", "running_together", "near")}
     checks = [{"id": CHECK, "asks": ASKS, "book": None, "lines": counts, "meetings": tally}] if s.lines else []

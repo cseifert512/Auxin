@@ -10,9 +10,11 @@ folders are not there; they never write to them.
 """
 from __future__ import annotations
 
+import json
 import math
 import os
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -23,12 +25,33 @@ sys.path.insert(0, str(REPO))
 
 from bower import notes as N  # noqa: E402
 from bower import standing, structure  # noqa: E402
+from bower import book as books  # noqa: E402
 from bower.book import read as read_book  # noqa: E402
 from bower.standing import Frame, StandingError  # noqa: E402
 
 RELEASES = REPO.parent / "releases"
 WILLOWS = RELEASES / "crossed-willows-v1"
 GROVE = RELEASES / "trial-grove-stop1"
+REAL_BOOK = REPO / "book" / "standing.json"  # not in git: the one test of it passes over it where it is not there
+
+
+def a_book(folder) -> Path:
+    """A book of the standing check's figures, the test's own, written in the book's form into `folder`. The closed forms hold for any figures."""
+    def figure(value, status="book"):
+        return {"value": value, "unit": "a test's", "status": status, "source": "chosen for a test", "read": True}
+
+    record = {"schema": books.SCHEMA, "name": "a test's standing", "figures": {
+        "timber.class": figure(24, "guess"), "timber.E_mean_n_per_m2": figure(11.5e9), "timber.G_mean_n_per_m2": figure(0.65e9),
+        "timber.density_kg_per_m3": figure(420), "timber.fm_k_n_per_m2": figure(24e6), "timber.km": figure(0.7), "gravity_m_per_s2": figure(9.81)}}
+    path = Path(folder) / "standing.json"
+    path.write_text(json.dumps(record), encoding="utf-8")
+    return path
+
+
+# every test, and every voice a test starts, leans on the test's own book, never on book/standing.json
+_BOOK_DIR = tempfile.mkdtemp(prefix="standing-book-")
+standing.BOOK_PATH = a_book(_BOOK_DIR)
+os.environ[standing.BOOK_DIR_VARIABLE] = _BOOK_DIR
 BOOK = read_book(standing.BOOK_PATH)
 MAT = standing.material(BOOK)
 E, G = MAT["E"], MAT["G"]
@@ -189,9 +212,13 @@ def test_loads_must_say_their_standing():
             raise AssertionError(f"{load} was not refused")
 
 
-def test_the_book():
+def test_the_real_book():
+    if not REAL_BOOK.exists():
+        print("    skipped: no book in this checkout")
+        return
+    real = read_book(REAL_BOOK)  # refused, with every fault named, where it is not well formed
     for key in standing.FIGURES:
-        figure = BOOK.get(key)
+        figure = real.get(key)
         assert figure.source and not figure.read  # nothing in it was opened: no download was allowed
         assert figure.status == ("guess" if key == "timber.class" else "book"), key
 
@@ -215,7 +242,7 @@ def test_crossed_willows_four_cases():
     assert not cases["pinned", "pinned"]["stands"] and cases["pinned", "pinned"]["how"] == "topples"
     assert cases["stiff", "fixed"]["stands"] and cases["pinned", "fixed"]["stands"]
     assert found[0]["says"] == "unknown"  # it stands in some case, and well under the strength: which says nothing more
-    assert set(paint) == {"R.A", "R.B"} and set("".join(p["says"] for p in paint.values())) <= {"u", "n"}
+    assert paint == {}  # nothing a designer can act on is said along either line, so nothing is painted
     print("    crossed-willows-v1, under its own weight:")
     for key, c in cases.items():
         if c["stands"]:
@@ -438,14 +465,21 @@ def test_the_voice_from_another_folder():
         assert run.returncode == 0 and "Traceback" not in run.stderr
         assert json.loads(run.stdout)["notes"][0]["says"] == "unknown"
     print(f"    the voice on crossed-willows-v1, process start to answer: {took:.2f} s")
-    # with no book, it says so in words
-    kept = standing.BOOK_PATH
-    try:
-        standing.BOOK_PATH = Path(elsewhere) / "standing.json"
-        out = standing.answer(WILLOWS)
-    finally:
-        standing.BOOK_PATH = kept
-    assert len(out["notes"]) == 1 and out["notes"][0]["says"] == "unknown" and "no book" in out["notes"][0]["text"]
+
+
+def test_the_voice_with_no_book():
+    import subprocess
+
+    if not WILLOWS.exists():
+        print("    passed over: no crossed-willows-v1")
+        return
+    with tempfile.TemporaryDirectory() as empty:  # the book is looked for in an empty folder: nothing is moved
+        run = subprocess.run([sys.executable, str(REPO / "bower" / "standing.py"), str(WILLOWS)], cwd=empty, capture_output=True, text=True, env={**os.environ, standing.BOOK_DIR_VARIABLE: empty})
+    assert run.returncode == 0 and not run.stderr.strip(), run.stderr
+    out = json.loads(run.stdout)
+    assert out["of"] == N.state(WILLOWS) and len(out["notes"]) == 1
+    assert out["notes"][0]["says"] == "unknown" and "no book" in out["notes"][0]["text"], out["notes"][0]
+    assert ":\\" not in run.stdout and empty not in run.stdout  # no absolute path in anything it says
 
 
 def test_the_voice_answers_at_the_table():
@@ -466,6 +500,157 @@ def test_the_voice_answers_at_the_table():
         assert found["voices"]["standing"]["answered"] is True
         mine = [n for n in found["notes"] if n["check"] == standing.CHECK]
         assert mine and mine[0]["says"] == "unknown" and set(found["paint"]) >= {"R.A", "R.B"}
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+# --- the trees, year by year ---------------------------------------------------------------
+
+GREEN = {"green_wood": {"salix-alba": {"stiffness_mpa": {"low": 5000, "high": 6000, "from": "a test's figure"}, "weight_kg_m3": None, "standing": "book", "why": "a test's figure"}}, "stems": {}}
+
+
+def test_a_stem_tied_along_a_post_lies_between_the_post_alone_and_one_section():
+    L, b, d, e, P = 3.0, 0.1, 0.06, 0.08, 1000.0  # a 100 mm post, a 60 mm stem 80 mm from its centre
+    Es, Gs = 5e9, 5e9 * G / E
+    I1, A1, I2, A2 = b**4 / 12, b * b, math.pi * d**4 / 64, math.pi * d**2 / 4
+    alone = P * L**3 / (3 * E * I1) + P * L / (KAPPA * G * A1)
+    EI = E * I1 + Es * I2 + (E * A1 * Es * A2) / (E * A1 + Es * A2) * e**2  # fully composite: plane sections across post and stem
+    one = P * L**3 / (3 * EI)
+
+    def tip(tie_m: float) -> float:
+        f = Frame()
+        count = round(L / 0.05)
+        post = straight(f, (0, 0, 0), (0, 0, L), count, (0, 1, 0), b, b, "post")
+        stem = straight(f, (e, 0, 0), (e, 0, L), count, (0, 1, 0), d, d, "stem")
+        for k in range(count):
+            f.round_beams[k + count] = (d, Es, Gs, 0.0)
+        every = round(tie_m / 0.05)
+        f.ties += [(post[k], stem[k]) for k in range(0, count + 1, every)]
+        f.push(post[-1], (P, 0.0, 0.0))
+        out = standing.solve(f, WEIGHTLESS, True, {post[0]: FIXED})
+        assert out.stands
+        return out.shifts[post[-1], 0]
+
+    loose, close = tip(1.0), tip(0.05)
+    print(f"    post alone {alone * 1000:.2f} mm; tied every 1 m {loose * 1000:.2f} mm; every 50 mm {close * 1000:.2f} mm; one section {one * 1000:.2f} mm")
+    assert alone > loose > close > one * 0.98
+    assert close < one * 1.10  # ties close together come near the composite section (the rest is shear, which the closed form leaves out)
+
+
+def test_first_frequency_of_a_cantilever():
+    L, b, h = 3.0, 0.1, 0.2
+    f = Frame()
+    idx = straight(f, (0, 0, 0), (L, 0, 0), 60, (0, 1, 0), b, h)
+    built = standing.assemble(f, MAT)
+    out = standing.solve(f, MAT, True, {idx[0]: FIXED}, built)
+    want = 3.516 / L**2 * math.sqrt(E * h * b**3 / 12 / (MAT["rho"] * b * h)) / (2 * math.pi)  # it shakes first the weak way, across its width
+    near(standing.first_frequency(out, built), want, 0.01)
+
+
+def _leaning_pair(bonded: bool = True, green=GREEN):
+    """Two posts leaning in toward each other, a willow trained up each, their tops meant to join by year 10."""
+    from bower.centreline import Anchor, BezierPath
+    from bower.member import Member
+
+    def post(name, a, b):
+        a, b = np.array(a, float), np.array(b, float)
+        third = (b - a) / 3
+        return Member(name, "primary", 0.08, 0.1, BezierPath([Anchor(tuple(a), tuple(a - third), tuple(a + third), (0.0, 1.0, 0.0)), Anchor(tuple(b), tuple(b - third), tuple(b + third), (0.0, 1.0, 0.0))]))
+
+    lines = [post("P.L", (0, 0, 0), (0.9, 0, 3)), post("P.R", (2.0, 0, 0), (1.1, 0, 3))]
+    stock = {"diameter_mm": 30, "length_m": 3.5, "age_years": 3, "standing": {"status": "given", "source": "a test"}}
+    s = structure.Structure("leaning", lines, feet=[foot("P.L", 0.0), foot("P.R", 2.0)],
+                            beds=[{"id": "bed.L", "at_m": [0.2, -0.4, 0], "radius_m": 0.3, "depth_m": 0.6}, {"id": "bed.R", "at_m": [1.8, -0.4, 0], "radius_m": 0.3, "depth_m": 0.6}],
+                            plants=[{"id": f"PL.{k}", "taxon": "salix-alba", "bed": f"bed.{k}", "climbs": [], "stock": stock, "cut": "not_cut"} for k in "LR"],
+                            phases=[{"id": "y0", "name": "Planted", "year": 0}, {"id": "y5", "name": "Year 5", "year": 5}, {"id": "y10", "name": "Year 10", "year": 10}],
+                            living_members=[{"id": f"LM.{k}", "plant": f"PL.{k}", "along": f"P.{k}", "from_m": 0.0, "to_m": None, "side": "depth+", "gap_m": 0.0, "after": None, "tie_every_m": 0.25,
+                                             "counts": {"diameter_mm": 80, "by": "y5", "standing": {"status": "given", "source": "a test"}}} for k in "LR"])
+    if bonded:
+        top = lines[0].path.length
+        s.bonds = [{"id": "BD.1", "joins": [{"living": "LM.L", "at_m": top}, {"living": "LM.R", "at_m": top}], "how": "crossed", "held_by": "tied", "bark": "left",
+                    "plan": [{"state": "held", "by": "y0"}, {"state": "tested", "by": "y10", "test": {"what": "a test"}}]}]
+    return s, standing.living(s, [], green, BOOK)
+
+
+def test_stems_joined_by_a_tested_bond():
+    s, (checks, notes) = _leaning_pair()
+    assert checks[0]["id"] == standing.LIVING and all(n["says"] == "unknown" and n["phase"] for n in notes)
+    by = {n["phase"]: n for n in notes}
+    assert "no stem counts" in by["y5"]["text"] and "upper" not in by["y5"]["figures"]  # not yet tested: solved once, for timber alone
+    low = {(c["joints"], c["feet"]): c for c in by["y10"]["figures"]["lower"]["cases"]}
+    up = {(c["joints"], c["feet"]): c for c in by["y10"]["figures"]["upper"]["cases"]}
+    assert up["stiff", "fixed"]["move_m"] < low["stiff", "fixed"]["move_m"] and by["y10"]["figures"]["upper"]["bonds"] == 1
+    assert by["y5"]["figures"]["lower"]["cases"] == by["y10"]["figures"]["lower"]["cases"]  # with no weight known, the timber alone is the same every year
+    assert "could take up to" in by["y10"]["text"] and "nothing says they will" in by["y10"]["text"] and "Hz" in by["y10"]["text"]
+    assert any(r["status"] == "guess" for r in by["y10"]["rests_on"])  # the shear share of green wood is a guess
+    print(f"    two leaning posts, year 10: {by['y10']['text']}")
+    # without the bond no stem ever counts (nothing can pass load to it): the trees add nothing in any year
+    _, (_, apart) = _leaning_pair(bonded=False)
+    assert all("no stem counts" in n["text"] for n in apart)
+
+
+def test_no_green_wood_figure():
+    blank = {"green_wood": {"salix-alba": {"stiffness_mpa": None, "weight_kg_m3": None, "standing": "book", "why": "not known"}}, "stems": {}}
+    _, (_, notes) = _leaning_pair(green=blank)
+    y10 = next(n for n in notes if n["phase"] == "y10")
+    assert "gives no stiffness for the green wood of salix-alba" in y10["text"] and "upper" not in y10["figures"]
+    _, (checks, notes) = _leaning_pair(green="it could not be run: a test")
+    assert len(notes) == 1 and "could not be asked" in notes[0]["text"] and "timber alone" in notes[0]["text"]
+
+
+def test_crossed_willows_through_the_plants_voice():
+    import shutil
+
+    if not WILLOWS.exists() or not shutil.which("node"):
+        print("    passed over: no crossed-willows-v1, or no node for the plants' voice")
+        return
+    out = standing.answer(WILLOWS)
+    assert out["paint"] == {}  # the willows' answer paints nothing: nothing along them is no
+    living = [n for n in out["notes"] if n["check"] == standing.LIVING]
+    assert [n["phase"] for n in living] == ["y0", "y3", "y5", "y10"], [n["text"] for n in living]
+    assert "upper" in living[-1]["figures"] and living[-1]["guess"] if "guess" in living[-1] else True
+    for n in living:
+        print(f"    {n['text']}")
+
+
+def _grove_with_a_stem_on_every_blade(folder: Path):
+    s = structure.read(GROVE)
+    s.name = folder.name
+    s.phases = [{"id": "y0", "name": "Planted", "year": 0}, {"id": "y5", "name": "Year 5", "year": 5}, {"id": "y10", "name": "Year 10", "year": 10}]
+    stock = {"diameter_mm": 30, "length_m": 3.5, "age_years": 3, "standing": {"status": "given", "source": "a test"}}
+    s.beds = [{"id": f"bed.{m.id}", "at_m": [*m.path.anchors[0].co[:2], 0.0], "radius_m": 0.2, "depth_m": 0.6} for m in s.lines]
+    s.plants = [{"id": f"PL.{m.id}", "taxon": "salix-alba", "bed": f"bed.{m.id}", "climbs": [], "stock": stock, "cut": "not_cut"} for m in s.lines]
+    s.living_members = [{"id": f"LM.{m.id}", "plant": f"PL.{m.id}", "along": m.id, "from_m": 0.0, "to_m": None, "side": "depth+", "gap_m": 0.0, "after": None, "tie_every_m": 0.5,
+                         "counts": {"diameter_mm": 80, "by": "y10", "standing": {"status": "given", "source": "a test"}}} for m in s.lines]
+    ids = {m.id for m in s.lines}
+    s.bonds = [{"id": f"BD.{l[:-2]}", "joins": [{"living": f"LM.{l}", "at_m": 4.86}, {"living": f"LM.{l[:-1]}2", "at_m": 4.86}], "how": "side_by_side", "held_by": "tied", "bark": "left",
+                "plan": [{"state": "held", "by": "y0"}, {"state": "tested", "by": "y10", "test": {"what": "a test"}}]} for l in sorted(ids) if l.endswith(".1") and l[:-1] + "2" in ids]
+    structure.write(s, folder, replace=True, sound=False)
+
+
+def test_the_living_voice_on_the_grove_in_time():
+    import json
+    import shutil
+    import subprocess
+
+    if not GROVE.exists():
+        print("    passed over: no trial-grove-stop1")
+        return
+    work = REPO / "work" / f"standing-grove-{os.getpid()}-{int(time.time())}"
+    work.mkdir(parents=True)
+    try:
+        _grove_with_a_stem_on_every_blade(work)
+        began = time.perf_counter()
+        run = subprocess.run([sys.executable, str(REPO / "bower" / "standing.py"), str(work)], capture_output=True, text=True)
+        took = time.perf_counter() - began
+        assert run.returncode == 0, run.stderr
+        out = json.loads(run.stdout)
+        living = [n for n in out["notes"] if n["check"] == standing.LIVING]
+        assert living and all(n["says"] == "unknown" for n in living), [n["text"] for n in out["notes"]]
+        print(f"    grove, a stem on every blade: {took:.1f} s from process start ({out['took_s']:.1f} s in the voice)")
+        for n in living:
+            print(f"      {n['text']}")
+        assert took < 10.0
     finally:
         shutil.rmtree(work, ignore_errors=True)
 

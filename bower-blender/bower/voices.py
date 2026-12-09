@@ -67,7 +67,7 @@ def _python_with(module: str) -> list:
     found = shutil.which("python") or shutil.which("python3")
     if found:
         return [found]
-    return [sys.executable, "-c", f"import sys; sys.exit('This voice needs a Python with {module}: this one ({sys.executable}) lacks it, and there is no python on PATH.')"]
+    return [sys.executable, "-c", f"import sys; sys.exit('This voice needs a Python with {module}: the one the table runs in lacks it, and there is no python on PATH.')"]
 
 
 VOICES = {
