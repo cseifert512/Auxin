@@ -1,0 +1,147 @@
+// node --test pipeline/bonds.test.mjs
+//
+// The design's bonds (Horti-code-ture/docs/LIVING_STRUCTURE_JOINS.md, build order step 4): read from a structure
+// folder, grown, and each reported against its plan. Every expected figure is the simulator's own, asked here of its
+// own functions (joinTiming, seasonsAtEnd), never a number about plants written in this file.
+
+import assert from 'node:assert/strict';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { after, test } from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { bondsReport, openSimulator, phaseCalendar } from './bonds.mjs';
+import { PLANTING_YEAR_ASSUMED, simulatorInputs } from './structure.mjs';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const willows = resolve(here, '../../releases/crossed-willows-v1');
+const S = await openSimulator();
+const { Simulation } = await import(pathToFileURL(resolve(S.dir, 'packages/core/src/sim/engine.ts')).href);
+const json = (file) => JSON.parse(readFileSync(file, 'utf8'));
+const original = json(join(willows, 'structure.json'));
+const timing = S.joinModel.joinTiming({ how: 'crossed', heldBy: 'tied', bark: 'left' }, 'salix-alba');
+
+const scratch = [];
+after(() => scratch.forEach((d) => rmSync(d, { recursive: true, force: true })));
+/** A copy of the crossed willows with its structure changed. */
+function variant(change) {
+  const dir = mkdtempSync(join(tmpdir(), 'bonds-'));
+  scratch.push(dir);
+  copyFileSync(join(willows, 'centrelines.json'), join(dir, 'centrelines.json'));
+  const s = structuredClone(original);
+  change(s);
+  writeFileSync(join(dir, 'structure.json'), JSON.stringify(s));
+  return dir;
+}
+
+test('the conversion of crossed-willows-v1 binds at BD.1\'s place with its method, and leads each stem along its member (step 4: "read the bonds from the building\'s snapshot")', async () => {
+  const { bower, plan, read } = await simulatorInputs(willows, { horti: S.planting });
+  const bond = read.structure.bonds[0];
+  // a bind at the middle of the two ends the building side worked out, in its three words, made the day the plants go in
+  assert.equal(plan.binds.length, 1);
+  const bind = plan.binds[0];
+  assert.equal(bind.id, 'BD.1');
+  assert.deepEqual(bind.plants, ['PL.A', 'PL.B']);
+  bind.at.forEach((c, i) => assert.ok(Math.abs(c - (bond.ends_m[0][i] + bond.ends_m[1][i]) / 2) < 1e-4));
+  assert.deepEqual([bind.how, bind.heldBy, bind.bark], [bond.how, bond.held_by, bond.bark]);
+  assert.equal(bind.year, PLANTING_YEAR_ASSUMED);
+  assert.equal(bind.date, S.planting.PLANTING_DAY);
+  // each plant in its bed, trained along the line its living member follows, going in with its stock's length
+  for (const m of read.structure.living_members) {
+    const p = plan.plants.find((x) => x.plantId === m.plant);
+    const given = read.structure.plants.find((x) => x.id === m.plant);
+    assert.equal(p.stationId, given.bed);
+    assert.deepEqual(p.train.along, [m.along]);
+    assert.equal(p.stock.lengthM, given.stock.length_m);
+  }
+  // the lines as members, the beds as stations
+  assert.deepEqual(bower.members.map((m) => m.id), read.centrelines.members.map((m) => m.id));
+  assert.deepEqual(bower.stations.map((s) => s.id), read.structure.beds.map((b) => b.id));
+
+  // grown: each stem is laid along its own member and no other, and the bind is made on the planting day
+  const design = S.description.readBower(bower, 'converted');
+  const library = S.load.loadGrowable(resolve(S.dir, 'species'), { band: null });
+  const sim = new Simulation(S.planting.plantingOn(design.bower, S.planting.parsePlantingPlan(plan), { taxa: library, plantingYear: PLANTING_YEAR_ASSUMED, years: 2 })).runUntil(`${PLANTING_YEAR_ASSUMED + 1}-12-31`);
+  for (const m of read.structure.living_members) {
+    const leader = [...sim.axes.values()].find((a) => a.plantId === m.plant && a.role === 'leader' && a.parent === null);
+    const hosts = new Set(leader.runs.map((r) => design.bower.graph.edges.get(r.edgeId).host.id));
+    assert.deepEqual([...hosts], [m.along]);
+  }
+  assert.equal(sim.joins.joins[0].id, 'BD.1');
+  assert.equal(sim.calendar.dateOf(sim.joins.joins[0].day).iso, `${PLANTING_YEAR_ASSUMED}-${S.planting.PLANTING_DAY}`);
+});
+
+test('the report gives a line for each step of BD.1\'s plan, its predicted state as a band against the plan (step 4: "report each bond\'s predicted state as a band against its plan")', async () => {
+  const { report, text } = await bondsReport(willows, { sim: S });
+  const bd = report.bonds.find((b) => b.id === 'BD.1');
+  const [held, over, tested] = bd.steps;
+  // held by y0: bound the day the plants go in
+  assert.equal(held.verdict, 'on_time');
+  assert.equal(held.reached.as_modelled, 0);
+  // grown over by y5: each end of the join's seasons, counted from a bind made before the first season's growth
+  assert.equal(over.state, 'grown_over');
+  assert.equal(over.year, 5);
+  assert.equal(over.reached.low, S.joinModel.seasonsAtEnd(timing, 'low').grown_over);
+  assert.equal(over.reached.high, S.joinModel.seasonsAtEnd(timing, 'high').grown_over);
+  assert.equal(over.verdict, 'on_time');
+  assert.match(over.words, /^planned grown over by year 5 \(y5\); predicted grown over by year \d+ to \d+ \(\d+ as modelled\), so on time in every case where it takes\. Whether it takes at all is a provisional share/);
+  // tested by y10: the simulator does not predict tests, and says what it does predict by then
+  assert.equal(tested.verdict, 'not_predicted');
+  assert.match(tested.words, /^planned tested by year 10 \(y10\): the simulator does not predict tests\. Where it takes, it predicts grown over by year/);
+  // it leads with what is provisional and with the assumed planting year
+  assert.match(text.split('\n')[2], /^Read this first\. .* provisional design assumptions: nobody has measured them/);
+  assert.match(text, new RegExp(`Planted in ${PLANTING_YEAR_ASSUMED}: assumed`));
+  // the stems against what the structure counts on, every figure the runs' own
+  const a = report.members.find((m) => m.id === 'LM.A');
+  const atCount = a.byYear.find((y) => y.year === a.counts.year);
+  const foot = report.parting.find((p) => p.about === 'LM.A' && p.where === 'at the foot');
+  assert.equal(foot?.verdict ?? 'met', atCount.foot.high < a.counts.mm ? 'short' : atCount.foot.low < a.counts.mm ? 'depends' : 'met');
+  assert.match(text, /BD\.1, tested by year 10: the simulator does not predict a test/);
+});
+
+test('a bond planned too early is reported as running behind in every case (step 4: "where the plan and the prediction part")', async () => {
+  // grown over by y1, held only by y1: bound on the winter visit before the second season, it cannot be grown over until that season ends
+  const early = variant((s) => {
+    s.phases = [{ id: 'y0', name: 'Planted', year: 0 }, { id: 'y1', name: 'Year 1', year: 1 }, ...s.phases.filter((p) => p.year > 1)];
+    s.bonds[0].plan = [{ state: 'held', by: 'y1' }, { state: 'grown_over', by: 'y1' }];
+  });
+  const { report, text } = await bondsReport(early, { sim: S });
+  const over = report.bonds[0].steps.find((s) => s.state === 'grown_over');
+  assert.equal(over.verdict, 'behind');
+  assert.ok(Object.values(over.reached).every((y) => y > 1));
+  assert.match(over.words, /so running behind in every case/);
+  assert.match(text, /WHERE THE PLAN AND THE PREDICTION PART\n(.*\n)*  BD\.1, grown over by year 1: running behind in every case/);
+  // held from planting, grown over by y1 is on time only at the quick end of the seasons, and the report says so
+  const tight = variant((s) => {
+    s.phases = [{ id: 'y0', name: 'Planted', year: 0 }, { id: 'y1', name: 'Year 1', year: 1 }, ...s.phases.filter((p) => p.year > 1)];
+    s.bonds[0].plan = [{ state: 'held', by: 'y0' }, { state: 'grown_over', by: 'y1' }];
+  });
+  const t = (await bondsReport(tight, { sim: S })).report.bonds[0].steps.find((s) => s.state === 'grown_over');
+  assert.equal(t.verdict, S.joinModel.seasonsAtEnd(timing, 'low').grown_over <= 1 ? 'depends' : 'behind');
+});
+
+test('a bond of a stem to timber is reported as not grown yet, and why (LIVING_STRUCTURE_JOINS.md, "The techniques": stem to timber is later)', async () => {
+  const timber = variant((s) => {
+    s.bonds.push({ id: 'BD.2', joins: [{ living: 'LM.A', at_m: 1.0 }, { line: 'R.B', at_m: 1.0 }], how: 'side_by_side', held_by: 'screwed', bark: 'left', plan: [{ state: 'held', by: 'y0' }, { state: 'grown_over', by: 'y5' }] });
+  });
+  const { plan } = await simulatorInputs(timber, { horti: S.planting });
+  assert.deepEqual(plan.binds.map((b) => b.id), ['BD.1']);
+  const { report, text } = await bondsReport(timber, { sim: S });
+  const bd2 = report.bonds.find((b) => b.id === 'BD.2');
+  assert.equal(bd2.grown, false);
+  assert.deepEqual(bd2.steps, []);
+  assert.match(bd2.notGrown, /stem held to timber\. The simulator joins stems to stems only: a stem to timber is "later"/);
+  assert.match(text, /BD\.2: .*\n.*\n  NOT GROWN YET: one end is the line R\.B/);
+  assert.ok(report.parting.some((p) => p.about === 'BD.2' && p.what === 'not grown'));
+  // and BD.1 is reported as before
+  assert.equal(report.bonds.find((b) => b.id === 'BD.1').steps.find((s) => s.state === 'grown_over').verdict, 'on_time');
+});
+
+test('phase year n is read on the planting day n years on, after n growing seasons', () => {
+  const cal = phaseCalendar(2030, '03-12');
+  assert.equal(cal.dayOf(0), '2030-03-12');
+  assert.equal(cal.phaseOf('2030-03-12'), 0);
+  assert.equal(cal.phaseOf('2030-10-01'), 1); // a state begun at the end of the first season's growth
+  assert.equal(cal.phaseOf('2031-02-01'), 1); // a bind on the winter visit after one season
+  assert.equal(cal.phaseOf('2031-10-01'), 2);
+});

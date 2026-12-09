@@ -245,7 +245,7 @@ export class Simulation {
       pendingLaterals: [],
       pendingWhips: [],
       pendingRegrowth: [],
-      training: { tieToTimber: p.tieToTimber ?? false, by: p.tieToTimber ? 'planting' : null, extent: p.train?.extent ?? DEFAULT_TRAINING.extent, stemsLedUp: p.train?.stemsLedUp ?? DEFAULT_TRAINING.stemsLedUp },
+      training: { tieToTimber: p.tieToTimber ?? false, by: p.tieToTimber ? 'planting' : null, extent: p.train?.extent ?? DEFAULT_TRAINING.extent, stemsLedUp: p.train?.stemsLedUp ?? DEFAULT_TRAINING.stemsLedUp, ...(p.train?.along ? { along: p.train.along } : {}) },
       summerPrunedYear: null,
       seasonStarted: null,
       budding: null,
@@ -266,9 +266,9 @@ export class Simulation {
     this.noteGenericShoot(plant);
     this.noteGenericSideShoot(plant);
     this.noteGenericLeaf(plant);
-    // the plant arrives as a cane already some way up
+    // the plant arrives as a cane already some way up: the stock the planting names, or the cane its model assumes
     const cane = this.newTrunkStem(plant, 0);
-    if (cane) this.advance(plant, cane, param(model, 'architecture.nurseryCaneM'));
+    if (cane) this.advance(plant, cane, p.stockLengthM ?? param(model, 'architecture.nurseryCaneM'));
   }
 
   /**
@@ -979,6 +979,11 @@ export class Simulation {
       if (axis.intent === 'tier' && Math.abs(dy) < 0.06) cost -= param(model, 'routing.tierBonus');
       if (axis.intent === 'riser' && dy > 0.02) cost -= param(model, 'routing.riserBonus');
       if (led) {
+        // a stem trained along named members and cables is led along them and nothing else
+        if (plant.training.along && !plant.training.along.includes(edge.host.id)) {
+          refuse('off the members it is trained along');
+          continue;
+        }
         // The route still to go decides, and the plant's own leanings only between ways of the same length. A way that
         // dips is taken if it is the shortest: the gardener is leading the stem, it is not finding its own way.
         const onward = led.get(graph.otherEnd(edge, nodeId));
@@ -1039,7 +1044,8 @@ export class Simulation {
     const lead = best.toGoM === null ? '' : `; led by the gardener the shortest way up that has room, ${best.toGoM.toFixed(1)} m of route from the top`;
     this.note(tied ? 'tied' : 'route_chosen', plant, axis, `at ${nodeId} took ${edge.id} (${what}, ${slope}, ${best.n} stem${best.n === 1 ? '' : 's'} already on it), ${how}${lead}`);
 
-    if (axis.intent === 'riser' && graph.nodes.get(toNode)!.position.z > this.topZ * 0.985) axis.intent = 'tier';
+    // arrived: at the top of the support, or for a stem trained along named members, at their far end
+    if (axis.intent === 'riser' && (plant.training.along ? led?.get(toNode) === 0 : graph.nodes.get(toNode)!.position.z > this.topZ * 0.985)) axis.intent = 'tier';
     // A shoot drops its preference by chance at each node: a plant finding its own way. A main stem that a gardener is
     // leading up is kept on its way until it has arrived. (The chance is drawn all the same, so that being led moves
     // nothing else the plant decides.)
@@ -1068,6 +1074,7 @@ export class Simulation {
     const { model } = this.taxon(plant);
     // keyed by what the plant holds by: a tree's way up is every stretch a gardener can tie it to, as a rose's is
     const mechanism = this.holdOf(plant)!;
+    if (plant.training.along) return this.wayAlong(plant, mechanism, model);
     let way = this.waysToTop.get(mechanism);
     if (!way) {
       const { graph } = this.scenario.bower;
@@ -1076,6 +1083,30 @@ export class Simulation {
       const reached = graph.reach(tops, { allow: (edge) => assessAttachment(mechanism, edge, limit).outcome !== 'impossible' });
       way = new Map([...reached].map(([id, r]) => [id, r.distance]));
       this.waysToTop.set(mechanism, way);
+    }
+    return way;
+  }
+
+  /**
+   * For a plant whose stems are trained along named members and cables (`TrainingPlan.along`): how much route lies
+   * between each node on them and their far end, along them alone. The far end is the node on them farthest from the
+   * plant's root station by that route, so a stem trained along a rib from its foot is led to the rib's other end, and
+   * one trained along an arch over the crown and down. `plantingOn` has checked that the station leads on to them.
+   */
+  private wayAlong(plant: Plant, mechanism: RouteHold, model: GrowthModel): Map<string, number> {
+    const along = plant.training.along!;
+    const key = `${plant.id}|${along.join(',')}`;
+    let way = this.waysToTop.get(key);
+    if (!way) {
+      const { graph } = this.scenario.bower;
+      const limit = model.params['attachment.maxGraspDiameterMm'];
+      const allow = (edge: SupportEdge) => along.includes(edge.host.id) && assessAttachment(mechanism, edge, limit).outcome !== 'impossible';
+      const station = this.scenario.bower.rootStations.find((s) => s.id === plant.stationId)!;
+      const fromBed = graph.reach(station.entryNodeIds, { allow });
+      const far = Math.max(...[...fromBed.values()].map((r) => r.distance));
+      const ends = [...fromBed].filter(([, r]) => r.distance > far - 1e-6).map(([id]) => id);
+      way = new Map([...graph.reach(ends, { allow })].map(([id, r]) => [id, r.distance]));
+      this.waysToTop.set(key, way);
     }
     return way;
   }
@@ -2578,7 +2609,8 @@ export class Simulation {
 
     switch (e.type) {
       case 'train_leader': {
-        const plan: TrainingPlan = { extent: e.train?.extent ?? plant.training.extent, stemsLedUp: e.train?.stemsLedUp ?? plant.training.stemsLedUp };
+        const along = e.train?.along ?? plant.training.along;
+        const plan: TrainingPlan = { extent: e.train?.extent ?? plant.training.extent, stemsLedUp: e.train?.stemsLedUp ?? plant.training.stemsLedUp, ...(along ? { along } : {}) };
         plant.training = { tieToTimber: e.tieToTimber, by: e.tieToTimber ? e.id : null, ...plan };
         let resumed = 0;
         if (e.tieToTimber) {

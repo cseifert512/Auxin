@@ -26,6 +26,7 @@ npm run sensitivity -- joins examples/crossed-rods.bower.json examples/crossed-r
 npm run viewer:dev              # viewer on http://localhost:5193
 npm run viewer:build            # static build of the viewer
 npm run portrait -- <taxon-id>  # stills of one plant of a taxon on the specimen frame, and a contact sheet, in out/portraits/
+npm run portrait -- <taxon-id> --bower <file> --planting <file> --date <YYYY-MM-DD> --cam x,y,z,tx,ty,tz   # one still of a design from elsewhere (copied to out/examples/)
 npm run prototype:audit         # prototype interference audit
 npm run prototype:assumptions   # prototype behaviour baseline
 ```

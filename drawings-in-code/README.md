@@ -299,6 +299,51 @@ library has no rule or no figure, the answer is unknown and says what is missing
 second and needs no `npm install`: without `Horti-code-ture/node_modules` the taxon files are read as plain
 JSON, and with it the library's own readers check them.
 
+## The design's bonds
+
+```bash
+npm run bonds -- ../releases/crossed-willows-v1        # -> scenes/crossed-willows-v1/bonds/
+npm run bonds -- <structure folder> --planting-year=2030 --seed=8 --no-drawing
+npm run test:bonds                                      # its tests (node --test)
+```
+
+The building side plans a bond between two trained stems as a ladder of states by phase (held by y0, grown over
+by y5, tested by y10); the plant simulator predicts the states a bind passes through. This sets the two side by
+side, for any structure folder (`bower-blender`, README, "Trees trained along the timber"), and is step 4 of the
+plant side's note on joins (`../Horti-code-ture/docs/LIVING_STRUCTURE_JOINS.md`).
+
+`pipeline/structure.mjs` turns the folder into the simulator's two inputs, adding nothing to the building: each
+line a member, each cable a cable, each bed a station; each plant in its bed, going in with its stock's length
+(`stock.lengthM`); each living member the plant's main stem, led along its line from the bed to the line's far end
+(`train.along`); each bond between two stems a bind at the middle of its two `ends_m`, in its own three words, made
+on the planting day if its plan holds it from y0, else on the winter visit before its phase. A bond with one end on
+a line (a stem held to timber) is not grown, and the report says why: the simulator joins stems to stems only, and
+a stem to timber is "later" in the note. What the simulator cannot take (a stem's gap off its face, a run along part
+of a line, the stock's thickness, a cut such as pollarding) is listed under the report.
+
+`pipeline/bonds.mjs` grows the planting in the join sensitivity's seven runs (`../Horti-code-ture`,
+`sim/join-sensitivity.ts`) and in two more at the ends of the growth models' extension, then writes, in `bonds.txt`
+and `bonds.json`:
+
+- first, that join timings and the share of joins that take are provisional and unmeasured, and the planting year,
+  which the structure does not give: 2027 unless `--planting-year=` says otherwise, stated in every output. Phase
+  year n is read on the planting day n years on, after n growing seasons;
+- for each step of each bond's plan, the planned state and phase and the predicted one: the phase each timing
+  reaches the planned state (every join at the low end of its seasons, its own draw, the high end), whether it
+  takes at all, and the state at the step's phase. On time in every case, running behind in every case, or on time
+  only in some timings. A test is not predicted, and the report says what is predicted by then;
+- each living member's thickness at each phase, at its plant's foot and at each of its bonds, against the
+  structure's `counts` (which does not say where along the stem it is meant), with the gap and angle the building
+  side worked out;
+- where the plan and the prediction part, in a few lines.
+
+It also draws `plan-and-prediction.png` (`pipeline/bonds-chart.py`, Python with PIL): each bond's planned ladder in
+black against the predicted band in grey, each stem's thickness by year against its count, red where they part.
+`bonds-<id>.png` sets that beside two stills of the grown structure at the phase where the bond's plan and
+prediction part (or its grown-over step), taken by the plant viewer (`npm run portrait -- <taxon> --bower <file>
+--planting <file>`, which plants in 2027; the still is dated in that calendar). The stills draw the simulator's
+stems, which lie on whichever face of a rib it chooses, not the face the structure names.
+
 ## What is where
 
 - `pipeline/convert.mjs` writes the simulator's input from a snapshot, and adds what the building model does not

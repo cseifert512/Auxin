@@ -1,0 +1,51 @@
+{
+ "schemaVersion": 1,
+ "name": "the plants of crossed-willows-v1, planted in 2027 (assumed)",
+ "plants": [
+  {
+   "plantId": "PL.A",
+   "taxonId": "salix-alba",
+   "stationId": "bed.A",
+   "train": {
+    "along": [
+     "R.A"
+    ]
+   },
+   "stock": {
+    "lengthM": 3.5
+   }
+  },
+  {
+   "plantId": "PL.B",
+   "taxonId": "salix-alba",
+   "stationId": "bed.B",
+   "train": {
+    "along": [
+     "R.B"
+    ]
+   },
+   "stock": {
+    "lengthM": 3.5
+   }
+  }
+ ],
+ "binds": [
+  {
+   "id": "BD.1",
+   "plants": [
+    "PL.A",
+    "PL.B"
+   ],
+   "at": [
+    1.2,
+    -0.14,
+    2.2096
+   ],
+   "how": "crossed",
+   "heldBy": "tied",
+   "bark": "left",
+   "year": 2027,
+   "date": "03-12"
+  }
+ ]
+}

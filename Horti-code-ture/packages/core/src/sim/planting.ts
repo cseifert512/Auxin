@@ -50,8 +50,15 @@ export const plantingPlanSchema = z.strictObject({
           .strictObject({
             extent: z.union([z.strictObject({ to: z.literal('top_of_support') }), z.strictObject({ to: z.literal('height'), heightM: z.number().positive() })]).optional(),
             stemsLedUp: z.enum(STEMS_LED_UP).optional(),
+            /**
+             * Members and cables of the Bower, by id, that the main stems set to make height are led along, and no
+             * others: from the plant's station to their far end (`TrainingPlan.along`). The station must lead on to one.
+             */
+            along: z.array(z.string().min(1)).min(1).optional(),
           })
           .optional(),
+        /** What goes in the ground, where the plan says: the length of stem the plant is bought with, m. A buying decision. */
+        stock: z.strictObject({ lengthM: z.number().positive() }).optional(),
       }),
     )
     .min(1),
@@ -272,7 +279,28 @@ export interface PlantingOptions {
   site?: Site;
 }
 
-/** A scenario from a Bower and a planting plan. Perennials go in on 12 March, annuals on 20 May. */
+/** The day of the year perennials go in, MM-DD: a gardener's choice of a spring planting, not a figure about plants. */
+export const PLANTING_DAY = '03-12';
+/** The day of the year annuals go in, MM-DD, after the frosts: a gardener's choice. */
+export const ANNUAL_PLANTING_DAY = '05-20';
+
+/**
+ * Refuse a plant trained along members and cables the Bower does not have, or that its station does not lead on to:
+ * a stem is led from where it is rooted.
+ */
+function checkAlong(bower: Bower, plan: PlantingPlan, p: PlantingPlan['plants'][number]): void {
+  const along = p.train?.along;
+  if (!along) return;
+  const where = `planting plan "${plan.name}", plant "${p.plantId}"`;
+  const hosts = new Set([...bower.graph.edges.values()].map((e) => e.host.id));
+  const missing = along.filter((id) => !hosts.has(id));
+  if (missing.length) throw new Error(`${where}: it is trained along ${missing.join(', ')}, which ${bower.name} has no member or cable called`);
+  const station = bower.rootStations.find((s) => s.id === p.stationId)!;
+  const leads = station.entryNodeIds.some((n) => bower.graph.edgesAt(n).some((e) => along.includes(e.host.id)));
+  if (!leads) throw new Error(`${where}: its station "${p.stationId}" leads on to ${station.entryNodeIds.join(', ') || 'nothing'}, which is on none of ${along.join(', ')}: a stem is led along them from where it is rooted`);
+}
+
+/** A scenario from a Bower and a planting plan. Perennials go in on `PLANTING_DAY`, annuals on `ANNUAL_PLANTING_DAY`. */
 export function plantingOn(bower: Bower, plan: PlantingPlan, options: PlantingOptions): Scenario {
   const { taxa, plantingYear = 2027, years = 12, seed = 7, care = 'trained', viewpoints = [], site } = options;
   const seen = new Set<string>();
@@ -287,8 +315,9 @@ export function plantingOn(bower: Bower, plan: PlantingPlan, options: PlantingOp
       throw new Error(`planting plan "${plan.name}": ${bower.name} has no root station "${p.stationId}". It has: ${bower.rootStations.map((s) => s.id).join(', ')}`);
     }
     const annual = taxon.profile.ukCultivation === 'annual_replant';
-    const train: Partial<TrainingPlan> = { ...(p.train?.extent ? { extent: p.train.extent } : {}), ...(p.train?.stemsLedUp ? { stemsLedUp: p.train.stemsLedUp } : {}) };
-    plantings.push({ plantId: p.plantId, taxonId: p.taxonId, stationId: p.stationId, date: `${plantingYear}-${annual ? '05-20' : '03-12'}`, tieToTimber: care === 'trained', ...(p.train ? { train } : {}) });
+    checkAlong(bower, plan, p);
+    const train: Partial<TrainingPlan> = { ...(p.train?.extent ? { extent: p.train.extent } : {}), ...(p.train?.stemsLedUp ? { stemsLedUp: p.train.stemsLedUp } : {}), ...(p.train?.along ? { along: p.train.along } : {}) };
+    plantings.push({ plantId: p.plantId, taxonId: p.taxonId, stationId: p.stationId, date: `${plantingYear}-${annual ? ANNUAL_PLANTING_DAY : PLANTING_DAY}`, tieToTimber: care === 'trained', ...(p.train ? { train } : {}), ...(p.stock ? { stockLengthM: p.stock.lengthM } : {}) });
     if (care !== 'trained') continue;
     const routine = MODELLED_ROUTINE[p.taxonId];
     if (routine) events.push(...routineEvents(routine, p.plantId, plantingYear, years, taxon.model));

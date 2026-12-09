@@ -1,0 +1,41 @@
+THE DESIGN'S BONDS: crossed-willows-v1
+
+Read this first. How soon a join grows over, merges its wood and shares a ring, and the share of joins that take at all, are provisional design assumptions: nobody has measured them for any tree (Horti-code-ture packages/core/src/sim/join-model.ts). Every predicted state below rests on them. It is given as a band, between every join at the low end of its chosen seasons and every join at the high end, with the join's own draw between; not as a forecast.
+Planted in 2027: assumed (the default of npm run bonds: the structure gives no planting date; change it with --planting-year=). Phase years count growing seasons after planting, and phase year n is read on 03/12 (month/day) of 2027 + n, after that many seasons' growth.
+Grown by the plant simulator (Horti-code-ture, last changed 6a99c00 2026-12-08), seed 7, the gardener's care, to 2036-12-31: seven runs at the ends of the join assumptions and two at the ends of the growth models' extension.
+
+BD.1: LM.A at 2.52 m along it and LM.B at 2.52 m along it; crossed, tied, bark left
+  the building side's figures, worked out from the given geometry: 0 mm between the barks, crossing at 74 degrees.
+  made in the run: PL.A (white willow) and PL.B (white willow) bound on 2027-03-12, over stems of 3 and 3 mm (the stock is given as 30 mm: see what the simulator was not given).
+  the figures the join runs on, each a provisional design assumption: growing seasons from the bind to grown over 1 to 3, to merged wood 2 to 4, to a shared ring 3 to 6; the share that takes 0.8 (a provisional design assumption).
+  planned held by year 0 (y0); predicted bound in year 0 (on 2027-03-12), so on time in every case.
+  planned grown over by year 5 (y5); predicted grown over by year 1 to 3 (2 as modelled), so on time in every case where it takes. Whether it takes at all is a provisional share (0.8, chosen between 0.5 and 0.95): if it does not, it parts in year 2, and is never grown over.
+  planned tested by year 10 (y10): the simulator does not predict tests. Where it takes, it predicts grown over by year 1 to 3 (2 as modelled), merged wood by year 2 to 4 (3 as modelled), a shared ring by year 3 to 6 (4 as modelled); at year 10, a shared ring in every timing; parted if it does not take.
+  state at each phase (low / as modelled / high timing; if it does not take): year 0: held / held / held; held | year 3: a shared ring / merged wood / grown over; parted | year 5: a shared ring / a shared ring / merged wood; parted | year 10: a shared ring / a shared ring / a shared ring; parted
+
+STEMS: how thick, against what the structure counts on
+  The structure does not say where along a stem its count is meant, so each is given at the foot (the plant's thickest main stem on its own roots) and at each of its bonds. A band runs from the lowest to the highest of the runs at the ends of the growth models' extension and of the join assumptions; a single figure is one that none of them moves, which says the figures it rests on have no range, not that it is known.
+  LM.A: PL.A (white willow) along R.A. How a stem thickens is a provisional design assumption in its growth model, so every predicted thickness is too.
+    counts on 80 mm by y10 (year 10): given, a target, given at the table by hand; nobody has sized it.
+    year 0: goes in as stock 30 mm thick (given); the simulator has it 3 mm at its bonds on the day.
+    year 3: at the foot 38 mm; at BD.1 21 mm.
+    year 5: at the foot 49 mm; at BD.1 27 mm.
+    year 10: at the foot 69 mm; at BD.1 38 mm.   <- counts on 80 mm
+  LM.B: PL.B (white willow) along R.B. How a stem thickens is a provisional design assumption in its growth model, so every predicted thickness is too.
+    counts on 80 mm by y10 (year 10): given, a target, given at the table by hand; nobody has sized it.
+    year 0: goes in as stock 30 mm thick (given); the simulator has it 3 mm at its bonds on the day.
+    year 3: at the foot 38 mm; at BD.1 21 mm.
+    year 5: at the foot 49 mm; at BD.1 27 mm.
+    year 10: at the foot 69 mm; at BD.1 38 mm.   <- counts on 80 mm
+
+WHERE THE PLAN AND THE PREDICTION PART
+  BD.1, tested by year 10: the simulator does not predict a test; at year 10 it predicts a shared ring in every timing; parted if it does not take.
+  LM.A, 80 mm by year 10, at the foot: 69 mm predicted, short in every run. The simulator starts the stem thinner than its 30 mm stock, so this leans short.
+  LM.A, 80 mm by year 10, at BD.1: 38 mm predicted, short in every run. The simulator starts the stem thinner than its 30 mm stock, so this leans short.
+  LM.B, 80 mm by year 10, at the foot: 69 mm predicted, short in every run. The simulator starts the stem thinner than its 30 mm stock, so this leans short.
+  LM.B, 80 mm by year 10, at BD.1: 38 mm predicted, short in every run. The simulator starts the stem thinner than its 30 mm stock, so this leans short.
+
+WHAT THE SIMULATOR WAS NOT GIVEN
+  PL.A goes in as stock 30 mm thick: the simulator takes the stock's length and not its thickness, and thickens the stem from its own model from the day it goes in, so every thickness it predicts starts thinner than the stock.
+  LM.B stands 30 mm off its face; the simulator lays a stem on the face, so the gap is not grown (the bond's place is the middle of its two ends).
+  PL.B goes in as stock 30 mm thick: the simulator takes the stock's length and not its thickness, and thickens the stem from its own model from the day it goes in, so every thickness it predicts starts thinner than the stock.

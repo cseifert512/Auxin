@@ -1,0 +1,486 @@
+// The design's bonds: read from a structure folder, grown, and each reported against its plan.
+//   npm run bonds -- <structure folder> [--planting-year=2027] [--seed=7] [--out=<folder>] [--no-drawing]
+// Reads  <structure folder>/structure.json and centrelines.json (a frozen snapshot in ../releases, or a working copy)
+// Writes scenes/<structure name>/bonds/  bower.json, planting.json   what the simulator was given
+//                                        bonds.txt, bonds.json      the report: a line for each step of each bond's plan
+//                                        plan-and-prediction.png    a chart of each bond's plan against its predicted band
+//                                        still-*.png, bonds-<id>.png   the grown structure at a bond's phase, beside the chart
+//
+// Horti-code-ture/docs/LIVING_STRUCTURE_JOINS.md, build order step 4. The building side plans each bond as a ladder of
+// states by phase (held by y0, grown over by y5, tested by y10); the plant simulator predicts the states a bind passes
+// through, on provisional timings. This sets the two side by side:
+//
+//   for each step of each bond's plan  the planned state and phase, and the predicted state at that phase's year as a
+//                                      band: every join at the low end of its seasons, on its own draw, at the high
+//                                      end; and whether it takes at all
+//   for each living member             its thickness at each phase, at its foot and at its bonds, as a band between the
+//                                      low and the high end of the growth models' extension, against the `counts` the
+//                                      structure gives
+//
+// and says plainly where the plan and the prediction part. Nothing about plants is written here: every figure is the
+// simulator's or the structure's, and is said with its standing.
+
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join, resolve, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { PLANTING_YEAR_ASSUMED, phaseYears, simulatorInputs } from './structure.mjs';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = resolve(here, '..');
+
+/** The simulator's modules this reads, from the Horti-code-ture folder beside this one or HORTI_DIR. */
+export async function openSimulator(dir = process.env.HORTI_DIR ?? resolve(root, '../Horti-code-ture')) {
+  const core = (file) => import(pathToFileURL(resolve(dir, 'packages/core/src', file)).href);
+  const [planting, description, load, joinSens, growthSens, joinModel] = await Promise.all([
+    core('sim/planting.ts'),
+    core('bower/description.ts'),
+    core('node/load-taxa.ts'),
+    core('sim/join-sensitivity.ts'),
+    core('sim/growth-sensitivity.ts'),
+    core('sim/join-model.ts'),
+  ]);
+  return { dir, planting, description, load, joinSens, growthSens, joinModel };
+}
+
+// --- reading the runs ------------------------------------------------------------------------
+
+const WORDS = { planned: 'planned', held: 'held', grown_over: 'grown over', merged_wood: 'merged wood', shared_ring: 'a shared ring', parted: 'parted', tested: 'tested', none: 'not yet bound' };
+const RANK = { held: 1, grown_over: 2, merged_wood: 3, shared_ring: 4 };
+const AHEAD = ['grown_over', 'merged_wood', 'shared_ring'];
+
+/**
+ * The calendar of phases. Phase year n is n growing seasons after planting, read on the day of the year the plants
+ * went in, n years on: in the dormant season, after the n-th season's growth and before the next. Phase 0 is the
+ * planting day itself.
+ */
+export function phaseCalendar(plantingYear, plantingDay) {
+  const dayOf = (n) => `${plantingYear + n}-${plantingDay}`;
+  /** The first phase by which a date has come. */
+  const phaseOf = (iso) => {
+    const y = Number(iso.slice(0, 4));
+    return Math.max(0, y - plantingYear + (iso.slice(5) > plantingDay ? 1 : 0));
+  };
+  return { dayOf, phaseOf, plantingYear, plantingDay };
+}
+
+/** A join's state on a day, in one run: the last of its states to have begun by then, or `none` before it is made. */
+export function stateOn(read, iso) {
+  if (!read?.made || read.made > iso) return 'none';
+  const begun = read.states.filter((s) => !s.forestalled && s.date <= iso);
+  return begun.length ? begun[begun.length - 1].state : 'none';
+}
+
+/** The day a join would reach a state were it to take, in one run; null where it is never made. */
+function dayIfTakes(read, state) {
+  if (!read?.made) return null;
+  if (state === 'held') return read.made;
+  return read.ifTakes?.[state] ?? null;
+}
+
+const span = (xs) => {
+  const lo = Math.min(...xs);
+  const hi = Math.max(...xs);
+  return lo === hi ? `${lo}` : `${lo} to ${hi}`;
+};
+
+/**
+ * One step of a bond's plan against the runs. `runs` are the join sensitivity's, by id. Gives the predicted state at
+ * the step's phase in each run, the phase each timing reaches the planned state, and the verdict.
+ */
+export function stepAgainstRuns(step, phase, runs, joinId, cal, share) {
+  const read = (id) => runs[id]?.joins.find((j) => j.joinId === joinId) ?? null;
+  const mid = read('as_modelled');
+  const day = cal.dayOf(phase);
+  const at = { low: stateOn(read('seasons_low'), day), as_modelled: stateOn(mid, day), high: stateOn(read('seasons_high'), day), takes: stateOn(read('takes'), day), parts: stateOn(read('parts'), day) };
+  const out = { state: step.state, by: step.by, year: phase, at, verdict: null, reached: null, words: '' };
+  const planned = `planned ${WORDS[step.state]} by year ${phase} (${step.by})`;
+  const partsYear = (() => {
+    const p = read('parts')?.states.find((s) => s.state === 'parted' && !s.forestalled);
+    return p ? cal.phaseOf(p.date) : null;
+  })();
+  const takesWords = `Whether it takes at all is a provisional share (${share.value}, chosen between ${share.range[0]} and ${share.range[1]}): ${mid?.takes === false ? 'on its own draw it does not take, and' : 'if it does not,'} it parts in year ${partsYear ?? '?'}`;
+
+  if (step.state === 'planned') {
+    out.verdict = 'nothing_to_predict';
+    out.words = `${planned}: drawn only, so there is nothing to predict.`;
+    return out;
+  }
+  if (step.state === 'tested') {
+    out.verdict = 'not_predicted';
+    const reach = AHEAD.map((s) => {
+      const ys = ['seasons_low', 'as_modelled', 'seasons_high'].map((id) => dayIfTakes(read(id), s)).filter(Boolean).map(cal.phaseOf);
+      return ys.length ? `${WORDS[s]} by year ${span([ys[0], ys[2] ?? ys.at(-1)])} (${ys[1]} as modelled)` : null;
+    }).filter(Boolean);
+    out.words = `${planned}: the simulator does not predict tests. Where it takes, it predicts ${reach.join(', ')}; at year ${phase}, ${bandWords(at)}.`;
+    return out;
+  }
+  if (step.state === 'parted') {
+    out.verdict = 'not_predicted';
+    out.words = `${planned}: the simulator parts a join only where it does not take, or where a cut takes a stem. At year ${phase}, ${bandWords(at)}. ${takesWords}.`;
+    return out;
+  }
+  // held, grown_over: when each timing reaches it, were the join to take
+  const timings = ['seasons_low', 'as_modelled', 'seasons_high'].map((id) => dayIfTakes(read(id), step.state));
+  if (timings.some((d) => d === null)) {
+    out.verdict = 'behind';
+    out.words = `${planned}; never bound in the run: the two stems did not come within reach of the place by the end of it. So running behind in every case.`;
+    return out;
+  }
+  const years = timings.map(cal.phaseOf);
+  out.reached = { low: years[0], as_modelled: years[1], high: years[2] };
+  const early = Math.min(...years);
+  const late = Math.max(...years);
+  out.verdict = late <= phase ? 'on_time' : early > phase ? 'behind' : 'depends';
+  const when = step.state === 'held' ? `bound in year ${years[1]} (on ${timings[1]})` : `${WORDS[step.state]} by year ${span([early, late])} (${years[1]} as modelled)`;
+  const so =
+    out.verdict === 'on_time'
+      ? `on time in every case${step.state === 'held' ? '' : ' where it takes'}`
+      : out.verdict === 'behind'
+        ? 'running behind in every case'
+        : `on time only if joins are as quick as ${years.filter((y) => y <= phase).length === 1 ? 'the low end of their seasons' : 'as modelled'}; behind at the high end`;
+  out.words = `${planned}; predicted ${when}, so ${so}.${step.state === 'held' ? '' : ` ${takesWords}, and is never ${WORDS[step.state]}.`}`;
+  return out;
+}
+
+/** A state at a phase across the timings, in words. */
+function bandWords(at) {
+  const t = [at.low, at.as_modelled, at.high];
+  const same = t.every((s) => s === t[0]);
+  const timing = same ? `${WORDS[t[0]]} in every timing` : `${WORDS[at.low]} at the low end of the seasons, ${WORDS[at.as_modelled]} as modelled, ${WORDS[at.high]} at the high end`;
+  return `${timing}; ${at.parts === 'parted' ? 'parted' : WORDS[at.parts]} if it does not take`;
+}
+
+// --- the report -------------------------------------------------------------------------------
+
+const r0 = (x) => Math.round(x);
+const r1 = (x) => Math.round(x * 10) / 10;
+
+/** Grow a structure folder's bonds and set each against its plan. */
+export async function bondsReport(folder, { plantingYear = PLANTING_YEAR_ASSUMED, seed = 7, sim = null, onRun = () => {} } = {}) {
+  const S = sim ?? (await openSimulator());
+  const inputs = await simulatorInputs(folder, { plantingYear, horti: S.planting });
+  const { structure } = inputs.read;
+  const cal = phaseCalendar(plantingYear, S.planting.PLANTING_DAY);
+  const years = phaseYears(structure);
+  const bonds = inputs.bonds;
+  const living = structure.living_members ?? [];
+  const phaseOfId = (id) => years.get(id);
+  const asked = [...bonds.flatMap((b) => (b.bond.plan ?? []).map((s) => phaseOfId(s.by))), ...living.map((m) => phaseOfId(m.counts?.by)).filter((y) => y !== undefined), ...(structure.phases ?? []).map((p) => p.year)];
+  const lastPhase = Math.max(1, ...asked);
+  const until = `${plantingYear + lastPhase - 1}-12-31`;
+
+  const design = S.description.readBower(inputs.bower, `${structure.name} (converted)`);
+  const plan = S.planting.parsePlantingPlan(inputs.plan, `${structure.name} planting (converted)`);
+  const library = S.load.loadGrowable(resolve(S.dir, 'species'), { band: null });
+  const make = (taxa) => S.planting.plantingOn(design.bower, plan, { taxa, plantingYear, years: lastPhase, seed });
+
+  // the join assumptions at the ends of their ranges, and the growth models at the ends of theirs
+  const joins = S.joinSens.joinSensitivity(make, library, until, undefined, (r) => onRun(`join run: ${r.label}`));
+  const runs = Object.fromEntries(joins.runs.map((r) => [r.id, r]));
+  const asModelled = S.joinSens.JOIN_SETTINGS.filter((s) => s.id === 'as_modelled');
+  const growth = {};
+  for (const end of ['low', 'high']) {
+    const g = S.joinSens.joinSensitivity(make, S.growthSens.taxaAtBandEnd(library, end), until, asModelled, () => onRun(`growth run: every plant at the ${end} end of its extension`));
+    growth[end] = g.runs[0] ?? null;
+  }
+  growth.as_modelled = runs.as_modelled ?? null;
+
+  const plants = new Map((structure.plants ?? []).map((p) => [p.id, p]));
+  const taxonName = (id) => {
+    const t = library.get(id);
+    return t ? (t.profile.names.common?.[0]?.toLowerCase() ?? t.profile.names.label) : id;
+  };
+  const thickeningStanding = (taxonId) => {
+    const t = library.get(taxonId);
+    const st = [...new Set(Object.entries(t?.model.params ?? {}).filter(([k]) => k.startsWith('thickening.')).map(([, v]) => v.status))];
+    return st.length ? st.join(', ') : 'unknown';
+  };
+
+  // each bond
+  const bondRows = bonds.map((b) => {
+    const { bond } = b;
+    const row = { id: bond.id, ends: bond.joins, how: bond.how, heldBy: bond.held_by, bark: bond.bark, gapMm: bond.gap_mm ?? null, gapUnknown: bond.gap_unknown ?? null, angleDeg: bond.angle_deg ?? null, grown: b.grown };
+    if (!b.grown) return { ...row, notGrown: b.notGrown, steps: [] };
+    const way = { how: bond.how ?? 'crossed', heldBy: bond.held_by ?? 'tied', bark: bond.bark ?? 'left' };
+    const timing = S.joinModel.joinTiming(way, plants.get(b.plants[0])?.taxon);
+    const share = { value: timing.shareTaken.value, range: timing.shareTaken.range, status: timing.shareTaken.status };
+    const seasonsTo = Object.fromEntries(AHEAD.map((s) => [s, { value: timing.seasonsTo[s].value, status: timing.seasonsTo[s].status }]));
+    const mid = runs.as_modelled?.joins.find((j) => j.joinId === bond.id);
+    const steps = (bond.plan ?? []).map((step) => stepAgainstRuns(step, phaseOfId(step.by), runs, bond.id, cal, share));
+    const byPhase = (structure.phases ?? []).map((p) => {
+      const day = cal.dayOf(p.year);
+      const st = (id) => stateOn(runs[id]?.joins.find((j) => j.joinId === bond.id), day);
+      return { phase: p.id, year: p.year, low: st('seasons_low'), as_modelled: st('as_modelled'), high: st('seasons_high'), parts: st('parts') };
+    });
+    // the phase year each state begins in, were the join to take, at each end of the seasons and on its own draw
+    const reached = Object.fromEntries(
+      ['held', ...AHEAD].map((state) => {
+        const at = (id) => {
+          const d = dayIfTakes(runs[id]?.joins.find((j) => j.joinId === bond.id), state);
+          return d ? cal.phaseOf(d) : null;
+        };
+        return [state, { low: at('seasons_low'), as_modelled: at('as_modelled'), high: at('seasons_high') }];
+      }),
+    );
+    return { ...row, plants: b.plants, at: b.at, made: mid?.made ?? null, madeMm: mid?.madeMm ?? null, takes: mid?.takes ?? null, share, seasonsTo, steps, byPhase, reached };
+  });
+
+  // each living member's thickness by phase: at its plant's foot, and at each bond it is an end of
+  const footAt = (run, plantId, year) => run?.joins.flatMap((j) => j.footByYear).find((y) => y.year === year)?.foot.find((f) => f.plantId === plantId)?.mm ?? null;
+  const girthAt = (run, joinId, end, year) => run?.joins.find((j) => j.joinId === joinId)?.girth.find((g) => g.year === year)?.mm[end] ?? null;
+  const band = (get) => {
+    const g = { low: get(growth.low), as_modelled: get(growth.as_modelled), high: get(growth.high) };
+    const joinsBand = joins.runs.map(get).filter((x) => x !== null);
+    return { ...g, joinRuns: joinsBand.length ? [Math.min(...joinsBand), Math.max(...joinsBand)] : null };
+  };
+  const memberRows = living.map((m) => {
+    const plant = plants.get(m.plant);
+    const ofBonds = bondRows.filter((b) => b.grown && b.ends.some((e) => e.living === m.id)).map((b) => ({ id: b.id, end: b.ends.findIndex((e) => e.living === m.id) }));
+    const phases = (structure.phases ?? []).map((p) => {
+      if (p.year === 0) return { phase: p.id, year: 0, foot: null, bonds: [] };
+      const year = plantingYear + p.year - 1;
+      return { phase: p.id, year: p.year, foot: band((run) => footAt(run, m.plant, year)), bonds: ofBonds.map((o) => ({ id: o.id, ...band((run) => girthAt(run, o.id, o.end, year)) })) };
+    });
+    const byYear = Array.from({ length: lastPhase }, (_, i) => i + 1).map((n) => {
+      const year = plantingYear + n - 1;
+      return { year: n, foot: band((run) => footAt(run, m.plant, year)), bonds: ofBonds.map((o) => ({ id: o.id, ...band((run) => girthAt(run, o.id, o.end, year)) })) };
+    });
+    const counts = m.counts ? { mm: m.counts.diameter_mm, by: m.counts.by, year: phaseOfId(m.counts.by), standing: m.counts.standing } : null;
+    return { id: m.id, plant: m.plant, taxon: plant?.taxon, along: m.along, stock: plant?.stock ?? null, counts, thickeningStanding: thickeningStanding(plant?.taxon), bonds: ofBonds, phases, byYear, madeMm: ofBonds.map((o) => bondRows.find((b) => b.id === o.id)?.madeMm?.[o.end] ?? null) };
+  });
+
+  const report = {
+    schema: 'drawings-in-code.bonds/1',
+    structure: structure.name,
+    folder: relativeTo(folder),
+    plantingYear,
+    plantingYearStanding: { status: 'assumed', source: plantingYear === PLANTING_YEAR_ASSUMED ? `the default of npm run bonds: the structure gives no planting date` : 'given on the command line: the structure gives no planting date' },
+    plantingDay: S.planting.PLANTING_DAY,
+    seed,
+    until,
+    simulator: simulatorCommit(S.dir),
+    conversionNotes: inputs.notes,
+    bonds: bondRows,
+    members: memberRows,
+    names: Object.fromEntries([...plants.values()].map((p) => [p.id, taxonName(p.taxon)])),
+  };
+  report.parting = partings(report);
+  return { report, text: formatBonds(report), inputs };
+}
+
+/** A folder as it is named from the top of the repository, where it is in it. */
+function relativeTo(folder) {
+  const top = resolve(root, '..');
+  const rel = folder.startsWith(top) ? folder.slice(top.length + 1) : folder;
+  return rel.split(sep).join('/');
+}
+
+function simulatorCommit(dir) {
+  try {
+    return execFileSync('git', ['-C', dir, 'log', '-1', '--format=%h %cs', '--', '.'], { encoding: 'utf8' }).trim();
+  } catch {
+    return 'unknown';
+  }
+}
+
+/** Where the plan and the prediction part: every step not on time in every case, and every thickness short of its count. */
+export function partings(report) {
+  const out = [];
+  for (const b of report.bonds) {
+    if (!b.grown) {
+      out.push({ about: b.id, what: 'not grown', words: `${b.id} is not grown: ${b.notGrown.split('. ')[0]}.` });
+      continue;
+    }
+    for (const s of b.steps) {
+      if (s.verdict === 'on_time' || s.verdict === 'nothing_to_predict') continue;
+      const lead =
+        s.verdict === 'behind'
+          ? `running behind in every case: ${WORDS[s.state]} by year ${span(Object.values(s.reached ?? {}))} at the soonest and the latest`
+          : s.verdict === 'depends'
+            ? `on time only in some timings: ${WORDS[s.state]} by year ${span(Object.values(s.reached ?? {}))}`
+            : `the simulator does not predict a ${s.state === 'tested' ? 'test' : 'parting that is planned'}; at year ${s.year} it predicts ${bandWords(s.at)}`;
+      out.push({ about: b.id, step: s.state, year: s.year, verdict: s.verdict, words: `${b.id}, ${WORDS[s.state]} by year ${s.year}: ${lead}.` });
+    }
+    if (b.takes === false) out.push({ about: b.id, verdict: 'parts', words: `${b.id}: on its own draw the join does not take, and parts.` });
+  }
+  for (const m of report.members) {
+    if (!m.counts || !m.counts.year) continue;
+    const at = m.phases.find((p) => p.year === m.counts.year);
+    if (!at) continue;
+    const places = [{ where: 'at the foot', b: at.foot }, ...at.bonds.map((o) => ({ where: `at ${o.id}`, b: o }))];
+    for (const { where, b } of places) {
+      const xs = [b.low, b.as_modelled, b.high, ...(b.joinRuns ?? [])].filter((x) => x !== null);
+      if (!xs.length) continue;
+      const hi = Math.max(...xs);
+      const lo = Math.min(...xs);
+      const thin = m.stock?.diameter_mm && m.madeMm.some((x) => x !== null && x < m.stock.diameter_mm) ? ` The simulator starts the stem thinner than its ${m.stock.diameter_mm} mm stock, so this leans short.` : '';
+      if (hi < m.counts.mm) out.push({ about: m.id, verdict: 'short', where, words: `${m.id}, ${m.counts.mm} mm by year ${m.counts.year}, ${where}: ${mmBand(b)} predicted, short in every run.${thin}` });
+      else if (lo < m.counts.mm) out.push({ about: m.id, verdict: 'depends', where, words: `${m.id}, ${m.counts.mm} mm by year ${m.counts.year}, ${where}: ${mmBand(b)} predicted, reached only in some runs.` });
+    }
+  }
+  return out;
+}
+
+/** A thickness band in words: one figure where nothing moves it, else low to high with the run as modelled. */
+const mmBand = (b) => {
+  if (!b || b.as_modelled === null) return 'not standing';
+  const g = [b.low, b.as_modelled, b.high, ...(b.joinRuns ?? [])].filter((x) => x !== null);
+  const lo = r0(Math.min(...g));
+  const hi = r0(Math.max(...g));
+  return lo === hi ? `${lo} mm` : `${lo} to ${hi} mm (${r0(b.as_modelled)} as modelled)`;
+};
+
+/** The library's evidence statuses in words (Horti-code-ture vocab.ts EVIDENCE_STATUS). */
+const STATUS = { provisional_design_assumption: 'a provisional design assumption', measured: 'measured', calibrated: 'fitted to measurements', peer_reviewed: 'from a peer-reviewed study', published_plant_profile: 'from a published plant profile', unknown: 'unknown', given: 'given', assumed: 'assumed' };
+const status = (s) => s.split(', ').map((x) => STATUS[x] ?? x).join(', ');
+
+/** The report in words. */
+export function formatBonds(r) {
+  const o = [];
+  o.push(`THE DESIGN'S BONDS: ${r.structure}`);
+  o.push('');
+  o.push('Read this first. How soon a join grows over, merges its wood and shares a ring, and the share of joins that take at all, are provisional design assumptions: nobody has measured them for any tree (Horti-code-ture packages/core/src/sim/join-model.ts). Every predicted state below rests on them. It is given as a band, between every join at the low end of its chosen seasons and every join at the high end, with the join\'s own draw between; not as a forecast.');
+  o.push(`Planted in ${r.plantingYear}: assumed (${r.plantingYearStanding.source}; change it with --planting-year=). Phase years count growing seasons after planting, and phase year n is read on ${r.plantingDay.replace('-', '/')} (month/day) of ${r.plantingYear} + n, after that many seasons' growth.`);
+  o.push(`Grown by the plant simulator (Horti-code-ture, last changed ${r.simulator}), seed ${r.seed}, the gardener's care, to ${r.until}: seven runs at the ends of the join assumptions and two at the ends of the growth models' extension.`);
+  for (const b of r.bonds) {
+    o.push('');
+    const ends = b.ends.map((e) => (e.living ? `${e.living} at ${e.at_m.toFixed(2)} m along it` : `the line ${e.line} at ${e.at_m.toFixed(2)} m along it`)).join(' and ');
+    o.push(`${b.id}: ${ends}; ${[b.how, b.heldBy, b.bark && `bark ${b.bark}`].filter(Boolean).join(', ')}`);
+    const gap = b.gapMm === null ? `gap unknown (${b.gapUnknown ?? 'not worked out'})` : `${r0(b.gapMm)} mm between the barks`;
+    o.push(`  the building side's figures, worked out from the given geometry: ${gap}, crossing at ${b.angleDeg === null ? 'an angle not worked out' : `${r1(b.angleDeg)} degrees`}.`);
+    if (!b.grown) {
+      o.push(`  NOT GROWN YET: ${b.notGrown}`);
+      continue;
+    }
+    const names = b.plants.map((p) => `${p} (${r.names[p]})`).join(' and ');
+    const stock = b.plants.map((p) => r.members.find((m) => m.plant === p)?.stock?.diameter_mm).filter(Boolean);
+    o.push(`  made in the run: ${names} bound ${b.made ? `on ${b.made}` : 'never'}${b.madeMm ? `, over stems of ${b.madeMm.map(r0).join(' and ')} mm` : ''}${stock.length ? ` (the stock is given as ${[...new Set(stock)].join(' and ')} mm: see what the simulator was not given)` : ''}.`);
+    o.push(`  the figures the join runs on, each ${status(b.seasonsTo.grown_over.status)}: growing seasons from the bind to grown over ${b.seasonsTo.grown_over.value.join(' to ')}, to merged wood ${b.seasonsTo.merged_wood.value.join(' to ')}, to a shared ring ${b.seasonsTo.shared_ring.value.join(' to ')}; the share that takes ${b.share.value} (${status(b.share.status)}).`);
+    for (const s of b.steps) o.push(`  ${s.words}`);
+    o.push(`  state at each phase (low / as modelled / high timing; if it does not take): ${b.byPhase.map((p) => `year ${p.year}: ${WORDS[p.low]} / ${WORDS[p.as_modelled]} / ${WORDS[p.high]}; ${WORDS[p.parts]}`).join(' | ')}`);
+  }
+  o.push('');
+  o.push('STEMS: how thick, against what the structure counts on');
+  o.push('  The structure does not say where along a stem its count is meant, so each is given at the foot (the plant\'s thickest main stem on its own roots) and at each of its bonds. A band runs from the lowest to the highest of the runs at the ends of the growth models\' extension and of the join assumptions; a single figure is one that none of them moves, which says the figures it rests on have no range, not that it is known.');
+  for (const m of r.members) {
+    o.push(`  ${m.id}: ${m.plant} (${r.names[m.plant]}) along ${m.along}. How a stem thickens is ${status(m.thickeningStanding)} in its growth model, so every predicted thickness is too.`);
+    if (m.counts) o.push(`    counts on ${m.counts.mm} mm by ${m.counts.by} (year ${m.counts.year}): ${status(m.counts.standing?.status ?? 'no standing')}, ${m.counts.standing?.source ?? ''}.`);
+    if (m.stock?.diameter_mm) o.push(`    year 0: goes in as stock ${m.stock.diameter_mm} mm thick (${status(m.stock.standing?.status ?? 'no standing')}); the simulator has it ${m.madeMm.filter((x) => x !== null).map(r0).join(' and ') || 'not measured'} mm at its bonds on the day.`);
+    for (const p of m.phases.filter((x) => x.year > 0)) {
+      const atBonds = p.bonds.map((o2) => `at ${o2.id} ${mmBand(o2)}`).join('; ');
+      const mark = m.counts && p.year === m.counts.year ? `   <- counts on ${m.counts.mm} mm` : '';
+      o.push(`    year ${p.year}: at the foot ${mmBand(p.foot)}${atBonds ? `; ${atBonds}` : ''}.${mark}`);
+    }
+  }
+  o.push('');
+  o.push('WHERE THE PLAN AND THE PREDICTION PART');
+  if (!r.parting.length) o.push('  Nowhere: every step is on time in every case where the joins take, and every count is met.');
+  for (const p of r.parting) o.push(`  ${p.words}`);
+  if (r.conversionNotes.length) {
+    o.push('');
+    o.push('WHAT THE SIMULATOR WAS NOT GIVEN');
+    for (const n of r.conversionNotes) o.push(`  ${n}.`);
+  }
+  return o.join('\n');
+}
+
+// --- the drawing ------------------------------------------------------------------------------
+
+/** The year the viewer plants in (Horti-code-ture packages/viewer/src/plant/grow.ts PLANTING_YEAR), read from its source. */
+function viewerPlantingYear(dir) {
+  const text = readFileSync(resolve(dir, 'packages/viewer/src/plant/grow.ts'), 'utf8');
+  const m = /export const PLANTING_YEAR = (\d{4});/.exec(text);
+  if (!m) throw new Error('the viewer no longer says the year it plants in as PLANTING_YEAR');
+  return Number(m[1]);
+}
+
+/** The phase a bond is drawn at: the first step where plan and prediction part, or its grown-over step, or its last. */
+export function drawnStep(bond) {
+  const steps = bond.steps.filter((s) => s.state !== 'planned');
+  return steps.find((s) => s.verdict !== 'on_time') ?? steps.find((s) => s.state === 'grown_over') ?? steps.at(-1) ?? null;
+}
+
+/** Core frame (x east, y north, z up) to the viewer's three.js frame: (x, z, -y). */
+const three = ([x, y, z]) => [x, z, -y];
+
+/** Stills of the grown structure at each bond's drawn phase, and the chart beside them. */
+async function draw(report, inputs, out, S, log) {
+  const name = report.structure;
+  const viewerYear = viewerPlantingYear(S.dir);
+  const drawnPlan = await (await import('./structure.mjs')).plantingOf(inputs.read, { plantingYear: viewerYear, horti: S.planting });
+  // the viewer is handed its own copy, planted in its year; the portrait script copies it where the viewer reads examples
+  const handed = mkdtempSync(join(tmpdir(), 'bonds-drawn-'));
+  const bowerFile = join(handed, `${name}.bower.json`);
+  const plantingFile = join(handed, `${name}.planting.json`);
+  writeFileSync(bowerFile, `${JSON.stringify(inputs.bower, null, 1)}\n`);
+  writeFileSync(plantingFile, `${JSON.stringify(drawnPlan.plan, null, 1)}\n`);
+  const stills = [];
+  for (const b of report.bonds.filter((x) => x.grown)) {
+    const step = drawnStep(b);
+    if (!step) continue;
+    const date = `${viewerYear + step.year}-${report.plantingDay}`;
+    const front = inputs.read.structure.views?.find((v) => v.projection === 'persp');
+    const at = b.at;
+    const shots = [
+      ...(front ? [{ id: 'view', cam: [...three(front.location_m), ...three(front.target_m)] }] : []),
+      // close on the bond, from the side the view stands on, a little above
+      { id: 'close', cam: (() => {
+        const eye = front ? front.location_m : [at[0], at[1] - 3, at[2]];
+        const d = [eye[0] - at[0], eye[1] - at[1], eye[2] - at[2]];
+        const n = Math.hypot(...d);
+        const near = [at[0] + (d[0] / n) * 1.6, at[1] + (d[1] / n) * 1.6, at[2] + (d[2] / n) * 1.6 + 0.3];
+        return [...three(near), ...three(at)];
+      })() },
+    ];
+    for (const shot of shots) {
+      const file = `still-${b.id}-${shot.id}`;
+      const args = ['packages/viewer/scripts/portrait.ts', inputs.plan.plants[0].taxonId, '--bower', bowerFile, '--planting', plantingFile, '--date', date, '--years', String(Math.max(1, step.year + 1)), '--cam', shot.cam.map((v) => v.toFixed(3)).join(','), '--name', file, '--out', out];
+      log(`still of ${b.id} at year ${step.year} (${date} in the viewer, which plants in ${viewerYear}), ${shot.id}`);
+      const r = spawnSync(process.execPath, args, { cwd: S.dir, encoding: 'utf8' });
+      if (r.status !== 0) {
+        log(`  the still was not made: ${(r.stderr || r.stdout).trim().split('\n').slice(-3).join(' ')}`);
+        continue;
+      }
+      stills.push({ bond: b.id, step: step.state, year: step.year, shot: shot.id, date, viewerPlantingYear: viewerYear, file: `${file}.png` });
+    }
+  }
+  return stills;
+}
+
+function chart(out, report, stills, log) {
+  const py = process.env.PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3');
+  const r = spawnSync(py, [join(here, 'bonds-chart.py'), join(out, 'bonds.json'), out], { encoding: 'utf8' });
+  if (r.status !== 0) log(`the chart was not made (${py} with PIL is needed): ${(r.stderr || '').trim().split('\n').slice(-2).join(' ')}`);
+  else for (const line of r.stdout.trim().split('\n')) if (line) log(`written: ${line}`);
+}
+
+// --- the command ------------------------------------------------------------------------------
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const options = Object.fromEntries(process.argv.slice(2).filter((a) => a.startsWith('--')).map((a) => [a.slice(2).split('=')[0], a.split('=').slice(1).join('=') || true]));
+  const given = process.argv.slice(2).find((a) => !a.startsWith('--'));
+  if (!given) {
+    console.error('usage: npm run bonds -- <structure folder> [--planting-year=2027] [--seed=7] [--out=<folder>] [--no-drawing]');
+    process.exit(2);
+  }
+  const folder = resolve(process.env.INIT_CWD ?? process.cwd(), given);
+  if (!existsSync(join(folder, 'structure.json'))) throw new Error(`${folder} has no structure.json: name a structure folder (a snapshot in ../releases, or a working copy at the table)`);
+  const plantingYear = options['planting-year'] ? Number(options['planting-year']) : PLANTING_YEAR_ASSUMED;
+  const seed = options.seed ? Number(options.seed) : 7;
+  const S = await openSimulator();
+  const log = (s) => console.error(s);
+  const t0 = performance.now();
+  const { report, text, inputs } = await bondsReport(folder, { plantingYear, seed, sim: S, onRun: (s) => log(`  ${((performance.now() - t0) / 1000).toFixed(0)} s  ${s}`) });
+  const out = resolve(root, options.out ?? join('scenes', basename(report.structure), 'bonds'));
+  mkdirSync(out, { recursive: true });
+  writeFileSync(join(out, 'bower.json'), `${JSON.stringify(inputs.bower, null, 1)}\n`);
+  writeFileSync(join(out, 'planting.json'), `${JSON.stringify(inputs.plan, null, 1)}\n`);
+  writeFileSync(join(out, 'bonds.txt'), `${text}\n`);
+  const stills = options['no-drawing'] ? [] : await draw(report, inputs, out, S, log);
+  writeFileSync(join(out, 'bonds.json'), `${JSON.stringify({ ...report, stills }, null, 1)}\n`);
+  if (!options['no-drawing']) chart(out, report, stills, log);
+  console.log(text);
+  console.log(`\nwritten: ${out}`);
+}

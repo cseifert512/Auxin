@@ -7,6 +7,9 @@
 //                       one still of an example's planting (examples/<name>.bower.json and .planting.json) on a day,
 //                       from a camera (three.js frame) or framing the whole planting; the taxon is the one whose look
 //                       the viewer loads
+//   npm run portrait -- <taxonId> --bower <file> --planting <file> --date <YYYY-MM-DD> [--cam ...] [--name <file>] [--out ...]
+//                       the same for a design that is not one of the examples: the two files are copied to
+//                       out/examples/<name of the bower file>.bower.json and .planting.json, where the viewer finds them
 //   npm run portrait -- --index        write the contact sheet again from what is there
 //   npm run portrait -- --stop-server  stop the viewer this script started on that port
 //
@@ -20,7 +23,7 @@
 // reported as failed, so a picture taken too soon is never mistaken for the plant.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { inflateSync } from 'node:zlib';
 import { type Growable, parseGrowthModel, parseTaxon, readBower, toRenderData } from '@horti/core';
 import { type Care, growPlanting } from '../src/plant/grow.ts';
@@ -59,7 +62,11 @@ const only = option('only', SPECIMEN_VIEWS.join(','))
   .split(',')
   .map((v) => v.trim())
   .filter((v): v is SpecimenView => (SPECIMEN_VIEWS as readonly string[]).includes(v));
-const example = option('example', '');
+const bowerFile = option('bower', '');
+const plantingFile = option('planting', '');
+if (!!bowerFile !== !!plantingFile) throw new Error('--bower and --planting go together: the structure and what is planted on it');
+// a design from elsewhere is drawn as an example: its two files copied where the viewer looks for examples (out/, not in git)
+const example = bowerFile ? copyExample(bowerFile, plantingFile) : option('example', '');
 const exampleDate = option('date', '');
 const exampleCam = option('cam', '');
 const exampleName = option('name', '');
@@ -68,6 +75,17 @@ const stopServer = flag('stop-server');
 const taxonId = args.find((a) => !a.startsWith('--'));
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const pidFile = join(out, `.viewer-${port}.pid`);
+
+/** Copy a design's two files to out/examples/, under the name of its structure file; return that name. */
+function copyExample(bower: string, planting: string): string {
+  const name = basename(bower).replace(/(\.bower)?\.json$/, '');
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) throw new Error(`--bower ${bower}: name the file with letters, digits, dots and dashes, as <name>.bower.json`);
+  const dir = join(ROOT, 'out', 'examples');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, `${name}.bower.json`), readFileSync(resolve(bower), 'utf8'));
+  writeFileSync(join(dir, `${name}.planting.json`), readFileSync(resolve(planting), 'utf8'));
+  return name;
+}
 
 // ---- the contact sheet ---------------------------------------------------------------------------
 interface Still {

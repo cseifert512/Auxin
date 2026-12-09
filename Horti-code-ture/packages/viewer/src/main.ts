@@ -10,8 +10,12 @@ import { type Bower, Calendar, Timber, DEFAULT_SITE, type DesignReport, type Exp
 import yardBower from '../../../examples/arbour-in-a-yard.bower.json?raw';
 import arbourPlanting from '../../../examples/arbour.planting.json?raw';
 import specimenFrame from '../../../examples/specimen-frame.bower.json?raw';
-/** Every example's files, by path, for ?specimen=<taxonId>&example=<name>. */
-const EXAMPLE_FILES = import.meta.glob('../../../examples/*.json', { eager: true, query: '?raw', import: 'default' }) as Record<string, string>;
+/**
+ * Every example's files, by path, for ?specimen=<taxonId>&example=<name>: those under examples/, and those a caller of
+ * `npm run portrait -- --bower <file> --planting <file>` has put in out/examples/ (output, not in git) to draw a design
+ * that is not one of this repository's.
+ */
+const EXAMPLE_FILES = import.meta.glob(['../../../examples/*.json', '../../../out/examples/*.json'], { eager: true, query: '?raw', import: 'default' }) as Record<string, string>;
 import { ARBOUR_EXAMPLE, DesignDesk, type DesignFile, type OpenedDesign } from './design/open.ts';
 import { MAX_YEARS, MIN_YEARS, type PickerChoice, encodePicks, pickerShell, planFromPicks, plantingFileName, plantingFileText, readPickerAddress, stationsOf, structureFileName, structureFileText, taxaOffered, writePickerAddress } from './design/picker.ts';
 import { type ReachView, type StationField, materials, reachView, routeInfo, stationField } from './overlay/model.ts';
@@ -1447,7 +1451,7 @@ function openSpecimen(request: SpecimenRequest): void {
   if (!SPECIES_IDS.includes(id)) return refuseSpecimen(`There is no taxon "${id}" under species/.\n\nThe taxa are:\n${SPECIES_IDS.join('\n')}`);
   if (lookFault(id)) return refuseSpecimen(`The look of ${id} could not be loaded.\n\npackages/viewer/src/plant/taxa/${id}.ts:\n${lookFault(id)}`);
   const example = request.example;
-  const exampleText = (kind: 'bower' | 'planting') => EXAMPLE_FILES[`../../../examples/${example}.${kind}.json`];
+  const exampleText = (kind: 'bower' | 'planting') => EXAMPLE_FILES[`../../../examples/${example}.${kind}.json`] ?? EXAMPLE_FILES[`../../../out/examples/${example}.${kind}.json`];
   if (example !== null && (!exampleText('bower') || !exampleText('planting'))) return refuseSpecimen(`There is no example "${example}" with both files under examples/ (${example}.bower.json and ${example}.planting.json).`);
   const files =
     example !== null

@@ -32,3 +32,7 @@ exports/deck/.again/
 
 # the still the live drawing opens on: made by npm run live
 studio/public/
+
+# stills made by `npm run bonds` from a grown run; the report and its chart beside them are kept
+scenes/*/bonds/still-*.png
+scenes/*/bonds/bonds-*.png

@@ -66,6 +66,12 @@ export interface JoinRead {
   atJoin: { year: number; mm: [number, number] } | null;
   /** Diameter at the foot of each plant of the join at the end, mm: its thickest main stem on its own roots; null where it has none. */
   foot: { plantId: string; mm: number | null }[];
+  /** Diameter of each stem at the join on the day it was made, mm; null where it was never made. */
+  madeMm: [number, number] | null;
+  /** Diameter of each stem at the join at each year's end it stood, mm. */
+  girth: { year: number; mm: [number, number] }[];
+  /** Diameter at the foot of each plant of the join at each year's end of the run, mm, as `foot`. */
+  footByYear: { year: number; foot: { plantId: string; mm: number | null }[] }[];
 }
 
 export interface CutRead {
@@ -106,24 +112,45 @@ function scheduleOf(j: Join): { state: JoinState; day: number; forestalled: bool
   return out;
 }
 
-function read(sim: Simulation, setting: JoinRunSetting): JoinRun {
+/** A plant's diameter at the foot now, mm: its thickest main stem on its own roots; null where it has none. */
+function footOf(sim: Simulation, plantId: string): number | null {
+  const plant = sim.plants.get(plantId);
+  if (!plant || plant.status !== 'alive') return null;
+  const feet = plant.axisIds
+    .map((id) => sim.axes.get(id)!)
+    .filter((a) => a.parent === null && a.removedDay === null && a.alive > 0 && a.removedDayAt[0] === null)
+    .map((a) => 2 * a.radiusMm[0]!);
+  return feet.length ? Math.max(...feet) : null;
+}
+
+const bindsOf = (sim: Simulation) => sim.scenario.events.flatMap((e) => (e.type === 'bind' ? [{ id: e.bind.id, plants: e.bind.plants }] : []));
+
+/** Run to `until` a year at a time, keeping each bound plant's diameter at the foot at each year's end. */
+function runByYear(sim: Simulation, until: string): Map<string, JoinRead['footByYear']> {
+  const plants = [...new Set(bindsOf(sim).flatMap((b) => b.plants))];
+  const out = new Map(plants.map((p) => [p, [] as JoinRead['footByYear']]));
+  const first = sim.calendar.dateOf(0).year;
+  const last = Number(until.slice(0, 4));
+  for (let year = first; year <= last; year++) {
+    const end = `${year}-12-31`;
+    sim.runUntil(end < until ? end : until);
+    for (const p of plants) out.get(p)!.push({ year, foot: [{ plantId: p, mm: footOf(sim, p) }] });
+  }
+  return out;
+}
+
+function read(sim: Simulation, setting: JoinRunSetting, feet: Map<string, JoinRead['footByYear']> = new Map()): JoinRun {
   const cal = sim.calendar;
   const lastDay = Math.max(0, sim.day);
   const from = conductsFromState(sim.scenario);
-  const bindIds = sim.scenario.events.flatMap((e) => (e.type === 'bind' ? [{ id: e.bind.id, plants: e.bind.plants }] : []));
-  const footOf = (plantId: string): number | null => {
-    const plant = sim.plants.get(plantId);
-    if (!plant || plant.status !== 'alive') return null;
-    const feet = plant.axisIds
-      .map((id) => sim.axes.get(id)!)
-      .filter((a) => a.parent === null && a.removedDay === null && a.alive > 0 && a.removedDayAt[0] === null)
-      .map((a) => 2 * a.radiusMm[0]!);
-    return feet.length ? Math.max(...feet) : null;
-  };
+  const bindIds = bindsOf(sim);
   const joins: JoinRead[] = bindIds.map(({ id, plants }) => {
     const j = sim.joins.joins.find((x) => x.id === id);
-    const foot = [...new Set(plants)].map((plantId) => ({ plantId, mm: footOf(plantId) }));
-    if (!j) return { joinId: id, made: null, takes: null, seasons: null, ifTakes: null, states: [], conductsFrom: from, conducts: null, atJoin: null, foot };
+    const own = [...new Set(plants)];
+    const foot = own.map((plantId) => ({ plantId, mm: footOf(sim, plantId) }));
+    const years = feet.get(own[0]!) ?? [];
+    const footByYear = years.map((y, i) => ({ year: y.year, foot: own.flatMap((p) => feet.get(p)?.[i]?.foot ?? []) }));
+    if (!j) return { joinId: id, made: null, takes: null, seasons: null, ifTakes: null, states: [], conductsFrom: from, conducts: null, atJoin: null, foot, madeMm: null, girth: [], footByYear };
     const d = conductsFromDay(j, from);
     const g = j.girth[j.girth.length - 1];
     return {
@@ -137,6 +164,9 @@ function read(sim: Simulation, setting: JoinRunSetting): JoinRun {
       conducts: d === null ? null : isoOf(cal, d),
       atJoin: g ? { year: g.year, mm: g.mm } : null,
       foot,
+      madeMm: [j.bindMm[0], j.bindMm[1]],
+      girth: j.girth.map((x) => ({ year: x.year, mm: x.mm })),
+      footByYear,
     };
   });
   const cuts: CutRead[] = [];
@@ -174,7 +204,9 @@ export function joinSensitivity(make: (taxa: Growable) => Scenario, taxa: Growab
   const plantingYear = Math.min(...base.plantings.map((p) => Number(p.date.slice(0, 4))));
   if (!hasBinds(base)) return { scenario: base.name, until, plantingYear, runs: [] };
   const runs = settings.map((setting) => {
-    const r = read(new Simulation(setting.apply(base)).runUntil(until), setting);
+    const sim = new Simulation(setting.apply(base));
+    const feet = runByYear(sim, until);
+    const r = read(sim, setting, feet);
     onRun?.(r);
     return r;
   });

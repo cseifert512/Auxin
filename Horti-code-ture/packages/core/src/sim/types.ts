@@ -413,6 +413,13 @@ export interface TrainingPlan {
    * `train_leader` reaches only the stems that start after it.
    */
   stemsLedUp: StemsLedUp;
+  /**
+   * The members and cables, by id, that the gardener leads the main stems set to make height along, and no others:
+   * the route a designer has drawn for a trained stem. Each such stem is led from the plant's root station along
+   * them, the shortest way to their far end, and is there arrived, as at the top of the support. Left out: the
+   * shortest way to the top of the support, by whatever has room. A decision about this plant on this building.
+   */
+  along?: readonly string[];
 }
 
 /** The plan of a plant nobody has said anything about: to the top of the support, the first stem making the height. */
@@ -428,6 +435,11 @@ export interface Planting {
   tieToTimber?: boolean;
   /** How far and in what form the framework is taken, from planting day. Left out: `DEFAULT_TRAINING`. */
   train?: Partial<TrainingPlan>;
+  /**
+   * The length of stem the plant goes in with, m: the stock bought, a decision about this planting. Left out: the
+   * nursery cane its growth model assumes (`architecture.nurseryCaneM`).
+   */
+  stockLengthM?: number;
 }
 
 /**

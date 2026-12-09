@@ -90,6 +90,21 @@ describe('a planned cut below a join is reported as a band of earliest safe date
     const asModelled = new Simulation(make(example)(library)).runUntil(END);
     expect(cutBands(late)[0]!.safe!.low.date > cutBands(asModelled)[0]!.safe!.low.date).toBe(true);
   });
+
+  // docs/LIVING_STRUCTURE_JOINS.md, "What it is for": "How thick is each stem on either side of it?", year by year, so
+  // that a design's thickness by a phase can be read against it (build order step 4, "The design's bonds").
+  it('how thick each stem is, year by year: at the join from the year it was made, and at the foot at every year of the run', () => {
+    const j = run('as_modelled').joins[0]!;
+    expect(j.madeMm).not.toBeNull();
+    expect(j.girth.map((g) => g.year)).toEqual(j.girth.map((_, i) => j.girth[0]!.year + i));
+    expect(j.girth.at(-1)).toEqual(j.atJoin);
+    expect(j.footByYear.map((y) => y.year)).toEqual([2027, 2028, 2029, 2030, 2031, 2032, 2033, 2034]);
+    // the last year's end is the end of the run: the same feet as `foot`
+    expect(j.footByYear.at(-1)!.foot).toEqual(j.foot);
+    // a stem standing on its roots thickens from year to year
+    const a = j.footByYear.map((y) => y.foot.find((f) => f.plantId === 'rod.a')!.mm!);
+    for (let i = 1; i < a.length; i++) expect(a[i]!).toBeGreaterThan(a[i - 1]!);
+  });
 });
 
 describe('a run without binds prints no join band and is unchanged (CLAUDE.md: report what hangs on an assumption as a band)', () => {
