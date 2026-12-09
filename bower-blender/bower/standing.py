@@ -976,6 +976,15 @@ def _book_more(book: Book) -> list:
     return out
 
 
+def cable_words(s: Structure) -> str | None:
+    """What the sieve does with the structure's cables, in one sentence: none where it has none."""
+    if not s.cables:
+        return None
+    on = sum(1 for m in s.living_members if isinstance(m, dict) and m.get("along") in {c.get("id") for c in s.cables if isinstance(c, dict)})
+    return (f"Its {len(s.cables)} cable{'s are' if len(s.cables) != 1 else ' is'} left out: no cable's weight, or the weight of what grows on it, is counted, and a cable that spans between timbers is given no part in holding anything up, "
+            "since a taut cable is not a linear member and the sieve can only take help away, never add it." + (f" The {on} stem{'s' if on != 1 else ''} trained along cables {'are' if on != 1 else 'is'} left out with them." if on else ""))
+
+
 def _share_words(share: float) -> str:
     return f"1/{1 / share:.0f}" if share > 0 and abs(1 / share - round(1 / share)) < 1e-6 else f"{share:g}"
 
@@ -1004,6 +1013,8 @@ def check(s: Structure, meetings=(), loads=(), book: Book | None = None) -> tupl
     spans = stretches(s)
     if spans is None:
         checks, notes, paint, found = _check_timber(s, meetings, loads, book)
+        if cable_words(s):
+            checks[0]["more"].insert(-1, cable_words(s))
         lost_checks, lost_notes, lost_paint = lost_check(s, found, book)
         paint.update(lost_paint)  # a line whose loss fells the rest is painted no whole
         return checks + lost_checks, notes + lost_notes, paint
@@ -1015,7 +1026,7 @@ def check(s: Structure, meetings=(), loads=(), book: Book | None = None) -> tupl
         if not here.lines:
             continue
         given = [ld for ld in loads or () if ld.get("line") in ids]
-        checks_k, notes_k, paint_k, found = _check_timber(here, _meetings_in(meetings, ids), given, book)
+        checks_k, notes_k, paint_k, found = _check_timber(here, meetings_in(meetings, ids), given, book)
         living_counts = any(planned.get(pid) for pid in pids)
         words = _stretch_words(s, pids, ids, years, final=k == len(spans) - 1)
         for n in notes_k:
@@ -1036,6 +1047,8 @@ def check(s: Structure, meetings=(), loads=(), book: Book | None = None) -> tupl
     more = _book_more(book)
     more.insert(-1, "Some timber is there for some years only, so each stretch of years in which the timber is the same is asked over the timber there then; a joint on a line that is not there is not there either. "
                     "Whether a year may lean on living wood at all is the designer's and an engineer's to decide, and nothing here decides it.")
+    if cable_words(s):
+        more.insert(-1, cable_words(s))
     checks = [{"id": CHECK, "asks": ASKS, "book": book.name, "lines": tally, "more": more}]
     here, found, pids = last
     lost_checks, lost_notes, lost_paint = lost_check(here, found, book)
@@ -1066,7 +1079,7 @@ def in_phase(s: Structure, ids) -> Structure:
     from dataclasses import replace
 
     ids = set(ids)
-    members = [m for m in s.living_members if isinstance(m, dict)]  # a stem outlives its timber: kept, and asked of only where the trees are at their most (_bound)
+    members = [m for m in s.living_members if isinstance(m, dict)]  # a stem outlives its timber: kept, and asked of only where the trees are at their most (bound_of)
     kept = {m.get("id") for m in members}
 
     def keeps(bond) -> bool:
@@ -1077,7 +1090,7 @@ def in_phase(s: Structure, ids) -> Structure:
                    living_members=members, bonds=[b for b in s.bonds if isinstance(b, dict) and keeps(b)], line_phases={})
 
 
-def _meetings_in(meetings, ids) -> list:
+def meetings_in(meetings, ids) -> list:
     return [m for m in meetings or () if all(b.get("line") in ids for b in m.get("between") or [])]
 
 
@@ -1092,7 +1105,8 @@ def _stretch_words(s: Structure, pids: list, ids, years: dict, final: bool) -> s
     if staying:
         parts.append(f"with {_and(staying)} in")
     if gone:
-        parts.append(f"with {_and(gone)} taken away")
+        going = [m.get("id") for m in s.meetings if isinstance(m, dict) and any(isinstance(j, dict) and j.get("line") in gone for j in m.get("joins") or [])]
+        parts.append(f"with {_and(gone)} taken away" + (f" and the joint{'s' if len(going) != 1 else ''} {_and(going)} with {'it' if len(gone) == 1 else 'them'}" if going else ""))
     if coming:
         parts.append(f"before {_and(coming)} {'is' if len(coming) == 1 else 'are'} put in")
     return when + (", " + " and ".join(parts) if parts else "")
@@ -1700,7 +1714,7 @@ def _stem_figure(fig: dict, taxon: str):
     return Figure(f"green_wood.{taxon}.stiffness_low", fig["E"] / 1e6, "MPa, green wood's stiffness along the grain, the low end", fig["status"], f"the plants' voice: {fig['source']}", not fig["unread"], "How stiff a trained stem is taken to be in the upper bound.", fig["why"])
 
 
-def _shear_ratio_figure(book: Book):
+def shear_ratio_figure(book: Book):
     from .book import Figure
 
     ratio = book.value("timber.G_mean_n_per_m2") / book.value("timber.E_mean_n_per_m2")
@@ -1727,7 +1741,7 @@ def _tested_bonds(s: Structure, phase_year: int) -> list:
     return out
 
 
-def _bound(s: Structure, meetings, mat: dict, plants: dict, phase: str, year: int, upper: bool, shear_ratio: float, whole: Structure | None = None, push: float | None = None):
+def bound_of(s: Structure, meetings, mat: dict, plants: dict, phase: str, year: int, upper: bool, shear_ratio: float, whole: Structure | None = None, push: float | None = None):
     """One bound at one phase: the frame, solved four ways. Gives (cases, frame, along, built, solved by case)."""
     members = {m["id"]: m for m in s.living_members if isinstance(m, dict) and isinstance(m.get("id"), str)}
     taxa = {p.get("id"): p.get("taxon") for p in s.plants if isinstance(p, dict)}
@@ -1800,6 +1814,11 @@ def _bound(s: Structure, meetings, mat: dict, plants: dict, phase: str, year: in
             continue
         for a in ties:
             frame.ties.append((_nearest_at(along[line_id], start + grows * a), _nearest_at(stem_along[mid], a)))
+    for mid in stem_along:  # a stem that grows on from another is one with it where it starts
+        parent = members[mid].get("after")
+        if parent in stem_along:
+            frame.joints.append((stem_along[parent][-1][1], stem_along[mid][0][1]))
+            frame.joint_labels.append(f"the stem {mid} growing on from {parent}")
     for bond in bonds:
         ends = []
         for end in bond.get("joins") or []:
@@ -1839,7 +1858,7 @@ def living(s: Structure, meetings, plants, book: Book, keep: dict | None = None)
         notes = [N.note(LIVING, [], "unknown", f"The plants' voice could not be asked ({why}), so nothing is known of the green wood: this answers for the timber alone, and says nothing of what the trees could add.")]
         return [{"id": LIVING, "asks": ASKS_LIVING, "book": book.name, "phases": tally}], notes
     mat = material(book)
-    ratio_fig = _shear_ratio_figure(book)
+    ratio_fig = shear_ratio_figure(book)
     push = book.value(PUSH_FIGURE) if PUSH_FIGURE in book else None
     taxa = {p.get("id"): p.get("taxon") for p in s.plants if isinstance(p, dict)}
     members = {m["id"]: m for m in s.living_members if isinstance(m, dict) and isinstance(m.get("id"), str)}
@@ -1856,13 +1875,13 @@ def living(s: Structure, meetings, plants, book: Book, keep: dict | None = None)
         s, found_here, timber_words = whole, meetings, ""
         if spans is not None:  # that year's timber only
             ids = next(i for pids, i in spans if pid in pids)
-            s, found_here = in_phase(whole, ids), _meetings_in(meetings, ids)
+            s, found_here = in_phase(whole, ids), meetings_in(meetings, ids)
             gone = [l for l in whole.line_phases if l not in ids]
             timber_words = f", with {_and(gone)} gone" if gone else ""
         members_here = {m["id"]: m for m in s.living_members if isinstance(m, dict) and isinstance(m.get("id"), str)}
         key = (frozenset(m.id for m in s.lines), tuple(sorted((mid, _stem_load_d(plants, m, pid, s)) for mid, m in members_here.items())) if weights_known else None)
         if key not in lower_cache:
-            lower_cache[key] = _bound(s, found_here, mat, plants, pid, year, False, ratio_fig.value, push=push)
+            lower_cache[key] = bound_of(s, found_here, mat, plants, pid, year, False, ratio_fig.value, push=push)
         low_cases, low_built, low_solved, _, _, _ = lower_cache[key]
         if keep is not None:  # what was solved, for the sensors to read off
             keep[pid] = {"lower": lower_cache[key]}
@@ -1888,7 +1907,7 @@ def living(s: Structure, meetings, plants, book: Book, keep: dict | None = None)
             notes.append(N.note(LIVING, count_here, "unknown", text, figures, rests, phase=pid) | {"more": more})
             tally["unknown"] += 1
             continue
-        upper_bound = _bound(s, found_here, mat, plants, pid, year, True, ratio_fig.value, whole, push=push)
+        upper_bound = bound_of(s, found_here, mat, plants, pid, year, True, ratio_fig.value, whole, push=push)
         up_cases, up_built, up_solved, n_stems, n_bonds, up_frame = upper_bound
         if keep is not None:
             keep[pid]["upper"] = upper_bound
@@ -1933,6 +1952,7 @@ ASKS_SENSORS = "What would each sensor read, and is it where there is something 
 SENSOR_FIGURE = "sensor.share"  # the book's share of the most a place must see to be worth reading
 READ_HERE = ("movement", "strain")
 SAME_MODE = 0.02  # natural frequencies this close are taken as one
+TELLS_APART = 0.1  # a reading that differs by more than this share between the two bounds tells them apart: a guess at what an instrument could see
 
 
 def _bending_by_point(frame: Frame, solved: Solved, mat: dict) -> np.ndarray:
@@ -1965,11 +1985,63 @@ def _what_it_sees(bound, sensor: dict, point, mat: dict) -> dict | None:
     on = {sensor["on"]} | set(sensor.get("_ends") or ())
     same = [i for i, line in enumerate(frame.node_line) if line in on]
     best = max(same, key=lambda i: seen[i]) if same else None
-    return {"stands": True, "frequency_hz": f, "share": float(seen[here] / most), "case": kind["words"],
+    return {"stands": True, "frequency_hz": f, "share": float(seen[here] / most), "raw": float(seen[here]) if sensor["reads"] == "strain" else None, "case": kind["words"],
             "best": None if best is None else {"on": frame.node_line[best], "at_m": round(frame.node_at[best], 3), "share": float(seen[best] / most), "at": [round(float(c), 4) for c in X[best]]}}
 
 
-def sensors(s: Structure, meetings, plants, book: Book, keep: dict | None = None) -> tuple[list, list]:
+def _new_sensor_id(s: Structure) -> str:
+    taken = set(structure.things(s))
+    return next(f"SN.{n}" for n in range(1, 100_000) if f"SN.{n}" not in taken)
+
+
+def _sense_move(s: Structure, folder: str, on: str, at_m: float, reads: str, at, words: str) -> dict:
+    """A move that puts a new sensor at a place: the one command the table takes."""
+    sid = _new_sensor_id(s)
+    command = f"python -m bower.table sense {folder} {sid} {on} --at={at_m:.3f} --reads={reads}"
+    return {"do": "sense", "sensor": sid, "on": on, "at_m": round(at_m, 3), "reads": reads, "at": at, "command": command, "words": f"{words} {command}"}
+
+
+def _tell_apart(keep: dict, pid, mat: dict) -> dict | None:
+    """Where on the timber, and reading what, a sensor would tell the two bounds apart most in one year: the widest gap between them (each place's reading under its own weight, with timber alone and with the trees at their most), as a share of the most it reads with timber alone."""
+    if not keep.get(pid, {}).get("upper"):
+        return None
+    sides = []
+    for name in ("lower", "upper"):
+        cases, built, solved_by, _, _, frame = keep[pid][name]
+        c = solved_by.get(("stiff", "fixed"))
+        if c is None or not c.stands:
+            return None
+        sides.append((frame, np.linalg.norm(c.shifts[:, :3], axis=1), _bending_by_point(frame, c, mat)))
+    (fl, ml, bl), (fu, mu, bu) = sides
+    Xl, Xu = np.asarray(fl.points), np.asarray(fu.points)
+    best = None
+    for i in range(len(Xl)):  # the lower bound holds timber only
+        k = int(np.argmin(np.linalg.norm(Xu - Xl[i], axis=1)))
+        for reads, low, up in (("movement", ml, mu), ("strain", bl, bu)):
+            most = float(low.max()) or 1.0
+            gap = abs(float(low[i]) - float(up[k])) / most
+            if best is None or gap > best["gap"]:
+                best = {"reads": reads, "on": fl.node_line[i], "at_m": fl.node_at[i], "at": [round(float(c), 4) for c in Xl[i]], "gap": gap, "low": float(low[i]), "up": float(up[k])}
+    return best
+
+
+def _first_mode_place(low) -> tuple[str, dict]:
+    """Where the first mode moves most in the kindest case of a bound, in words and figures."""
+    cases, built, solved_by, _, _, frame = low
+    standing = [c for c in cases if c["stands"]]
+    if not standing:
+        return "", {}
+    kind = min(standing, key=lambda c: c["move_m"])
+    _, mode = first_mode(solved_by[kind["joints"], kind["feet"]], built)
+    if mode is None:
+        return "", {}
+    k = int(np.argmax(mode))
+    at = [round(float(c), 4) for c in frame.points[k]]
+    return (f" Its first mode moves most at {frame.node_line[k]}, {frame.node_at[k]:.2f} m along: the place one would go, though it would not tell the trees taking part.",
+            {"most": {"on": frame.node_line[k], "at_m": round(frame.node_at[k], 3), "at": at}})
+
+
+def sensors(s: Structure, meetings, plants, book: Book, keep: dict | None = None, folder: str | None = None) -> tuple[list, list]:
     """standing.sensors: what each sensor that reads movement or strain would read, year by year in each bound, and whether its place sees enough of it to be worth reading."""
     if not s.sensors and not s.living_members:
         return [], []
@@ -1979,16 +2051,21 @@ def sensors(s: Structure, meetings, plants, book: Book, keep: dict | None = None
     share_fig = book.get(SENSOR_FIGURE) if SENSOR_FIGURE in book else None
     rests = [book.get(f) for f in FIGURES] + ([share_fig] if share_fig else [])
     phases = sorted((p for p in s.phases if isinstance(p, dict) and isinstance(p.get("year"), int)), key=lambda p: p["year"]) or [{"id": None, "name": "As drawn", "year": 0}]
-    if keep is None or not all(p["id"] in keep for p in phases if p["id"] is not None):  # the living bounds were not worked out: timber alone, each year
+    if keep is None and isinstance(plants, dict) and s.living_members and s.phases:  # the living bounds were not worked out: work them out
+        keep = {}
+        living(s, meetings, plants, book, keep)
+    if keep is None or not all(p["id"] in keep for p in phases if p["id"] is not None):  # and where they cannot be: timber alone, each year
         keep, push, spans = {}, (book.value(PUSH_FIGURE) if PUSH_FIGURE in book else None), stretches(s)
         for p in phases:
             here, found_here = s, meetings
             if spans is not None and p["id"] is not None:
                 ids = next(i for pids, i in spans if p["id"] in pids)
-                here, found_here = in_phase(s, ids), _meetings_in(meetings, ids)
-            keep[p["id"]] = {"lower": _bound(here, found_here, mat, plants if isinstance(plants, dict) else {}, p["id"], p["year"], False, _shear_ratio_figure(book).value, push=push)}
+                here, found_here = in_phase(s, ids), meetings_in(meetings, ids)
+            keep[p["id"]] = {"lower": bound_of(here, found_here, mat, plants if isinstance(plants, dict) else {}, p["id"], p["year"], False, shear_ratio_figure(book).value, push=push)}
     last = phases[-1]
+    folder = s.name if folder is None else folder
     readers = [x for x in s.sensors if isinstance(x, dict) and x.get("reads") in READ_HERE]
+    tells = []  # for each sensor that reads movement or strain, whether its reading differs between the two bounds in some year
     for sensor in s.sensors:
         if not isinstance(sensor, dict):
             continue
@@ -2021,6 +2098,15 @@ def sensors(s: Structure, meetings, plants, book: Book, keep: dict | None = None
                 band = f"{w['frequency_hz']:.1f} Hz, " if reads == "movement" and w["frequency_hz"] else ""
                 words.append(f"with {label} {band}its place sees {_pct(w['share'])} of the most" if w["share"] is not None else f"with {label} {band}nothing moves")
             more.append(f"{p['name']}: " + "; ".join(words) + ".")
+        apart = False
+        for seen in by_year.values():
+            lo, up = seen.get("lower"), seen.get("upper")
+            if lo and up and lo.get("stands") and up.get("stands"):
+                if reads == "movement" and lo.get("frequency_hz") and up.get("frequency_hz"):
+                    apart |= abs(up["frequency_hz"] / lo["frequency_hz"] - 1) > SAME_MODE
+                elif reads == "strain" and lo.get("raw") and up.get("raw") is not None:
+                    apart |= abs(up["raw"] / lo["raw"] - 1) > TELLS_APART
+        tells.append(apart)
         final = by_year[last["id"]]
         shares = {name: w["share"] for name, w in final.items() if w and w.get("stands") and w.get("share") is not None}
         what = "the first mode's movement" if reads == "movement" else "the bending under its own weight and pushed sideways"
@@ -2038,7 +2124,7 @@ def sensors(s: Structure, meetings, plants, book: Book, keep: dict | None = None
             best = next((final[name]["best"] for name in ("upper", "lower") if final.get(name) and final[name].get("best")), None)
             go = f" On {best['on']}, the place at {best['at_m']:.2f} m along sees {_pct(best['share'])}." if best else ""
             text = f"{sid} ({reads}, {where}): by {last['name'].lower() if last['id'] else 'as drawn'} its place sees only {seen_words} of {what}, less than the {_pct(share_fig.value)} the book asks (a guess).{go}"
-            moves = [{"words": f"Move {sid} to {best['at_m']:.2f} m along {best['on']}.", "on": best["on"], "at_m": best["at_m"], "at": best["at"]}] if best else []
+            moves = [_sense_move(s, folder, best["on"], best["at_m"], reads, best["at"], f"Put a new sensor reading {reads} {best['at_m']:.2f} m along {best['on']}, where it sees more; {sid} can then be taken away (python -m bower.table unsense {folder} {sid}).")] if best else []
             notes.append(N.note(SENSORS, [sid], "costs", text, figures, rests, moves) | {"at": point, "more": more})
             tally["costs"] += 1
         else:
@@ -2046,23 +2132,29 @@ def sensors(s: Structure, meetings, plants, book: Book, keep: dict | None = None
             text = f"{sid} ({reads}, {where}): {when}," + (f" it would read{band}" if band else "") + f" its place sees {seen_words} of {what}."
             notes.append(N.note(SENSORS, [sid], "fine", text, figures, rests) | {"at": point, "more": more, "measure": True})
             tally["fine"] += 1
-    if not readers and s.living_members:
-        low = keep[last["id"]]["lower"]
-        cases, built, solved_by, _, _, frame = low
-        standing = [c for c in cases if c["stands"]]
-        place = ""
-        figures = {}
-        if standing:
-            kind = min(standing, key=lambda c: c["move_m"])
-            _, mode = first_mode(solved_by[kind["joints"], kind["feet"]], built)
-            if mode is not None:
-                k = int(np.argmax(mode))
-                at = [round(float(c), 4) for c in frame.points[k]]
-                place = f" Its first mode moves most at {frame.node_line[k]}, {frame.node_at[k]:.2f} m along: the place one would go."
-                figures = {"most": {"on": frame.node_line[k], "at_m": round(frame.node_at[k], 3), "at": at}}
-        note = N.note(SENSORS, [], "unknown", "No sensor on it reads movement or strain, so nothing on it would show whether the trees take part." + place, figures, rests)
-        if figures:
-            note["at"] = figures["most"]["at"]
+    if s.living_members and not any(tells):
+        with_upper = [p["id"] for p in phases if keep.get(p["id"], {}).get("upper")]
+        where = _tell_apart(keep, with_upper[-1], mat) if with_upper else None
+        head = "No sensor on it would tell the two bounds apart: each would read the same with timber alone and with the trees at their most." if readers else "No sensor on it reads movement or strain, so nothing on it would show whether the trees take part."
+        if where is None or where["gap"] < TELLS_APART:
+            counting = any(counts.planned(s).values())
+            why = (f"nowhere on the timber does a reading differ by {_pct(TELLS_APART)} between them" if with_upper
+                   else "no stem counts as structure in any year as planned, so the two bounds are the same" if not counting
+                   else "the trees at their most could not be worked out (the plants' voice was not heard)")
+            note = N.note(SENSORS, [], "unknown", f"{head} Nowhere would: {why}." + ("" if readers else _first_mode_place(keep[last["id"]]["lower"])[0]), {}, rests)
+            if not readers:
+                figures = _first_mode_place(keep[last["id"]]["lower"])[1]
+                note["figures"] = figures
+                if figures:
+                    note["at"] = figures["most"]["at"]
+        else:
+            name = next(p["name"] for p in phases if p["id"] == with_upper[-1])
+            fmt = _mm if where["reads"] == "movement" else _pct
+            said = "movement under its own weight" if where["reads"] == "movement" else "bending under its own weight"
+            text = (f"{head} One reading {where['reads']} {where['at_m']:.2f} m along {where['on']} would tell them apart most: by {name.lower()} its {said} would be {fmt(where['low'])} with timber alone "
+                    f"and {fmt(where['up'])} with the trees at their most, {_pct(where['gap'])} of the most apart.")
+            move = _sense_move(s, folder, where["on"], where["at_m"], where["reads"], where["at"], f"Put a sensor reading {where['reads']} {where['at_m']:.2f} m along {where['on']}.")
+            note = N.note(SENSORS, [where["on"]], "unknown", text, {"tell_apart": where}, rests, [move]) | {"at": where["at"]}
         notes.append(note)
         tally["unknown"] += 1
     if not notes:
@@ -2166,7 +2258,7 @@ def answer(folder) -> dict:
             checks, notes, paint = check(s, found, book=book)
             spans = stretches(s)
             last_timber = s if spans is None else in_phase(s, spans[-1][1])
-            more_checks, more_notes = joins(last_timber, found if spans is None else _meetings_in(found, spans[-1][1]), book, _folder_words(folder))
+            more_checks, more_notes = joins(last_timber, found if spans is None else meetings_in(found, spans[-1][1]), book, _folder_words(folder))
             checks, notes = checks + more_checks, notes + more_notes
             if asking is not None:
                 if isinstance(asking, str):
@@ -2186,7 +2278,7 @@ def answer(folder) -> dict:
             else:
                 plants, kept = None, None
             if s.sensors or s.living_members:
-                more_checks, more_notes = sensors(s, found, plants, book, kept)
+                more_checks, more_notes = sensors(s, found, plants, book, kept, _folder_words(folder))
                 checks, notes = checks + more_checks, notes + more_notes
         except Exception as error:  # noqa: BLE001  a voice answers in words, never with a traceback
             if isinstance(asking, subprocess.Popen) and asking.poll() is None:
@@ -2212,6 +2304,8 @@ def main(argv) -> int:
     print(json.dumps(answer(argv[0])))
     return 0
 
+
+_bound, _meetings_in, _shear_ratio_figure = bound_of, meetings_in, shear_ratio_figure  # the old names, kept working
 
 if __name__ == "__main__":
     import sys

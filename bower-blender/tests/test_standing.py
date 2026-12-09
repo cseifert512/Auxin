@@ -679,12 +679,13 @@ def test_a_prop_taken_away_at_year_ten():
     checks, notes, paint = standing.check(s, [])
     timber = [n for n in notes if n["check"] == standing.CHECK and n["about"] == []]
     assert [n["figures"]["phases"] for n in timber] == [["y0", "y5"], ["y10"]]
-    assert timber[0]["text"].startswith("From year 0 to year 5, with P.X in:") and timber[1]["text"].startswith("From year 10, with P.X taken away:")
+    assert timber[0]["text"].startswith("From year 0 to year 5, with P.X in:") and timber[1]["text"].startswith("From year 10, with P.X taken away and the joints M.L and M.R with it:")
     assert all(n["says"] in ("no", "unknown") for n in notes) and any("living wood" in m for m in checks[0]["more"])
     held = [{(c["joints"], c["feet"]): c for c in n["figures"]["cases"]}["stiff", "fixed"] for n in timber]
     assert held[0]["stands"] and held[1]["stands"] and held[1]["move"]["m"] > 3 * held[0]["move"]["m"], held  # the prop gone, the posts lean on their feet alone
     lost = next(n for n in notes if n["check"] == standing.LOST)
     assert lost["text"].startswith("Of the timber there in year 10, the last:")
+    assert timber[1]["figures"]["joints"]["stated"] == 0 and timber[0]["figures"]["joints"]["stated"] == 2  # the lashings go with the prop
     _, living = standing.living(s, [], GREEN, BOOK)
     by = {n["phase"]: n for n in living}
     assert "with P.X gone" in by["y10"]["text"] and "gone" not in by["y5"]["text"]
@@ -756,14 +757,25 @@ def test_what_each_sensor_would_read():
     assert checks[0]["id"] == standing.SENSORS and all(len(n["at"]) == 3 for n in notes)
     top, low = by["SN.top"], by["SN.foot"]
     assert top["says"] == "fine" and top["measure"] and "Hz" in top["text"] and len(top["more"]) == 3, top["text"]
-    assert low["says"] == "costs" and low["moves"][0]["on"] == "LM.1" and low["moves"][0]["at_m"] > 1.0, low["text"]  # near its root it sees little of the first mode; further up, much
+    assert low["says"] == "costs" and low["moves"][0]["on"] == "LM.1" and low["moves"][0]["at_m"] > 1.0, low["text"]
+    mv = low["moves"][0]  # the one command that puts a new sensor there, with an id not in use; the old one can then go
+    assert mv["command"] == f"python -m bower.table sense tripod {mv['sensor']} LM.1 --at={mv['at_m']:.3f} --reads=movement" and mv["sensor"] not in {x["id"] for x in s.sensors} and "unsense" in mv["words"]  # near its root it sees little of the first mode; further up, much
     assert by["SN.sap"]["says"] == "unknown" and "nothing to say" in by["SN.sap"]["text"]
     assert by["SN.bend"]["says"] in ("fine", "costs") and "bending" in by["SN.bend"]["text"]
     for n in notes:
         print(f"    {n['says']}: {n['text']}")
     # with no sensor that reads movement or strain, one note says nothing would show the trees taking part, and where one would go
     _, alone = standing.sensors(bare, [], GREEN, BOOK)
-    assert len(alone) == 1 and alone[0]["says"] == "unknown" and "nothing on it would show whether the trees take part" in alone[0]["text"] and alone[0]["figures"]["most"]["on"]
+    assert len(alone) == 1 and alone[0]["says"] == "unknown" and "nothing on it would show whether the trees take part" in alone[0]["text"]
+    where = alone[0]["figures"]["tell_apart"]  # where one would tell the two bounds apart most, offered
+    assert where["gap"] > 0.5 and alone[0]["moves"][0]["command"].startswith("python -m bower.table sense tripod SN.1 ") and len(alone[0]["at"]) == 3
+    print(f"    tripod, no sensor: {alone[0]['text']}")
+    # two posts whose stems never count (no bond): the bounds are the same, so a sensor reads the same either way, and nowhere would do better
+    same, _ = _leaning_pair(bonded=False)
+    same.sensors = [{"id": "SN.1", "on": "P.L", "at_m": 2.5, "reads": "movement"}]
+    _, notes = standing.sensors(same, [], GREEN, BOOK)
+    told = [n for n in notes if n["about"] == []]
+    assert len(told) == 1 and "would tell the two bounds apart" in told[0]["text"] and "Nowhere would: no stem counts" in told[0]["text"] and not told[0]["moves"]
 
 
 def test_a_sensor_on_the_two_leaning_posts():
@@ -787,7 +799,8 @@ def test_which_join_would_do_most():
     note = notes[0]
     assert checks[0]["id"] == standing.JOINS and note["says"] == "unknown" and any("designer's to state" in m for m in checks[0]["more"])
     move = note["moves"][0]
-    assert move["command"] == "python -m bower.table join work/pass MT.1 A@3.1623 B@3.1623 --what=bolted" and len(move["at"]) == 3
+    offered = next(mv for n in M.check(s, found, "work/pass")[1] for mv in n.get("moves") or [] if mv.get("do") == "join")
+    assert move["command"] == offered["command"] and move["command"].startswith("python -m bower.table join work/pass MT.1 A@3.1623 B@3.1623 --what=") and len(move["at"]) == 3
     joined = note["figures"]["ranked"][0]["move_m"]
     # the same place stated as a joint, and solved as the timber check solves it: the spring across the join gives the same
     stated = structure.Structure("pass", s.lines, feet=s.feet, meetings=[{"id": "MT.1", "what": "bolted", "joins": [{"line": "A", "at_m": 3.1623}, {"line": "B", "at_m": 3.1623}]}])
@@ -818,6 +831,29 @@ def test_which_joins_would_do_most_on_the_grove():
     assert took < 2.5, took
     print(f"    grove ({took:.2f} s): {note['text']}")
 
+
+def test_a_stem_that_grows_on_from_another_is_joined_to_it():
+    s, _ = _leaning_pair()
+    first = s.living_members[0]
+    half = s.lines[0].path.length / 2
+    s.living_members = [dict(first, to_m=half), dict(first, id="LM.L2", from_m=half, to_m=None, after="LM.L")] + s.living_members[1:]
+    s.bonds[0]["joins"][0]["living"] = "LM.L2"
+    s.bonds[0]["joins"][0]["at_m"] = half
+    s.bonds.append(dict(s.bonds[0], id="BD.2", joins=[{"living": "LM.L", "at_m": half - 0.2}, {"line": "P.L", "at_m": half - 0.2}]))  # so that the first counts too
+    keep = {}
+    standing.living(s, [], GREEN, BOOK, keep)
+    frame = keep["y10"]["upper"][5]
+    assert "the stem LM.L2 growing on from LM.L" in frame.joint_labels
+
+def test_cables_are_said_to_be_left_out():
+    s, _ = _leaning_pair()
+    s.cables = [{"id": "CB.1", "kind": "span"}, {"id": "CB.2", "kind": "along", "line": "P.L"}]
+    s.living_members = s.living_members + [dict(s.living_members[0], id="LM.C", along="CB.2")]
+    checks, _, _ = standing.check(s, [])
+    said = [m for m in checks[0]["more"] if "cable" in m]
+    assert len(said) == 1 and "given no part in holding anything up" in said[0] and "1 stem trained along cables is left out" in said[0], said
+    plain, _ = _leaning_pair()
+    assert not any("cable" in m for m in standing.check(plain, [])[0][0]["more"])
 
 def test_with_no_phases_on_any_line_the_answer_is_as_before():
     if not WILLOWS.exists():

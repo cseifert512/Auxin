@@ -143,6 +143,19 @@ def test_every_material_figure_names_its_source():
     assert math.isclose(m["members"][0]["area_m2"], 0.08 * 0.12)
 
 
+def test_cables_are_in_what_is_assumed():
+    import json
+
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = _pair(Path(tmp))
+        path = folder / structure.STRUCTURE_FILE
+        record = json.loads(path.read_text(encoding="utf-8"))
+        record["cables"] = [{"id": "CB.1", "kind": "span"}]  # by hand: only its being there matters here
+        path.write_text(json.dumps(record), encoding="utf-8")
+        m = engineer.model(folder)
+    assert sum("cable" in a for a in m["assumed"]) == 1 and any("no part in holding anything up" in a for a in m["assumed"])
+
+
 if __name__ == "__main__":
     tests = [fn for name, fn in sorted(globals().items()) if name.startswith("test_")]
     for fn in tests:

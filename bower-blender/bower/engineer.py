@@ -46,6 +46,8 @@ def _vec(v, places: int = 6) -> list:
 
 def _join_source(label: str) -> tuple[str, str]:
     """What kind of join a pair belongs to, from the words the sieve gave it, and whether the structure states it or the sieve assumed it."""
+    if label.startswith("the stem "):
+        return "a stem growing on from another", "stated"
     if label.startswith("the bond "):
         return "bond between stems (or a stem and a timber)", "stated"
     if "'s end at " in label:
@@ -85,14 +87,14 @@ def model(folder, phase_id: str | None = None, bound: str = "timber", plants=Non
     spans = S.stretches(s)
     if spans is not None and pid is not None:
         ids = next(i for pids, i in spans if pid in pids)
-        here, found_here = S.in_phase(s, ids), S._meetings_in(found, ids)
+        here, found_here = S.in_phase(s, ids), S.meetings_in(found, ids)
     if plants is None:
         plants = S.plants_answer(folder) if s.living_members and s.phases else {}
     plants_said = isinstance(plants, dict)
     plants = plants if plants_said else {}
     push = book.value(S.PUSH_FIGURE) if S.PUSH_FIGURE in book else None
-    ratio = S._shear_ratio_figure(book)
-    cases, built, solved_by, n_stems, n_bonds, frame = S._bound(here, found_here, mat, plants, pid, year, bound == "hoped", ratio.value, s, push=push)
+    ratio = S.shear_ratio_figure(book)
+    cases, built, solved_by, n_stems, n_bonds, frame = S.bound_of(here, found_here, mat, plants, pid, year, bound == "hoped", ratio.value, s, push=push)
 
     X = np.asarray(frame.points, dtype=float)
     taxa = {p.get("id"): p.get("taxon") for p in s.plants if isinstance(p, dict)}
@@ -213,6 +215,8 @@ def model(folder, phase_id: str | None = None, bound: str = "timber", plants=Non
         assumed.append("Living wood carries nothing: the stems are left out but for their weight on the timber, where the plants' voice gives it.")
     if not plants_said and s.living_members:
         assumed.append("The plants' voice could not be asked, so nothing of the green wood is in this model.")
+    if S.cable_words(s):
+        assumed.append(S.cable_words(s))
     assumed += [
         "No wind, snow, people or anything hung on it. The only sideways load is a share of its own weight pushed each of four ways in turn: an allowance for a frame not built plumb." if push else "No wind, snow, people or anything hung on it, and no sideways load at all.",
         "No buckling or other instability: the analysis is linear and first order.",
