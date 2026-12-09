@@ -235,10 +235,28 @@ def test_stems_are_drawn_as_the_panel_says_and_the_caption_says_where_that_comes
     s, _ = sketch._read(WILLOWS)
     found = {"stems": {"LM.A": {"y10": {"low_mm": 92, "high_mm": 98, "from": "observed"}}, "LM.B": {"y10": {"low_mm": None, "from": "stock"}}}}
     out, unknown, sources = sketch.thickness(s, found, "y10")
-    assert out == {"LM.A": 92.0, "LM.B": None} and unknown == [] and sources == {"LM.A": "measured on stems of this kind", "LM.B": "as bought"}
+    assert out == {"LM.A": 92.0, "LM.B": None} and unknown == [] and sources == {"LM.A": "measured on stems of this kind, the low figure of 92 to 98 mm", "LM.B": "as bought"}
     scene = sketch.build(s, found, "y10")
     caption = sketch._caption_text(s, WILLOWS, found, "y10", None, False, scene, True)
     assert "LM.A drawn 92 mm: measured on stems of this kind" in caption, caption
+
+
+def test_each_year_s_stem_is_drawn_at_the_plants_low_figure_and_a_year_not_known_says_what_is_missing():
+    s, _ = sketch._read(WILLOWS)
+    lost = "A stem of salix-alba measured at the foot 5 seasons after planting, in its observations."
+    by_phase = {"y0": {"low_mm": 30, "high_mm": 30, "from": "stock", "status": "given"},
+                "y5": {"low_mm": None, "high_mm": None, "from": None, "status": "unknown", "missing": lost},
+                "y10": {"low_mm": 92, "high_mm": 98, "from": "observed", "status": "guess"}}
+    found = {"notes": [{"check": "living.thick", "about": [m], "says": "unknown", "text": "made up", "figures": {"thickness_by_phase": by_phase}} for m in ("LM.A", "LM.B")]}
+    late, early = sketch.build(s, found, "y10"), sketch.build(s, found, "y5")
+    assert not late.unsized and late.sources["LM.A"] == (92.0, "measured on stems of this kind, the low figure of 92 to 98 mm (a guess)")
+    caption = sketch._caption_text(s, WILLOWS, found, "y10", None, False, late, True)
+    assert "LM.A and 1 more drawn 92 mm: measured on stems of this kind, the low figure of 92 to 98 mm (a guess)" in caption, caption
+    assert sorted(early.unsized) == ["LM.A", "LM.B"] and early.missing["LM.A"] == lost.rstrip(".")
+    caption = sketch._caption_text(s, WILLOWS, found, "y5", None, False, early, True)
+    assert "stems drawn as bought: no thickness is known for year 5; for each the plants' voice is missing a stem of salix-alba measured at the foot 5 seasons after planting" in caption, caption
+    thick = lambda scene: max(sketch.np.linalg.norm(q[1] - q[2]) for q in sketch.np.concatenate([x for x, o in zip(scene.quads, scene.owners) if len(o) and o[0] == "LM.A"]))  # noqa: E731
+    assert thick(late) > thick(early) * 2  # 92 mm against 30 as bought
 
 
 def test_each_plant_s_route_is_drawn_green_slow_then_paler_to_fast_and_nothing_without_the_answer():
@@ -325,6 +343,12 @@ def test_a_tried_nudge_shows_the_line_in_two_places_and_leaves_the_folder_as_it_
         assert {p.name: p.read_bytes() for p in folder.iterdir() if p.is_file()} == files  # nothing in the folder changed, nor came
 
 
+def test_what_was_tried_is_said_in_one_line_that_a_caption_does_not_break():
+    assert sketch.tried_words([{"did": "reshape", "thing": "E.1", "facing": "section turned 40"}, {"did": "reshape", "thing": "E.2", "facing": "section turned 40"}]) == "tried: 2 moves (E.1, E.2: sections turned)"
+    said = sketch.tried_words([{"did": "train", "thing": "LM.5"}, {"did": "bond", "thing": "BD.5"}, {"did": "join", "thing": "MT.6"}, {"did": "join", "thing": "MT.7"}])
+    assert said == "tried: 4 moves (LM.5 trained, BD.5 bonded, MT.6 and MT.7 joined)" and "; " not in said, said
+
+
 def test_what_moves_with_a_line_is_found_moved():
     s = structure.read(WILLOWS, sound=False)
     assert sketch.moved_by(s, s) == set()
@@ -337,6 +361,59 @@ def test_what_moves_with_a_line_is_found_moved():
     moved = sketch.moved_by(s, after)
     assert line.id in moved and not ({m.id for m in s.lines[1:]} & moved)
     assert {m["id"] for m in s.living_members if isinstance(m, dict) and m.get("along") == line.id} <= moved
+
+
+def colours_of(scene, owner):
+    return {tuple(c) for c, o in zip(scene.colours, scene.owners) if len(o) and o[0] == owner for c in c}
+
+
+COSTLY = {"checks": [{"id": "making.laminate", "asks": "Can our line laminate it?", "book": "making"}, {"id": "timber.meet", "asks": "Do they meet?", "book": None}],
+          "paint": {"R.A": {"step_m": 0.1, "says": "c" * 40}, "R.B": {"step_m": 0.1, "says": "c" * 40}},
+          "paint_by_check": {"making": {"R.A": {"step_m": 0.1, "says": "c" * 40}, "R.B": {"step_m": 0.1, "says": "c" * 40}},
+                             "timber.meet": {"R.B": {"step_m": 0.1, "says": "u" * 40}}},
+          "notes": [{"check": "making.laminate", "about": ["R.A"], "says": "costs", "text": "made up", "figures": {"glue_lines": 40, "deep": {"count": 9}}},
+                    {"check": "making.laminate", "about": ["R.B"], "says": "costs", "text": "made up", "figures": {"glue_lines": 120, "deep": {"count": 9}}},
+                    {"check": "timber.meet", "about": ["R.B"], "says": "unknown", "text": "made up"}]}
+
+
+def test_costs_are_not_painted_unless_asked_and_an_unknown_is_not_hidden_under_one():
+    s, _ = sketch._read(WILLOWS)
+    quiet = sketch.build(s, COSTLY, "y0")
+    assert colours_of(quiet, "R.A") == {sketch.TIMBER}  # its costs are its own colour
+    assert tuple(sketch.SAID["unknown"]) in colours_of(quiet, "R.B")  # the merged paint says costs there: each check's own paint keeps the unknown
+    loud = sketch.build(s, COSTLY, "y0", costs=True)
+    assert tuple(sketch.SAID["costs"]) in colours_of(loud, "R.A")
+    assert sketch.costs_noted(COSTLY) == 2 and sketch.costs_noted(COSTLY, "timber.meet") == 0
+    items = sketch.legend_items(["fine", "no", "unknown"], "costs: 2 notes, not painted (--costs)")
+    assert items[-1] == (None, "costs: 2 notes, not painted (--costs)") and not any(label == "costs" for _, label in items)
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = with_notes(tmp, COSTLY)
+        bare, _, _ = sketch.sketch(folder, (700, 450), view="front")
+        assert bare.size[1] > 450  # the legend says the costs not painted
+        plain, _, _ = sketch.sketch(folder, (700, 450), view="front", plain=True)
+        assert plain.size == (700, 450)  # --plain as it was: no legend
+
+
+def test_costs_with_a_check_are_graded_light_to_dark_by_its_own_figure():
+    s, _ = sketch._read(WILLOWS)
+    scene = sketch.build(s, COSTLY, "y0", check="making.laminate", costs=True)  # its paint is kept under its book, "making"
+    graded = scene.grade
+    assert graded["by"] == "glue_lines" and graded["ends"] == ((40.0, "R.A"), (120.0, "R.B"))
+    near = lambda owner, colour: any(max(abs(a - b) for a, b in zip(c, colour)) < 1e-9 for c in colours_of(scene, owner))  # noqa: E731
+    assert near("R.A", sketch.COSTS_LIGHT) and near("R.B", sketch.COSTS_DARK)
+    (_, label), = [i for i in sketch.legend_items(["costs"], "", graded)]
+    assert label == "costs, light to dark by glue lines: 40 (R.A) to 120 (R.B)", label
+    flat = {**COSTLY, "notes": [dict(n, figures={"deep": {"count": 9}}) for n in COSTLY["notes"]]}
+    assert "no figure that differs" in sketch.build(s, flat, "y0", check="making.laminate", costs=True).grade["why"]
+    assert sketch.build(s, COSTLY, "y0", check="making.laminate").grade is None  # graded only with --costs
+
+
+def test_a_picture_into_a_folder_not_there_makes_the_folder():
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "not" / "yet" / "there.png"
+        assert sketch.main([str(WILLOWS), f"--out={out}", "--size=300x200"]) == 0 and out.exists()
+        stem = Path(tmp) / "also" / "round"
+        assert sketch.main([str(WILLOWS), "--turn=2", f"--out={stem}", "--size=300x200"]) == 0 and (stem.parent / "round_001.png").exists()
 
 
 if __name__ == "__main__":

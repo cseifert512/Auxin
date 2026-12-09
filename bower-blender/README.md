@@ -649,6 +649,16 @@ fine; a band that straddles the wanted figure is unknown and says both ends. A w
 something that is not there is refused in words. A want resting on a voice goes from
 unknown to its answer when the voice's answer arrives, without another move.
 
+A want that says no or unknown gathers the moves that would mend it. An offered move may
+carry what it would do to a figure (`"would": {"glue-lines": -281}`, set by the check
+that tried it, for the whole structure), and the want lists the three that move its
+figure furthest the right way, as the same numbered moves: "Offered moves that would
+bring it down, most first: R3: lay its curve in one plane (281 glue lines fewer) ... The
+first (R3) alone would bring it to 688 glue lines, under the 800 wanted." Offers with no
+such figure are gathered unranked and said to be; where nothing offered helps it says so.
+Nothing ever offers changing the want. A want of cover given as a percent (`"as":
+"share"`) is judged against the cable's own length, so 100% is to its end.
+
 **Trying before making.** `try <folder> <n> [<n> ...]` (or quoted commands) makes the moves
 on a scratch copy, looks, prints what would change in what the checks say and then the
 measures that would move, before and after, and throws the copy away: the folder is the
@@ -748,6 +758,16 @@ first to be 60 mm thick"): timber that comes and goes, stems at each year's thic
 each plant's route coloured as far as the plants' voice says it has got by then. `--plain`
 paints nothing, so the look can be judged; `--plan` looks straight down over a one-metre
 grid with north marked.
+
+**What a painted picture paints.** Nearly every curved rib costs something, so a picture
+painted by everything was orange all over and hid what needed the designer. By default a
+painted picture paints only no and unknown, and its legend counts the rest ("costs: 61
+notes, not painted (--costs)"). `--costs` paints them; with one check named as well
+(`--check=making.laminate --costs`) they run light to dark by that check's own figure and
+the legend gives both ends ("glue lines: 37 (A.NE) to 187 (B.W.2)"). In a year's picture
+each trained stem is drawn at that year's thickness where the plants' voice gives one
+(the low figure, with its status in the caption) and as bought where it does not, with
+what is missing said.
 
 **A picture of a tried move.** `python -m bower.sketch <folder> --try=<n>[,<n>...]` (or
 `--try='<command>'`) draws the structure as it would be after those moves, with what it is

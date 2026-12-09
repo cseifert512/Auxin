@@ -157,6 +157,56 @@ def test_a_want_that_says_no_outlines_what_it_is_of_in_the_sketch():
     assert sketch._alarmed({"notes": out}, {}, None, None) >= {"PL.1"}
 
 
+MAKING = {"check": "making.count", "about": [], "says": "fine", "measure": True, "text": "Words.", "figures": {"glue_lines": 969, "not_counted": []}}
+
+
+def laminate(line, would, command=True):
+    move = {"do": "reshape", "line": line, "words": f"Turn its section 40 degrees about its centre line: made up.", "would": {"glue-lines": would}}
+    if command:
+        move["command"] = f"python -m bower.table reshape work/frame {line} --turn=40.0"
+    return {"check": "making.laminate", "about": [line], "says": "costs", "text": "Words.", "figures": {}, "moves": [move]}
+
+
+def test_a_want_that_says_no_carries_the_offers_that_would_bring_it_back_best_first():
+    s = frame(want("glue", "glue-lines", "structure", most=800))
+    notes = [MAKING, laminate("R1", -58), laminate("R3", -281), laminate("R2", -105), laminate("R4", -102), laminate("R5", None), laminate("R6", 12)]
+    got = one(s, notes)["glue"]
+    assert got["says"] == "no" and "Offered moves that would bring it down, most first: R3: turn its section 40 degrees about its centre line (281 glue lines fewer); R2" in got["text"], got["text"]
+    assert "The first (R3) alone would bring it to 688 glue lines, under the 800 glue lines wanted." in got["text"]
+    assert [m["line"] for m in got["moves"]] == ["R3", "R2", "R4"] and got["moves"][0]["command"] == notes[2]["moves"][0]["command"]  # the same command, so the table numbers it once
+    assert "n" not in notes[2]["moves"][0]  # the offer itself is left as it was
+    from bower import table
+    numbered = table._numbered(notes + [got])
+    assert len(numbered) == 6 and sorted(len(o["notes"]) for o in numbered) == [1, 1, 1, 2, 2, 2]  # one number each, under both notes
+    hard = frame(want("glue", "glue-lines", "structure", most=600))
+    text = one(hard, notes)["glue"]["text"]
+    assert "The first 2 together would bring it to about 583 glue lines, under the 600 glue lines wanted, if what each does adds up: not tried together, so try them." in text, text
+    words = one(frame(want("glue", "glue-lines", "structure", most=800)), [MAKING, laminate("R3", -281, command=False)])["glue"]["text"]
+    assert "None of them has a command yet" in words
+
+
+def test_until_offers_say_what_they_would_do_the_feeding_check_s_are_gathered_unranked_and_nothing_is_said_so():
+    s = frame(want("glue", "glue-lines", "structure", most=800))
+    bare = laminate("R1", None)
+    bare["moves"][0].pop("would")
+    got = one(s, [MAKING, bare])["glue"]
+    assert "not ranked, since none says what it would do to glue-lines: R1: turn its section" in got["text"] and len(got["moves"]) == 1, got["text"]
+    got = one(s, [MAKING, laminate("R6", 12)])["glue"]
+    assert got["text"].endswith("Nothing offered would bring it down: the one offered move that says what it would do to glue-lines moves it the wrong way.") and got["moves"] == [], got["text"]
+    assert one(s, [MAKING])["glue"]["text"].endswith("Nothing offered would bring it down.")
+    assert one(frame(want("glue", "glue-lines", "structure", most=1000)), [MAKING, laminate("R3", -281)])["glue"]["moves"] == []  # held: nothing gathered
+
+
+def test_cover_as_a_share_is_held_against_the_cable_s_own_length():
+    s = frame(dict(want("end", "cover", "B", "y2", least=1.0), **{"as": "share"}), dict(want("half", "cover", "B", "y10", least=0.5), **{"as": "share"}))
+    got = one(s, [COVER])
+    assert got["end"]["says"] == "unknown" and "at least 100% of its length" in got["end"]["text"] and "1.50 m to 4.00 m (slow to fast growth) of B (4.00 m long): 37% to 100% of its length" in got["end"]["text"], got["end"]["text"]
+    assert got["end"]["figures"]["band"] == [0.375, 1.0] and got["end"]["figures"]["length_m"] == 4.0 and got["end"]["figures"]["want"]["as"] == "share"
+    assert got["half"]["says"] == "unknown" and "100% of its length" in got["half"]["text"]  # the furthest the figures allow: a ceiling, never fine
+    said = wants.problems(frame(dict(want("x", "cover", "B", "y2", least=1.5), **{"as": "share"}), dict(want("y", "sun", "PL.1", least=0.5), **{"as": "share"})))
+    assert "x: a share of its length is from 0% to 100%, not 150%" in said and "y: only a want of cover can be a share (of the cable's or line's own length)" in said
+
+
 if __name__ == "__main__":
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
     for name, fn in tests:

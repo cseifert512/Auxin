@@ -2,7 +2,7 @@
 
     python -m bower.sketch <folder> --out=<file.png> [--view=<id>] [--from=<azimuth,elevation>]
         [--about=<id>] [--note=<n>] [--phase=<id>] [--check=<id>] [--marks] [--stems=known|planned|bought] [--size=1400x900]
-        [--plain] [--plan]
+        [--plain] [--plan] [--costs]
     python -m bower.sketch <folder> --turn=<n> --out=<stem> [--sheet] [the same choices]
     python -m bower.sketch <folder> --years --out=<stem> [--sheet] [the same choices]   one picture for each year, framed alike
     python -m bower.sketch <folder> --try=<n>[,<n>...] | --try='<command>' [--try=...] --out=<file or stem> [--sheet] [--years] [--wait=<s>|all] [the same choices]
@@ -41,6 +41,10 @@ there is one):
                  route in green as far as it covers in the year shown when slow, paler on to as
                  far as it covers when fast; where it has none, nothing is drawn or said
 
+What is painted is what needs the designer: no and unknown. Costs are painted only with --costs (the
+legend says how many notes say costs and that they are not painted), since nearly every curved rib
+costs something and orange all over hides the rest. With --check and --costs, costs are graded light
+to dark by that check's own figure where its notes carry one, and the legend gives the two ends.
 With --plain nothing is painted: timber in its own colour, stems in bark, no outlines. With
 --plan the picture is straight down, with no perspective, a metre grid on the ground and north.
 Anything whose word is no (painted no anywhere along it, or a note saying no about it) has a red
@@ -116,7 +120,13 @@ GROUND = (0.915, 0.92, 0.895)
 LIGHT = (-0.35, -0.55, 0.76)  # from high in the south-west
 GHOST_ALPHA = 0.22
 RIM = 2  # a face edged only where it turns away from the eye: an outline
-LETTER_WORD = {"f": "fine", "c": "costs", "n": "no", "u": "unknown"}
+LETTER_WORD = {"f": "fine", "c": "costs", "n": "no", "u": "unknown"}  # any other letter ("." below) is not painted: the thing's own colour
+QUIET_LETTER = "."  # a step whose word is not painted (costs, unless --costs is given)
+RANK_ALL = "ncuf."  # the most pressing kept where two paints meet, as bower/notes.py PRESSING orders them
+RANK_NEEDS = "nucf."  # the same where costs are not painted: an unknown is kept over a cost, so that it is not hidden under one
+COSTS_LIGHT = (0.99, 0.86, 0.62)  # costs graded by a figure: the least
+COSTS_DARK = (0.60, 0.29, 0.02)  # and the most
+GRADE_FIRST = ("glue_lines",)  # the figure costs are graded by where a check's notes carry it; else the one most of them carry that differs from note to note
 STEP_M = 0.1  # how far apart a line's stations are drawn
 STEM_STEP_M = 0.1
 STEM_SIDES = 8
@@ -141,6 +151,7 @@ class _Scene:
     def __init__(self):
         self.quads, self.colours, self.out, self.edged, self.ghost, self.owners = [], [], [], [], [], []
         self.unsized = []  # stems drawn as bought because nothing gives their thickness in the year shown
+        self.missing = {}  # stem id -> what the plants' voice says is missing for its thickness that year, in its words
         self.planned = []  # stems drawn at the thickness each is meant to reach
         self.segments = []  # (a, b, colour)
         self.over = []  # (a, b, colour): lines laid over everything, as the window lays one over a painted stem
@@ -150,6 +161,7 @@ class _Scene:
         self.routes = []  # (a, b, colour): a plant's route, laid over everything
         self.alarm = set()  # things whose word is no: outlined in red
         self.sources = {}  # stem id -> (mm drawn, where that comes from), as Blender's panel says it
+        self.grade = None  # costs graded by a check's figure (`grade`), where they are
 
     def quad(self, corners, colour, outward, edged=False, ghost=False, owner=None):
         self.quads_of(np.asarray([corners], dtype=float), np.asarray([colour], dtype=float), np.asarray([outward], dtype=float), edged, ghost, owner)
@@ -200,13 +212,21 @@ def _letters(paint: dict, thing: str):
     return entry.get("step_m") or 0.0, entry["says"]
 
 
-def _colour_at(letters, along: float, own):
+def _word_at(letters, along: float) -> str | None:
+    """The word painted at a place along a thing; None where nothing is painted there."""
     if letters is None:
-        return own
+        return None
     step, says = letters
     k = 0 if step <= 0 else min(len(says) - 1, max(0, round(along / step)))
-    word = LETTER_WORD.get(says[k], "fine")
-    return own if word == "fine" else SAID[word]
+    return LETTER_WORD.get(says[k])
+
+
+def _colour_at(letters, along: float, own, tone=None):
+    """The colour at a place along a thing: its own where fine or not painted, else the window's colour for the word (`tone` for costs, where they are graded)."""
+    word = _word_at(letters, along)
+    if word in (None, "fine"):
+        return own
+    return tone if word == "costs" and tone is not None else SAID[word]
 
 
 def _unit(v):
@@ -259,8 +279,8 @@ def _disc(centre, radius: float, sides: int = 32):
     return [c + radius * np.array([math.cos(a), math.sin(a), 0.0]) for a in (2 * math.pi * k / sides for k in range(sides))]
 
 
-def _merged(paint: dict, more: dict) -> dict:
-    """Two paints as one, the most pressing kept at each step: bower/table.py's merged_paint, copied so that this does not load the table."""
+def _merged(paint: dict, more: dict, rank: str = RANK_ALL) -> dict:
+    """Two paints as one, the most pressing kept at each step (by `rank`, most pressing first): bower/table.py's merged_paint, copied so that this does not load the table."""
     out = dict(paint)
     for thing_id, entry in more.items():
         if thing_id not in out:
@@ -269,22 +289,95 @@ def _merged(paint: dict, more: dict) -> dict:
         long, short = sorted((out[thing_id], entry), key=lambda e: len(e["says"]), reverse=True)
         n, k = len(long["says"]), len(short["says"])
         nearest = [short["says"][0 if n == 1 or k == 1 else round(i * (k - 1) / (n - 1))] for i in range(n)] if k else list(long["says"])
-        out[thing_id] = {"step_m": long["step_m"], "says": "".join(N.LETTER[N.worst((N.WORD[a], N.WORD[b]))] for a, b in zip(long["says"], nearest))}
+        out[thing_id] = {"step_m": long["step_m"], "says": "".join(min(a, b, key=lambda x: rank.index(x) if x in rank else len(rank)) for a, b in zip(long["says"], nearest))}
     return out
 
 
-def _paint(found: dict | None, phase: str | None, check: str | None) -> dict:
+def _quiet_costs(paint: dict) -> dict:
+    """A paint with its costs not painted: each step that says costs left in the thing's own colour."""
+    return {thing: {**entry, "says": entry["says"].replace("c", QUIET_LETTER)} for thing, entry in paint.items() if isinstance(entry, dict) and isinstance(entry.get("says"), str)}
+
+
+def _book(found: dict, check: str) -> str:
+    """Where a check's own paint is kept in paint_by_check: under its id, else under its book (the making checks paint as one, "making")."""
+    by_check = found.get("paint_by_check") if isinstance(found.get("paint_by_check"), dict) else {}
+    if check in by_check:
+        return check
+    book = next((c.get("book") for c in found.get("checks", []) if isinstance(c, dict) and c.get("id") == check), None)
+    return book if isinstance(book, str) and book in by_check else check
+
+
+def _paint(found: dict | None, phase: str | None, check: str | None, costs: bool = True) -> dict:
+    """What is painted: one check's own paint, or every check's with the year's merged in; with costs painted only where `costs`, else no and unknown alone (fine as it is)."""
     found = found or {}
+    by_check = found.get("paint_by_check") if isinstance(found.get("paint_by_check"), dict) else {}
     if check is not None:
-        by_check = found.get("paint_by_check") if isinstance(found.get("paint_by_check"), dict) else {}
         if check not in by_check and not any(c.get("id") == check for c in found.get("checks", []) if isinstance(c, dict)):
             known = sorted(set(by_check) | {c.get("id") for c in found.get("checks", []) if isinstance(c, dict) and c.get("id")})
             raise SketchError(f"The notes say nothing of a check {check!r}" + (f": the checks in them are {', '.join(known)}." if known else ", and there are no notes beside this folder."))
-        return by_check.get(check, {})
+        paint = by_check.get(_book(found, check), {})
+        return paint if costs else _quiet_costs(paint)
     paint = found.get("paint") if isinstance(found.get("paint"), dict) else {}
     by_phase = found.get("paint_by_phase") if isinstance(found.get("paint_by_phase"), dict) else {}
     more = by_phase.get(phase) if phase and isinstance(by_phase.get(phase), dict) else {}
-    return _merged(paint, more) if more else paint
+    if costs:
+        return _merged(paint, more) if more else paint
+    if by_check:  # from each check's own paint: the merged paint keeps a cost over an unknown, and would hide the unknown under a cost that is not painted
+        out = {}
+        for source in list(by_check.values()) + ([more] if more else []):
+            if isinstance(source, dict):
+                out = _merged(out, {t: e for t, e in source.items() if isinstance(e, dict) and isinstance(e.get("says"), str) and e["says"]}, RANK_NEEDS)
+        return _quiet_costs(out)
+    return _quiet_costs(_merged(paint, more, RANK_NEEDS) if more else paint)
+
+
+def _painted(paint: dict) -> bool:
+    """Whether a paint paints anything: a step that is not left in the thing's own colour."""
+    return any(isinstance(e, dict) and str(e.get("says", "")).strip(QUIET_LETTER) for e in paint.values())
+
+
+def costs_noted(found: dict | None, check: str | None = None) -> int:
+    """How many notes say costs (of `check` where given)."""
+    return sum(1 for n in (found or {}).get("notes", []) if isinstance(n, dict) and n.get("says") == "costs" and (check is None or n.get("check") == check))
+
+
+def _numbers(figures, prefix: str = "", depth: int = 0) -> dict:
+    """A note's figures as plain numbers by their names, a dict within a dict named with a dot ("deep.count"); lists are passed over."""
+    out = {}
+    if not isinstance(figures, dict) or depth > 1:
+        return out
+    for key, value in figures.items():
+        name = f"{prefix}{key}"
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
+            out[name] = float(value)
+        elif isinstance(value, dict):
+            out.update(_numbers(value, name + ".", depth + 1))
+    return out
+
+
+def grade(found: dict | None, check: str, paint: dict) -> dict:
+    """Costs graded by one check's own figure: {"by": the figure's name, "tones": {thing: colour}, "ends": ((value, thing), (value, thing)), "unfigured": [things]},
+    or {"why": words} where its notes that say costs carry no figure that differs from one to another. Each thing painted costs takes the largest figure of the notes about it."""
+    notes = [n for n in (found or {}).get("notes", []) if isinstance(n, dict) and n.get("check") == check and n.get("says") == "costs"]
+    painted = {t for t, e in paint.items() if isinstance(e, dict) and "c" in str(e.get("says", ""))}
+    held = [(n, _numbers(n.get("figures")), [x for x in n.get("about", []) if x in painted]) for n in notes]
+    held = [h for h in held if h[2]]
+    if not held:
+        return {"why": f"no note of {check} that says costs is about a thing it paints, so costs are painted in one colour"}
+    names = list(dict.fromkeys(k for _, nums, _ in held for k in nums))
+    varied = [k for k in names if len({nums[k] for _, nums, _ in held if k in nums}) > 1]
+    if not varied:
+        return {"why": f"the notes of {check} that say costs carry no figure that differs from one to another, so costs are painted in one colour"}
+    by = next((k for k in GRADE_FIRST if k in varied), None) or max(varied, key=lambda k: (sum(k in nums for _, nums, _ in held), -names.index(k)))
+    value = {}
+    for _, nums, things in held:
+        if by in nums:
+            for t in things:
+                value[t] = max(value.get(t, -math.inf), nums[by])
+    lo_t, hi_t = min(value, key=lambda t: (value[t], t)), max(value, key=lambda t: (value[t], t))
+    lo, hi = value[lo_t], value[hi_t]
+    tones = {t: tuple(a + (b - a) * ((v - lo) / (hi - lo) if hi > lo else 0.5) for a, b in zip(COSTS_LIGHT, COSTS_DARK)) for t, v in value.items()}
+    return {"by": by, "tones": tones, "ends": ((lo, lo_t), (hi, hi_t)), "unfigured": sorted(painted - set(value))}
 
 
 # Blender's panel's rule for how thick a stem is drawn in a year, and where that comes from in its words: bower/blender_table.py
@@ -301,6 +394,40 @@ def _living(s) -> list:
     return [m["id"] for m in s.living_members if isinstance(m, dict) and isinstance(m.get("id"), str)]
 
 
+STATUS_WORDS = {"guess": "a guess", "given": "given", "estimated": "an estimate", "measured": "measured", "unknown": "not known"}  # a figure's status (bower notes' `status`) in plain words
+THICK_CHECK = "living.thick"  # the plants' voice's check whose notes carry each stem's thickness by year (figures thickness_by_phase)
+
+
+def _told(s, found: dict | None) -> dict:
+    """What the notes say of each stem's thickness by year: their `stems`, with what the plants' voice's living.thick notes say (figures thickness_by_phase) for any year `stems` does not give."""
+    told = (found or {}).get("stems")
+    told = {k: dict(v) for k, v in told.items() if isinstance(v, dict)} if isinstance(told, dict) else {}
+    for note in (found or {}).get("notes", []):
+        if not isinstance(note, dict) or note.get("check") != THICK_CHECK:
+            continue
+        by_phase = (note.get("figures") or {}).get("thickness_by_phase")
+        if not isinstance(by_phase, dict):
+            continue
+        for member_id in note.get("about", []):
+            if isinstance(member_id, str):
+                mine = told.setdefault(member_id, {})
+                for year, said in by_phase.items():
+                    if isinstance(said, dict):
+                        mine.setdefault(year, said)
+    return told
+
+
+def missing(s, found: dict | None, year: str | None) -> dict:
+    """For each stem whose thickness is not known in a year, what the plants' voice says is missing for it, in its own words (`missing`), where it says."""
+    told = _told(s, found)
+    out = {}
+    for member_id in _living(s):
+        said = (told.get(member_id) or {}).get(year) if year else None
+        if isinstance(said, dict) and _figure(said.get("low_mm")) is None and isinstance(said.get("missing"), str) and said["missing"].strip():
+            out[member_id] = said["missing"].strip().rstrip(".")
+    return out
+
+
 def thickness(s, found: dict | None, year: str) -> tuple[dict, list, dict]:
     """How thick each stem is drawn in a year, by member id in mm, from what the notes say of it (`stems`, its low figure); the stems nothing says the thickness of that year; and where each one's thickness comes from, in plain words.
 
@@ -308,8 +435,7 @@ def thickness(s, found: dict | None, year: str) -> tuple[dict, list, dict]:
     its stock's thickness. Where they say it is the stock's ("from": "stock"), that is a known
     thickness, the size it went in at. Blender holds no figure of its own for how a stem thickens.
     """
-    told = (found or {}).get("stems")
-    told = told if isinstance(told, dict) else {}
+    told = _told(s, found)
     out, unknown, sources = {}, [], {}
     for member_id in _living(s):
         per_year = told.get(member_id) if isinstance(told.get(member_id), dict) else {}
@@ -319,6 +445,11 @@ def thickness(s, found: dict | None, year: str) -> tuple[dict, list, dict]:
             continue
         if out[member_id] is not None and said.get("from") in FROM_WORDS:
             sources[member_id] = FROM_WORDS[said["from"]]
+            high = _figure(said.get("high_mm"))
+            if said["from"] != "stock" and high is not None and high > out[member_id]:  # drawn at the low end of what is said
+                sources[member_id] += f", the low figure of {out[member_id]:g} to {high:g} mm"
+            if said["from"] != "stock" and said.get("status") in STATUS_WORDS:
+                sources[member_id] += f" ({STATUS_WORDS[said['status']]})"
         elif out[member_id] is None and said.get("from") == "stock":
             sources[member_id] = FROM_WORDS["stock"]  # the size it went in at: known, drawn at the stock's thickness
         elif out[member_id] is not None:
@@ -353,11 +484,14 @@ def _planned(s: Structure, member: dict, phase: str | None) -> float | None:
     return float(d)
 
 
-def build(s: Structure, found: dict | None = None, phase: str | None = None, check: str | None = None, stems: str = "known", plain: bool = False, cover: dict | None = None) -> _Scene:
-    """Everything the sketch draws, for the year `phase` and the paint of `check` (all checks where None; nothing with `plain`).
-    `cover` is the plants' voice's answer (voice.plants.json), whose plants.cover notes give each plant's route."""
+def build(s: Structure, found: dict | None = None, phase: str | None = None, check: str | None = None, stems: str = "known", plain: bool = False, cover: dict | None = None,
+          costs: bool = False) -> _Scene:
+    """Everything the sketch draws, for the year `phase` and the paint of `check` (all checks where None; nothing with `plain`); costs painted only where `costs`,
+    graded by the check's own figure where a check is named. `cover` is the plants' voice's answer (voice.plants.json), whose plants.cover notes give each plant's route."""
     scene = _Scene()
-    paint = {} if plain else _paint(found, phase, check)
+    paint = {} if plain else _paint(found, phase, check, costs)
+    scene.grade = grade(found, check, paint) if costs and check is not None and not plain else None
+    tones = (scene.grade or {}).get("tones") or {}
     if not plain:
         scene.alarm = _alarmed(found, paint, check, phase)
     years = structure.phase_years(s)
@@ -384,10 +518,11 @@ def build(s: Structure, found: dict | None = None, phase: str | None = None, che
         k2 = np.array([1, 2, 3, 0])
         corners = np.stack([rings[:-1], rings[1:], rings[1:][:, k2], rings[:-1][:, k2]], axis=2).reshape(-1, 4, 3)
         mids = np.repeat((P[:-1] + P[1:]) / 2.0, 4, axis=0)
-        colours = np.repeat(np.asarray([_colour_at(letters, (a.s + b.s) / 2.0, TIMBER) for a, b in zip(stations, stations[1:])], dtype=float), 4, axis=0)
+        tone = tones.get(line.id)
+        colours = np.repeat(np.asarray([_colour_at(letters, (a.s + b.s) / 2.0, TIMBER, tone) for a, b in zip(stations, stations[1:])], dtype=float), 4, axis=0)
         scene.quads_of(corners, colours, corners.mean(axis=1) - mids, edged=True, ghost=ghost, owner=line.id)
         for i, back in ((0, -1.0), (len(stations) - 1, 1.0)):  # its two ends
-            scene.quad(rings[i], _colour_at(letters, stations[i].s, TIMBER), back * np.asarray(stations[i].tangent, dtype=float), edged=True, ghost=ghost, owner=line.id)
+            scene.quad(rings[i], _colour_at(letters, stations[i].s, TIMBER, tone), back * np.asarray(stations[i].tangent, dtype=float), edged=True, ghost=ghost, owner=line.id)
         scene.place(line.id, P)
 
     for cable in s.cables:
@@ -402,14 +537,14 @@ def build(s: Structure, found: dict | None = None, phase: str | None = None, che
         along = 0.0
         for a, b in zip(pts, pts[1:]):
             step = math.dist(a, b)
-            colour = _colour_at(letters, along + step / 2.0, CABLE)
-            colour = FINE if letters is not None and colour == CABLE else colour
+            colour = FINE if _word_at(letters, along + step / 2.0) == "fine" else _colour_at(letters, along + step / 2.0, CABLE, tones.get(cable["id"]))
             scene.segments.append((a, b, colour, cable["id"], CABLE_PX))
             along += step
         scene.place(cable["id"], pts)
 
     diameters = {}
     panel = thickness(s, found, phase)
+    lacking = missing(s, found, phase)
     for member in s.living_members:
         if not isinstance(member, dict) or not isinstance(member.get("id"), str):
             continue
@@ -422,6 +557,8 @@ def build(s: Structure, found: dict | None = None, phase: str | None = None, che
             scene.planned.append(member["id"])
         if not told:
             scene.unsized.append(member["id"])
+            if member["id"] in lacking:
+                scene.missing[member["id"]] = lacking[member["id"]]
         elif stems == "known" and source and d:
             scene.sources[member["id"]] = (d, source)
         diameters[member["id"]] = d
@@ -434,7 +571,7 @@ def build(s: Structure, found: dict | None = None, phase: str | None = None, che
         _tube(scene, pts, (d or STEM_UNSIZED_MM) / 2000.0, lambda a: BARK, member["id"])  # a stem keeps its bark: painted, it vanished into its rib in the window
         if letters is not None:  # what is said of it is a line laid over it, as in the window
             for (a0, p0, _), (a1, p1, _) in zip(run, run[1:]):
-                colour = _colour_at(letters, (a0 + a1) / 2.0, None)
+                colour = _colour_at(letters, (a0 + a1) / 2.0, None, tones.get(member["id"]))
                 if colour is not None:
                     scene.over.append((p0, p1, colour, member["id"]))
 
@@ -446,7 +583,7 @@ def build(s: Structure, found: dict | None = None, phase: str | None = None, che
         except (StructureError, KeyError, TypeError, ValueError, StopIteration):
             continue
         centre, axis, outer, height = place
-        colour = _colour_at(_letters(paint, bond["id"]), 0.0, (0.93, 0.90, 0.80))
+        colour = _colour_at(_letters(paint, bond["id"]), 0.0, (0.93, 0.90, 0.80), tones.get(bond["id"]))
         _tube(scene, [centre - axis * height / 2.0, centre + axis * height / 2.0], outer, lambda a, colour=colour: colour, bond["id"])
 
     level = _level(s)
@@ -1067,18 +1204,61 @@ def _strip(img, rows: list, gone: list) -> "Image.Image":
     return out
 
 
-def _legend(img, words: list) -> "Image.Image":
-    """A thin strip under the picture: the colours used, with their words."""
-    w, h = img.size
-    out = Image.new("RGB", (w, h + 26), (255, 255, 255))
-    out.paste(img, (0, 0))
-    pen, font = ImageDraw.Draw(out), _font(13)
-    x = 10
+def _fmt_figure(v: float) -> str:
+    return f"{v:.0f}" if abs(v - round(v)) < 1e-9 else f"{v:.3g}"
+
+
+def legend_items(words: list, unpainted: str = "", graded: dict | None = None) -> list:
+    """The legend's items, each (swatch, words): a swatch is a colour, a pair of colours (light to dark), or None (words alone)."""
+    items = []
     for word in words:
-        pen.rectangle([x, h + 7, x + 22, h + 19], fill=_rgb(TIMBER if word == "fine" else _word_colour(word)), outline=(150, 150, 150))
-        label = "fine (the timber's own colour)" if word == "fine" else word
-        pen.text((x + 28, h + 6), label, fill=(40, 40, 40), font=font)
-        x += 40 + int(pen.textlength(label, font=font))
+        if word == "costs" and graded and graded.get("tones"):
+            (lo, lo_t), (hi, hi_t) = graded["ends"]
+            name = graded["by"].replace("_", " ").replace(".", " ")
+            label = f"costs, light to dark by {name}: {_fmt_figure(lo)} ({lo_t}) to {_fmt_figure(hi)} ({hi_t})"
+            if graded.get("unfigured"):
+                label += f"; {len(graded['unfigured'])} with no such figure in the middle tone"
+            items.append(((COSTS_LIGHT, COSTS_DARK), label))
+        elif word == "costs" and graded and graded.get("why"):
+            items.append((SAID["costs"], f"costs: {graded['why']}"))
+        else:
+            items.append((TIMBER if word == "fine" else _word_colour(word), "fine (the timber's own colour)" if word == "fine" else word))
+    if unpainted:
+        items.append((None, unpainted))
+    return items
+
+
+def _legend(img, words: list, unpainted: str = "", graded: dict | None = None) -> "Image.Image":
+    """A strip under the picture: the colours used, with their words; what is not painted, in words; costs graded, with the two ends and their figures. More rows where it is wider than the picture."""
+    w, h = img.size
+    measure, font = ImageDraw.Draw(img), _font(13)
+    rows, x = [[]], 10
+    for swatch, label in legend_items(words, unpainted, graded):
+        width = (0 if swatch is None else 28 + (22 if isinstance(swatch[0], tuple) else 0)) + int(measure.textlength(label, font=font)) + 12
+        if rows[-1] and x + width > w - 10:
+            rows.append([])
+            x = 10
+        rows[-1].append((x, swatch, label))
+        x += width
+    out = Image.new("RGB", (w, h + 8 + 20 * len(rows)), (255, 255, 255))
+    out.paste(img, (0, 0))
+    pen = ImageDraw.Draw(out)
+    for r, row in enumerate(rows):
+        y = h + 7 + 20 * r
+        for x, swatch, label in row:
+            if swatch is None:
+                pen.text((x, y - 1), label, fill=(90, 90, 90), font=font)
+                continue
+            if isinstance(swatch[0], tuple):  # light to dark
+                for k in range(44):
+                    f = k / 43
+                    pen.line([(x + k, y), (x + k, y + 12)], fill=_rgb(tuple(a + (b - a) * f for a, b in zip(*swatch))))
+                pen.rectangle([x, y, x + 43, y + 12], outline=(150, 150, 150))
+                tx = x + 50
+            else:
+                pen.rectangle([x, y, x + 22, y + 12], fill=_rgb(swatch), outline=(150, 150, 150))
+                tx = x + 28
+            pen.text((tx, y - 1), label, fill=(40, 40, 40), font=font)
     return out
 
 
@@ -1086,13 +1266,21 @@ def _caption(img, text: str):
     """Small lines at the top left, on a pale band so they read over anything: one, or more where it is wider than the picture."""
     pen, font = ImageDraw.Draw(img, "RGBA"), _font(13)
     lines, line = [], ""
+    room = img.size[0] - 24
     for part in text.split("; "):
         trial = f"{line}; {part}" if line else part
-        if line and pen.textlength(trial, font=font) > img.size[0] - 24:
+        if line and pen.textlength(trial, font=font) > room:
             lines.append(line + ";")
             line = part
         else:
             line = trial
+        while pen.textlength(line, font=font) > room and " " in line:  # one part wider than the picture: broken between words
+            words = line.split(" ")
+            k = len(words) - 1
+            while k > 1 and pen.textlength(" ".join(words[:k]), font=font) > room:
+                k -= 1
+            lines.append(" ".join(words[:k]))
+            line = " ".join(words[k:])
     lines.append(line)
     width = max(pen.textlength(x, font=font) for x in lines)
     pen.rectangle([4, 4, 12 + width, 8 + 17 * len(lines)], fill=(255, 255, 255, 200))
@@ -1180,7 +1368,7 @@ def _marks(found: dict | None, about: str | None, check: str | None = None, whol
 
 
 def _caption_text(s: Structure, folder, found: dict | None, year: str | None, check: str | None, painted: bool, scene: _Scene, figure: bool, stems: str = "known",
-                  plain: bool = False, plan: bool = False) -> str:
+                  plain: bool = False, plan: bool = False, costs: bool = False) -> str:
     said = [Path(folder).name if folder else s.name]
     if plan:
         north = s.site.get("north_deg") if isinstance(s.site, dict) else None
@@ -1194,9 +1382,9 @@ def _caption_text(s: Structure, folder, found: dict | None, year: str | None, ch
         said.append("plain: nothing painted")
     elif check is not None:
         asks = next((c.get("asks") for c in (found or {}).get("checks", []) if isinstance(c, dict) and c.get("id") == check), check)
-        said.append(f"painted by: {asks}" + ("" if painted else " (it paints nothing: its notes are the marks)"))
+        said.append(f"painted by: {asks}" + ("" if painted else " (it paints nothing: its notes are the marks)") + ("" if costs else "; costs not painted"))
     else:
-        said.append("painted by: everything the checks say" if painted else "not painted")
+        said.append(("painted by: everything the checks say" if costs else "painted: what needs you (no and unknown); costs not painted") if painted else "not painted")
     if scene.planned:
         said.append("stems drawn at the thickness each is meant to reach, which nothing says they will")
     elif stems == "bought" and s.living_members:
@@ -1205,6 +1393,13 @@ def _caption_text(s: Structure, folder, found: dict | None, year: str | None, ch
         y = structure.phase_years(s).get(year)
         some = "stems" if len(scene.unsized) == len([m for m in s.living_members if isinstance(m, dict)]) else f"{len(scene.unsized)} stems"
         said.append(f"{some} drawn as bought: no thickness is known for year {y}")
+        by_text = {}
+        for mid in scene.unsized:
+            if mid in scene.missing:
+                by_text.setdefault(scene.missing[mid], []).append(mid)
+        for text, ids in by_text.items():
+            who = "for each" if len(ids) == len(scene.unsized) else f"for {_names(ids)}"
+            said.append(f"{who} the plants' voice is missing {text[:1].lower() + text[1:]}")
     if scene.sources:
         by = {}
         for mid, (d, source) in scene.sources.items():
@@ -1234,13 +1429,13 @@ def _about_camera(scene: _Scene, target, keep: set, size, bearing=None, fill: fl
 def sketch(folder, size=(1400, 900), view: str | None = None, bearing: tuple | None = None, about: str | None = None,
            phase: str | None = None, check: str | None = None, marks: bool = False, note: int | None = None,
            s: Structure | None = None, found: dict | None = None, nth: int = 0, stems: str | None = None, plain: bool = False, plan: bool = False,
-           keep: dict | None = None, cover: dict | None = None, ghost: Structure | None = None, moved: set | None = None, also: str = ""):
+           keep: dict | None = None, cover: dict | None = None, ghost: Structure | None = None, moved: set | None = None, also: str = "", costs: bool = False):
     """One picture of a folder, as the command draws it: (the image, its camera, what was said of the camera). `nth` picks the next least hidden bearing for --about.
 
     `keep`, where given, holds the camera, the figure and the ghosting chosen: given back filled where empty, and used as they are where filled, so that several
     pictures (one for each year) are framed alike. `cover` is the plants' voice's answer to draw from, where not the one beside the folder.
     `ghost` is the structure as it was before some moves, drawn as a faint ghost where it differs (`moved`, the ids the moves changed); with `moved`, and
-    not `plain`, what the moves did not change is drawn quiet. `also` is said at the end of the caption."""
+    not `plain`, what the moves did not change is drawn quiet. `also` is said at the end of the caption. Costs are painted only where `costs`; with `check`, graded by its figure."""
     if Image is None:
         raise SketchError("bower.sketch needs Pillow, which this Python does not have: pip install pillow")
     if s is None:
@@ -1262,13 +1457,14 @@ def sketch(folder, size=(1400, 900), view: str | None = None, bearing: tuple | N
         stems = "planned" if (marks and check == ROOM_CHECK) or of_note == ROOM_CHECK else "known"
     if stems not in STEMS:
         raise SketchError(f"--stems is one of {', '.join(STEMS)}, not {stems!r}")
-    scene = build(s, found, year, check, stems, plain=plain, cover=_cover(folder) if cover is None else cover)
+    scene = build(s, found, year, check, stems, plain=plain, cover=_cover(folder) if cover is None else cover, costs=costs)
     if moved is not None and not plain:
         _quiet(scene, moved)
     if ghost is not None:
         then_year = year if year in structure.phase_years(ghost) else None
         _ghost_of(scene, build(ghost, None, then_year, None, stems, plain=True, cover={}), moved if moved is not None else None)
-    painted = bool(_paint(found, year, check)) and not plain
+    painted = _painted(_paint(found, year, check, costs)) and not plain
+    hidden = 0 if costs or plain else costs_noted(found, check)
     abouts = about.split(",") if about else []
     for one in abouts:
         if one not in scene.points:
@@ -1336,11 +1532,11 @@ def sketch(folder, size=(1400, 900), view: str | None = None, bearing: tuple | N
         scene.ghost = [g | (o == bid) for g, o in zip(scene.ghost, scene.owners)]
     img = draw(scene, cam, s, plan=plan)
     gone = _labels(img, cam, [(n, at, word) for n, at, word, _ in shown])[0] if marks else []
-    _caption(img, _caption_text(s, folder, found, year, check, painted, scene, fig is not None, stems, plain, plan) + (f"; {pair[0]} dark, {pair[1]} light" if pair else "")
+    _caption(img, _caption_text(s, folder, found, year, check, painted, scene, fig is not None, stems, plain, plan, costs) + (f"; {pair[0]} dark, {pair[1]} light" if pair else "")
              + "".join(f"; seen through {bid} from behind it: {bid} drawn faint" for bid in behind) + also)
-    if painted:
-        words = ["fine", "costs", "no", "unknown"] + (["measure"] if any(w == "measure" for _, _, w, _ in shown) else [])
-        img = _legend(img, words)
+    if painted or hidden:
+        words = ["fine"] + (["costs"] if costs else []) + ["no", "unknown"] + (["measure"] if any(w == "measure" for _, _, w, _ in shown) else [])
+        img = _legend(img, words, f"costs: {hidden} note{'' if hidden == 1 else 's'}, not painted (--costs)" if hidden else "", scene.grade)
     if marks:
         img = _strip(img, [(n, word, _lead(text, abouts[0] if len(abouts) == 1 else None)) for n, _, word, text in shown] + _placeless(s, found, about, check), gone)
     return img, cam, f"{said}, {('year ' + str(structure.phase_years(s).get(year))) if year else 'no phases'}"
@@ -1490,7 +1686,8 @@ def tried_words(entries: list) -> str:
     verbs = list(dict.fromkeys(v for _, v in said))
     if len(verbs) == 1:
         return f"{head} ({', '.join(x for x, _ in said)}: {verbs[0]})"
-    return f"{head} ({'; '.join(f'{x}: {v}' for x, v in said)})"
+    things = lambda v: [x for x, w in said if w == v]  # noqa: E731
+    return f"{head} ({', '.join(f'{_names(things(v))} {v}' for v in verbs)})"  # commas inside, so that the caption, broken at its semicolons, keeps it on one line
 
 
 def most_moved(before: dict | None, after: dict | None, n: int = 3) -> list:
@@ -1696,7 +1893,7 @@ def main(argv) -> int:
         if a.startswith("--try="):
             value = a[len("--try="):].strip()
             trying += [x.strip() for x in value.split(",")] if re.fullmatch(r"\d+(\s*,\s*\d+)*", value) else [value]
-    known = {"out", "view", "from", "about", "phase", "check", "marks", "size", "turn", "sheet", "note", "stems", "plain", "plan", "years", "try", "wait"}
+    known = {"out", "view", "from", "about", "phase", "check", "marks", "size", "turn", "sheet", "note", "stems", "plain", "plan", "years", "try", "wait", "costs"}
     wrong = sorted(set(opts) - known)
     if len(args) != 1 or "out" not in opts or wrong:
         print(__doc__.split("\n\n")[1] if not wrong else f"bower.sketch does not know {', '.join('--' + w for w in wrong)}.")
@@ -1717,7 +1914,8 @@ def main(argv) -> int:
                 note = int(opts["note"])
             except ValueError:
                 raise SketchError(f"--note is the number of a note as the marks number them, not {opts['note']!r}") from None
-        choices = {"about": opts.get("about") or None, "phase": opts.get("phase") or None, "check": opts.get("check") or None, "marks": "marks" in opts, "note": note, "stems": opts.get("stems") or None, "plain": "plain" in opts, "plan": "plan" in opts}
+        choices = {"about": opts.get("about") or None, "phase": opts.get("phase") or None, "check": opts.get("check") or None, "marks": "marks" in opts, "note": note, "stems": opts.get("stems") or None, "plain": "plain" in opts, "plan": "plan" in opts, "costs": "costs" in opts}
+        Path(opts["out"]).parent.mkdir(parents=True, exist_ok=True)  # a folder for the picture, where it is not there yet
         if "try" in opts:
             if not trying or any(not x for x in trying):
                 raise SketchError("--try is the numbers of offered moves from the folder's last look (--try=3,5) or a move's command (--try='python -m bower.table ...'), and may be given more than once")
