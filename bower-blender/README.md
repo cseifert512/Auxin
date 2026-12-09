@@ -800,6 +800,20 @@ each trained stem is drawn at that year's thickness where the plants' voice give
 (the low figure, with its status in the caption) and as bought where it does not, with
 what is missing said.
 
+**A near miss is asked about.** Where two timbers pass within the deeper one's section
+depth of each other and do not touch (a limit of this tool's own choosing, and it says
+so), the meetings check asks "did you mean them to meet?", says how far apart, which way
+the other lies and where along each, and offers the nudge that brings them face to face
+(then it can be stated bolted or bound) and the one that brings them onto one layer (then
+a lap), each tried first. Where no nudge of one anchor passes the trial it says which
+would do it and what it would then run into. Every meeting that says no offers a tried
+restatement or nudge, or says why none fits; an end that runs along another timber is
+offered as a binding over that run, never as a cut. A place that is not clear offers the
+nudge of the timber that is in it, in millimetres; nothing ever offers changing the place.
+`meetings.how_near(s, a, b)` is the one measure of how two lines lie to each other
+(clear distance surface to surface, the stations, which way), and `parts` and the near
+picture both use it.
+
 **Where two timbers nearly meet.** `--near=<line>,<line>` draws a close picture of where
 two timbers come nearest, seen square to the gap, with the gap as a dimension in
 millimetres ("52 mm clear") and a small view from above; the two are drawn full and the

@@ -71,8 +71,8 @@ def test_the_same_lifted_clear_are_near_by_that_gap():
     assert [n["says"] for n in notes] == ["unknown"] and "30 mm" in notes[0]["text"]
 
 
-def test_lifted_further_than_near_they_do_not_meet():
-    s = crossed(lift=SIDE + M.NEAR_M + 0.01)
+def test_lifted_further_than_a_section_depth_they_do_not_meet():
+    s = crossed(lift=SIDE + M.NEAR_DEPTHS * SIDE + 0.01)
     assert M.find(s) == []
     _, notes, paint = M.check(s)
     assert len(notes) == 2 and all("touches no other timber" in n["text"] and n["says"] == "unknown" for n in notes)
@@ -104,7 +104,7 @@ def test_a_line_that_crosses_another_twice_meets_it_twice():
         Anchor((0.5, -0.5, 0.0), (0.5, -0.8, 0.0), (0.5, 0.4, 0.0), up),
         Anchor((2.5, -0.5, 0.0), (2.5, 0.4, 0.0), (2.5, -0.8, 0.0), up))), family="rib")
     found = M.find(Structure("twice", [a, bow]))
-    assert [m["word"] for m in found] == ["crossing", "crossing"], found
+    assert [m["word"] for m in found] == ["crossing", "crossing"], found  # the bow stays within a section's depth of A between the two: that goes with the crossings, and never makes them one
     assert [m["id"] for m in found] == ["found.A+B.1", "found.A+B.2"]
     assert found[0]["between"][0]["at_m"] < 1.5 < found[1]["between"][0]["at_m"]
 
@@ -217,7 +217,7 @@ def answers(found) -> str:
     return hashlib.sha256(json.dumps(found, sort_keys=True).encode()).hexdigest()[:16]
 
 
-WAS = {"crossed-willows-v1": "9936fd1bb638d873", "trial-grove-stop1": "066c5606d266d04a"}  # meetings.at_table's checks, notes and paint, taken before lines could come and go; the grove's retaken when offers came to be tried against the check (only its offered joins changed), and again when a gap came to be the larger of the pieces' and the fine boxes' (two near meetings, 3.5 mm apart now 3.8 mm)
+WAS = {"crossed-willows-v1": "9936fd1bb638d873", "trial-grove-stop1": "8da478e4d005e946"}  # meetings.at_table's checks, notes and paint, taken before lines could come and go; the grove's retaken when offers came to be tried against the check (only its offered joins changed), and again when a gap came to be the larger of the pieces' and the fine boxes' (two near meetings, 3.5 mm apart now 3.8 mm), and again when timbers passing within a section's depth came to be asked about, each with its tried nudges
 
 
 def test_with_no_line_phases_the_answer_is_as_it_was():
@@ -282,7 +282,12 @@ def test_the_memo_measures_what_moved_and_never_serves_a_stale_answer():
         M.at_table(moved, "here")
         took.append(time.perf_counter() - t0)
     print(f"    the grove looked at again after one line moved: {min(took) * 1000:.0f} ms at best of three")
-    assert min(took) < 0.1
+    # the search itself measures only the pairs with the moved line; the look also tries a nudge for each near miss (42 in the grove), which only a near miss
+    # the moved line does not reach keeps (see test_a_nudge_offered_is_kept_and_never_served_stale), so the look as a whole is held to a few seconds
+    assert min(took) < 6.0
+    t0 = time.perf_counter()
+    M.find(nudged(structure.read(folder, sound=False), s.lines[0].id, 0.04))
+    assert time.perf_counter() - t0 < 0.15
     assert M.at_table(structure.read(folder, sound=False), "here")[:3] == first
 
 
@@ -373,16 +378,21 @@ def test_a_cut_the_table_would_refuse_says_what_stands_in_the_way_and_is_not_off
 
 
 def test_where_no_cut_parts_them_the_offer_says_why_and_does_not_stop_at_no_kind_fits():
-    was = M._cut_most, M._stop_short
+    _, notes, _ = M.check(end_into_side(0.06), folder="work")
+    (note,) = [n for n in notes if "P" in n["about"] and "B" in n["about"]]
+    assert any(mv.get("do") == "nudge" for mv in note["moves"])  # as drawn, the nudge apart passes: a cure beside the cut
+    was = M._cut_most, M._stop_short, M._nudges
     M._cut_most = lambda s, end_line, other: 0.004  # no cut it is allowed parts them
     M._stop_short = lambda s, m, line_id: 0.0  # and the box test is no help, as on the seat
+    M._nudges = lambda *a, **k: [{"words": "No nudge of one anchor of either timber that parts them passes the trial: none here."}]  # nor any nudge
     try:
         _, notes, _ = M.check(end_into_side(0.06), folder="work")
     finally:
-        M._cut_most, M._stop_short = was
+        M._cut_most, M._stop_short, M._nudges = was
     (note,) = [n for n in notes if "P" in n["about"] and "B" in n["about"]]
     last = note["moves"][-1]["words"]
-    assert "does not take it out of B, so stopping it short does not part them" in last and last.endswith("then state how they are held."), last
+    assert "No cure passes its trial" in last and "does not take it out of B, so stopping it short does not part them" in last and "none here" in last, last
+    assert last.endswith("then state how they are held."), last
 
 
 def test_a_stated_meeting_says_its_place_without_brackets():
@@ -399,3 +409,142 @@ if __name__ == "__main__":
         fn()
         print(f"ok  {fn.__name__}")
     print(f"{len(tests)} passed")
+
+
+# --- a near miss, and the cure for every no ---------------------------------------------------------
+
+
+def test_a_near_miss_within_a_section_depth_is_asked_about_with_which_way_and_the_limit_said():
+    s = crossed(lift=SIDE + 0.07)  # 70 mm apart: more than a hand, within the 100 mm depth
+    (m,) = M.find(s)
+    assert m["word"] == "near" and abs(m["gap_m"] - 0.07) < 1e-6
+    _, notes, _ = M.check(s, None, "work/crossed")
+    (note,) = [n for n in notes if n["about"] == ["X", "Y"]]
+    assert note["says"] == "unknown"
+    assert note["text"].startswith("X and Y pass 70 mm apart, Y above, 1.00 m along X and 1.00 m along Y") and "did you mean them to meet?" in note["text"]
+    assert "a limit of its own choosing" in note["text"] and note["figures"]["reach_m"] == SIDE and "choice of this tool" in note["figures"]["reach_is"]
+    assert note["figures"]["lies"]["up_down"] == "above"
+    nudges = [mv for mv in note["moves"] if mv.get("do") == "nudge"]
+    assert [mv["then"] for mv in nudges] == ["bolted", "lap"], nudges  # brought to touch, then bolted; brought onto one layer, then a lap
+    touch, layer = nudges
+    assert abs(touch["found"]["gap_m"]) <= M.TOUCH_M and touch["command"].startswith("python -m bower.table nudge work/crossed ")
+    assert layer["found"]["word"] == "crossing" and layer["found"]["gap_m"] < -0.9 * SIDE  # centre to centre: the whole depth in, as a lap takes (more, the nudged one tilted)
+    assert not any(mv.get("do") == "join" for mv in note["moves"])  # too far apart for a spacer: the nudges are the offers
+
+
+def test_a_near_miss_nudge_is_tried_by_taking_it_on_the_structure():
+    s = crossed(lift=SIDE + 0.07)
+    _, notes, _ = M.check(s, None, "work/crossed")
+    touch = next(mv for n in notes for mv in n["moves"] if mv.get("do") == "nudge" and mv["then"] == "bolted")
+    moved, _ = M._nudged(s, touch["line"], touch["anchor"], touch["by_m"])
+    (m,) = M.find(moved)
+    assert m["word"] == "touching" and abs(m["gap_m"]) <= M.TOUCH_M, m
+
+
+def test_how_near_gives_the_clear_distance_the_stations_and_which_way_the_other_lies():
+    near = M.how_near(crossed(lift=SIDE + 0.07), "X", "Y")
+    assert abs(near["clear_m"] - 0.07) < 1e-6 and near["word"] == "near" and near["measured"] == "search"
+    assert abs(near["at_m"] - 1.0) < 1e-3 and abs(near["other_at_m"] - 1.0) < 1e-3
+    assert near["lies"]["up_down"] == "above"
+    into = M.how_near(crossed(), "X", "Y")
+    assert abs(into["clear_m"] + SIDE) < 1e-6 and into["word"] == "crossing"  # less than nought: how far into each other
+    far = M.how_near(crossed(lift=2.0), "Y", "X")
+    assert far["word"] == "apart" and far["measured"] == "boxes" and abs(far["clear_m"] - (2.0 - SIDE)) < 0.01 and far["lies"]["up_down"] == "below"
+    side = M.how_near(Structure("side", [straight("A", (0, 0, 1), (2, 0, 1), (0, 0, 1)), straight("B", (0, 0.3, 1), (2, 0.3, 1), (0, 0, 1))]), "A", "B")
+    assert side["lies"] == {"up_down": "level", "compass": "north"} and abs(side["clear_m"] - 0.2) < 1e-6
+
+
+def test_a_stated_bolt_in_each_others_space_is_offered_a_tried_nudge_apart_and_a_lap():
+    s = crossed(lift=0.04)  # 60 mm into each other, crossing clear of either end
+    s = Structure(s.name, s.lines, meetings=[{"id": "MT.1", "what": "bolted", "joins": [{"line": "X", "at_m": 1.0}, {"line": "Y", "at_m": 1.0}]}])
+    _, notes, _ = M.check(s, None, "work/crossed")
+    (note,) = [n for n in notes if "MT.1" in n["about"]]
+    assert note["says"] == "no"
+    lap = next(mv for mv in note["moves"] if mv.get("do") == "join")
+    assert lap["what"] == "lap" and lap["command"] == "python -m bower.table join work/crossed MT.1 X@1.0000 Y@1.0000 --what=lap" and "Tried" in lap["words"]
+    apart = next(mv for mv in note["moves"] if mv.get("do") == "nudge")
+    assert apart["then"] == "bolted" and abs(apart["found"]["gap_m"]) <= M.TOUCH_M
+    moved, _ = M._nudged(s, apart["line"], apart["anchor"], apart["by_m"])
+    _, after, _ = M.check(moved, None, "work/crossed")
+    assert next(n for n in after if "MT.1" in n["about"])["says"] == "costs"  # taken, the bolt holds
+
+
+def test_a_stated_no_with_no_cure_says_why():
+    s = crossed()
+    s = Structure(s.name, s.lines, meetings=[{"id": "MT.1", "what": "bolted", "joins": [{"line": "X", "at_m": 1.0}, {"line": "Y", "at_m": 1.0}]}])
+    was = M._nudges, M._kinds
+    M._nudges = lambda *a, **k: [{"words": "No nudge of one anchor of either timber that parts them passes the trial: none tried here."}]
+    M._kinds = lambda m: []  # and no other kind fits
+    try:
+        _, notes, _ = M.check(s, None, "work/crossed")
+    finally:
+        M._nudges, M._kinds = was
+    (note,) = [n for n in notes if "MT.1" in n["about"]]
+    (move,) = note["moves"]
+    assert "command" not in move and move["words"].startswith("No cure for MT.1 passes its trial") and "none tried here" in move["words"]
+
+
+def test_an_end_that_cutting_back_cannot_free_is_offered_the_tried_sideways_nudge():
+    # the hedge screen's B3 on P4: the end starts inside the post, leaving it at about 50 degrees; a cut found by the box test alone said 760 mm would not free it
+    up = (0.0, 0.0, 1.0)
+    post = straight("P", (0.0, 0.0, 0.0), (0.0, 0.0, 2.0), (0.0, 1.0, 0.0))
+    brace = straight("B", (0.02, 0.0, 1.0), (1.2, 0.0, 2.4), (0.0, 1.0, 0.0))
+    s = Structure("end", [post, brace])
+    (m,) = [x for x in M.find(s) if x["gap_m"] < -M.TOUCH_M]
+    assert m["ends"] == ["B"]
+    _, notes, _ = M.check(s, None, "work/end")
+    (note,) = [n for n in notes if n["about"] == ["P", "B"] or n["about"] == ["B", "P"]]
+    nudge = next(mv for mv in note["moves"] if mv.get("do") == "nudge")
+    assert abs(nudge["found"]["gap_m"]) <= M.TOUCH_M and nudge["then"] == "bolted"
+    moved, _ = M._nudged(s, nudge["line"], nudge["anchor"], nudge["by_m"])
+    assert all(x["gap_m"] >= -M.TOUCH_M for x in M.find(moved))
+    cut = next((mv for mv in note["moves"] if mv.get("do") == "reshape"), None)
+    assert cut is not None and cut["short_mm"] < 200, cut  # the cut, found by the search, is short, not 760 mm
+
+
+def test_an_end_that_runs_along_the_other_is_offered_binding_not_cutting_back():
+    a = straight("A", (0.0, 0.0, 1.0), (3.0, 0.0, 1.0), (0.0, 0.0, 1.0))
+    b = straight("B", (1.0, 0.0, 1.06), (4.0, 0.0, 1.5), (0.0, 0.0, 1.0))  # its start lies 40 mm into A and runs along it before rising away
+    s = Structure("along", [a, b])
+    _, notes, _ = M.check(s, None, "work/along")
+    (note,) = [n for n in notes if set(n["about"]) == {"A", "B"}]
+    assert not any(mv.get("do") == "reshape" for mv in note["moves"]), [mv["words"] for mv in note["moves"]]
+    joined = [mv for mv in note["moves"] if mv.get("do") == "join"]
+    assert joined and joined[0]["what"] == "bound", [mv["words"] for mv in note["moves"]]
+
+
+def test_a_bound_offer_over_a_near_run_is_reported_over_that_run_once_stated():
+    a = straight("A", (0.0, 0.0, 1.0), (3.0, 0.0, 1.0), (0.0, 0.0, 1.0))
+    b = straight("B", (0.5, 0.0, 1.0 + SIDE + 0.004), (2.5, 0.0, 1.0 + SIDE + 0.004), (0.0, 0.0, 1.0))  # 4 mm apart all along
+    s = Structure("run", [a, b])
+    _, notes, _ = M.check(s, None, "work/run")
+    join = next(mv for n in notes for mv in n["moves"] if mv.get("do") == "join")
+    assert join["what"] == "bound" and join["over_m"] > 1.9
+    stated = Structure("run", [a, b], meetings=[{"id": join["meeting"], "what": "bound", "over_m": join["over_m"], "joins": join["joins"]}])
+    _, notes, _ = M.check(stated, None, "work/run")
+    (note,) = [n for n in notes if join["meeting"] in n["about"]]
+    assert "found together over 0.00 m" not in note["text"] and f"found together over {join['over_m']:.2f} m" in note["text"], note["text"]
+
+
+def test_a_nudge_offered_is_kept_and_never_served_stale():
+    s = crossed(lift=SIDE + 0.07)
+    first = M._nudges(s, "work/crossed", M.find(s)[0], "touch")
+    assert M._nudges(s, "work/crossed", M.find(s)[0], "touch") == first  # kept: the same to the figure
+    far = Structure(s.name, s.lines + [straight("Z", (5.0, 5.0, 0.0), (6.0, 5.0, 0.0), (0.0, 0.0, 1.0))])
+    assert M._nudge_key(far, "work/crossed", M.find(s)[0], "touch", None) == M._nudge_key(s, "work/crossed", M.find(s)[0], "touch", None)  # a line far out of reach: no trial reads it
+    near = Structure(s.name, s.lines + [straight("Z", (1.3, -1.0, 1.1), (1.3, 1.0, 1.1), (0.0, 0.0, 1.0))])  # beside Y, where a nudge of it would go
+    key = M._nudge_key(near, "work/crossed", M.find(s)[0], "touch", None)
+    moved = Structure(s.name, s.lines + [straight("Z", (1.25, -1.0, 1.1), (1.25, 1.0, 1.1), (0.0, 0.0, 1.0))])
+    assert M._nudge_key(moved, "work/crossed", M.find(s)[0], "touch", None) != key  # a line within reach that moves is in the key
+
+
+def test_two_timbers_that_meet_at_an_angle_but_lie_parallel_where_closest_are_measured_without_failing():
+    # the table's two posts, each nudged 1 m up at its foot (found by the table builder: a TypeError where no square to both could be had)
+    from test_table import small
+
+    s, _ = M._nudged(small(), "P.1", 0, (0.0, 0.0, 1.0))
+    s, _ = M._nudged(s, "P.2", 0, (0.0, 0.0, 1.0))
+    checks, notes, _ = M.check(s, None, "work/posts")
+    assert checks and all(n["says"] in N.SAYS for n in notes)
+    near = M.how_near(s, "P.1", "P.2")
+    assert near["clear_m"] > -1.0 and near["lies"]["up_down"] in ("above", "below", "level")
