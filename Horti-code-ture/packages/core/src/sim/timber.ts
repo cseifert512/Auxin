@@ -62,6 +62,8 @@ const EDGE_STEP_M = 0.02;
  */
 const SLOT_M = 0.006;
 const CELL_M = 0.25;
+/** A distance worked out the quick way (a square root) times this is surely no longer than the exact one (`distance`). */
+const UNDER = 1 - 1e-9;
 const cellKey = (x: number, y: number, z: number): number => (x + 512) * 1048576 + (y + 512) * 1024 + (z + 512);
 
 function blockOf(hostId: string, timber: boolean, a: Vec3, b: Vec3, section: Section, depthAxis: Vec3): Block | null {
@@ -124,21 +126,31 @@ function segmentHitsBlock(b: Block, p: Vec3, q: Vec3, shrink: number): boolean {
     for (let i = 0; i <= n; i++) if (blockDistance(b, add(p, scale(sub(q, p), i / n))) < -shrink) return true;
     return false;
   }
-  const o = local(b, p);
-  const e = local(b, q);
-  const lo = [shrink, -b.hu + shrink, -b.hv + shrink];
-  const hi = [b.len - shrink, b.hu - shrink, b.hv - shrink];
+  return slabHits(local(b, p), 0, local(b, q), 0, insideOf(b, shrink));
+}
+
+/** The inside of a box shrunk by `shrink` on every side, in its own frame: lowest and highest along it, its depth axis and its width axis. */
+const insideOf = (b: Block, shrink: number): [number, number, number, number, number, number] => [shrink, -b.hu + shrink, -b.hv + shrink, b.len - shrink, b.hu - shrink, b.hv - shrink];
+
+/**
+ * Whether the segment from o to e passes through the inside of a box (`insideOf`), both ends given in the box's own
+ * frame, at o[oi..oi+2] and e[ei..ei+2].
+ */
+function slabHits(o: ArrayLike<number>, oi: number, e: ArrayLike<number>, ei: number, box: readonly number[]): boolean {
   let t0 = 0;
   let t1 = 1;
   for (let k = 0; k < 3; k++) {
-    if (lo[k]! >= hi[k]!) return false;
-    const d = e[k]! - o[k]!;
+    const lo = box[k]!;
+    const hi = box[k + 3]!;
+    if (lo >= hi) return false;
+    const ok = o[oi + k]!;
+    const d = e[ei + k]! - ok;
     if (Math.abs(d) < 1e-15) {
-      if (o[k]! <= lo[k]! || o[k]! >= hi[k]!) return false;
+      if (ok <= lo || ok >= hi) return false;
       continue;
     }
-    let a = (lo[k]! - o[k]!) / d;
-    let c = (hi[k]! - o[k]!) / d;
+    let a = (lo - ok) / d;
+    let c = (hi - ok) / d;
     if (a > c) [a, c] = [c, a];
     t0 = Math.max(t0, a);
     t1 = Math.min(t1, c);
@@ -146,6 +158,118 @@ function segmentHitsBlock(b: Block, p: Vec3, q: Vec3, shrink: number): boolean {
   }
   return true;
 }
+
+/**
+ * The timber in the way of one search for a way round (`Timber.wayRound`), and where each place the search may pass
+ * through lies against each member piece: for asking, many times over, whether the straight line between two places
+ * goes into the wood, without working out again where each place is in each piece's frame.
+ *
+ * It answers as `Timber.crosses` does, exactly. Where both ends of the line lie beyond the same face of a piece, the
+ * line cannot go into it, and the piece is passed over at once: at most or at least as far as that face, the test of
+ * a line against a box (`slabHits`) says so too, for the same numbers. A round bar is tried by sampling, and passed over
+ * only where both ends lie a little further out than that, so that rounding in its samples cannot matter.
+ */
+class Sight {
+  /** The timber pieces in the way, less those with no inside left once shrunk. */
+  private readonly pieces: Block[];
+  private readonly boxes: (readonly number[])[];
+  private readonly m: number;
+  /** For each place, then each piece, where it lies in the piece's frame (three numbers) and which faces it is beyond (six bits). */
+  private readonly at: Float64Array;
+  private readonly beyond: Uint8Array;
+  /** The same for each place lifted off the ground (`lifted`), where it is lower than `CLEAR_M`. */
+  private readonly liftedAt: Float64Array;
+  private readonly liftedBeyond: Uint8Array;
+  private readonly low: Uint8Array;
+  /** For each place, the piece that last stood between it and another: the likeliest to stand in the way of the next. */
+  private readonly lastInWay: Int32Array;
+
+  private readonly places: readonly Vec3[];
+  private readonly shrink: number;
+
+  constructor(places: readonly Vec3[], blocks: readonly Block[], shrink: number) {
+    this.places = places;
+    this.shrink = shrink;
+    this.pieces = blocks.filter((b) => {
+      if (!b.timber) return false;
+      const box = insideOf(b, shrink);
+      return box[0] < box[3] && box[1] < box[4] && box[2] < box[5];
+    });
+    this.boxes = this.pieces.map((b) => insideOf(b, shrink));
+    const n = places.length;
+    const m = (this.m = this.pieces.length);
+    this.at = new Float64Array(n * m * 3);
+    this.beyond = new Uint8Array(n * m);
+    this.liftedAt = new Float64Array(n * m * 3);
+    this.liftedBeyond = new Uint8Array(n * m);
+    this.low = new Uint8Array(n);
+    this.lastInWay = new Int32Array(n).fill(-1);
+    for (let i = 0; i < n; i++) {
+      const p = places[i]!;
+      this.place(p, i, this.at, this.beyond);
+      if (p.z < CLEAR_M) {
+        this.low[i] = 1;
+        this.place(lifted(p), i, this.liftedAt, this.liftedBeyond);
+      }
+    }
+  }
+
+  private place(p: Vec3, i: number, at: Float64Array, beyond: Uint8Array): void {
+    for (let j = 0; j < this.m; j++) {
+      const b = this.pieces[j]!;
+      const box = this.boxes[j]!;
+      // a round bar's samples are worked out afresh from the ends, so it is passed over only well clear of a face
+      const slack = b.round ? 1e-9 : 0;
+      const xs = local(b, p);
+      const w = (i * this.m + j) * 3;
+      let bits = 0;
+      for (let k = 0; k < 3; k++) {
+        at[w + k] = xs[k]!;
+        if (xs[k]! <= box[k]! - slack) bits |= 1 << (2 * k);
+        if (xs[k]! >= box[k + 3]! + slack) bits |= 1 << (2 * k + 1);
+      }
+      beyond[i * this.m + j] = bits;
+    }
+  }
+
+  /** Whether piece j stands in the way of the line from p (place i, kept in atP and beyondP) to q (place k, in atQ and beyondQ). */
+  private hits(j: number, i: number, k: number, atP: Float64Array, beyondP: Uint8Array, atQ: Float64Array, beyondQ: Uint8Array, p: Vec3, q: Vec3): boolean {
+    const m = this.m;
+    if (beyondP[i * m + j]! & beyondQ[k * m + j]!) return false;
+    const b = this.pieces[j]!;
+    if (b.round) return segmentHitsBlock(b, p, q, this.shrink);
+    return slabHits(atP, (i * m + j) * 3, atQ, (k * m + j) * 3, this.boxes[j]!);
+  }
+
+  /** Whether piece j stands in the way of the line from place i to place k, as `Timber.crosses` tries it: as it is, and lifted off the ground where it is low. */
+  private inWay(j: number, i: number, k: number, low: boolean): boolean {
+    const p = this.places[i]!;
+    const q = this.places[k]!;
+    if (this.hits(j, i, k, this.at, this.beyond, this.at, this.beyond, p, q)) return true;
+    if (!low) return false;
+    const li = this.low[i] === 1;
+    const lk = this.low[k] === 1;
+    return this.hits(j, i, k, li ? this.liftedAt : this.at, li ? this.liftedBeyond : this.beyond, lk ? this.liftedAt : this.at, lk ? this.liftedBeyond : this.beyond, lifted(p), lifted(q));
+  }
+
+  /** Whether the straight line from place i to place k goes into the timber: `Timber.crosses`, answered from what is kept. */
+  blocked(i: number, k: number): boolean {
+    const low = this.low[i] === 1 || this.low[k] === 1;
+    const last = this.lastInWay[i]!;
+    if (last >= 0 && this.inWay(last, i, k, low)) return true;
+    for (let j = 0; j < this.m; j++) {
+      if (j === last) continue;
+      if (this.inWay(j, i, k, low)) {
+        this.lastInWay[i] = j;
+        return true;
+      }
+    }
+    return false;
+  }
+}
+
+/** A point on or below the ground (z = 0) tried a little above it (`Timber.crosses`). */
+const lifted = (x: Vec3): Vec3 => (x.z < CLEAR_M ? { x: x.x, y: x.y, z: CLEAR_M } : x);
 
 interface Box3 {
   lo: [number, number, number];
@@ -411,9 +535,8 @@ export class Timber implements Solids {
    * and is still under it, where no stem goes.
    */
   private crosses(p: Vec3, q: Vec3, blocks: readonly Block[], shrink = ON_FACE_M): boolean {
-    const lift = (x: Vec3) => (x.z < CLEAR_M ? { x: x.x, y: x.y, z: CLEAR_M } : x);
     const low = p.z < CLEAR_M || q.z < CLEAR_M;
-    for (const b of blocks) if (b.timber && (segmentHitsBlock(b, p, q, shrink) || (low && segmentHitsBlock(b, lift(p), lift(q), shrink)))) return true;
+    for (const b of blocks) if (b.timber && (segmentHitsBlock(b, p, q, shrink) || (low && segmentHitsBlock(b, lifted(p), lifted(q), shrink)))) return true;
     return false;
   }
 
@@ -501,25 +624,43 @@ export class Timber implements Solids {
           }
         }
       }
-      // Dijkstra over the places, each pair joined where the straight line between them keeps out of the wood
+      // Dijkstra over the places, each pair joined where the straight line between them keeps out of the wood. The
+      // places not yet settled are kept in order, so that of two equally near the first is taken, as by a scan of all.
+      // A pair is measured exactly only where a slightly short measure of it (`UNDER`) does not already show it no
+      // shorter a way than the one there is: the exact one is longer still, and would be turned down too.
       const n = places.length;
-      const dist = new Array<number>(n).fill(Infinity);
-      const from = new Array<number>(n).fill(-1);
-      const done = new Array<boolean>(n).fill(false);
+      const sight = new Sight(places, inWay, ON_FACE_M);
+      const px = Float64Array.from(places, (p) => p.x);
+      const py = Float64Array.from(places, (p) => p.y);
+      const pz = Float64Array.from(places, (p) => p.z);
+      const dist = new Float64Array(n).fill(Infinity);
+      const from = new Int32Array(n).fill(-1);
+      const open = Int32Array.from({ length: n }, (_, k) => k);
+      let left = n;
       dist[0] = 0;
-      for (;;) {
-        let i = -1;
-        for (let k = 0; k < n; k++) if (!done[k] && dist[k]! < Infinity && (i < 0 || dist[k]! < dist[i]!)) i = k;
-        if (i < 0 || i === 1) break;
-        done[i] = true;
-        for (let k = 0; k < n; k++) {
-          if (done[k]) continue;
-          const nd = dist[i]! + distance(places[i]!, places[k]!);
-          if (nd >= dist[k]!) continue;
-          if (this.crosses(places[i]!, places[k]!, inWay)) continue;
-          dist[k] = nd;
-          from[k] = i;
+      for (let i = 0; i >= 0 && i !== 1; ) {
+        const di = dist[i]!;
+        let next = -1;
+        let kept = 0;
+        for (let r = 0; r < left; r++) {
+          const k = open[r]!;
+          if (k === i) continue;
+          open[kept++] = k;
+          let dk = dist[k]!;
+          const dx = px[i]! - px[k]!;
+          const dy = py[i]! - py[k]!;
+          const dz = pz[i]! - pz[k]!;
+          if (di + Math.sqrt(dx * dx + dy * dy + dz * dz) * UNDER < dk) {
+            const nd = di + distance(places[i]!, places[k]!);
+            if (nd < dk && !sight.blocked(i, k)) {
+              dist[k] = dk = nd;
+              from[k] = i;
+            }
+          }
+          if (dk < Infinity && (next < 0 || dk < dist[next]!)) next = k;
         }
+        left = kept;
+        i = next;
       }
       if (from[1]! < 0) continue;
       const way: Vec3[] = [];

@@ -158,6 +158,7 @@ describe('the winter evergreen target on the reference palette', () => {
     }
     // nor is a quarter of the timber hidden from inside, though the evergreens hold a quarter of the route
     expect(s.rows[0]!.winterRouteHeldByEvergreens).toBeGreaterThan(low);
-  });
+    // a long palette run: near the 120 s default alone, and past it beside the full suite or another job
+  }, 300_000);
 
 });

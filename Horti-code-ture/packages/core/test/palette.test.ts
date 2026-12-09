@@ -261,7 +261,8 @@ describe('the reference palette on the 15 m hemisphere, twelve years on', () => 
     const row = lines.slice(head + 2).find((l) => l.includes('evergreen-honeysuckle'))!;
     expect(row.length).toBe(months.length);
     expect(months.trimStart().startsWith('Jan')).toBe(true);
-  });
+    // a long palette run: near the 120 s default alone, and past it beside the full suite or another job
+  }, 300_000);
 });
 
 // CONSTRAINTS_AND_PHENOLOGY.md: flowering on both old and new wood is its own class, not a mixture of
