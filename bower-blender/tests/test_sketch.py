@@ -87,6 +87,30 @@ def test_a_turn_and_a_sheet():
         assert names == ["round_000.png", "round_001.png", "round_002.png", "round_003.png", "round_sheet.png"]
 
 
+def test_labels_that_would_overlap_are_moved_apart_and_a_note_is_led_by_its_place():
+    import math
+
+    img = sketch.Image.new("RGB", (600, 400), (255, 255, 255))
+    cam = sketch.Camera((0.0, -10.0, 1.0), (0.0, 0.0, 1.0), (600, 400))
+    gone, put = sketch._labels(img, cam, [(n, [0.0, 0.0, 1.0], "no") for n in range(1, 9)])  # eight on one place
+    assert not gone and all(math.dist(a, b) >= 23 for i, a in enumerate(put) for b in put[i + 1:])
+    said = "LM.A.E1 and LM.A.E2 would run 18 mm into each other, 4.86 m along LM.A.E1 and 4.86 m along LM.A.E2, at 80 mm."
+    assert sketch._lead(said, None) == "4.86 m along: LM.A.E1 and LM.A.E2 would run 18 mm into each other, at 80 mm."
+    assert sketch._lead("LM.A would run into R.B (50 mm into it, 1.20 m along LM.A), at 80 mm.", "LM.A").startswith("1.20 m along: would run into R.B")
+
+
+def test_a_caption_says_the_year_and_what_paints_it_and_the_figure_is_whole():
+    img, cam, _ = sketch.sketch(WILLOWS, (700, 450), view="front")
+    assert img.size == (700, 450)
+    s, found = sketch._read(WILLOWS)
+    scene = sketch.build(s, found, "y10")
+    text = sketch._caption_text(s, WILLOWS, found, "y10", None, False, scene, True)
+    assert text.startswith("crossed-willows-v1; year 10 (") and "not painted" in text
+    fig = sketch._place_figure(scene, cam, s)
+    xy, _ = cam.project(sketch.np.concatenate(fig.quads).reshape(-1, 3))
+    assert xy[:, 0].min() > 0 and xy[:, 0].max() < 700 and xy[:, 1].min() > 0 and xy[:, 1].max() < 450  # whole in the picture
+
+
 if __name__ == "__main__":
     tests = [fn for name, fn in sorted(globals().items()) if name.startswith("test_")]
     for fn in tests:

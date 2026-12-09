@@ -583,6 +583,18 @@ away at another (`"lines": {"P.X": {"phases": {"from": null, "until": "y10"}}}` 
 `structure.json`; a line with no entry is always there). The standing sieve then asks
 year by year over the timber that is there. No move at the table sets it yet.
 
+**Seeing it without Blender.** `python -m bower.sketch <folder> --out=<file.png>` draws the
+folder in about a second from its files alone: every line as its real swept section,
+trained stems, bonds, beds, plants and a standing figure for scale, painted with what the
+checks say (`--check=<check id>` for one question), from a view the structure names
+(`--view=`), from any bearing (`--from=<azimuth,elevation>`) or round it on one sheet
+(`--turn=6 --sheet`). `--marks` puts a numbered dot on each note that has a place, moved
+clear on a leader where dots would pile up, and lists them under the picture. `--about=<id>`
+frames one thing and fades the rest to a ghost; with `--note=<n>` it frames that note's
+place. A caption says the year, what the colours are and where the stems' thickness is
+from. It is a sketch to work by, which is what an agent looks at between moves; the window
+and `scripts/table_picture.py` are Blender's. It needs Pillow.
+
 **One hand at a time.** Every move holds `table.lock` in the working folder while it reads,
 changes and writes. A second mover waits ten seconds and is then told who holds it. A lock
 left by a program that died is broken after half a minute, and the journal says so.

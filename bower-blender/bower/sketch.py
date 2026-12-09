@@ -40,7 +40,9 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import sys
+import textwrap
 import time
 from pathlib import Path
 
@@ -69,6 +71,7 @@ PLANT = (0.20, 0.55, 0.22)
 SENSOR = (0.15, 0.40, 0.85)
 PERSON = (0.58, 0.58, 0.60)
 CABLE = (0.38, 0.40, 0.43)
+MEASURE = (0.55, 0.55, 0.58)  # a note that measures and does not judge
 SKY = (0.975, 0.975, 0.965)
 GROUND = (0.915, 0.92, 0.895)
 LIGHT = (-0.35, -0.55, 0.76)  # from high in the south-west
@@ -80,6 +83,7 @@ STEM_SIDES = 8
 SENSOR_WIDTH_MM = 36.0  # a camera's sensor width, as Blender's default
 BEARINGS = ((0, "north"), (45, "north-east"), (90, "east"), (135, "south-east"), (180, "south"), (225, "south-west"), (270, "west"), (315, "north-west"))
 STRIP_ROW_PX = 22
+LABEL_WAYS = (-90, -60, -120, -30, -150, 0, 180, 30, 150, 60, 120, 90, -75, -105, -45, -135)  # where a label is moved to, degrees from the right, the picture's y downward
 TEXT_CHARS = 70
 
 
@@ -94,15 +98,16 @@ class _Scene:
     """Everything to draw, as quads (four corners each), segments (cables) and the points each thing has, for finding it."""
 
     def __init__(self):
-        self.quads, self.colours, self.out, self.edged, self.ghost = [], [], [], [], []
+        self.quads, self.colours, self.out, self.edged, self.ghost, self.owners = [], [], [], [], [], []
+        self.unsized = []  # stems drawn as bought because nothing gives their thickness in the year shown
         self.segments = []  # (a, b, colour)
         self.over = []  # (a, b, colour): lines laid over everything, as the window lays one over a painted stem
         self.points = {}  # thing id -> list of points
 
-    def quad(self, corners, colour, outward, edged=False, ghost=False):
-        self.quads_of(np.asarray([corners], dtype=float), np.asarray([colour], dtype=float), np.asarray([outward], dtype=float), edged, ghost)
+    def quad(self, corners, colour, outward, edged=False, ghost=False, owner=None):
+        self.quads_of(np.asarray([corners], dtype=float), np.asarray([colour], dtype=float), np.asarray([outward], dtype=float), edged, ghost, owner)
 
-    def quads_of(self, corners, colours, outward, edged=False, ghost=False):
+    def quads_of(self, corners, colours, outward, edged=False, ghost=False, owner=None):
         """Many quads at once: corners (k, 4, 3), colours (k, 3), outward (k, 3)."""
         k = len(corners)
         self.quads.append(corners)
@@ -110,11 +115,24 @@ class _Scene:
         self.out.append(outward)
         self.edged.append(np.full(k, edged))
         self.ghost.append(np.full(k, ghost))
+        self.owners.append(np.full(k, "" if owner is None else str(owner), dtype=object))
 
     def arrays(self):
         if not self.quads:
-            return np.zeros((0, 4, 3)), np.zeros((0, 3)), np.zeros((0, 3)), np.zeros(0, bool), np.zeros(0, bool)
-        return tuple(np.concatenate(x) for x in (self.quads, self.colours, self.out, self.edged, self.ghost))
+            return np.zeros((0, 4, 3)), np.zeros((0, 3)), np.zeros((0, 3)), np.zeros(0, bool), np.zeros(0, bool), np.zeros(0, dtype=object)
+        return tuple(np.concatenate(x) for x in (self.quads, self.colours, self.out, self.edged, self.ghost, self.owners))
+
+    def fade_all_but(self, keep: set):
+        """Everything that is not one of `keep` made a ghost."""
+        self.ghost = [g | ~np.isin(o, list(keep)) for g, o in zip(self.ghost, self.owners)]
+        self.segments = [(a, b, c, o) if o in keep else (a, b, tuple(1 - (1 - x) * GHOST_ALPHA for x in c), o) for a, b, c, o in self.segments]
+        self.over = [x for x in self.over if x[3] in keep]
+
+    def merge(self, other: "_Scene"):
+        for name in ("quads", "colours", "out", "edged", "ghost", "owners", "segments", "over"):
+            getattr(self, name).extend(getattr(other, name))
+        for thing, pts in other.points.items():
+            self.place(thing, pts)
 
     def place(self, thing, pts):
         self.points.setdefault(thing, []).extend(tuple(p) for p in pts)
@@ -164,7 +182,7 @@ def _tube(scene: _Scene, pts: list, radius: float, colour_of, thing: str, ghost=
     corners = np.stack([rings[:-1], rings[1:], rings[1:][:, k2], rings[:-1][:, k2]], axis=2).reshape(-1, 4, 3)
     mids = np.repeat((p[:-1] + p[1:]) / 2.0, STEM_SIDES, axis=0)
     colours = np.repeat(np.asarray([colour_of((along[i] + along[i + 1]) / 2.0) for i in range(len(p) - 1)], dtype=float), STEM_SIDES, axis=0)
-    scene.quads_of(corners, colours, corners.mean(axis=1) - mids, ghost=ghost)
+    scene.quads_of(corners, colours, corners.mean(axis=1) - mids, ghost=ghost, owner=thing)
     scene.place(thing, pts)
 
 
@@ -177,7 +195,7 @@ def _blob(scene: _Scene, centre, radius: float, colour, thing: str, height: floa
     for k in range(8):
         a, b = ring[k], ring[(k + 1) % 8]
         for apex in (top, bottom):
-            scene.quad((a, b, apex, apex), colour, (a + b + apex) / 3.0 - c)
+            scene.quad((a, b, apex, apex), colour, (a + b + apex) / 3.0 - c, owner=thing)
     scene.place(thing, [c])
 
 
@@ -214,14 +232,14 @@ def _paint(found: dict | None, phase: str | None, check: str | None) -> dict:
     return _merged(paint, more) if more else paint
 
 
-def _thickness(s: Structure, found: dict | None, phase: str | None, member: dict) -> float | None:
-    """A stem's thickness in the year shown, mm: the notes' low figure where they give one, else its stock's (as the window draws it)."""
+def _thickness(s: Structure, found: dict | None, phase: str | None, member: dict) -> tuple[float | None, bool]:
+    """A stem's thickness in the year shown, mm: the notes' low figure where they give one, else its stock's (as the window draws it); and whether it is known for that year."""
     told = (found or {}).get("stems")
     said = told.get(member["id"], {}).get(phase) if isinstance(told, dict) and isinstance(told.get(member["id"]), dict) and phase else None
     low = said.get("low_mm") if isinstance(said, dict) else None
     if isinstance(low, (int, float)) and not isinstance(low, bool) and low > 0:
-        return float(low)
-    return structure.stock_diameter_mm(s, member)
+        return float(low), True
+    return structure.stock_diameter_mm(s, member), isinstance(said, dict) and said.get("from") == "stock"
 
 
 def build(s: Structure, found: dict | None = None, phase: str | None = None, check: str | None = None) -> _Scene:
@@ -253,9 +271,9 @@ def build(s: Structure, found: dict | None = None, phase: str | None = None, che
         corners = np.stack([rings[:-1], rings[1:], rings[1:][:, k2], rings[:-1][:, k2]], axis=2).reshape(-1, 4, 3)
         mids = np.repeat((P[:-1] + P[1:]) / 2.0, 4, axis=0)
         colours = np.repeat(np.asarray([_colour_at(letters, (a.s + b.s) / 2.0, TIMBER) for a, b in zip(stations, stations[1:])], dtype=float), 4, axis=0)
-        scene.quads_of(corners, colours, corners.mean(axis=1) - mids, edged=True, ghost=ghost)
+        scene.quads_of(corners, colours, corners.mean(axis=1) - mids, edged=True, ghost=ghost, owner=line.id)
         for i, back in ((0, -1.0), (len(stations) - 1, 1.0)):  # its two ends
-            scene.quad(rings[i], _colour_at(letters, stations[i].s, TIMBER), back * np.asarray(stations[i].tangent, dtype=float), edged=True, ghost=ghost)
+            scene.quad(rings[i], _colour_at(letters, stations[i].s, TIMBER), back * np.asarray(stations[i].tangent, dtype=float), edged=True, ghost=ghost, owner=line.id)
         scene.place(line.id, P)
 
     for cable in s.cables:
@@ -271,7 +289,7 @@ def build(s: Structure, found: dict | None = None, phase: str | None = None, che
             step = math.dist(a, b)
             colour = _colour_at(letters, along + step / 2.0, CABLE)
             colour = FINE if letters is not None and colour == CABLE else colour
-            scene.segments.append((a, b, colour))
+            scene.segments.append((a, b, colour, cable["id"]))
             along += step
         scene.place(cable["id"], pts)
 
@@ -279,7 +297,9 @@ def build(s: Structure, found: dict | None = None, phase: str | None = None, che
     for member in s.living_members:
         if not isinstance(member, dict) or not isinstance(member.get("id"), str):
             continue
-        d = _thickness(s, found, phase, member)
+        d, told = _thickness(s, found, phase, member)
+        if not told:
+            scene.unsized.append(member["id"])
         diameters[member["id"]] = d
         try:
             run = structure.stem_points(s, member, d or 0.0, STEM_STEP_M)
@@ -292,7 +312,7 @@ def build(s: Structure, found: dict | None = None, phase: str | None = None, che
             for (a0, p0, _), (a1, p1, _) in zip(run, run[1:]):
                 colour = _colour_at(letters, (a0 + a1) / 2.0, None)
                 if colour is not None:
-                    scene.over.append((p0, p1, colour))
+                    scene.over.append((p0, p1, colour, member["id"]))
 
     for bond in s.bonds:
         if not isinstance(bond, dict) or not isinstance(bond.get("id"), str):
@@ -313,7 +333,7 @@ def build(s: Structure, found: dict | None = None, phase: str | None = None, che
             beds[bed.get("id")] = at
             ring = _disc(at, float(bed.get("radius_m") or 0.3), 24)
             for k in range(len(ring)):  # a flat disc, as a fan of thin quads
-                scene.quad((at, ring[k], ring[(k + 1) % len(ring)], at), BED, np.array([0.0, 0.0, 1.0]))
+                scene.quad((at, ring[k], ring[(k + 1) % len(ring)], at), BED, np.array([0.0, 0.0, 1.0]), owner=bed.get("id"))
             scene.place(bed.get("id"), ring)
     for plant in s.plants:
         if isinstance(plant, dict) and plant.get("bed") in beds:
@@ -420,40 +440,124 @@ def _middle(scene: _Scene, things=None):
     return centre, max(float(np.linalg.norm(pts - centre, axis=1).max()), 0.25)
 
 
-def _fitted(scene: _Scene, cam: Camera, fill: float = 0.86) -> Camera:
-    """The camera moved along its line of sight until everything drawn spans `fill` of the picture."""
-    pts = np.array([p for ps in scene.points.values() for p in ps], dtype=float)
+def _points(scene: _Scene, things=None):
+    return np.array([p for thing, ps in scene.points.items() if (things is None and thing != "person") or (things is not None and thing in things) for p in ps], dtype=float)
+
+
+def _in_the_way(scene: _Scene, cam: Camera, target, keep: set) -> int:
+    """How many faces of other things lie between the camera and the target points, over where the target is drawn."""
+    quads, _, _, _, _, owners = scene.arrays()
+    if not len(quads) or not len(target):
+        return 0
+    txy, tz = cam.project(target)
+    lo, hi = txy.min(axis=0), txy.max(axis=0)
+    cxy, cz = cam.project(quads.mean(axis=1))
+    inside = (cxy[:, 0] >= lo[0]) & (cxy[:, 0] <= hi[0]) & (cxy[:, 1] >= lo[1]) & (cxy[:, 1] <= hi[1]) & (cz > 0.05) & (cz < float(np.median(tz)))
+    return int(np.count_nonzero(inside & ~np.isin(owners, list(keep))))
+
+
+def _fitted(scene: _Scene, cam: Camera, fill: float = 0.86, pts=None) -> Camera:
+    """The camera moved along its line of sight until the points (everything drawn, where none are given) span `fill` of the picture."""
+    pts = _points(scene) if pts is None else np.asarray(pts, dtype=float)
     if not len(pts):
         return cam
     w, h = cam.size
-    for _ in range(4):
+    lo, hi = pts.min(axis=0), pts.max(axis=0)
+    target = (lo + hi) / 2.0
+    cam = Camera(target - cam.forward * float(np.linalg.norm(cam.location - cam.target)), target, cam.size, cam.lens_mm, cam.ortho_m)
+    for _ in range(5):
         xy, z = cam.project(pts)
         if np.any(z <= 0.05):
-            break
-        span = max(np.abs(xy[:, 0] - w / 2.0).max() / (w / 2.0), np.abs(xy[:, 1] - h / 2.0).max() / (h / 2.0))
-        lo, hi = pts.min(axis=0), pts.max(axis=0)
-        target = (lo + hi) / 2.0
+            cam = Camera(target - cam.forward * float(np.linalg.norm(cam.location - cam.target)) * 2.0, target, cam.size, cam.lens_mm, cam.ortho_m)
+            continue
+        span = max(np.abs(xy[:, 0] - w / 2.0).max() / (w / 2.0), np.abs(xy[:, 1] - h / 2.0).max() / (h / 2.0), 1e-3)
         distance = float(np.linalg.norm(cam.location - cam.target)) * span / fill
         cam = Camera(target - cam.forward * distance, target, cam.size, cam.lens_mm, cam.ortho_m)
     return cam
 
 
-def _least_hidden(scene: _Scene, thing: str, size) -> tuple[Camera, str]:
-    """The camera that sees one thing from the least hidden of eight bearings, close enough that it fills about a third of the picture."""
-    centre, radius = _middle(scene, {thing})
-    own = np.array(scene.points[thing], dtype=float)
-    others = np.array([p for t, ps in scene.points.items() if t != thing for p in ps], dtype=float)
+def _touching(s: Structure, found: dict | None, thing: str) -> set:
+    """The things that touch one: what a stem is trained along and grows from, the bonds and plants on it; the stems and cables along a line and the lines it meets; what a bond or cable joins."""
+    out = {thing}
+    for m in s.living_members:
+        if not isinstance(m, dict):
+            continue
+        if m.get("id") == thing:
+            out |= {m.get("along"), m.get("after"), m.get("plant")}
+        elif thing in (m.get("along"), m.get("after")):
+            out.add(m.get("id"))
+    for bond in s.bonds:
+        if isinstance(bond, dict):
+            joined = {j.get("living") or j.get("line") for j in bond.get("joins") or [] if isinstance(j, dict)}
+            if thing in joined or bond.get("id") == thing:
+                out |= joined | {bond.get("id")}
+    for cable in s.cables:
+        if isinstance(cable, dict) and thing in (cable.get("id"), cable.get("line")):
+            out |= {cable.get("id"), cable.get("line")}
+    for m in (found or {}).get("meetings", []) or []:
+        lines = [e.get("line") for e in m.get("between", []) if isinstance(e, dict)] if isinstance(m, dict) else []
+        if thing in lines:
+            out |= set(lines)
+    return {x for x in out if isinstance(x, str)}
+
+
+# --- the figure ---------------------------------------------------------------------------
+
+
+def _figure_at(foot, side) -> _Scene:
+    """A standing figure 1.7 m tall, square to `side`."""
+    fig = _Scene()
+    up = np.array([0.0, 0.0, 1.0])
+    paint = lambda a: PERSON  # noqa: E731
+    for k in (-1, 1):
+        _tube(fig, [foot + side * 0.09 * k, foot + side * 0.09 * k + up * 0.86], 0.06, paint, "person")  # legs
+        _tube(fig, [foot + side * 0.23 * k + up * 1.40, foot + side * 0.27 * k + up * 0.82], 0.04, paint, "person")  # arms
+    _tube(fig, [foot + up * 0.84, foot + up * 1.44], 0.17, paint, "person")  # body
+    _ball(fig, foot + up * 1.585, 0.115, PERSON, "person")  # the head, its top at 1.70 m
+    return fig
+
+
+def _place_figure(scene: _Scene, cam: Camera, s: Structure, around=None) -> _Scene | None:
+    """The figure beside the structure (or beside `around`, points), whole in the picture and in front of nothing; None where no place for it is found."""
+    pts = _points(scene) if around is None else np.asarray(around, dtype=float)
+    centre = (pts.min(axis=0) + pts.max(axis=0)) / 2.0
+    side = _unit(np.array([cam.right[0], cam.right[1], 0.0])) if abs(cam.right[2]) < 0.9 else np.array([1.0, 0.0, 0.0])
+    back = _unit(np.array([cam.forward[0], cam.forward[1], 0.0])) if np.linalg.norm(cam.forward[:2]) > 1e-6 else np.array([0.0, 1.0, 0.0])
+    level = _level(s)
+    quads, _, _, _, _, owners = scene.arrays()
+    cxy, cz = cam.project(quads.mean(axis=1)) if len(quads) else (np.zeros((0, 2)), np.zeros(0))
+    w, h = cam.size
+    margin = 0.03 * min(w, h)
     best = None
-    for bearing, name in BEARINGS:
-        cam = _orbit(centre, radius, bearing, 25.0, size, fill=1.0 / 3.0)
-        hidden = 0
-        if len(others):
-            (oxy, oz), (txy, tz) = cam.project(others), cam.project(own)
-            for p, z in zip(txy, tz):  # how many of its points have something nearer the camera drawn close over them
-                hidden += int(np.any((np.abs(oxy[:, 0] - p[0]) < 12) & (np.abs(oxy[:, 1] - p[1]) < 12) & (oz < z) & (oz > 0)))
-        if best is None or hidden < best[0]:
-            best = (hidden, cam, name)
-    return best[1], best[2]
+    spans = {k: float(((pts - centre) @ (k * side)).max()) for k in (1, -1)}
+    deep = float(((pts - centre) @ back).max())
+    tries = [(k * side, spans[k] + gap, 0.0) for gap in (0.7, 1.4, 0.35) for k in (1, -1)] + [(k * side, spans[k] * f, deep + 0.6) for f in (0.6, 0.2) for k in (1, -1)]
+    for way, out, behind in tries:
+        foot = centre + way * out + back * behind
+        foot[2] = level
+        fig = _figure_at(foot, side)
+        corners = np.concatenate(fig.quads).reshape(-1, 3)
+        xy, z = cam.project(corners)
+        if np.any(z <= 0.05) or xy[:, 0].min() < margin or xy[:, 0].max() > w - margin or xy[:, 1].min() < margin or xy[:, 1].max() > h - margin:
+            continue
+        lo, hi = xy.min(axis=0), xy.max(axis=0)
+        hides = int(np.count_nonzero((cxy[:, 0] >= lo[0]) & (cxy[:, 0] <= hi[0]) & (cxy[:, 1] >= lo[1]) & (cxy[:, 1] <= hi[1]) & (cz > float(z.min())))) if len(cz) else 0
+        if best is None or hides < best[0]:
+            best = (hides, fig)
+        if hides == 0:
+            break
+    return None if best is None else best[1]
+
+
+def _ball(scene: _Scene, centre, radius: float, colour, thing: str):
+    """A small round ball: eight bands of eight faces."""
+    c = np.asarray(centre, dtype=float)
+    lat = np.linspace(-math.pi / 2, math.pi / 2, 7)
+    lon = np.linspace(0, 2 * math.pi, 9)
+    grid = np.array([[c + radius * np.array([math.cos(a) * math.cos(b), math.cos(a) * math.sin(b), math.sin(a)]) for b in lon] for a in lat])
+    corners = np.stack([grid[:-1, :-1], grid[1:, :-1], grid[1:, 1:], grid[:-1, 1:]], axis=2).reshape(-1, 4, 3)
+    scene.quads_of(corners, colour, corners.mean(axis=1) - c, owner=thing)
+    scene.place(thing, [c])
 
 
 # --- drawing ------------------------------------------------------------------------------
@@ -466,42 +570,19 @@ def _font(px: int):
         return ImageFont.load_default()
 
 
-def _person(scene: _Scene, cam: Camera, s: Structure):
-    """A standing figure 1.7 m tall at the structure's side, square to the camera, never in front of it."""
-    centre, radius = _middle(scene)
-    side = cam.right if abs(cam.right[2]) < 0.9 else np.array([1.0, 0.0, 0.0])
-    side = _unit(np.array([side[0], side[1], 0.0]))
-    pts = np.array([p for ps in scene.points.values() for p in ps], dtype=float)
-    reach = float(((pts - centre) @ side).max()) if len(pts) else radius
-    level = _level(s)
-    foot = centre + side * (reach + 0.7)
-    foot[2] = level
-    across = side  # the figure faces the camera: its arms and legs spread along the picture
-    up = np.array([0.0, 0.0, 1.0])
-    paint = lambda a: PERSON  # noqa: E731
-    for k in (-1, 1):
-        _tube(scene, [foot + across * 0.09 * k, foot + across * 0.09 * k + up * 0.86], 0.06, paint, "person")  # legs
-        _tube(scene, [foot + across * 0.23 * k + up * 1.40, foot + across * 0.27 * k + up * 0.82], 0.04, paint, "person")  # arms
-    _tube(scene, [foot + up * 0.84, foot + up * 1.44], 0.17, paint, "person")  # body
-    _ball(scene, foot + up * 1.585, 0.115, PERSON, "person")  # the head, its top at 1.70 m
+def _rgb(colour) -> tuple:
+    return tuple(int(round(c * 255)) for c in colour)
 
 
-def _ball(scene: _Scene, centre, radius: float, colour, thing: str):
-    """A small round ball: eight bands of eight faces."""
-    c = np.asarray(centre, dtype=float)
-    lat = np.linspace(-math.pi / 2, math.pi / 2, 7)
-    lon = np.linspace(0, 2 * math.pi, 9)
-    grid = np.array([[c + radius * np.array([math.cos(a) * math.cos(b), math.cos(a) * math.sin(b), math.sin(a)]) for b in lon] for a in lat])
-    corners = np.stack([grid[:-1, :-1], grid[1:, :-1], grid[1:, 1:], grid[:-1, 1:]], axis=2).reshape(-1, 4, 3)
-    scene.quads_of(corners, colour, corners.mean(axis=1) - c)
-    scene.place(thing, [c])
+def _word_colour(word: str):
+    return MEASURE if word == "measure" else FINE if word == "fine" else SAID[word]
 
 
-def draw(scene: _Scene, cam: Camera, s: Structure, marks: list | None = None, ground: bool = True) -> "Image.Image":
-    """The picture: the ground, then every face back to front with flat shading and a thin darker edge, then the ghosts, then the marks."""
+def draw(scene: _Scene, cam: Camera, s: Structure, ground: bool = True) -> "Image.Image":
+    """The picture: the ground, the ghosts faintly, then every face back to front with flat shading and a thin darker edge, then the lines laid over stems."""
     w, h = cam.size
     big = Camera(cam.location, cam.target, (w * 2, h * 2), cam.lens_mm, cam.ortho_m)
-    img = Image.new("RGB", (w * 2, h * 2), tuple(int(c * 255) for c in SKY))
+    img = Image.new("RGB", (w * 2, h * 2), _rgb(SKY))
     pen = ImageDraw.Draw(img)
     centre, radius = _middle(scene)
     level = _level(s)
@@ -509,7 +590,7 @@ def draw(scene: _Scene, cam: Camera, s: Structure, marks: list | None = None, gr
         ring = _disc((centre[0], centre[1], level), radius * 1.5, 72)
         xy, z = big.project(ring)
         if np.all(z > 0.05):
-            pen.polygon([tuple(p) for p in xy], fill=tuple(int(c * 255) for c in GROUND), outline=(205, 208, 198))
+            pen.polygon([tuple(p) for p in xy], fill=_rgb(GROUND), outline=(205, 208, 198))
         north = s.site.get("north_deg") if isinstance(s.site, dict) else None
         if isinstance(north, (int, float)):
             a = math.radians(north)
@@ -519,29 +600,32 @@ def draw(scene: _Scene, cam: Camera, s: Structure, marks: list | None = None, gr
             if np.all(tz > 0.05):
                 pen.line([tuple(txy[0]), tuple(txy[1])], fill=(120, 120, 115), width=4)
                 pen.text(tuple(txy[2]), "N", fill=(110, 110, 105), font=_font(28), anchor="mm")
-    quads, colours, out, edged, ghost = scene.arrays()
+    quads, colours, out, edged, ghost, _ = scene.arrays()
     if len(quads):
         xy, z = big.project(quads)
         centres = quads.mean(axis=1)
-        if cam.ortho_m is None:
-            facing = np.einsum("ij,ij->i", out, centres - cam.location) < 0
-        else:
-            facing = out @ cam.forward < 0
+        facing = (np.einsum("ij,ij->i", out, centres - cam.location) < 0) if cam.ortho_m is None else (out @ cam.forward < 0)
         keep = facing & np.all(z > 0.05, axis=1)
         normals = out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-12)
         light = np.asarray(LIGHT) / np.linalg.norm(LIGHT)
-        shade = 0.62 + 0.38 * np.clip(normals @ light, 0.0, 1.0)
-        fills = np.clip(colours * shade[:, None], 0, 1)
+        fills = np.clip(colours * (0.62 + 0.38 * np.clip(normals @ light, 0.0, 1.0))[:, None], 0, 1)
         depth = z.mean(axis=1)
+        f255, e255 = (fills * 255).astype(int), (fills * 0.62 * 255).astype(int)
+        ghosts = np.nonzero(keep & ghost)[0]
+        if len(ghosts):  # behind everything, faint
+            layer, mask = Image.new("RGB", img.size, (0, 0, 0)), Image.new("L", img.size, 0)
+            lp, mp = ImageDraw.Draw(layer), ImageDraw.Draw(mask)
+            for i in ghosts[np.argsort(-depth[ghosts])]:
+                corners = [tuple(p) for p in xy[i]]
+                lp.polygon(corners, fill=tuple(f255[i]))
+                mp.polygon(corners, fill=int(255 * GHOST_ALPHA))
+            img = Image.composite(layer, img, mask)
+            pen = ImageDraw.Draw(img)
         items = [(depth[i], 0, i) for i in np.nonzero(keep & ~ghost)[0]]
         if scene.segments:
-            sa = np.asarray([[a, b] for a, b, _ in scene.segments], dtype=float)
-            sxy, sz = big.project(sa)
-            for i in range(len(sa)):
-                if np.all(sz[i] > 0.05):
-                    items.append((sz[i].mean(), 1, i))
+            sxy, sz = big.project(np.asarray([[a, b] for a, b, _, _ in scene.segments], dtype=float))
+            items += [(sz[i].mean(), 1, i) for i in range(len(scene.segments)) if np.all(sz[i] > 0.05)]
         items.sort(key=lambda it: -it[0])
-        f255, e255 = (fills * 255).astype(int), (fills * 0.62 * 255).astype(int)
         for _, kind, i in items:
             if kind == 0:
                 corners = [tuple(p) for p in xy[i]]
@@ -550,50 +634,133 @@ def draw(scene: _Scene, cam: Camera, s: Structure, marks: list | None = None, gr
                     pen.line([corners[0], corners[1]], fill=tuple(e255[i]), width=2)
                     pen.line([corners[2], corners[3]], fill=tuple(e255[i]), width=2)
             else:
-                pen.line([tuple(sxy[i][0]), tuple(sxy[i][1])], fill=tuple(int(c * 255) for c in scene.segments[i][2]), width=3)
-        ghosts = np.nonzero(keep & ghost)[0]
-        if len(ghosts):
-            layer = Image.new("RGB", img.size, (0, 0, 0))
-            mask = Image.new("L", img.size, 0)
-            lp, mp = ImageDraw.Draw(layer), ImageDraw.Draw(mask)
-            for i in sorted(ghosts, key=lambda i: -depth[i]):
-                corners = [tuple(p) for p in xy[i]]
-                lp.polygon(corners, fill=tuple(f255[i]), outline=tuple(e255[i]))
-                mp.polygon(corners, fill=int(255 * GHOST_ALPHA))
-            img = Image.composite(layer, img, mask)
-            pen = ImageDraw.Draw(img)
+                pen.line([tuple(sxy[i][0]), tuple(sxy[i][1])], fill=_rgb(scene.segments[i][2]), width=3)
     if scene.over:
-        oa = np.asarray([[a, b] for a, b, _ in scene.over], dtype=float)
-        oxy, oz = big.project(oa)
-        for i, (_, _, colour) in enumerate(scene.over):
+        oxy, oz = big.project(np.asarray([[a, b] for a, b, _, _ in scene.over], dtype=float))
+        for i, (_, _, colour, _) in enumerate(scene.over):
             if np.all(oz[i] > 0.05):
-                pen.line([tuple(oxy[i][0]), tuple(oxy[i][1])], fill=tuple(int(c * 255) for c in colour), width=5)
-    for n, at, word in marks or []:
-        (p,), (zz,) = big.project([at])
-        if zz <= 0.05:
-            continue
-        colour = tuple(int(c * 255) for c in (FINE if word == "fine" else SAID[word]))
-        r = 20
-        pen.ellipse([p[0] - r, p[1] - r, p[0] + r, p[1] + r], fill=colour, outline=(255, 255, 255), width=3)
-        pen.text((p[0], p[1]), str(n), fill=(255, 255, 255), font=_font(24), anchor="mm")
+                pen.line([tuple(oxy[i][0]), tuple(oxy[i][1])], fill=_rgb(colour), width=5)
     return img.resize((w, h), Image.LANCZOS)
 
 
-def _strip(img, rows: list) -> "Image.Image":
-    """The picture with a strip under it: each mark's number, word and the start of its text."""
+def _labels(img, cam: Camera, marks: list) -> list:
+    """Each mark's number where it can be read: a small dot at its true place, and its numbered label there, or moved out to clear space on a thin leader line where labels would overlap. Gives the numbers that are out of the picture, and where each label was put."""
+    pen, font = ImageDraw.Draw(img), _font(13)
+    w, h = img.size
+    r, dot = 10, 3
+    places, gone = [], []
+    for n, at, word in marks:
+        (p,), (z,) = cam.project([at])
+        if z <= 0.05 or not (0 <= p[0] < w and 0 <= p[1] < h):
+            gone.append(n)
+            continue
+        places.append((n, p, word))
+    trues = np.array([p for _, p, _ in places]) if places else np.zeros((0, 2))
+    put = []
+    for k, (n, p, word) in enumerate(places):
+        def free(q):
+            if not (r + 2 <= q[0] <= w - r - 2 and r + 2 <= q[1] <= h - r - 2):
+                return False
+            if any(math.dist(q, o) < 2 * r + 3 for o in put):
+                return False
+            others = np.delete(trues, k, axis=0)
+            return not len(others) or np.min(np.linalg.norm(others - q, axis=1)) > r + dot + 2
+        spot = tuple(p) if free(p) else None
+        for ring in range(26, 260, 18):
+            if spot is not None:
+                break
+            for a in LABEL_WAYS:  # upward first, then fanning out either way
+                q = (p[0] + ring * math.cos(math.radians(a)), p[1] + ring * math.sin(math.radians(a)))
+                if free(q):
+                    spot = q
+                    break
+        spot = spot or tuple(p)
+        put.append(spot)
+        colour = _rgb(_word_colour(word))
+        if math.dist(spot, p) > 1:
+            pen.line([tuple(p), spot], fill=(70, 70, 70), width=1)
+            pen.ellipse([p[0] - dot, p[1] - dot, p[0] + dot, p[1] + dot], fill=colour, outline=(255, 255, 255))
+        pen.ellipse([spot[0] - r, spot[1] - r, spot[0] + r, spot[1] + r], fill=colour, outline=(255, 255, 255), width=2)
+        pen.text(spot, str(n), fill=(255, 255, 255), font=font, anchor="mm")
+    return gone, put
+
+
+ALONG = re.compile(r",?\s*(\d+(?:\.\d+)?) m along ([\w.+\-]+)(?: and (\d+(?:\.\d+)?) m along ([\w.+\-]+))?")
+
+
+def _lead(text: str, about: str | None) -> str:
+    """A note's text led by its place ("4.86 m along: ..."), the place taken from where it said it, and the subject's own name dropped where the text opens with it alone."""
+    m = ALONG.search(text)
+    if m:
+        a, b = m.group(1), m.group(3)
+        place = f"{a} m along" if b is None or b == a else f"{a} and {b} m along"
+        rest = (text[: m.start()] + text[m.end():]).strip()
+        rest = re.sub(r"\s+,", ",", rest)
+        text = f"{place}: {rest}"
+    if about and text.split(": ", 1)[-1].startswith(about + " ") and not text.split(": ", 1)[-1].startswith(about + " and "):
+        head, _, body = text.rpartition(": ") if ": " in text and m else ("", "", text)
+        body = body[len(about) + 1:]
+        text = f"{head}: {body}" if head else body
+    return text
+
+
+def _strip(img, rows: list, gone: list) -> "Image.Image":
+    """The picture with a strip under it: each mark's number, word and text led by its place, on up to two lines; in two columns past twelve."""
     if not rows:
         return img
     w, h = img.size
-    out = Image.new("RGB", (w, h + STRIP_ROW_PX * len(rows) + 10), (255, 255, 255))
+    cols = 2 if len(rows) > 12 else 1
+    per = math.ceil(len(rows) / cols)
+    colw = w // cols
+    chars = max(30, int((colw - 110) / 7.2))
+    row_h = 36
+    out = Image.new("RGB", (w, h + row_h * per + 10), (255, 255, 255))
     out.paste(img, (0, 0))
-    pen, font = ImageDraw.Draw(out), _font(14)
+    pen, font = ImageDraw.Draw(out), _font(13)
     for k, (n, word, text) in enumerate(rows):
-        y = h + 6 + k * STRIP_ROW_PX
-        colour = tuple(int(c * 255) for c in (FINE if word == "fine" else SAID[word]))
-        pen.ellipse([8, y + 2, 24, y + 18], fill=colour)
-        pen.text((16, y + 10), str(n), fill=(255, 255, 255), font=_font(11), anchor="mm")
-        pen.text((32, y + 2), f"{word:8s} {text[:TEXT_CHARS]}{'...' if len(text) > TEXT_CHARS else ''}", fill=(40, 40, 40), font=font)
+        x, y = (k // per) * colw, h + 6 + (k % per) * row_h
+        lines = textwrap.wrap(text + (" (out of the picture)" if n in gone else ""), chars) or [""]
+        if len(lines) > 2:
+            lines = [lines[0], textwrap.shorten(" ".join(lines[1:]), chars, placeholder="...")]
+        pen.ellipse([x + 8, y + 1, x + 26, y + 19], fill=_rgb(_word_colour(word)))
+        pen.text((x + 17, y + 10), str(n), fill=(255, 255, 255), font=_font(11), anchor="mm")
+        pen.text((x + 32, y + 2), word, fill=(90, 90, 90), font=font)
+        for j, line in enumerate(lines):
+            pen.text((x + 96, y + 2 + j * 16), line, fill=(40, 40, 40), font=font)
     return out
+
+
+def _legend(img, words: list) -> "Image.Image":
+    """A thin strip under the picture: the colours used, with their words."""
+    w, h = img.size
+    out = Image.new("RGB", (w, h + 26), (255, 255, 255))
+    out.paste(img, (0, 0))
+    pen, font = ImageDraw.Draw(out), _font(13)
+    x = 10
+    for word in words:
+        pen.rectangle([x, h + 7, x + 22, h + 19], fill=_rgb(TIMBER if word == "fine" else _word_colour(word)), outline=(150, 150, 150))
+        label = "fine (the timber's own colour)" if word == "fine" else word
+        pen.text((x + 28, h + 6), label, fill=(40, 40, 40), font=font)
+        x += 40 + int(pen.textlength(label, font=font))
+    return out
+
+
+def _caption(img, text: str):
+    """Small lines at the top left, on a pale band so they read over anything: one, or more where it is wider than the picture."""
+    pen, font = ImageDraw.Draw(img, "RGBA"), _font(13)
+    lines, line = [], ""
+    for part in text.split("; "):
+        trial = f"{line}; {part}" if line else part
+        if line and pen.textlength(trial, font=font) > img.size[0] - 24:
+            lines.append(line + ";")
+            line = part
+        else:
+            line = trial
+    lines.append(line)
+    width = max(pen.textlength(x, font=font) for x in lines)
+    pen.rectangle([4, 4, 12 + width, 8 + 17 * len(lines)], fill=(255, 255, 255, 200))
+    for k, x in enumerate(lines):
+        pen.text((8, 6 + 17 * k), x, fill=(50, 50, 50), font=font)
 
 
 # --- the sketch, as asked -----------------------------------------------------------------
@@ -624,20 +791,57 @@ def _phase(s: Structure, phase: str | None, view: dict | None) -> str | None:
     return ids[0] if ids else None
 
 
-def _marks(found: dict | None, about: str | None, check: str | None = None) -> list:
-    out = []
+def _marks(found: dict | None, about: str | None, check: str | None = None, whole: bool = False) -> list:
+    """The notes that carry a place, numbered: (n, at, word, text), only those about `about` and of `check` where given; with `whole`, the notes themselves."""
+    out, notes = [], []
     for note in (found or {}).get("notes", []):
         if not isinstance(note, dict) or not isinstance(note.get("at"), list) or len(note["at"]) != 3:
             continue
         if (about is not None and about not in note.get("about", [])) or (check is not None and note.get("check") != check):
             continue
-        out.append((len(out) + 1, note["at"], note.get("says", "unknown"), " ".join(str(note.get("text", "")).split())))
-    return out
+        word = "measure" if note.get("measure") else note.get("says", "unknown")
+        out.append((len(out) + 1, note["at"], word, " ".join(str(note.get("text", "")).split())))
+        notes.append(note)
+    return notes if whole else out
+
+
+def _caption_text(s: Structure, folder, found: dict | None, year: str | None, check: str | None, painted: bool, scene: _Scene, figure: bool) -> str:
+    said = [Path(folder).name if folder else s.name]
+    if year:
+        phase = next(p for p in s.phases if isinstance(p, dict) and p.get("id") == year)
+        said.append(f"year {phase.get('year')} ({phase.get('name')})")
+    else:
+        said.append("no phases")
+    if check is not None:
+        asks = next((c.get("asks") for c in (found or {}).get("checks", []) if isinstance(c, dict) and c.get("id") == check), check)
+        said.append(f"painted by: {asks}" + ("" if painted else " (it paints nothing: its notes are the marks)"))
+    else:
+        said.append("painted by: everything the checks say" if painted else "not painted")
+    if scene.unsized and year:
+        y = structure.phase_years(s).get(year)
+        some = "stems" if len(scene.unsized) == len([m for m in s.living_members if isinstance(m, dict)]) else f"{len(scene.unsized)} stems"
+        said.append(f"{some} drawn as bought: no thickness is known for year {y}")
+    if not figure:
+        said.append("no figure: it does not fit whole in this picture")
+    return "; ".join(said)
+
+
+def _about_camera(scene: _Scene, target, keep: set, size, bearing=None, fill: float = 0.5) -> list:
+    """Cameras that frame the target points to fill `fill` of the picture, from the eight bearings (or the one given), the one with least in the way first: [(faces in the way, bearing, camera)]."""
+    centre = (target.min(axis=0) + target.max(axis=0)) / 2.0
+    radius = max(float(np.linalg.norm(target - centre, axis=1).max()), 0.3)
+    out = []
+    for b, _ in ([(bearing[0], None)] if bearing else BEARINGS):
+        e = bearing[1] if bearing else 25.0
+        cam = _fitted(scene, _orbit(centre, radius, b, e, size), fill, target)
+        out.append((_in_the_way(scene, cam, target, keep), b, cam))
+    return sorted(out, key=lambda x: x[0])
 
 
 def sketch(folder, size=(1400, 900), view: str | None = None, bearing: tuple | None = None, about: str | None = None,
-           phase: str | None = None, check: str | None = None, marks: bool = False, s: Structure | None = None, found: dict | None = None):
-    """One picture of a folder, as the command draws it: (the image, its camera, what was said of the camera)."""
+           phase: str | None = None, check: str | None = None, marks: bool = False, note: int | None = None,
+           s: Structure | None = None, found: dict | None = None, nth: int = 0):
+    """One picture of a folder, as the command draws it: (the image, its camera, what was said of the camera). `nth` picks the next least hidden bearing for --about."""
     if Image is None:
         raise SketchError("bower.sketch needs Pillow, which this Python does not have: pip install pillow")
     if s is None:
@@ -652,32 +856,66 @@ def sketch(folder, size=(1400, 900), view: str | None = None, bearing: tuple | N
         chosen = next(iter(views.values()))
     year = _phase(s, phase, chosen)
     scene = build(s, found, year, check)
+    painted = bool(_paint(found, year, check))
     if about is not None and about not in scene.points:
         raise SketchError(f"Nothing in this structure called {about!r} can be drawn: give the id of a line, cable, stem, bond, bed, plant, sensor or module.")
+    shown = _marks(found, about, check) if marks or note is not None else []
+    if note is not None and not any(n == note for n, _, _, _ in shown):
+        raise SketchError(f"There is no note {note} with a place" + (f" about {about}" if about else "") + (f": the notes are numbered 1 to {len(shown)}." if shown else ": none has one."))
+    around = None
     if chosen is not None:
         cam, said = _from_view(chosen, size), f"the view {chosen.get('id')}"
     elif about is not None:
-        cam, name = _least_hidden(scene, about, size)
-        said = f"{about} from the {name}"
+        keep = _touching(s, found, about) | {about}
+        target = _points(scene, {about})
+        if note is not None:
+            at = np.asarray(next(a for n, a, _, _ in shown if n == note), dtype=float)
+            near = target[np.linalg.norm(target - at, axis=1) < 1.0]
+            target = np.vstack([near, [at + d for d in np.eye(3) * 0.4], [at - d for d in np.eye(3) * 0.4]])
+            keep |= set(_marks(found, about, check, whole=True)[note - 1].get("about", []))  # what the note is about is kept whole too
+        cams = _about_camera(scene, target, keep, size, bearing)
+        hidden, b, cam = cams[min(nth, len(cams) - 1)]
+        name = min(BEARINGS, key=lambda bn: min(abs(bn[0] - b), 360 - abs(bn[0] - b)))[1]
+        said = f"{about}{f' at note {note}' if note is not None else ''} from the {name}"
+        scene.fade_all_but(keep | {"person"})
+        around = target
     else:
         b, e = bearing if bearing is not None else (200.0, 22.0)
         centre, radius = _middle(scene)
         cam, said = _fitted(scene, _orbit(centre, radius, b, e, size)), f"from a bearing of {b:g} degrees, {e:g} degrees up"
-    _person(scene, cam, s)
-    shown = _marks(found, about, check) if marks else []
-    img = draw(scene, cam, s, [(n, at, word) for n, at, word, _ in shown])
+    fig = _place_figure(scene, cam, s, around)
+    if fig is None and chosen is None and about is None:  # an orbit: moved back until the figure fits beside it too
+        side = _unit(np.array([cam.right[0], cam.right[1], 0.0]))
+        pts = _points(scene)
+        centre = (pts.min(axis=0) + pts.max(axis=0)) / 2.0
+        foot = centre + side * (float(((pts - centre) @ side).max()) + 0.7)
+        foot[2] = _level(s)
+        fig = _figure_at(foot, side)
+        cam = _fitted(scene, cam, 0.86, np.vstack([pts, np.concatenate(fig.quads).reshape(-1, 3)]))
+    if fig is not None:
+        scene.merge(fig)
+    img = draw(scene, cam, s)
+    gone = _labels(img, cam, [(n, at, word) for n, at, word, _ in shown])[0] if marks else []
+    _caption(img, _caption_text(s, folder, found, year, check, painted, scene, fig is not None))
+    if painted:
+        words = ["fine", "costs", "no", "unknown"] + (["measure"] if any(w == "measure" for _, _, w, _ in shown) else [])
+        img = _legend(img, words)
     if marks:
-        img = _strip(img, [(n, word, text) for n, _, word, text in shown])
+        img = _strip(img, [(n, word, _lead(text, about)) for n, _, word, text in shown], gone)
     return img, cam, f"{said}, {('year ' + str(structure.phase_years(s).get(year))) if year else 'no phases'}"
 
 
 def turn(folder, n: int, size=(1400, 900), height_deg: float = 22.0, **choices) -> list:
-    """n pictures round the structure, from bearings evenly apart starting from the south: [(bearing, image)]."""
+    """n pictures round the structure, from bearings evenly apart starting from the south; or, with `about`, its n least hidden close views: [(bearing, image)]."""
     s, found = _read(folder)
     out = []
     for k in range(n):
-        b = (180.0 + 360.0 * k / n) % 360.0
-        img, _, _ = sketch(folder, size, bearing=(b, height_deg), s=s, found=found, **choices)
+        if choices.get("about"):
+            img, cam, _ = sketch(folder, size, s=s, found=found, nth=k, **choices)
+            b = (math.degrees(math.atan2(-cam.forward[0], -cam.forward[1]))) % 360.0
+        else:
+            b = (180.0 + 360.0 * k / n) % 360.0
+            img, _, _ = sketch(folder, size, bearing=(b, height_deg), s=s, found=found, **choices)
         out.append((b, img))
     return out
 
@@ -685,7 +923,7 @@ def turn(folder, n: int, size=(1400, 900), height_deg: float = 22.0, **choices) 
 def sheet(pictures: list, width: int = 2100) -> "Image.Image":
     """Pictures on one, in a grid, each labelled with where it is seen from."""
     n = len(pictures)
-    cols = math.ceil(math.sqrt(n * 1.5))
+    cols = 2 if n == 4 else math.ceil(math.sqrt(n * 1.5))  # four as two by two
     rows = math.ceil(n / cols)
     w0, h0 = pictures[0][1].size
     cw = width // cols
@@ -717,7 +955,7 @@ def main(argv) -> int:
         return 1
     args = [a for a in argv if not a.startswith("--")]
     opts = dict((a[2:].split("=", 1) + [""])[:2] for a in argv if a.startswith("--"))
-    known = {"out", "view", "from", "about", "phase", "check", "marks", "size", "turn", "sheet"}
+    known = {"out", "view", "from", "about", "phase", "check", "marks", "size", "turn", "sheet", "note"}
     wrong = sorted(set(opts) - known)
     if len(args) != 1 or "out" not in opts or wrong:
         print(__doc__.split("\n\n")[1] if not wrong else f"bower.sketch does not know {', '.join('--' + w for w in wrong)}.")
@@ -732,7 +970,15 @@ def main(argv) -> int:
                 assert len(bearing) == 2
             except (ValueError, AssertionError):
                 raise SketchError(f"--from is a bearing and a height in degrees, such as 200,25, not {opts['from']!r}") from None
-        choices = {"about": opts.get("about") or None, "phase": opts.get("phase") or None, "check": opts.get("check") or None, "marks": "marks" in opts}
+        note = None
+        if opts.get("note"):
+            try:
+                note = int(opts["note"])
+            except ValueError:
+                raise SketchError(f"--note is the number of a note as the marks number them, not {opts['note']!r}") from None
+        choices = {"about": opts.get("about") or None, "phase": opts.get("phase") or None, "check": opts.get("check") or None, "marks": "marks" in opts, "note": note}
+        if "sheet" in opts and not opts.get("turn") and choices["about"]:
+            opts["turn"] = "4"  # four close views of the thing
         if opts.get("turn"):
             try:
                 n = int(opts["turn"])
