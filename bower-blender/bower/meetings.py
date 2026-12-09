@@ -555,6 +555,7 @@ def find(s: Structure, near_m: float = NEAR_M, touch_m: float = TOUCH_M) -> list
         except ValueError:  # a line with no facing cannot be swept: it is left out, and check says so
             continue
     keys = {id(line): _line_key(line.member) for line in lines}
+    stable = {}
     found = []
     if len(_PAIRS) > MEMO_MOST:
         _PAIRS.clear()
@@ -565,11 +566,28 @@ def find(s: Structure, near_m: float = NEAR_M, touch_m: float = TOUCH_M) -> list
             reach = _reach(la, lb, near_m)
             pair_key = (keys[id(la)], keys[id(lb)], reach, touch_m)
             meetings = _PAIRS.get(pair_key)
-            if meetings is None:
-                meetings = _PAIRS[pair_key] = _between(la, lb, reach, touch_m)
+            WORK["pairs"] += 1
+            if _DISK:  # on disk too: what this look uses is kept there, whether it was in hand or worked out
+                if id(la) not in stable:
+                    stable[id(la)] = _stable(la.member)
+                if id(lb) not in stable:
+                    stable[id(lb)] = _stable(lb.member)
+                meetings = _kept_or("pairs", _disk_key("pair", stable[id(la)], stable[id(lb)], reach, touch_m),
+                                    lambda la=la, lb=lb, reach=reach, had=meetings: had if had is not None else _searched(la, lb, reach, touch_m))
+            elif meetings is None:
+                meetings = _searched(la, lb, reach, touch_m)
+            _PAIRS[pair_key] = meetings
             for n, m in enumerate(meetings, 1):
                 found.append({"id": f"found.{'+'.join(sorted((la.id, lb.id)))}.{n}", **copy.deepcopy(m)})
     return found
+
+
+WORK = {"pairs": 0, "searched": 0, "tried": 0}  # how much work the search and the trials have done in this process: pairs looked at, pairs searched afresh, nudges tried afresh. Read by the tests, which count work, never time
+
+
+def _searched(la: _Line, lb: _Line, reach: float, touch_m: float) -> list:
+    WORK["searched"] += 1
+    return _between(la, lb, reach, touch_m)
 
 
 def _reach(la: _Line, lb: _Line, near_m: float = NEAR_M) -> float:
@@ -718,9 +736,101 @@ def _near_miss(s: Structure, m: dict) -> tuple[str, dict]:
 
 
 def at_table(s: Structure, folder=None) -> tuple[list, list, dict, list]:
-    """The check's answer and the meetings it rests on, from one search: (checks, notes, paint, found)."""
-    found = find(s)
-    return (*check(s, found, folder), found)
+    """The check's answer and the meetings it rests on, from one search: (checks, notes, paint, found).
+
+    Where `folder` is a working folder, what was searched and tried there is kept on disk beside it (KEPT_FILE), each answer keyed by a hash of everything it reads, so that
+    a pair of lines that has not changed is never searched again, nor a nudge tried again, and a stale answer is never served: the kept answer is the fresh one, to the figure."""
+    path = _kept_path(folder)
+    if path is None:
+        found = find(s)
+        return (*check(s, found, folder), found)
+    was = _read_kept(path)
+    _DISK.clear()
+    _DISK.update({"pairs": was.get("pairs", {}), "nudges": was.get("nudges", {}), "used": {"pairs": {}, "nudges": {}}, "asked": 0})
+    try:
+        found = find(s)
+        out = (*check(s, found, folder), found)
+    finally:
+        used, asked = _DISK["used"], _DISK["asked"]
+        _DISK.clear()
+    at_table.asked = asked  # how many pairs and nudges were worked out afresh on the last look (the rest were served from what was kept): for the tests
+    if (asked or set(used["pairs"]) != set(was.get("pairs", {})) or set(used["nudges"]) != set(was.get("nudges", {}))):
+        _write_kept(path, used)
+    return out
+
+
+KEPT_FILE = "meetings.kept.json"  # what the search found between each pair of lines, and each nudge tried, kept in the working folder, keyed by everything each reads
+KEPT_SCHEMA = "bower.meetings-kept/1"
+_DISK = {}  # while at_table looks: what was kept, what this look uses, and how much was asked afresh
+_CODE = []
+
+
+def _code_hash() -> str:
+    """A hash of the code a kept answer rests on: this file and every one whose rules it reads or tries by (the room check, the table's own copying and facing)."""
+    if not _CODE:
+        import hashlib
+        from pathlib import Path
+
+        h, here = hashlib.sha256(), Path(__file__).parent
+        for name in ("meetings.py", "room.py", "table.py", "structure.py", "centreline.py", "member.py", "notes.py"):
+            path = here / name
+            h.update(name.encode() + (path.read_bytes() if path.exists() else b""))
+        _CODE.append(h.hexdigest())
+    return _CODE[0]
+
+
+def _kept_path(folder):
+    from pathlib import Path
+
+    try:
+        here = Path(folder)
+        return here / KEPT_FILE if here.is_dir() and (here / "structure.json").exists() else None
+    except (TypeError, OSError):
+        return None
+
+
+def _read_kept(path) -> dict:
+    if path is None or not path.exists():
+        return {}
+    try:
+        out = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return out if isinstance(out, dict) and out.get("schema") == KEPT_SCHEMA else {}
+
+
+def _write_kept(path, used: dict) -> None:
+    import os
+
+    part = path.with_name(path.name + ".part")
+    try:
+        part.write_text(json.dumps({"schema": KEPT_SCHEMA, **used}), encoding="utf-8")
+        os.replace(part, path)
+    except OSError:
+        pass  # keeping is only for speed: a folder that cannot be written to is asked afresh each time
+
+
+def _stable(m) -> str:
+    """A line as filed, as one string that is the same in every process: all that what is found on it rests on (its id, its anchors and the way its section faces at each, its section, its nodes)."""
+    return repr((m.id, [(a.co, a.handle_left, a.handle_right, a.depth_axis) for a in m.path.anchors], m.width, m.depth, tuple(m.nodes or ())))
+
+
+def _disk_key(*parts) -> str:
+    import hashlib
+
+    return hashlib.sha256(repr((_code_hash(),) + parts).encode("utf-8")).hexdigest()
+
+
+def _kept_or(kind: str, key: str, work):
+    """While at_table looks: the answer kept under a key, or worked out (as it would come back from disk, so the two are the same to the figure) and kept. Otherwise worked out."""
+    if not _DISK:
+        return work()
+    answer = _DISK[kind].get(key)
+    if answer is None:
+        answer = json.loads(json.dumps(work()))
+        _DISK["asked"] += 1
+    _DISK["used"][kind][key] = answer
+    return answer
 
 
 def _stated(s: Structure) -> list:
@@ -1176,6 +1286,10 @@ def _nudges(s: Structure, folder, m: dict, aim: str, stated_id=None) -> list:
         key = _nudge_key(s, folder, m, aim, stated_id)
     except (KeyError, ValueError, TypeError):
         return _nudges_worked(s, folder, m, aim, stated_id)
+    if _DISK:
+        answer = _kept_or("nudges", _disk_key("nudges", key), lambda: _NUDGES[key] if key in _NUDGES else _nudges_worked(s, folder, m, aim, stated_id))
+        _NUDGES[key] = answer
+        return copy.deepcopy(answer)
     if key not in _NUDGES:
         if len(_NUDGES) > MEMO_MOST:
             _NUDGES.clear()
@@ -1206,18 +1320,28 @@ def _nudge_key(s: Structure, folder, m: dict, aim: str, stated_id) -> tuple:
             continue
         if any(math.dist(c1, c2) <= r1 + r2 + far for line in mine for _, c1, r1 in line.chunks for _, c2, r2 in other.chunks):
             near.add(x.id)
-    keyed = tuple((i, _line_key(structure.as_filed(lines[i]))) for i in sorted(ids | near))
+    keyed = tuple((i, _stable(_line(lines[i]).member)) for i in sorted(ids | near))
     return (aim, stated_id, str(folder), json.dumps(m, sort_keys=True), keyed, _rest_of(s))
+
+
+_REST = []  # the last structure's rest, kept while it is the one looked at: [(structure, string)]
 
 
 def _rest_of(s: Structure) -> str:
     """All of a structure but its lines, as one string: a nudge's trial reads it (what hangs on the lines, the meetings stated, the modules, the phases)."""
     from dataclasses import fields
 
-    return repr(tuple((f.name, getattr(s, f.name)) for f in fields(s) if f.name != "lines"))
+    if not _REST or _REST[0][0] is not s:
+        _REST[:] = [(s, repr(tuple((f.name, getattr(s, f.name)) for f in fields(s) if f.name != "lines")))]
+    return _REST[0][1]
 
 
 def _nudges_worked(s: Structure, folder, m: dict, aim: str, stated_id=None) -> list:
+    WORK["tried"] += 1
+    return _nudges_tried(s, folder, m, aim, stated_id)
+
+
+def _nudges_tried(s: Structure, folder, m: dict, aim: str, stated_id=None) -> list:
     """Tried nudges of one anchor, of either timber at a meeting, that do what is aimed at: "touch" (a near miss brought face to face), "apart" (two timbers in each other's space parted
     the shortest way, to face to face) or "layer" (two that cross brought onto one layer, centre to centre, for a lap). Each a move with its command and what the meeting then is; the first
     that the trial passes, from the timber with an anchor nearest the meeting. Where none passes, one move with no command that says why."""
@@ -1477,6 +1601,8 @@ def check(s: Structure, found: list | None = None, folder=None) -> tuple[list, l
     `found` is what `find` gave for this structure, where it has already been searched. `folder` is the working folder as it is to be named in a move's command (the structure's name where none is given)."""
     found = find(s) if found is None else found
     folder = s.name if folder is None else folder
+    _FAULTS.clear()  # kept only for the length of one look: a structure changed in place is never served what was kept of it
+    _REST.clear()
     stated = _stated(s)
     taken = set(structure.things(s)) | {m.get("id") for m in stated}
     notes, said, met = [], {}, {}

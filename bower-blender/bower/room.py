@@ -347,6 +347,9 @@ def _trial_key(s: Structure, ids) -> tuple | None:
     return (said, tuple((m.id, m.path, m.width, m.depth) for m in s.lines))
 
 
+WORK = {"tried": 0, "served": 0}  # trials worked out afresh, and served from what this process kept. Read by the tests, which count work, never time
+
+
 def _no_keys(s: Structure, ids) -> set:
     """What room says no of, for some stems alone with the timber: (stem, what it runs into) for each clash, and ("bond", ...) for a bond whose stems would pass into each other the day they go in.
     Remembered in this process by all it rests on (`_trial_key`), so that a move elsewhere does not try again the offers of pairs it did not touch."""
@@ -357,7 +360,9 @@ def _no_keys(s: Structure, ids) -> set:
         except TypeError:
             key, hit = None, None
         if hit is not None:
+            WORK["served"] += 1
             return set(hit)
+    WORK["tried"] += 1
     worked = _clashes(s)
     out = {(mid, what) for mid in ids for what, *_ in (worked["found"].get(mid) or [])}
     out |= {("bond",) + tuple(n["about"]) for n in worked["notes"] if n["says"] == "no"}

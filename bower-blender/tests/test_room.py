@@ -265,13 +265,11 @@ def test_the_memo_of_tried_offers_changes_no_answer_and_a_move_tries_again_only_
     if folder.exists():
         s = structure.read(folder, sound=False)
         room.check(s, "here")
-        took = []
-        for _ in range(3):
-            began = time.perf_counter()
-            room.check(s, "here")
-            took.append(time.perf_counter() - began)
-        print(f"    room on the grove looked at again: {min(took):.3f} s at best of three")
-        assert min(took) < 0.8, took
+        was = dict(room.WORK)
+        began = time.perf_counter()
+        room.check(s, "here")
+        print(f"    room on the grove looked at again: {room.WORK['tried'] - was['tried']} trials worked afresh, {room.WORK['served'] - was['served']} served, in {time.perf_counter() - began:.3f} s (printed, not asserted)")
+        assert room.WORK["tried"] == was["tried"]  # nothing changed: no offer is tried again
 
 
 def test_untried_offers_are_not_offered():

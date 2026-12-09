@@ -3,6 +3,7 @@
 The last two tests read snapshots from ../releases; the grove is ignored by git and is passed
 over where it is not on this machine.
 """
+import json
 import math
 import sys
 import time
@@ -274,25 +275,28 @@ def test_the_memo_measures_what_moved_and_never_serves_a_stale_answer():
         return
     s = structure.read(folder, sound=False)
     first = M.at_table(s, "here")[:3]
-    took = []
+    pairs = sum(1 for i, a in enumerate(s.lines) for b in s.lines[i:] if M.together(s, a.id, b.id))
+    was = dict(M.WORK)
+    M.at_table(structure.read(folder, sound=False), "here")  # read again, as the table does after every move: nothing changed
+    assert M.WORK["searched"] == was["searched"] and M.WORK["tried"] == was["tried"], "nothing changed: nothing is searched or tried again"
     for k, dz in enumerate((0.01, 0.02, 0.03)):  # a second look after one line is nudged, each time a new nudge
-        s = structure.read(folder, sound=False)  # read again, as the table does after every move
+        s = structure.read(folder, sound=False)
         moved = nudged(s, s.lines[k].id, dz)
+        was = dict(M.WORK)
         t0 = time.perf_counter()
+        M.find(moved)
+        searched = M.WORK["searched"] - was["searched"]
+        with_it = sum(1 for b in moved.lines if M.together(moved, moved.lines[k].id, b.id))  # the pairs with the moved line, itself among them
+        assert searched == with_it, f"after one line moved, only the pairs with that line are searched again: {searched} of {pairs}, not {with_it}"
         M.at_table(moved, "here")
-        took.append(time.perf_counter() - t0)
-    print(f"    the grove looked at again after one line moved: {min(took) * 1000:.0f} ms at best of three")
-    # the search itself measures only the pairs with the moved line; the look also tries a nudge for each near miss (42 in the grove), which only a near miss
-    # the moved line does not reach keeps (see test_a_nudge_offered_is_kept_and_never_served_stale), so the look as a whole is held to a few seconds
-    assert min(took) < 6.0
-    t0 = time.perf_counter()
-    M.find(nudged(structure.read(folder, sound=False), s.lines[0].id, 0.04))
-    assert time.perf_counter() - t0 < 0.15
+        near = sum(1 for m in M.find(moved) if m["word"] == "near")
+        assert M.WORK["tried"] - was["tried"] <= 2 * near  # what is tried again: at most the near misses' two nudges each (the grove is one tight bundle, so a moved line reaches most of them)
+        print(f"    the grove looked at again after {moved.lines[k].id} moved: {searched} of {pairs} pairs searched, {M.WORK['tried'] - was['tried']} nudges tried, in {time.perf_counter() - t0:.1f} s (printed, not asserted)")
     assert M.at_table(structure.read(folder, sound=False), "here")[:3] == first
 
 
-def test_the_grove_search_has_not_become_slow_by_an_order():
-    """Guards against the search becoming ten times slower, not against a busy machine: the best of three runs, against a generous limit."""
+def test_the_grove_search_does_no_more_work_than_it_did():
+    """Counts the work, not the time: every pair of the grove's lines is looked at once, and each searched once; the near misses are tried once each, and their copies' not again."""
     folder = RELEASES / "trial-grove-stop1"
     if not folder.exists():
         print(f"    passed over: no {folder.name} on this machine")
@@ -300,14 +304,17 @@ def test_the_grove_search_has_not_become_slow_by_an_order():
     s = structure.read(folder)
     assert len(s.lines) == 24
     M.find(s)  # the first look works out each line's facing once
-    took = []
-    for _ in range(3):
-        M._PAIRS.clear()  # every pair measured afresh: this times the search, not the memo
-        began = time.perf_counter()
-        found = M.find(s)
-        took.append(time.perf_counter() - began)
-    print(f"    {len(found)} meetings among 24 lines in {min(took):.3f} s at best of three")
-    assert min(took) < 3.0, took
+    M._PAIRS.clear(), M._NUDGES.clear()  # every pair measured afresh
+    was = dict(M.WORK)
+    began = time.perf_counter()
+    found = M.find(s)
+    _, notes, _ = M.check(s, found, "here")
+    pairs = sum(1 for i, a in enumerate(s.lines) for b in s.lines[i:] if M.together(s, a.id, b.id))
+    searched, tried = M.WORK["searched"] - was["searched"], M.WORK["tried"] - was["tried"]
+    near = sum(1 for m in found if m["word"] == "near")
+    print(f"    {len(found)} meetings among 24 lines: {searched} of {pairs} pairs searched, {tried} nudges tried for {near} near misses, in {time.perf_counter() - began:.1f} s (printed, not asserted)")
+    assert searched == pairs
+    assert tried <= 2 * near  # at most a nudge to touch and one onto one layer for each, and none again for a copy
     assert all(m["word"] in ("crossing", "touching", "running_together", "near") for m in found)
 
 
@@ -548,3 +555,31 @@ def test_two_timbers_that_meet_at_an_angle_but_lie_parallel_where_closest_are_me
     assert checks and all(n["says"] in N.SAYS for n in notes)
     near = M.how_near(s, "P.1", "P.2")
     assert near["clear_m"] > -1.0 and near["lies"]["up_down"] in ("above", "below", "level")
+
+
+def test_what_is_kept_on_disk_is_the_same_to_the_figure_and_never_stale():
+    import tempfile
+
+    s = crossed(lift=SIDE + 0.07)  # a near miss: searched, and its nudges tried
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp) / "crossed"
+        structure.write(s, folder)
+        s = structure.read(folder, sound=False)
+        M._PAIRS.clear(), M._NUDGES.clear()
+        fresh = M.at_table(s, "elsewhere")  # no working folder there: nothing kept on disk
+        M._PAIRS.clear(), M._NUDGES.clear()
+        first = M.at_table(s, folder)
+        assert M.at_table.asked > 0 and (folder / M.KEPT_FILE).exists()
+        M._PAIRS.clear(), M._NUDGES.clear()  # a new process: only the disk remembers
+        again = M.at_table(structure.read(folder, sound=False), folder)
+        assert M.at_table.asked == 0
+        strip = lambda out: json.dumps(out, sort_keys=True).replace(json.dumps(str(folder))[1:-1], "F").replace("elsewhere", "F")  # noqa: E731  (the folder as a move's command names it)
+        assert strip(first) == strip(again) == strip(fresh)
+        M._PAIRS.clear(), M._NUDGES.clear()
+        moved = nudged(structure.read(folder, sound=False), "Y", 0.01)
+        assert strip(M.at_table(moved, folder)) == strip(M.at_table(moved, "elsewhere"))
+        M._PAIRS.clear(), M._NUDGES.clear()
+        M.at_table(moved, folder)
+        assert M.at_table.asked == 0
+        M.at_table(structure.read(folder, sound=False), folder)
+        assert M.at_table.asked > 0  # what changed is worked out again: the file keeps only what the last look used

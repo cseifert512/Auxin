@@ -197,8 +197,8 @@ def test_it_never_says_fine():
         assert all(n["says"] != "fine" for n in travel.check(s, a_book())[1])
 
 
-def test_the_grove_is_measured_quickly():
-    """Guards against the search becoming ten times slower, not against a busy machine: the best of three, against a generous limit."""
+def test_the_grove_is_measured_with_no_more_work_than_it_takes():
+    """Counts the work, not the time: one box worked out for each module and each piece, and a bounded number of ways up laid for each."""
     from bower import structure
 
     folder = REPO.parent / "releases" / "trial-grove-stop1"
@@ -206,13 +206,13 @@ def test_the_grove_is_measured_quickly():
         print(f"    passed over: no {folder.name} on this machine")
         return
     s = structure.read(folder)
-    took = []
-    for _ in range(3):
-        began = time.perf_counter()
-        _, notes, _ = travel.check(s, a_book())
-        took.append(time.perf_counter() - began)
-    print(f"    {len(notes)} note(s) in {min(took):.3f} s at best of three")
-    assert min(took) < 3.0 and [(n["about"], n["says"]) for n in notes] == [(["A", "B"], "unknown")]  # nothing says how a module's blades are held
+    was = dict(travel.WORK)
+    began = time.perf_counter()
+    _, notes, _ = travel.check(s, a_book())
+    boxes, ways = travel.WORK["boxes"] - was["boxes"], travel.WORK["ways"] - was["ways"]
+    print(f"    {len(notes)} note(s): {boxes} boxes, {ways} ways up laid, in {time.perf_counter() - began:.1f} s (printed, not asserted)")
+    assert [(n["about"], n["says"]) for n in notes] == [(["A", "B"], "unknown")]  # nothing says how a module's blades are held
+    assert boxes <= 2 + 2 * len(s.lines) and ways <= boxes * (travel.UPS + 3 + 3 * 8 * 40)  # a module or a piece each; the ways up tried, then the best few turned (at most forty turnings each)
 
 
 if __name__ == "__main__":
@@ -221,3 +221,23 @@ if __name__ == "__main__":
         fn()
         print(f"ok  {fn.__name__}")
     print(f"{len(tests)} passed")
+
+
+def test_a_box_kept_on_disk_is_the_same_to_the_figure_and_never_stale():
+    s = stated(frame(3.0), "lap")
+    fresh = travel.check(s, a_book())
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp) / "frame"
+        structure.write(s, folder)
+        first = travel.check(s, a_book(), folder=folder)
+        assert first == fresh and travel.check.asked > 0 and (folder / travel.KEPT_FILE).exists()
+        again = travel.check(s, a_book(), folder=folder)
+        assert again == fresh and travel.check.asked == 0  # served from disk, to the figure
+        moved = stated(frame(3.5), "lap")
+        assert travel.check(moved, a_book(), folder=folder) == travel.check(moved, a_book()) and travel.check.asked > 0  # a changed piece is worked out again
+        narrow = a_book(**{"lorry.bed_width_m": 2.0})
+        assert travel.check(s, narrow, folder=folder) == travel.check(s, narrow)
+        travel.check(s, narrow, folder=folder)
+        assert travel.check.asked == 0
+        travel.check(s, a_book(), folder=folder)
+        assert travel.check.asked > 0  # what was kept for other figures is not served: the file keeps only what the last look used

@@ -51,6 +51,7 @@ Pure Python (no bpy).
 """
 from __future__ import annotations
 
+import json
 import math
 import re
 import sys
@@ -160,6 +161,7 @@ def _hull2(pts: list) -> list:
 
 def _boxes_up(points: list, up) -> list:
     """For one way up: each box flat against an edge of the outline seen from above, as (length, width, height, length axis, width axis)."""
+    WORK["ways"] += 1
     up = _unit(up)
     e1 = _unit(_cross(up, (1.0, 0.0, 0.0) if abs(up[0]) < 0.9 else (0.0, 1.0, 0.0)))
     e2 = _cross(up, e1)
@@ -195,8 +197,76 @@ def _key(box, fig) -> tuple:
     return (2, max(l / fig["load.largest_length_m"], w / fig["load.largest_width_m"], h / fig["highest_load_m"]), w, l)
 
 
+KEPT_FILE = "travel.kept.json"  # each best box worked out, kept in the working folder, keyed by a hash of everything it reads (the points, the book's figures, this file)
+KEPT_SCHEMA = "bower.travel-kept/1"
+_DISK = {}  # while check looks with a folder: what was kept, what this look uses, how many were worked out afresh
+_CODE = []
+
+
+def _code_hash() -> str:
+    if not _CODE:
+        import hashlib
+
+        _CODE.append(hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
+    return _CODE[0]
+
+
+def _kept_path(folder):
+    try:
+        here = Path(folder)
+        return here / KEPT_FILE if here.is_dir() and (here / "structure.json").exists() else None
+    except (TypeError, OSError):
+        return None
+
+
+def _read_kept(path) -> dict:
+    if path is None or not path.exists():
+        return {}
+    try:
+        out = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return out.get("boxes", {}) if isinstance(out, dict) and out.get("schema") == KEPT_SCHEMA else {}
+
+
+def _write_kept(path, boxes: dict) -> None:
+    import os
+
+    part = path.with_name(path.name + ".part")
+    try:
+        part.write_text(json.dumps({"schema": KEPT_SCHEMA, "boxes": boxes}), encoding="utf-8")
+        os.replace(part, path)
+    except OSError:
+        pass  # keeping is only for speed: a folder that cannot be written to is asked afresh each time
+
+
+def _as_read(box: dict) -> dict:
+    """A box as it comes back from disk, its three ways as tuples: a fresh box is given the same way, so the two are the same to the figure."""
+    box = json.loads(json.dumps(box))
+    return {**box, "up": tuple(box["up"]), "along": tuple(box["along"]), "across": tuple(box["across"])}
+
+
 def best_box(points: list, fig=None) -> dict:
-    """The best box found for a set of points, as the book would have it laid: {length_m, width_m, height_m, up, along, across}."""
+    """The best box found for a set of points, as the book would have it laid: {length_m, width_m, height_m, up, along, across}.
+    While `check` looks with a working folder, each is kept there on disk by a hash of the points, the figures and this file, and never worked out twice."""
+    if not _DISK:
+        return _best_box(points, fig)
+    import hashlib
+
+    key = hashlib.sha256(repr((_code_hash(), [tuple(p) for p in points], sorted((fig or {}).items()))).encode("utf-8")).hexdigest()
+    box = _DISK["was"].get(key)
+    if box is None:
+        box = json.loads(json.dumps(_best_box(points, fig)))
+        _DISK["asked"] += 1
+    _DISK["used"][key] = box
+    return _as_read(box)
+
+
+WORK = {"boxes": 0, "ways": 0}  # how much work best_box has done in this process: boxes worked out afresh, ways up laid. Read by the tests, which count work, never time
+
+
+def _best_box(points: list, fig=None) -> dict:
+    WORK["boxes"] += 1
     pts = _outermost(points)
     tried = []
     for up in _sphere_ways(UPS, True) + [(0.0, 0.0, 1.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)]:
@@ -538,11 +608,30 @@ def _in_the_first_year(s: Structure) -> tuple[Structure, str | None]:
     return replace(s, lines=there), f"What travels is what is there in year {years[first]}: {', '.join(ids)} {'is' if len(ids) == 1 else 'are'} not there then, and {'is' if len(ids) == 1 else 'are'} left out."
 
 
-def check(s: Structure, bk: Book | None, found: list | None = None) -> tuple[list, list, dict]:
+def check(s: Structure, bk: Book | None, found: list | None = None, folder=None) -> tuple[list, list, dict]:
     """How each module would travel: the check run, its notes, and nothing painted.
 
     A piece is only what the structure says is held together. `found` is what bower/meetings.py's
-    `find` gave for this structure, where it has already been searched (at the table it has)."""
+    `find` gave for this structure, where it has already been searched (at the table it has).
+    With `folder` a working folder, every box worked out is kept there (KEPT_FILE) by all it reads."""
+    path = _kept_path(folder)
+    if path is None:
+        return _check(s, bk, found)
+    was = _read_kept(path)
+    _DISK.clear()
+    _DISK.update({"was": was, "used": {}, "asked": 0})
+    try:
+        out = _check(s, bk, found)
+    finally:
+        used, asked = _DISK["used"], _DISK["asked"]
+        _DISK.clear()
+    check.asked = asked  # how many boxes were worked out afresh on the last look with a folder: for the tests
+    if asked or set(used) != set(was):
+        _write_kept(path, used)
+    return out
+
+
+def _check(s: Structure, bk: Book | None, found: list | None = None) -> tuple[list, list, dict]:
     if not s.lines:
         return [], [], {}
     s, first_year = _in_the_first_year(s)
