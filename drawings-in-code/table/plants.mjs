@@ -1732,10 +1732,10 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
     const wantShade = placesHere.length && phasesHere.length;
     if (wantHides || wantShade) {
       const H = grownRun(grownFile, of);
-      // the table has no grow move yet, so this is said in words and carries no command: a numbered offer must be one the table can take
-      const command = `node drawings-in-code/table/grow.mjs ${shownAs}`;
+      // the table's own grow move (python -m bower.table grow), so the offer is one the table can take
+      const command = `python -m bower.table grow ${shownAs}`;
       const notYet = (why) => {
-        const found = { says: 'unknown', text: `${why} Grow it: ${command}.`, figures: {}, rests_on: [], moves: [{ do: 'grow', words: `Grow it (a heavy job of some minutes, from the repository's top): ${command}.` }] };
+        const found = { says: 'unknown', text: `${why} Grow it: ${command}.`, figures: {}, rests_on: [], moves: [{ do: 'grow', command, words: `Grow it (a heavy job of some minutes; nothing in the design changes): ${command}.` }] };
         if (wantHides) { tell(HIDES, blocksHere.map((b) => b.id), found); hideCounts.unknown += 1; }
         if (wantShade) { tell(SHADE, placesHere.map((x) => x.id), found); shadeCounts.unknown += 1; }
       };

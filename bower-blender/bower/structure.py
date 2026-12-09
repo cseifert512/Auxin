@@ -1550,7 +1550,7 @@ def _place_box_faults(place: dict) -> list:
 
 PLACE_HEADROOM_M = 2.2  # the headroom of a place that says none. A choice of this tool, not a rule
 BLOCK_KEYS = ("id", "at", "size", "turned", "height_m", "base_m", "note")
-WANT_KEYS = ("id", "what", "of", "by", "least", "most", "note")  # what each means, and whether it holds together, is bower/wants.py's to say
+WANT_KEYS = ("id", "what", "of", "by", "least", "most", "note", "as")  # what each means, and whether it holds together, is bower/wants.py's to say
 
 
 def _block_faults(block: dict) -> list:

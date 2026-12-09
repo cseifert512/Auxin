@@ -305,7 +305,16 @@ test('hides in the plants\' voice: from a grown run of this very state, the run 
   const n0 = none.notes.find((n) => n.check === 'grown.hides');
   assert.equal(n0.says, 'unknown');
   assert.match(n0.text, /^No grown run for this folder/);
-  assert.ok(n0.moves.some((mv) => mv.do === 'grow'));
+  const offer = n0.moves.find((mv) => mv.do === 'grow');
+  assert.equal(offer.command, `python -m bower.table grow ${f}`);
+  // the command offered is one the table takes: its usage lists `python -m bower.table grow <working folder>`
+  const usage = readFileSync(join(here, '..', '..', 'bower-blender', 'bower', 'table.py'), 'utf8');
+  const listed = [...usage.matchAll(/python -m bower\.table (\w+) <working folder>/g)].map((m) => m[1]);
+  assert.ok(listed.includes('grow'), 'the table\'s usage lists a grow move');
+  assert.equal(offer.command.split(' ').slice(0, 4).join(' '), 'python -m bower.table grow');
+  assert.ok(n0.text.includes(offer.command), 'the note says the same command it offers');
+  const shown = (await plantsSpeak(f, null, { grown: join(f, 'no-such.json'), shown: 'work/x' })).notes.find((n) => n.check === 'grown.hides');
+  assert.equal(shown.moves.find((mv) => mv.do === 'grow').command, 'python -m bower.table grow work/x', 'the folder as the table was given it');
   const { state } = await import('./plants.mjs');
   const report = (of) => ({ schema: 'drawings-in-code.bonds/1', of, seed: 7, simulator: 'abc', members: [], hides: { seed: 7, sample_m: 0.25, leaves_in_run: true, leafProjection: { value: 0.5, status: 'provisional_design_assumption' }, rows: [{ from: 'path', block: 'wall', samples: 100, hidden_share_by_year: { y5: 0.1 }, hidden_with_leaves_by_year: { y5: { midsummer: 0.6, midwinter: 0.35 } }, hidden_by_timber_by_year: { y5: 0.05 } }], shade: [{ place: 'path', afternoon_shaded_share_with_leaves_by_year: { y5: 0.4 }, afternoon_shaded_share_without_leaves_by_year: { y5: 0.1 } }] } });
   const file = join(f, 'bonds.json');

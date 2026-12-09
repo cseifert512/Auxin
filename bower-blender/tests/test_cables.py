@@ -303,12 +303,15 @@ def test_restring_unstring_plant_unplant_and_each_taken_back():
         _refused(lambda: table.string(working, "P.9"), "is not a line")
         restrung = _files(working)
 
-        assert table.plant(working, "P.ivy", "hedera-helix", "P.bed", "P.1.c1, P.2", by="a test") == ["P.ivy"]
+        assert table.plant(working, "P.ivy", "hedera-helix", "P.bed", "P.1.c1, P.2", by="a test") == ["P.ivy", "Q.ivy", "T.ivy"]  # planted on each copy of its module
         planted = {p["id"]: p for p in table.read(working).plants}
         assert planted["P.ivy"] == {"id": "P.ivy", "taxon": "hedera-helix", "bed": "P.bed", "climbs": ["P.1.c1", "P.2"]}
+        assert planted["Q.ivy"]["climbs"] == ["Q.1.c1", "Q.2"] and planted["Q.ivy"]["bed"] == "Q.bed" and planted["T.ivy"]["climbs"][0] == "T.1.c1"
+        said = table.did_words(table.journal(working)[-1])
+        assert "climbs P.1.c1, then P.2" in said and "planted on each copy of P as well: Q.ivy in Q.bed, climbing Q.1.c1, Q.2" in said, said
         assert structure.home(table.read(working))["P.ivy"]["id"] == "P"
         table.plant(working, "P.ivy", "hedera-helix", "P.bed", ["P.1.c1"], note="only the cable")  # changed in place
-        assert [p["id"] for p in table.read(working).plants] == ["P.vine", "P.ivy"]
+        assert [p["id"] for p in table.read(working).plants] == ["P.vine", "P.ivy", "Q.ivy", "T.ivy"]
         _refused(lambda: table.plant(working, "P.rose", "rosa", "P.1", ["P.1.c1"]), "is not a bed")
         _refused(lambda: table.plant(working, "P.rose", "rosa", "P.bed", ["P.1.c7"]), "climbs 'P.1.c7'")
         _refused(lambda: table.plant(working, "P.1.c1", "rosa", "P.bed", ["P.1"]), "not a plant")
@@ -320,7 +323,8 @@ def test_restring_unstring_plant_unplant_and_each_taken_back():
         found = table.look(working, a_book(), ask=False, registry={})
         told = [n for n in found["notes"] if n["check"] == table.SOUND]
         assert any("P.ivy: climbs 'P.1.c1', which is not a cable or a line" in n["text"] and n["about"] == ["P.ivy"] and n["says"] == "no" for n in told)
-        assert table.unplant(working, "P.ivy") == ["P.ivy"]
+        assert sorted(table.unplant(working, "P.ivy")) == ["P.ivy", "Q.ivy", "T.ivy"]
+        assert "took away P.ivy and its copies on the module's copies, Q.ivy, T.ivy" in table.did_words(table.journal(working)[-1])
         _refused(lambda: table.unplant(working, "P.ivy"), "is not a plant")
 
         for undo in range(3):  # unplant, unstring, the change to the plant

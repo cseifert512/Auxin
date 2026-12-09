@@ -517,6 +517,9 @@ python -m bower.table unplant work/grove A.p1                # refused while ste
 python -m bower.table unstring work/grove A.E.1.c1
 python -m bower.table draw work/grove A.X.1 --like=A.E.1 --anchors='[[0,0,0],[0.4,0,2],[1.2,0,4]]' --module=A   # a new line (--section=60x140 --word=)
 python -m bower.table reshape work/grove A.E.1 --section=60x120   # a new section (width x depth, mm), its curve and facing kept, on its copies too
+python -m bower.table reshape work/seat R3 --flat           # lay a line's curve in one plane by the making check's rule, its ends kept
+python -m bower.table branch work/screen BX P2@1.4 --to=1.05,-0.35,2.6 --section=60x80   # a fork: beside its parent up to 1.4 m, then away with no kink (--over= --side= --via=)
+python -m bower.table grow work/screen                      # grow its planting in the simulator (minutes, a heavy job); nothing in the design changes
 python -m bower.table reshape work/grove A.E.1 --turn=77    # turn a line's section about its centre line, the same at every anchor (or --anchors= for a new curve, --depth-towards= for a facing)
 python -m bower.table remove work/grove A.X.1 --with        # a line, and with --with everything that hangs on it
 python -m bower.table join work/grove MT.1 A.E.1@4.86 A.E.2@4.86 --what=bound --over=1   # say what holds two timbers (lap, bolted, bound, splice; --made=shop|site)
@@ -799,6 +802,32 @@ the legend gives both ends ("glue lines: 37 (A.NE) to 187 (B.W.2)"). In a year's
 each trained stem is drawn at that year's thickness where the plants' voice gives one
 (the low figure, with its status in the caption) and as bought where it does not, with
 what is missing said.
+
+**A fork.** Timber that grows like a tree forks, and until now a designer could only fake
+one with two ribs side by side. `branch <folder> <new line> <parent>@<m> --to=x,y,z`
+draws a line that runs flank to flank with its parent for a stretch (`--over=`, 0.6 m)
+up to the point given, faced as the parent is there, then leaves it with no kink for the
+target; the stretch is stated as bound and made in the shop. Where the departure would
+bend tighter than the new line's own laminate rule allows, it is lengthened, and the
+move's line says by how much. The meetings check must then find the two together over
+the stretch stated, and it does.
+
+**Laying a curve flat.** A rib whose curve leaves its plane takes lamellae in both
+directions, and its glue lines multiply. `reshape <line> --flat` lays the curve in one
+plane by the making check's own rule, ends kept, and says how far the furthest point
+moved. On a trial seat over its budget of 800 glue lines at 969, laying one rib flat
+brought it to 688.
+
+**What is stated along a line keeps its place.** A reshape that changes a line's length
+carries everything stated along it (cables, stems, bonds, meetings, sensors) by its share
+of the length, and the move's line names the one that moved most. Whether a meeting still
+fits is then the meetings check's to say.
+
+**How near, and which way.** `parts <folder> <line>` lists how near the line comes to
+every other, surface to surface as the meetings check measures it, where along each, and
+which way the other lies ("52 mm clear, below it and to the north-east"). `try` takes a
+move whole or short and quoted (`'reshape R4 --turn=30'`), several in order each on top
+of the last, or with `--each` each alone with a line each.
 
 **A near miss is asked about.** Where two timbers pass within the deeper one's section
 depth of each other and do not touch (a limit of this tool's own choosing, and it says

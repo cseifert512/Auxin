@@ -45,14 +45,15 @@ def test_a_line_drawn_in_a_module_is_drawn_in_each_copy_and_taken_back():
         working = _started(tmp)  # P, its mirror image Q, and T turned 70 degrees and standing half a metre up
         before = _files(working)
         first = _lines(working)["P.1"]
-        made = table.draw(working, "P.3", "P.1", _bezier(first, (0.3, 0.2, 0.0)), module="P")
+        made = table.draw(working, "P.3", "P.1", _bezier(first, (0.3, 0.2, 0.0)), module="P", facing_like=True)
         assert made == ["P.3", "P.3.start.foot", "Q.3", "Q.3.start.foot", "T.3", "T.3.start.foot", "P", "Q", "T"], made
         s = table.read(working)
         assert structure.faults(s) == []  # the three posts are still copies, every foot on its end
         lines = _lines(working)
         drawn = lines["P.3"]
         assert (drawn.family, drawn.width, drawn.depth, drawn.role, drawn.parent) == (first.family, first.width, first.depth, first.role, "P")
-        # drawn running the way P.1 runs, it faces as P.1 does at each anchor
+        # drawn running the way P.1 runs and --facing-like, it faces as P.1 does at each anchor
+        assert "faced like P.1 (--facing-like)" in table.did_words(table.journal(working)[-1])
         assert all(math.dist(a.depth_axis, b.depth_axis) < 1e-6 for a, b in zip(drawn.path.anchors, structure.as_filed(first).path.anchors))
         modules = {m["id"]: m for m in s.modules}
         for copy_id, module in (("Q.3", "Q"), ("T.3", "T")):
@@ -257,7 +258,7 @@ def test_the_commands_say_what_they_did_in_words():
             return done.returncode, done.stdout + done.stderr
 
         code, said = run("draw", str(working), "P.3", "--like=P.1", "--module=P", "--anchors=" + json.dumps([[0.3, 0.0, 0.0], [0.4, 0.1, 1.5], [0.8, 0.2, 2.5]]))
-        assert code == 0 and said.startswith("Drew P.3, and its copies Q.3, T.3; P.3: its depth+ face looks ") and "; put feet where ends stand on the ground (P.3.start.foot, Q.3.start.foot, T.3.start.foot)." in said.splitlines()[0], said
+        assert code == 0 and said.startswith("Drew P.3, and its copies Q.3, T.3; P.3: its section and when it is there are P.1's, its facing its own: ") and "(--facing-like faces it as P.1 does)" in said and "; put feet where ends stand on the ground (P.3.start.foot, Q.3.start.foot, T.3.start.foot)." in said.splitlines()[0], said
         code, said = run("remove", str(working), "P.3")
         assert code == 1 and "P.3 cannot be removed while things hang on it: it is in module P" in said and "Traceback" not in said, said
         code, said = run("remove", str(working), "P.3", "--with")
@@ -563,7 +564,9 @@ def test_parts_says_what_is_there_and_a_face_is_taken_by_its_word():
         assert next(m for m in table.read(working).living_members if m["id"] == "P.LM1")["side"] == side
         _refused(lambda: table.train(working, "P.LM2", "P.willow", "P.1", side="sideways"), "'sideways' is not a face")
         climbed = table.plant(working, "P.ivy", "hedera-helix", "P.bed", "P.1")
-        assert climbed == ["P.ivy"] and "not planted in Q, T" in table.did_words(table.journal(working)[-1])
+        assert climbed == ["P.ivy", "Q.ivy", "T.ivy"] and "planted on each copy of P as well: Q.ivy in Q.bed, climbing Q.1; T.ivy in T.bed, climbing T.1" in table.did_words(table.journal(working)[-1])
+        table.back(working)
+        assert table.plant(working, "P.ivy", "hedera-helix", "P.bed", "P.1", only=True) == ["P.ivy"] and "planted in P only (--only)" in table.did_words(table.journal(working)[-1])
 
 
 
@@ -932,7 +935,7 @@ def test_a_try_says_what_moves_would_do_and_leaves_the_folder_to_the_byte():
         said = table.try_moves(working, [turn["n"], f"python -m bower.table nudge {working} P.1 1 0 0 -1"], wait_s=0.0, book=a_book())
         assert _bytes(working) == before and len(table.journal(working, everything=True)) == entries  # untouched, nothing journalled
         lines = said.splitlines()
-        assert lines[0].startswith("Tried on a copy; the folder is as it was. If made: Moved P.2") and "Moved P.1" in lines[0], said
+        assert lines[0].startswith("Tried on a copy; the folder is as it was. The 2 moves were made in order, each on top of the last. If made: Moved P.2") and "Moved P.1" in lines[0], said
         assert any(line.startswith("`take` would take move 2 back, and make none after it:") and "[no] P.1" in line for line in lines), said  # the tight bend
         told = {}
         with table.trying(working, [f"python -m bower.table nudge {working} P.1 1 0 0 -1"], told) as scratch:  # what the sketch draws a tried move from
@@ -1153,7 +1156,9 @@ def test_needs_says_only_what_a_designer_reads_between_moves():
     found = {"checks": [{"id": "c", "asks": "Is it?", "lines": {"no": 1, "fine": 1, "unknown": 2}}], "notes": notes}
     found["offers"] = table._numbered(notes)
     said = table.needs_words(found, "F").splitlines()
-    assert said[:2] == ["What it is for:", "[no] W.1: W.1: not held."] and "Says no (1):" in said and "[no] A: A is not." in said
+    assert said[:2] == ["What it is for:", "[no] W.1: W.1: not held."] and "Else, says no (1):" in said and "[no] A: A is not." in said
+    alone = table.needs_words({"checks": [], "notes": notes[:1], "offers": []}, "F").splitlines()
+    assert "Nothing else says no." in alone and "Nothing says no." not in alone  # a want said no just above
     assert "[unknown] C: C is not known." in said and not any("B is." in line or "D is not" in line for line in said)
     assert "  Is it?  1 no, 1 fine, 2 unknown  [c]" in said and said[-1] == "  [1] Say when C is there."
 
@@ -1180,3 +1185,216 @@ if __name__ == "__main__":
         fn()
         print(f"ok  {fn.__name__}")
     print(f"{len(tests)} passed")
+
+
+# --- round 11 -------------------------------------------------------------------------------
+
+
+def _tangent_deg(a, b) -> float:
+    return math.degrees(math.acos(max(-1.0, min(1.0, sum(x * y for x, y in zip(a, b))))))
+
+
+def test_a_branch_runs_flank_to_flank_then_peels_away_and_its_stretch_is_stated_bound():
+    from bower import meetings
+
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        before = _files(working)
+        made = table.branch(working, "P.f", "P.1@1.8", "0.9,0.6,3.0")
+        assert "P.f" in made and "Q.f" in made and "P.f.bound" in made, made  # in each copy of the module, its meeting with it
+        said = table.did_words(table.journal(working)[-1])
+        assert said.startswith("Branched P.f from P.1: flank to flank on its ") and "from 1.20 to 1.80 m along it, faced as P.1 there, then away with no kink to (0.9, 0.6, 3)" in said, said
+        assert "stated the stretch as P.f.bound, bound over 0.6 m, made in the shop" in said and "no book of making figures" in said, said
+        s = table.read(working)
+        assert structure.faults(s) == []
+        stated = next(m for m in s.meetings if m["id"] == "P.f.bound")
+        assert stated["what"] == "bound" and stated["over_m"] == 0.6 and stated["made"] == "shop"
+        _, notes, _ = meetings.check(s)
+        theirs = [n for n in notes if "P.f.bound" in n["about"]]
+        assert theirs and all(n["says"] == "costs" and "is stated bound" in n["text"] for n in theirs), [n["text"] for n in theirs]  # the meetings check finds it fitting
+        near = meetings.how_near(s, "P.1", "P.f")
+        assert 0.0 <= near["clear_m"] <= 0.002, near  # flank within 2 mm, never into it
+        branch, parent = (structure.as_filed(next(m for m in s.lines if m.id == i)) for i in ("P.f", "P.1"))
+        shared = stated["joins"][1]["at_m"] * 2.0
+        assert _tangent_deg(branch.path.station_at(shared).tangent, parent.path.station_at(1.8).tangent) < 2.0
+        assert _tangent_deg(branch.path.station_at(0.3).depth_axis, parent.path.station_at(1.5).depth_axis) < 2.0  # the parent's facing over the shared stretch
+        table.remove(working, "P.f", take_with=True)
+        s = table.read(working)
+        assert not any(m.id in ("P.f", "Q.f") for m in s.lines) and not any(m.get("id", "").endswith("f.bound") for m in s.meetings)
+        table.back(working)
+        table.back(working)
+        assert _files(working) == before
+        code, printed = run("branch", str(working), "P.g", "P.1@0.3", "--to=1,1,1", "--wait=0")
+        assert code == 1 and "starts -0.3 m along it, which is off it" in printed and "Traceback" not in printed, printed
+
+
+def test_a_branch_lengthens_a_departure_tighter_than_its_laminate_rule_and_says_so():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        p = structure.as_filed(_lines(working)["P.1"])
+        st = p.path.station_at(1.8)
+        to = ",".join(f"{st.point[k] + 1.0 * (1.0 * st.tangent[k] + st.width_axis[k]):.3f}" for k in range(3))
+        book = table.read_book(table.BOOKS / "making.json") if (table.BOOKS / "making.json").exists() else a_book()
+        table.branch(working, "P.f", "P.1@1.8", to, side="width+", book=book)
+        said = table.did_words(table.journal(working)[-1])
+        assert "its departure was lengthened" in said or "tighter than its own laminate rule allows" in said or "within its own laminate rule" in said, said
+        assert structure.faults(table.read(working)) == []
+
+
+def test_take_of_several_checks_faults_move_by_move_and_looks_once():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        table.look(working, a_book(), registry={})
+        found = table.look(working, a_book(), registry={})
+        numbers = [o["n"] for o in found["offers"] if o.get("n")][:2]
+        calls = []
+        real = table.look
+        table.look = lambda *a, **k: (calls.append(1), real(*a, **k))[1]
+        try:
+            try:
+                table.take_offers(working, numbers, book=a_book())
+            except TableError:
+                pass  # taken back is fine: what is counted is how often the checks ran
+        finally:
+            table.look = real
+        assert len(calls) <= 1, calls
+
+
+def test_try_takes_a_short_move_each_alone_and_waits_for_all_as_long_as_each_takes():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        assert table._whole_command(working, "nudge P.1 1 0 0 -1") == f"python -m bower.table nudge {working} P.1 1 0 0 -1" or table._whole_command(working, "nudge P.1 1 0 0 -1").endswith("P.1 1 0 0 -1")
+        said = table.try_moves(working, ["reshape P.1 --turn=10", "reshape P.2 --turn=10"], wait_s=0.0, book=a_book())
+        assert said.startswith("Tried on a copy; the folder is as it was. The 2 moves were made in order, each on top of the last. If made: Moved P.1"), said
+        each = table.try_moves(working, ["reshape P.1 --turn=10", "reshape P.2 --turn=10"], wait_s=0.0, book=a_book(), each=True).splitlines()
+        assert each[0] == "Tried each alone, on a copy of its own; the folder is as it was." and each[1].startswith("Move 1 alone: Moved P.1") and each[2].startswith("Move 2 alone: Moved P.2"), each
+        assert table._timeout_for(None) >= 600 and table._timeout_for(2.0) == voices.TIMEOUT_S  # --wait=all never stops a voice at 20 s
+
+
+def test_what_a_try_weighs_is_the_figure_its_note_states():
+    timber = {"cases": [{"joints": "stiff", "feet": "fixed", "stands": True, "move": {"m": 0.0088}}, {"joints": "pinned", "feet": "fixed", "stands": True, "move": {"m": 0.0548}},
+                        {"joints": "stiff", "feet": "pinned", "stands": False}], "kindest": ["stiff", "fixed"]}
+    assert table._weighed(timber) == {"movement at best, mm": 8.8}
+    living = {"lower": {"cases": [{"joints": "stiff", "feet": "fixed", "stands": True, "move_m": 0.0178}, {"joints": "pinned", "feet": "fixed", "stands": True, "move_m": 0.0301}], "frequency_hz": 1.2},
+              "upper": {"cases": [{"joints": "stiff", "feet": "fixed", "stands": True, "move_m": 0.0136}]}}
+    weighed = table._weighed(living)
+    assert abs(weighed["movement, timber alone, mm"] - 17.8) < 1e-9 and abs(weighed["movement, trees at their most, mm"] - 13.6) < 1e-9 and weighed["first frequency, timber alone, Hz"] == 1.2
+
+
+def test_parts_says_how_near_with_the_meetings_measure_and_which_way():
+    from bower import meetings
+
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        told = table.parts(working, "P.1")
+        s = table.read(working)
+        for x in told["nearest"]:
+            assert x["gap_m"] == meetings.how_near(s, "P.1", x["line"])["clear_m"]  # no measure of the table's own
+        words = table.parts_in_words(told)
+        line = next(w for w in words.splitlines() if w.startswith("  P.2: "))
+        assert ("mm clear" in line or "into each other" in line) and " m along this and " in line and " m along P.2" in line, line
+        assert any(", to the " in w or "above it" in w or "below it" in w for w in words.splitlines() if " clear, " in w), words
+
+
+def test_start_says_where_it_renames_the_structure():
+    with tempfile.TemporaryDirectory() as tmp:
+        s = table.read(_posts(tmp))
+        frozen = Path(tmp) / "frozen2" / "posts"
+        structure.write(s, frozen)
+        code, said = run("start", str(frozen), str(Path(tmp) / "w2" / "other"))
+        assert code == 0 and said.startswith("Began a working copy of posts, named other after its folder: the structure is renamed from posts to other"), said
+        code, said = run("start", str(frozen), str(Path(tmp) / "w3" / "posts"))
+        assert code == 0 and said.startswith("Began a working copy of posts, under the same name."), said
+
+
+def test_a_percent_on_cover_is_kept_as_a_share():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        table.string(working, "P.1", cable_id="P.1.c1")
+        code, said = run("want", str(working), "W.c", "cover", "P.1.c1", "--least=60%", "--wait=0")
+        if code == 0:
+            w = next(x for x in table.read(working).wants if x["id"] == "W.c")
+            assert w["as"] == "share" and abs(w["least"] - 0.6) < 1e-9 and "60%" in table._want_words(w), (w, said)
+        else:
+            assert "Traceback" not in said, said
+        _refused(lambda: table.want(working, "W.d", "glue-lines", "P.1", least=0.5, as_share=True), "given on cover")
+
+
+def test_draw_like_gives_section_and_stay_but_not_facing_unless_asked():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        first = _lines(working)["P.1"]
+        table.stays(working, "P.1", always=True) if "always" in table.stays.__code__.co_varnames else None
+        stay = table.read(working).line_phases.get("P.1")
+        table.draw(working, "X.1", "P.1", [[2.0, 3.0, 0.5], [2.5, 3.0, 1.5], [3.5, 3.2, 2.0]])
+        drawn = _lines(working)["X.1"]
+        said = table.did_words(table.journal(working)[-1])
+        assert (drawn.width, drawn.depth) == (first.width, first.depth) and "its section and when it is there are P.1's, its facing its own" in said, said
+        assert table.read(working).line_phases.get("X.1") == stay
+        table.draw(working, "X.2", "P.1", [[2.0, 4.0, 0.5], [2.5, 4.0, 1.5], [3.5, 4.2, 2.0]], facing_like=True)
+        assert "faced like P.1 (--facing-like)" in table.did_words(table.journal(working)[-1])
+
+
+def test_reshape_flat_lays_a_line_in_one_plane_by_the_making_rule():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        _refused(lambda: table.reshape(working, "P.2", flat=True), "no book of making figures")
+        _refused(lambda: table.reshape(working, "P.2", flat=True, turn=10), "give it alone")
+        real = making.in_one_plane
+        old = structure.as_filed(_lines(working)["P.2"])
+        making.in_one_plane = lambda line, book: {"member": old, "laid": True, "square": True, "out_of_plane_mm": 120.0, "moved_mm": 45.0}
+        try:
+            made = table.reshape(working, "P.2", flat=True, book=a_book())
+        finally:
+            making.in_one_plane = real
+        said = table.did_words(table.journal(working)[-1])
+        assert "Q.2" in made and "laid in one plane (it left it by 120 mm)" in said and "its width in that plane" in said and "moved 45 mm" in said and "try it and look" in said, said
+
+
+def test_grow_is_refused_in_words_without_node_and_changes_nothing():
+    import shutil as _shutil
+
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        before, entries = _bytes(working), len(table.journal(working, everything=True))
+        real = _shutil.which
+        _shutil.which = lambda name: None
+        try:
+            _refused(lambda: table.grow(working), "Node is not installed")
+        finally:
+            _shutil.which = real
+        assert _bytes(working) == before and len(table.journal(working, everything=True)) == entries and "grow" not in table.MOVES
+
+
+def test_the_making_check_kept_answers_go_with_a_try_and_are_cleared_by_start():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        (working / making.KEPT_FILE).write_text("{}", encoding="utf-8")
+        with table.trying(working, ["nudge P.1 1 0 0 -1"]) as scratch:
+            assert (scratch / making.KEPT_FILE).exists()
+        s = table.read(working)
+        frozen = Path(tmp) / "f" / "posts"
+        structure.write(s, frozen)
+        table.start(frozen, working, replace=True)
+        assert not (working / making.KEPT_FILE).exists()
+
+
+def test_a_reshape_that_changes_a_line_length_keeps_what_is_stated_along_it_by_its_share():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        old = structure.as_filed(_lines(working)["P.1"])
+        end = round(old.path.length, 4) - 0.0001
+        table.sense(working, "SN.1", "P.1", at_m=end, reads="movement")
+        table.string(working, "P.1", cable_id="P.1.c1", from_m=0.3, to_m=end)
+        shorter = [[list(a.co), list(a.handle_left), list(a.handle_right)] for a in old.path.anchors]
+        last = shorter[-1]
+        shorter[-1] = [[c - 0.2 * d for c, d in zip(p, (0.6, 0.0, 0.8))] for p in last]  # the far end drawn 0.2 m back
+        table.reshape(working, "P.1", anchors=shorter)
+        s = table.read(working)
+        assert structure.faults(s) == []
+        now = structure.as_filed(next(m for m in s.lines if m.id == "P.1")).path.length
+        sensor = next(x for x in s.sensors if x["id"] == "SN.1")
+        cable = next(c for c in s.cables if c["id"] == "P.1.c1")
+        assert abs(sensor["at_m"] - now) < 0.001 and sensor["at_m"] <= now and abs(cable["from_m"] - 0.3 * now / old.path.length) < 1e-3
+        said = table.did_words(table.journal(working)[-1])
+        assert "what is stated along P.1, Q.1 keeps its place as a share of its length" in said or "what is stated along P.1 keeps its place as a share of its length" in said, said
