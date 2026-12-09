@@ -3,11 +3,15 @@
 The room generators (bower/timber.py) build a Bower from its plan graph and roof. These build
 the buildings round a park, each from a short spec with a "type":
 
-    arcade    a street front of pointed arches with a woven barrel vault over the walk (bower/arcade.py)
     basket    a tower of flats inside one woven shell, a ring at every floor (bower/basket.py)
 
 Each generator returns (members, joints, report): the same Member and Joint objects the rooms
 use, so the same checks (laps, bends, clearances) and the same Blender builder apply.
+
+A generator's module may also define preview_faces(spec, members, report), returning the parts of
+the building that are not timber members (panels, slabs, glass, leaves) as (corners, rgb) faces, so
+scripts/street_preview.py can draw the whole building. Faces are culled when they face away, so a
+face to be seen from both sides is given twice, once in each winding.
 
 Pure Python (no bpy).
 """
@@ -20,7 +24,6 @@ from pathlib import Path
 from .topology import DesignError
 
 GENERATORS = {
-    "arcade": ("bower.arcade", "build_arcade"),
     "basket": ("bower.basket", "build_basket"),
 }
 
@@ -32,6 +35,13 @@ def build(spec: dict):
         raise DesignError(f"unknown building type {kind!r}; known: {', '.join(sorted(GENERATORS))}")
     module, name = GENERATORS[kind]
     return getattr(importlib.import_module(module), name)(spec)
+
+
+def preview_faces(spec: dict, members, report) -> list:
+    """The building's other faces for drawing, or none if its generator draws only timber."""
+    module, _ = GENERATORS[spec["type"]]
+    draw = getattr(importlib.import_module(module), "preview_faces", None)
+    return list(draw(spec, members, report)) if draw else []
 
 
 def load(path) -> dict:

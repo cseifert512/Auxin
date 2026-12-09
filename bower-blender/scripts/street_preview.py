@@ -92,7 +92,7 @@ def main():
     args = ap.parse_args()
     spec = street.load(args.spec)
     members, joints, report = street.build(spec)
-    faces = faces_of(members, args.spacing)
+    faces = faces_of(members, args.spacing) + street.preview_faces(spec, members, report)
     light = unit((0.45, -0.35, -0.82))  # the way the light travels: from upper left, behind the viewer
     views = args.views.split(",")
     w = h = args.size
