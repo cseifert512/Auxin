@@ -1,6 +1,6 @@
 {
   "type": "clt_block",
-  "note": "Building C of the street round the park: a calm CLT block of flats (footprint 28.9 by 24 m, centred on the origin, long side along x) with shops on the ground storey, six storeys of flats from 4.5 m (floors 4.5, 7.7 ... 20.5, the top floor at 23.7, roof at 26.9) and a top floor set back 3 m behind a roof terrace on the two street faces, south and east. It wears a Bower facade in the espalier character: four trees of bent strips stand on the pavement between shop bays, one at the corner, on silvered larch-clad CLT with upright punched windows. Each tree's branches spread, turn up and end on rails that hold balconies and planters; a few leaders reach the parapet's planters or run on into a low planted pergola over the terrace. Windows are fitted round the strips. Built by bower/clt_block.py. Sections, ties and plant numbers are provisional concept values, not engineered sizes.",
+  "note": "Building C of the street round the park: a calm CLT block of flats (footprint 28.9 by 24 m, centred on the origin, long side along x) with shops on the ground storey, six storeys of flats from 4.5 m (floors 4.5, 7.7 ... 20.5, the top floor at 23.7, roof at 26.9) and a top floor set back 3 m behind a roof terrace on the two street faces, south and east. It wears a Bower facade in the espalier character: four trees of bent strips stand on the pavement between shop bays, one at the corner, on warm honey larch-clad CLT with upright punched windows. Each side of a tree is a cup of nested branches, each a single sweep that leaves its trunk gradually and arrives at a slant on a short rail holding a balcony or a planter; the outermost branches climb highest and cross the next tree's in flush laps, so the crowns knit. The corner tree ends below the parapet, and nothing stands above it (a pergola over the terrace is an option, off here). Windows are fitted round the strips. Built by bower/clt_block.py. Sections, ties and plant numbers are provisional concept values, not engineered sizes.",
   "id": "C_clt",
   "footprint_m": [28.9, 24.0],
   "centre_m": [0.0, 0.0],
@@ -14,11 +14,10 @@
   "bundles": [
     {"u_m": 8.4, "strips": 12},
     {"u_m": 19.2, "strips": 14},
-    {"u_m": "corner", "strips": 18},
+    {"u_m": "corner", "strips": 12},
     {"u_m": 42.0, "strips": 14}
   ],
   "climb_m": null,
-  "pergola": true,
   "seed": 1,
   "character": "espalier"
 }

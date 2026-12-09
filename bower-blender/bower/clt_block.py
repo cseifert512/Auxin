@@ -4,8 +4,8 @@ Two things, drawn differently.
 
 The block is plain and honest: CLT wall panels on a module with their joints showing, slab edges
 at every floor, shopfronts on the ground storey and a top floor set back behind a roof terrace.
-Its finish (pale limewash, silvered larch, natural CLT or a dark stain) and its window rhythm
-(upright punched windows, long low ones, or each flat its own irregular plan) come with its
+Its finish (pale limewash, warm honey larch, natural CLT or a warm dark brown stain) and its window
+rhythm (upright punched windows, long low ones, or each flat its own irregular plan) come with its
 character. Windows are planned flat by flat, each flat's plan held up the stack, and then fitted
 round the timber: where a strip stands in front of the wall, that bay is solid CLT, and a window
 in the way slides along its flat, narrows, or is left out, so a person in a flat looks out past a
@@ -14,42 +14,55 @@ members: preview_faces draws it, and the report lists every wall panel (face, st
 height, openings) so that it can be costed.
 
 The facade is members, and every piece of it has a job. Trees of bent strips stand on the
-pavement in front of the piers between shop bays, planted at their feet. Climbing, each tree's
-strips peel off in branches of one to four (a branch peels at one height, its strips side by side
-and then a hand's breadth apart), lean out the more the further out the branch goes, and turn up
-again, so a tree spreads like an espalier. A branch leaves its trunk gradually (its lean grows
-from nothing), so strips branch and never butt. The trees thin hard as they climb: the outer
-branches end lowest, each on a rail that holds a balcony or a planter at its tip, and only a few
-leaders, the innermost strips, climb to the top, where they end on the top rail's planter at the
-parapet or run on over it into a low pergola. The plants make the canopy, not the timber.
+pavement in front of the piers between shop bays, planted at their feet. Each side of a tree is a
+cup of nested branches of one to three strips. The outermost branch peels off lowest, sweeps
+furthest out and climbs highest; each branch inside it peels higher, reaches less far and ends
+lower, inside the one outside it, so a tree is a vase of sweeps with plain wall above its trunk,
+never a column of uprights. Every strip is one continuous curve: it leaves its trunk gradually
+(its lean grows from nothing, so strips branch and never butt), turns most near its fork,
+straightens toward its tip with a slow waver of its own, and arrives at its rail from below at a
+slant, housed there. Nothing runs straight for longer than about a storey and nothing turns
+through an elbow. Between two trees the outermost branches reach past the middle of the gap, so
+the crowns knit: they cross once or twice high up, in flush laps at 28 degrees or more. A strip
+that finds no room to branch inside the strips outside it is not grown, and the report says so
+(strips_not_grown).
 
-How the trees grow is the block's character (CHARACTERS): "espalier", a few big trees on plain
-wall whose branches never cross, each tree clear of the next; "quiet", one or two trees and some
-balconies; "climbing_frame", smaller trees closer together whose strips, above their fans, lean
-with a swaying field in both hands and cross into a light lattice (strips of one hand never
-cross, strips of the two hands always cross well, 28 degrees or more).
+The trees thin hard as they climb: inner branches end on the middle floors, the outermost a
+storey or two from the top, each on a short rail that holds a balcony or a planter at its tip. A
+tree at a corner keeps its tips out past the turn and ends below the parapet: nothing wraps a
+corner, and no tree ends in a cap, a ring or a cluster of uprights. The plants make the canopy,
+not the timber.
 
-Rails run only where branches end: each runs from just inside its heads out past them, away from
-the trunk, far enough to hold a balcony (a deck from the slab edge to the rail, reached by a door
-in the plain wall between trees) or a little way, to hold a planter hung on the rail. Two branches
-that meet hold one balcony between them. Every balcony has a door behind it; one that would not
-gives up its deck and keeps its planter. The pergola is only where a terrace is behind the
-facade: the leaders there bend back over the parapet and run nearly level at about 2.35 m over the
-terrace, well under the top floor's roof, to a ledger on the top floor's wall above its doors,
-and carry wisteria. Nothing stands above the roofline. Steel ties hold the facade back to the CLT
-at every slab edge (see TIE): at a rail's ends and along it, and on single strips where no rail
-runs. Every end lands on something: a foot on its footing, a head housed into a rail, the top
-rail or the ledger, a rail's end on a tie.
+How the trees grow is the block's character (CHARACTERS): "espalier", a few big trees on warm
+larch whose crowns knit where they meet; "quiet", one or two trees and some balconies on a dark
+brown wall, nothing crossing; "climbing_frame", smaller trees closer together on limewash whose
+strips, above their forks, ease toward a swaying field in both hands and cross into a light
+lattice (strips of one hand never cross, strips of the two hands always cross well, 28 degrees or
+more).
+
+Rails run only where branches end, centred on their heads: long enough to hold a balcony (a deck
+from the slab edge to the rail, reached by a door in the plain wall between trees) or a planter
+hung on the rail. Every balcony has a door behind it; one that would not gives up its deck and
+keeps its planter. No rail turns a corner. Steel ties hold the facade back to the CLT at every
+slab edge (see TIE): at a rail's ends and along it, and on single strips where no rail runs.
+Every end lands on something: a foot on its footing, a head housed into a rail, the top rail or
+the ledger, a rail's end on a tie.
+
+The pergola is off unless a spec asks for it ("pergola": true), and then it is only where a
+terrace is behind the facade: the outermost branches there bend back over the parapet and run
+nearly level at about 2.35 m over the terrace, well under the top floor's roof, to a ledger on
+the top floor's wall above its doors, and carry wisteria. Otherwise nothing stands above the
+parapet.
 
 Where crossings would be shallow, strips would run too close, or a strip would leave the end of
 the facade, the strip that gives way is stopped at the highest rail below the trouble (seeded,
-so a seed changes which). That is how the lattice is kept makeable.
+so a seed changes which). That is how the lattice is kept makeable (strips_left_out).
 
 Planting (drawn by preview_faces, so the picture and the web scene show it): each tree carries
 its own climber (ivy, wisteria, climbing hydrangea, a vine or clematis, neighbours different),
 thick at the foot and thinning as it climbs, each strip planted to its own height so that some
 upper timber stays bare; climbers also climb from every planter, trailing plants hang from the
-troughs, shrubs stand in the beds at the trunks' feet, the pergola is covered, and the roof and
+troughs, shrubs stand in the beds at the trunks' feet, a pergola is covered, and the roof and
 terrace have shrubs. No leaf grows inside the building (LEAF_CLEAR_M).
 
 Members ("primary" unless said)
@@ -84,7 +97,7 @@ Parameters (spec, also design/clt_C.json)
     standoff_m           clear gap from the CLT face to the inner face of the timber
     bundles              the trees: [{"u_m": metres along the facade, or "corner", "strips": count}, ...]
     climb_m              how high the lattice climbs (null: to the parapet and, with a pergola, over it)
-    pergola              true or false
+    pergola              true or false (default false)
     flats_m              {face: [party wall positions along the face]}; a face not given is split at its trees
     seed                 a whole number: lattice, rails, windows and plants all follow it
     character            "espalier" (the default), "climbing_frame" or "quiet": sets the keys below
@@ -123,30 +136,30 @@ TOP_DOOR_HEAD_M = 2.1  # the top floor's doors and windows stop here over the te
 DEFAULTS = {
     "centre_m": [0.0, 0.0], "ground_storey_m": 4.5, "storey_m": 3.2, "storeys": 6,
     "top_floor": {"setback_m": 3.0, "height_m": 3.2}, "facade_faces": ["south", "east"], "facade_ends_m": [3.4, 3.4],
-    "standoff_m": 1.4, "climb_m": None, "pergola": True, "flats_m": {}, "seed": 1, "character": "espalier",
+    "standoff_m": 1.4, "climb_m": None, "pergola": False, "flats_m": {}, "seed": 1, "character": "espalier",
 }
 
 # A block's character: how its trees grow and what the block behind them looks like. A spec names
 # one and may override any of its keys (density, balconies, wall, windows, climbers).
-#   crown        "fan": each tree's branches lean out on their own side, turn up and never cross, so
-#                every tree stands clear of the next with plain wall between; "weave": above the fans
-#                the strips lean with a swaying field, both hands, and cross into a light lattice
-#   reach        how far a fan spreads as it turns up, as a share of the room to the next tree
-#   lean_top_deg the outermost branch's lean once it has turned up (inner ones lean less, the leaders
-#                stand nearly upright), and how much the whole tree sways from side to side as it climbs
-#   density      {"low": scales every bundle's strip count, "high": share of each side's strips that
-#                are leaders, climbing to the top}
+#   crown        "fan": each side of a tree is a cup of nested sweeps on its own side, and only the
+#                outermost branches reach across to knit with the next tree's; "weave": above their
+#                forks the strips ease toward a swaying field, both hands, and cross into a light lattice
+#   reach        how far a tree spreads, as a share of the room to the next tree (toward a free end,
+#                and in a weave everywhere)
+#   lean_top_deg in a weave, the swaying field's mean lean and how far it sways either side
+#   density      {"low": scales every bundle's strip count, "high": share of each side's strips in its
+#                outermost branch, which climbs highest (one or two strips)}
 #   balconies    the chance a branch's rail holds a balcony rather than a planter (first floors, top floors)
 #   wall         the CLT's finish, a key of WALLS
 #   windows      "punched" (upright windows, narrow doors), "wide" (long low windows, sliding doors) or
 #                "mixed" (each flat its own calm, irregular plan)
 #   climbers     the climbers the bundles are planted with, in turn along the facade (keys of CLIMBERS)
 CHARACTERS = {
-    "espalier": {"crown": "fan", "reach": [0.5, 0.65], "lean_top_deg": [12.0, 2.5], "density": {"low": 1.0, "high": 0.2},
+    "espalier": {"crown": "fan", "reach": [0.5, 0.65], "lean_top_deg": [12.0, 2.5], "density": {"low": 0.8, "high": 0.12},
                  "balconies": [0.85, 0.6], "wall": "larch", "windows": "punched", "climbers": ["ivy", "wisteria", "hydrangea", "vine"]},
     "climbing_frame": {"crown": "weave", "reach": [0.8, 1.0], "lean_top_deg": [17.0, 4.0], "density": {"low": 0.7, "high": 0.3},
                        "balconies": [0.9, 0.7], "wall": "limewash", "windows": "wide", "climbers": ["vine", "clematis", "hydrangea", "ivy"]},
-    "quiet": {"crown": "fan", "reach": [0.45, 0.6], "lean_top_deg": [8.0, 2.0], "density": {"low": 0.85, "high": 0.15},
+    "quiet": {"crown": "fan", "reach": [0.45, 0.6], "lean_top_deg": [8.0, 2.0], "density": {"low": 0.75, "high": 0.15},
               "balconies": [0.7, 0.4], "wall": "stained", "windows": "wide", "climbers": ["wisteria", "ivy", "hydrangea"]},
 }
 
@@ -155,7 +168,7 @@ CORNER = {"radius_m": 1.65, "ramp_m": 0.9}  # the facade turns a corner at this 
 SPARE_M = 0.06  # the facade surface stands this much further out than the standoff needs
 DV = 0.05  # height step the strips are designed on
 SPACING_M = 0.3  # how far apart the points a strip or rail is drawn through are
-AIM_DEG = 24.0  # crossings are designed to this, a margin over LIMITS["crossing_deg"]
+AIM_DEG = 28.0  # crossings are designed to this, a margin over LIMITS["crossing_deg"]
 NEAR_M = 0.03  # strips that do not cross keep their centres a strip width and this apart
 HEAD_CLEAR_M = 0.3  # a strip stops on a rail at least this far along it from any other strip
 END_CLEAR_M = 0.45  # a rail ends at least this far from any strip, so the tie at its end has room
@@ -163,8 +176,14 @@ LEAN_CAP_DEG = 62.0
 MATE_M = 0.36  # strips of one branch stand this far apart once turned up
 BRANCHES_PER_SIDE = 3  # a tree's side has at most this many branches besides its leaders: fewer and bolder
 BRANCH_GAP_M = 1.5  # and branches at least this, so a rail can end between them and a window sits between them
-RAMP_PER_RAD = 4.5  # metres of climb a fan's peel takes per radian of its greatest lean
-TURN_PER_RAD = 4.5  # and its turn up into the field
+RAMP_PER_RAD = 3.4  # metres of climb a strip's peel takes per radian of its greatest lean: a crisp fork
+WAVER_DEG = (6.0, 9.0)  # how much a branch wavers from side to side as it climbs, so no long strip runs straight
+EASY_SLANT = 0.42  # a branch is set to end where its tip lies about this far out per metre it climbs past its fork
+REACH_MAX_M = 6.0  # toward a free end of the facade a tree reaches no further than this
+NO_ROOM = "no room to branch inside the strips outside it"
+SLANT = math.radians(12.0)  # every strip arrives at its rail at least this far off upright, from below at a slant
+MIN_PEEL = math.radians(20.0)  # every strip peels off its trunk at least this much, so none climbs as a straight rod
+CONVERGE = 1.25  # how a branch eases from its peel toward its tip: most of its turn near the fork, straightening toward the tip
 TIE_SPACING_M = 2.4
 FACE_ORDER = ("south", "east", "north", "west")
 
@@ -545,13 +564,18 @@ def _design(spec: dict) -> dict:
         if b["u"] - a["u"] < 4.0:
             raise DesignError(f"{sid}: bundles at u = {a['u']:.2f} and {b['u']:.2f} m stand closer than 4 m")
 
-    # above its fan a strip either leans with a swaying field, both hands (a "weave" crown, so the
-    # crowns cross into a lattice), or turns up nearly upright, each branch on its own side (a "fan"
-    # crown, so a tree's branches never cross and each tree stands clear of the next)
+    # how a strip climbs. Every strip is one continuous sweep: it climbs with its tree, which wavers a
+    # little as it climbs, peels off with its lean growing from nothing, and then eases toward the lean
+    # it ends with. It turns most near its fork and straightens toward its tip, with a slow waver of its
+    # own on the way, and arrives at its rail from below at a slant (SLANT or more). In a "fan" crown it
+    # eases to a share of its peel, or, with less far to go, peels gently, or with less still curves
+    # back in toward its tip like a lyre. In a "weave" crown it eases instead toward a swaying field,
+    # both hands, so the crowns cross into a light lattice. Nothing runs straight for longer than about
+    # a storey and nothing turns through an elbow.
     weave = s["crown"] == "weave"
     top_mean, top_sway = (math.radians(float(x)) for x in s["lean_top_deg"])
     waves = {side: (rng.uniform(12.0, 19.0), rng.uniform(0.0, 2 * math.pi), side * rng.uniform(0.07, 0.13)) for side in (1, -1)}
-    sways = [(rng.uniform(7.0, 11.0), rng.uniform(0.0, 2 * math.pi)) for _ in bundles]  # each tree wavers as it climbs, both its sides together
+    sways = [(rng.uniform(8.0, 12.0), rng.uniform(0.0, 2 * math.pi), math.radians(rng.uniform(1.5, 2.5))) for _ in bundles]  # each tree wavers as it climbs
 
     def field(side, u, v):
         lam, psi, rise = waves[side]
@@ -559,29 +583,42 @@ def _design(spec: dict) -> dict:
 
     cap = math.radians(LEAN_CAP_DEG)
 
-    def course(u0, side, zp, phi, ramp, zt, turn, bi, top):
-        """A strip's u at every DV of height, and its lean: upright in its bundle, peeling off from zp,
-        leaning out to phi over the ramp, then turning (from zt, over `turn`) to its lean above the fan."""
+    def course(u0, side, bi, zp, th1, after, v_aim, wob):
+        """A strip's u at every DV of height, and its lean. Below zp it climbs with its tree; from zp it
+        peels off, its own lean growing from nothing toward th1, and then eases, over the rest of its
+        climb to v_aim, toward after(u, v): quickly at first and slowly toward its tip. `wob` is its own
+        waver (wavelength, phase, amplitude), which grows past the fork and dies away before the tip."""
         us, th = [0.0] * nv, [0.0] * nv
-        u, last = u0, 0.0
-        lam, psi = sways[bi]
+        u = u0
+        lam, psi, amp = sways[bi]
+        wl, wpsi, wamp = wob
+        peel = max(2.0, RAMP_PER_RAD * abs(th1))
+        v1 = zp + 0.5 * peel
+        span = max(2.0, v_aim - v1)
         for k in range(nv):
             v = k * DV
             us[k] = u
-            if v <= vb:
-                g = _smooth((v - zp) / ramp)
-                h = _smooth((v - zt) / turn)
-                after = side * field(side, u, v) if weave else side * top + top_sway * math.sin(2 * math.pi * v / lam + psi)
-                last = max(-cap, min(cap, g * ((1.0 - h) * side * phi + h * after)))
-            th[k] = last
-            u += math.tan(last) * DV
+            tree = amp * math.sin(2 * math.pi * v / lam + psi) * _smooth(v / 2.5)
+            g = _smooth((v - zp) / peel)
+            t = min(1.0, max(0.0, (v - v1) / span))
+            ease = 1.0 - (1.0 - t) ** CONVERGE
+            own = th1 + (after(u, v) - th1) * ease + wamp * (math.sin(2 * math.pi * (v - zp) / wl + wpsi) + 0.45 * math.sin(4.6 * math.pi * (v - zp) / wl + 2.0 * wpsi)) * _smooth((v - v1) / 1.5) * _smooth((v_aim - v) / 4.5)
+            lean = max(-cap, min(cap, tree + side * g * own))
+            th[k] = lean
+            u += math.tan(lean) * DV
         return us, th
 
+    def travel(us, u0, side, v):
+        return side * (us[min(nv - 1, int(round(v / DV)))] - u0)
+
     strips = []
-    plan = []  # (strip, the branch level it is meant to end on, or None for a leader)
+    left_out = []  # strips that found no room to branch
+    plan = []  # (strip, the level it is meant to end on)
     high = float(s["density"]["high"])
     rail_names = [name for name, _ in levels if name != top_name]
-    branch_levels = [name for name in rail_names if level_v[name] >= 6.0] or rail_names[-1:]
+    flat_top = rail_names[-1] if rail_names else top_name  # the highest slab edge: a corner tree's leaders end here, below the parapet
+    corner_trees = {bi for bi, b in enumerate(bundles) if facade.piece(b["u"]).kind == "curve"}
+    order_of = [name for name, _ in levels]
     for bi, b in enumerate(bundles):
         u_b, n = b["u"], b["n"]
         left_room = (u_b - bundles[bi - 1]["u"]) / 2.0 if bi > 0 else u_b - u_min - 0.5
@@ -589,83 +626,168 @@ def _design(spec: dict) -> dict:
         n_left = int(round(n * left_room / (left_room + right_room))) + (rng.choice((-1, 0, 1)) if 0 < bi < len(bundles) - 1 else 0)
         n_left = max(2, min(n - 2, n_left))
         b["n_left"] = n_left
+        at_corner = bi in corner_trees
         for side, count, room, end in ((-1, n_left, left_room, bi == 0), (1, n - n_left, right_room, bi == len(bundles) - 1)):
-            # the side's strips, outermost first, in branches of ones, twos and threes; the innermost
-            # few are its leaders, which climb to the top
-            leaders = max(1, min(count - 1, 2, int(round(high * count))))
-            others = count - leaders
+            # the side's strips, outermost first, in branches of ones, twos and threes. The branches nest:
+            # the outermost peels lowest, sweeps furthest out and climbs highest (between trees it reaches
+            # across to cross the next tree's, so the crowns knit near the top); each branch inside it
+            # peels higher, reaches less far and ends lower, inside the one outside it, so the tree is a
+            # cup of nested sweeps with plain wall above its trunk, never a column of uprights
+            first = max(1, min(count - 1, 2, int(round(high * count))))  # the outermost branch, which climbs highest
+            others = count - first
             n_branch = min(BRANCHES_PER_SIDE, max(1, int(math.ceil(others / 2.5)))) if others else 0
             sizes = [others // n_branch + (1 if k < others % n_branch else 0) for k in range(n_branch)] if n_branch else []
             if len(sizes) > 1 and rng.random() < 0.5 and sizes[0] > 1:  # not too even: one branch a strip thinner, the next thicker
                 sizes[0] -= 1
                 sizes[1] += 1
-            sizes.append(leaders)
+            sizes = [first] + sizes
             groups = len(sizes)
             branch_of = [g for g, size in enumerate(sizes) for _ in range(size)]
             mate = [r - sum(sizes[:branch_of[r]]) for r in range(count)]  # 0 is a branch's outermost strip
-            # each branch peels off at one height, the outer ones lowest, and leans out the more the
-            # further out it goes
-            z_lo, z_hi = rng.uniform(2.5, 3.1), rng.uniform(6.0, 8.0)
+            # each branch peels off at one height, the outer ones lowest
+            z_lo, z_hi = rng.uniform(2.4, 3.0), rng.uniform(4.2, 5.0) if at_corner else rng.uniform(5.0, 6.4)  # a corner tree's branches have further to go round the turn: they part lower
             steps = [rng.gammavariate(1.6, 1.0) + 0.3 for _ in range(groups)]
             run = [sum(steps[: k + 1]) for k in range(groups)]
             z_branch = [z_lo + (z_hi - z_lo) * (x - run[0]) / max(1e-9, run[-1] - run[0]) for x in run] if groups > 1 else [z_lo]
-            phi_out, phi_in = rng.uniform(46.0, 56.0), rng.uniform(16.0, 22.0)
-            phi_branch = [math.radians(phi_out - (phi_out - phi_in) * g / max(1, groups - 1)) for g in range(groups)]
-            # where each strip stands, out from the trunk's middle, once its fan has turned up: the
-            # leaders close in, each branch MATE_M wide across its strips, branches a clear gap apart
-            # (at least BRANCH_GAP_M, so a rail can end between them), the fan as wide as its room allows
-            share = rng.uniform(*s["reach"])
-            spread = room * (min(share, 0.6) if end else share)
-            xs = [0.0] * count
-            fixed = 0.18 + MATE_M * (leaders - 1) + sum(MATE_M * (size - 1) for size in sizes[:-1])
-            gap = min(BRANCH_GAP_M * 2.0, max(BRANCH_GAP_M, (spread - fixed) / max(1, groups - 1)))
-            # a tree at a corner sends its branches out past the turn, where their rails can end
+            # where each branch's tip stands, out from the trunk's middle: the outermost furthest (past
+            # the middle of the gap to the next tree, or within the side's room at a free end or a
+            # corner), each one inside it a share nearer
             piece = facade.piece(u_b)
-            clear_of_turn = (piece.u1 - u_b if side > 0 else u_b - piece.u0) + END_CLEAR_M + 0.3 if piece.kind == "curve" else 0.0
-            x = 0.18 - MATE_M
-            for r in reversed(range(count)):  # from the innermost out
-                first_of_branch = mate[r] == sizes[branch_of[r]] - 1
-                x += gap if first_of_branch and r < count - leaders else MATE_M
-                if first_of_branch and r < count - leaders:
-                    x = max(x, clear_of_turn)
-                xs[r] = x
-            outs = [1.0 - g / max(1, groups - 1) for g in branch_of]  # 1 for the outermost branch, 0 for the leaders
+            clear_of_turn = (piece.u1 - u_b if side > 0 else u_b - piece.u0) + END_CLEAR_M + 0.5 if at_corner else 0.0
+            share = rng.uniform(*s["reach"])
+            if end or at_corner:
+                x0 = max(min(room * min(share + 0.2, 0.85), REACH_MAX_M + clear_of_turn), clear_of_turn + 2.4)
+            else:
+                x0 = room * rng.uniform(1.2, 1.32) if not weave else room * share * 1.45
+            x_last = max(clear_of_turn + 0.9, 1.4 + MATE_M * (sizes[-1] - 1), 0.3 * room)
+            if weave:  # a climbing frame's branches all reach well across, so the crowns cross into a lattice
+                x_last = max(x_last, 0.75 * x0)
+            tips = [x0 * (x_last / x0) ** (g / max(1, groups - 1)) for g in range(groups)] if x0 > x_last else [x_last] * groups
+            for g in reversed(range(groups - 1)):  # each branch's strips all outside the next branch in
+                tips[g] = max(tips[g], tips[g + 1] + MATE_M * (sizes[g] - 1) + 0.9)
+            # the level each branch ends on: the outermost at the top (a corner tree's below the parapet);
+            # each one inside it where it can sweep out to its tip at an easy slant, and never above the
+            # branch outside it
+            ok = [name for name, _ in levels if level_v[name] >= 6.0 and not (at_corner and name == top_name)]
+            ends_at = {}
+            prev = len(ok) - 1
+            for g in range(groups):
+                if g == 0 and not (end or at_corner):
+                    ends_at[g] = ok[prev]  # it reaches across to the next tree, near the top
+                    continue
+                ideal = z_branch[g] + max(RAMP_PER_RAD * MIN_PEEL + 2.0, tips[g] / EASY_SLANT)
+                k = min(range(len(ok)), key=lambda k: abs(level_v[ok[k]] - ideal))
+                if weave:  # a climbing frame's branches climb long, so the field carries them across each other
+                    k = max(k, len(ok) - 1 - g)
+                if g > 0:
+                    k = min(k, max(0, prev - 1))
+                ends_at[g] = ok[k]
+                prev = k
+            wobs = [(rng.uniform(6.0, 8.5), rng.uniform(0.0, 2 * math.pi), math.radians(rng.uniform(*WAVER_DEG))) for _ in range(groups)]  # each branch's own slow waver
+            mode = ["sweep"] * groups
+            branch_e = [rng.uniform(0.3, 0.4) for _ in range(groups)]  # the slant each branch ends at, as a share of its peel's lean: one for all its strips, so they stay side by side
+            def shaped(u0, zp, g, want, level, first_of_branch):
+                """The strip's course: just enough lean to reach its tip at its level (a storey higher if it cannot)."""
+                for _ in range(3):
+                    v_aim = level_v[level]
+                    e = branch_e[g] * min(1.0, 9.0 / max(1.0, v_aim - zp))  # a long branch turns further, so its long reach still reads as a curve
+                    # what the search varies: in a weave the peel's lean, easing to the field; in a fan the
+                    # peel's lean, easing to a share of it, or, where even a gentle peel would take it too
+                    # far, the lean it ends with, curving back in toward its tip like a lyre
+                    if weave:
+                        def solve(c):
+                            return course(u0, side, bi, zp, c, lambda u, v: field(side, u, v), v_aim, wobs[g])
+                        lo = math.radians(3.0)
+                    else:
+                        if first_of_branch:  # the branch's outermost strip decides its shape, and its mates follow, so they never cross
+                            us, _ = course(u0, side, bi, zp, MIN_PEEL, lambda u, v: max(SLANT, e * MIN_PEEL), v_aim, wobs[g])
+                            us2, _ = course(u0, side, bi, zp, math.radians(3.0), lambda u, v: SLANT, v_aim, wobs[g])
+                            mode[g] = "sweep" if travel(us, u0, side, v_aim) <= want else "gentle" if travel(us2, u0, side, v_aim) <= want else "lyre"
+                        if mode[g] == "sweep":  # it peels as much as it needs and eases to a share of that
+                            def solve(c):
+                                return course(u0, side, bi, zp, c, lambda u, v: max(SLANT, e * c), v_aim, wobs[g])
+                            lo = MIN_PEEL
+                        elif mode[g] == "gentle":  # it has not far to go: it peels gently and arrives at an easy slant
+                            def solve(c):
+                                return course(u0, side, bi, zp, c, lambda u, v: SLANT, v_aim, wobs[g])
+                            lo = math.radians(3.0)
+                        else:  # less far still: it peels out and curves back in toward its tip, a lyre, arriving at a slant the other way
+                            def solve(c):
+                                return course(u0, side, bi, zp, c, lambda u, v: -SLANT, v_aim, wobs[g])
+                            lo = math.radians(3.0)
+                    hi = cap
+                    for _ in range(26):  # how much it leans: just enough to reach its tip
+                        c = 0.5 * (lo + hi)
+                        us, _ = solve(c)
+                        lo, hi = (c, hi) if travel(us, u0, side, v_aim) < want else (lo, c)
+                    c = 0.5 * (lo + hi)
+                    us, th = solve(c)
+                    k_lv = order_of.index(level)
+                    if c < 0.85 * cap or k_lv + 1 >= len(order_of) or (at_corner and order_of[k_lv + 1] == top_name):
+                        break
+                    level = order_of[k_lv + 1]  # it cannot reach so far so soon: it ends a storey higher
+                return us, th, c, level
+
+            def inside_by(us, us_out, k_end):
+                """How far a strip stays inside the one outside it, at worst, from the ground to its tip."""
+                return min(side * (us_out[k] - us[k]) for k in range(0, k_end + 1))
+
+            outside = []  # the strips outside this one on this side: (us, its tip's k, its branch)
             for r in range(count):
+                g = branch_of[r]
                 q = r if side < 0 else n - 1 - r  # q counts across the bundle from its start side
                 u0 = u_b + (q - (n - 1) / 2.0) * pitch
-                zp = z_branch[branch_of[r]] + 0.15 * mate[r]
-                top = math.radians(1.0) + (0.0 if end else top_mean * outs[r] ** 0.8)  # above the fan the outermost branch leans most, the leaders stand nearly upright; toward a free end all do
-                want = xs[r] - side * (u0 - u_b)  # how far it has to travel across
-                phi = phi_branch[branch_of[r]]
-                for _ in range(6):  # and when its fan turns up: as late as lets it travel that far
-                    ramp = max(2.0, RAMP_PER_RAD * phi)
-                    turn = max(2.5, TURN_PER_RAD * max(0.0, phi - (top_mean if weave else top)))
-                    lo, hi = zp + 0.5 * ramp, 14.0
-                    us, _ = course(u0, side, zp, phi, ramp, lo, turn, bi, top)
-                    if abs(us[min(nv - 1, int((lo + turn) / DV))] - u0) <= want:
+                zp = z_branch[g] + 0.15 * mate[r]
+                tip0, level0 = tips[g] - MATE_M * mate[r], ends_at[g]
+                for attempt in range(3):  # if it cannot nest, its branch parts from the trunk higher, and if still not, it is left out
+                    tip, level, short = tip0, level0, 0.0
+                    for _ in range(12):  # each strip nests inside the ones outside it: if it would cross or crowd them, it reaches less far
+                        us, th, c, level = shaped(u0, zp, g, tip - side * (u0 - u_b), level, mate[r] == 0)
+                        k_tip = int(round(level_v[level] / DV))
+                        short = 0.0  # how much nearer the trunk it must stay, against every strip outside it on this side
+                        for us_o, k_o, g_o in outside:
+                            k_chk = min(k_tip, k_o)
+                            margin = inside_by(us, us_o, k_chk)
+                            at_tip = side * (us_o[k_chk] - us[k_chk])
+                            need = (0.0 if weave else HEAD_CLEAR_M + 0.05) if g_o == g or weave else (0.45 if k_tip > k_o else 0.7)  # in a weave the field carries the strips out: they only keep clear of each other
+                            short = max(short, need - at_tip, pitch - 0.002 - margin)
+                        if short <= 0.0:
+                            break
+                        least = clear_of_turn + 0.2 - MATE_M * mate[r] if at_corner else 0.5  # a corner tree's tips stay out past the turn
+                        if tip <= least + 1e-6:
+                            k_lv = order_of.index(level)
+                            if mate[r] > 0 or k_lv + 1 >= len(order_of) or (at_corner and order_of[k_lv + 1] == top_name):
+                                break
+                            level = order_of[k_lv + 1]  # it can reach no less far: it ends a storey higher, where the branch outside it has gone further
+                            continue
+                        tip = max(least, tip - max(0.1, short))
+                    if short <= 0.0 or mate[r] > 0:
                         break
-                    phi *= 0.75  # it would travel too far even turning at once: it leans less
-                for _ in range(24):
-                    zt = 0.5 * (lo + hi)
-                    us, _ = course(u0, side, zp, phi, ramp, zt, turn, bi, top)
-                    reach = abs(us[min(nv - 1, int((zt + turn) / DV))] - u0)
-                    lo, hi = (zt, hi) if reach < want else (lo, zt)
-                zt = 0.5 * (lo + hi)
-                us, th = course(u0, side, zp, phi, ramp, zt, turn, bi, top)
+                    z_branch[g] += 1.6
+                    zp = z_branch[g]
+                if short > 0.0:
+                    left_out.append({"strip": f"{sid}.s.{'cw' if side > 0 else 'ccw'}.b{bi}q{q:02d}", "why": NO_ROOM})
+                    rng.random()
+                    continue
+                if mate[r] == 0:
+                    tips[g] = tip
                 st = _Strip(sid, bi, side, r, q, us, th, zp, rng.random())
-                st.settled = zt + 0.3 * turn  # by here it is turning up
-                st.leader = branch_of[r] == groups - 1
+                st.leader, st.branch = g == 0, g
+                st.knit = g == 0 and not end and not at_corner
+                st.v_aim = level_v[level]
+                st.fork = zp + max(2.0, RAMP_PER_RAD * max(abs(c), MIN_PEEL))
                 strips.append(st)
-                if branch_of[r] < groups - 1:
-                    frac = ((branch_of[r] + 0.5) / max(1, groups - 1)) ** 1.7  # most branches end low, where the crown is widest
-                    plan.append((st, min(len(branch_levels) - 1, int(frac * len(branch_levels)))))
+                plan.append((st, level))
+                ends_at[g] = level
+                outside.append((us, int(round(level_v[level] / DV)), g))
 
-    # planned ends: each tree thins hard as it climbs. The leaders climb to the top; every other
-    # branch ends, the outer ones lowest, on a rail that holds a balcony or a planter at its tip
+    # planned ends: each tree thins hard as it climbs. Every branch ends on a rail that holds a balcony
+    # or a planter at its tip, the inner ones lowest, the outermost highest. A strip whose planned rail
+    # has no room ends on the next one down that has.
     by_id = {st.id: st for st in strips}
-    for st in strips:
-        st.v_end = top_v
-        st.end = "top" if top_name == "top" else "rail"
+    for st, level in plan:
+        st.v_end = level_v[level]
+        st.end = "top" if level == "top" else "rail"
 
     def present(v, but=None):
         return [o for o in strips if o is not but and o.v_end is not None and o.v_end >= v - 1e-9]
@@ -675,6 +797,8 @@ def _design(spec: dict) -> dict:
         u = st.u_at(v)
         if not u_min + 0.3 <= u <= u_max - 0.3:
             return False
+        if any(p.kind == "curve" and p.u0 - 0.5 < u < p.u1 + 0.5 for p in facade.pieces):
+            return False  # no head in a corner: nothing wraps a corner
         others = sorted(o.u_at(v) for o in present(v, st))
         if any(abs(x - u) < HEAD_CLEAR_M for x in others):
             return False
@@ -688,14 +812,15 @@ def _design(spec: dict) -> dict:
                 return False
         return True
 
-    for st, want in sorted(plan, key=lambda t: (level_v[branch_levels[t[1]]], t[0].id)):
-        allowed = [k for k, name in enumerate(branch_levels) if level_v[name] >= max(st.zp + 1.5, st.settled)]
-        if not allowed:
-            continue  # it is still turning up at the top branch level: it climbs on, a leader
-        order = sorted(allowed, key=lambda k: (abs(k - max(want, allowed[0])), -k))
-        for k in order:
-            if clear(st, level_v[branch_levels[k]]):
-                st.v_end, st.end = level_v[branch_levels[k]], "rail"
+    for st, level in sorted(plan, key=lambda t: (level_v[t[1]], t[0].id)):
+        k0 = order_of.index(level)
+        tries = [k0] + [k for k in range(k0 - 1, -1, -1)]  # never higher: above its tip a strip's course is not designed to be built
+        for k in tries:
+            v = level_v[order_of[k]]
+            if v < st.fork + 1.0 or (order_of[k] == top_name and st.bundle in corner_trees):
+                continue
+            if clear(st, v):
+                st.v_end, st.end = v, ("top" if order_of[k] == "top" else "rail")
                 break
 
     # find the trouble: shallow crossings, strips too close, strips leaving the facade
@@ -752,7 +877,7 @@ def _design(spec: dict) -> dict:
                 return True
         return False
 
-    removed = []
+    removed = list(left_out)
 
     def resolve(only_above=None):
         for _ in range(12):
@@ -844,8 +969,9 @@ def _design(spec: dict) -> dict:
                 us = [h[0] for h in cl]
                 out = 1 if sum(h[2] for h in cl) >= 0 else -1  # away from the trunk
                 balcony = name != "top" and rng_r.random() < share
-                reach = rng_r.uniform(2.4, 3.6) if balcony else rng_r.uniform(0.8, 1.2)
-                back = rng_r.uniform(0.55, 0.8)
+                reach = rng_r.uniform(2.4, 3.6) if balcony else rng_r.uniform(1.0, 1.4)
+                inner = reach * rng_r.uniform(0.42, 0.58)  # the branch holds its balcony or planter from below, near its middle
+                back, reach = inner, reach - inner
                 spans.append([min(us) - (back if out > 0 else reach), max(us) + (reach if out > 0 else back), balcony])
             spans.sort()
             merged = []
@@ -855,7 +981,7 @@ def _design(spec: dict) -> dict:
                     merged[-1][2] = merged[-1][2] or balc
                 else:
                     merged.append([a, b, balc])
-            zones = cluster_zones(v)
+            zones = cluster_zones(v) + [(p.u0 - 0.2, p.u1 + 0.2) for p in facade.pieces if p.kind == "curve"]  # and never round a corner
             pieces = []
             for a, b, balc in merged:  # rails stay out of the bundles, where strips stand closer than notches allow
                 bits = [[max(a, u_min - 0.2), min(b, u_max + 0.2)]]
@@ -886,8 +1012,12 @@ def _design(spec: dict) -> dict:
                 if not own:
                     continue  # a rail is there for the branches that end on it
                 lo_end, hi_end = min(own) - END_CLEAR_M, max(own) + END_CLEAR_M
-                starts = [x for x in (x0 + k * 0.05 * sign for k in range(90) for sign in (1, -1)) if x <= lo_end and free(x)]
-                stops = [x for x in (x1 + k * 0.05 * sign for k in range(90) for sign in (1, -1)) if x >= hi_end and free(x)]
+                curves = [(pc.u0, pc.u1) for pc in facade.pieces if pc.kind == "curve"]
+
+                def same_side(x, at=own[0]):  # an end never jumps across a corner from its heads
+                    return not any(min(x, at) < c1 and max(x, at) > c0 for c0, c1 in curves)
+                starts = [x for x in (x0 + k * 0.05 * sign for k in range(90) for sign in (1, -1)) if x <= lo_end and free(x) and same_side(x)]
+                stops = [x for x in (x1 + k * 0.05 * sign for k in range(90) for sign in (1, -1)) if x >= hi_end and free(x) and same_side(x)]
                 if not starts or not stops:
                     continue
                 x0 = min(starts, key=lambda x: (abs(x - x0), x))
@@ -1545,7 +1675,8 @@ def _report(dsn, members, joints) -> dict:
                      "plan_m": [round(c, 3) for c in dsn["facade"].frame(b["u"], 0.0)[0][:2]]} for b in dsn["bundles"]],
         "strip_ends": dict(ends),
         "stopped_to_keep_it_makeable": [{"strip": st.id, "at_m": round(st.v_end, 2), "why": st.cut_by} for st in strips if st.cut_by],
-        "strips_left_out": dsn["removed"],
+        "strips_left_out": [x for x in dsn["removed"] if x["why"] != NO_ROOM],  # given up to keep the lattice makeable
+        "strips_not_grown": [x for x in dsn["removed"] if x["why"] == NO_ROOM],  # no room to branch inside the strips outside them: the tree has that many fewer
         "counts": {f: len(g) for f, g in sorted(fam.items())},
         "joints_by_kind": dict(sorted(kinds.items())),
         "laps": len(laps),
@@ -1595,8 +1726,8 @@ FLOWERS = [(240, 236, 226), (186, 160, 204), (222, 160, 168), (236, 214, 150)] +
 WALLS = {
     "natural": [(232, 220, 197), (224, 210, 184), (150, 132, 108), (220, 206, 180), (200, 186, 160)],
     "limewash": [(238, 235, 228), (226, 222, 212), (172, 166, 156), (228, 224, 214), (208, 204, 194)],
-    "larch": [(170, 166, 156), (156, 152, 142), (112, 108, 100), (206, 200, 186), (182, 176, 164)],  # silvered
-    "stained": [(96, 84, 74), (84, 74, 66), (60, 54, 48), (190, 182, 166), (166, 158, 144)],
+    "larch": [(216, 188, 148), (206, 177, 136), (150, 120, 88), (230, 216, 192), (208, 190, 162)],  # natural larch cladding, warm honey
+    "stained": [(112, 80, 58), (100, 72, 52), (72, 52, 38), (196, 178, 152), (172, 154, 130)],  # a warm dark brown stain
 }
 # The climbers, as drawn: leaf greens, leaf size (m), how thick they grow at the foot, the height
 # over which they thin (so most are thick low and thin high), how high they reach at most, and

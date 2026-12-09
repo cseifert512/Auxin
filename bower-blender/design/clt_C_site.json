@@ -37,7 +37,7 @@
     },
     {
       "u_m": "corner",
-      "strips": 18
+      "strips": 12
     },
     {
       "u_m": 33.8,
@@ -49,7 +49,6 @@
     }
   ],
   "climb_m": null,
-  "pergola": true,
   "seed": 1,
   "character": "espalier"
 }

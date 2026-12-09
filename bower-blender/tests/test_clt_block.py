@@ -226,7 +226,7 @@ def test_the_facade_stands_off_the_clt_and_clear_of_the_shop_doors():
                     if 0.0 < out < 3.0:
                         assert not door[0] - m.width / 2 < s < door[1] + m.width / 2, (m.id, name, door, round(s, 2))
     assert doors >= len(DSN["shops"]["south"]["bays"]) - 1
-    print(f"    the timber's inner face stays {nearest:.3f} m from the CLT (standoff {standoff} m); pergola at least {lowest - BLOCK.terrace:.2f} m over the terrace; {doors} shop doors clear")
+    print(f"    the timber's inner face stays {nearest:.3f} m from the CLT (standoff {standoff} m); {doors} shop doors clear")
 
 
 def test_every_end_lands_on_something():
@@ -255,7 +255,7 @@ def test_every_end_lands_on_something():
         laps = sorted(c.at_m for j in LAPS if r.id in j.members for c in j.cuts if c.member == r.id)
         assert not laps or (laps[0] > 0.2 and laps[-1] < r.path.length - 0.2), (r.id, laps[:2], laps[-2:], r.path.length)
     levels = REPORT["ties"]["per_level"]
-    assert all(n >= 3 for n in levels.values()), levels
+    assert all(n >= 2 for n in levels.values()), levels  # the trees thin to a few strips at the top, each tied
     assert all(t.path.length >= SPEC["standoff_m"] - 0.05 for t in TIES)  # each spans the gap from slab edge to timber
     print(f"    {len(bases)} feet on footings, {len(housed)} heads housed, every rail tied at both ends; ties per slab edge {levels}")
 
@@ -283,19 +283,85 @@ def test_the_trees_thin_hard_as_they_climb():
     low, mid, high = standing(6.0), standing(14.0), standing(DSN["top_v"] - 0.1)
     assert low > mid > high and high <= 0.3 * low, (low, mid, high)
     per_bundle = REPORT["strips_per_bundle"]
-    assert all(b["at_the_top"] <= 4 for b in per_bundle), per_bundle  # a few leaders per tree, not a cage
-    assert all(b["at_the_top"] >= 1 for b in per_bundle), per_bundle  # but every tree reaches the top
+    assert all(b["at_the_top"] <= 3 for b in per_bundle), per_bundle  # a strip or two per tree reaches the top, not a cage
+    top_slab = max(v for name, v in DSN["levels"] if name != "top")
+    for bi in range(len(DSN["bundles"])):  # but every tree climbs to its top storeys
+        assert max(s.v_end for s in strips if s.bundle == bi) >= top_slab - SPEC["storey_m"] - 1e-6, bi
+    assert len(REPORT["strips_not_grown"]) <= 0.1 * sum(b["n"] for b in DSN["bundles"]), REPORT["strips_not_grown"]  # nearly every strip of a bundle finds room to branch
     ends = defaultdict(int)
     for s in strips:
         ends[round(s.v_end, 2)] += 1
-    assert len(ends) >= 5, ends  # it thins at many heights, not on one line
-    pergola = [s for s in strips if s.end == "ledger"]
-    if REPORT["facade"]["pergola"]:
-        assert len(pergola) >= 4 and all(s.leader for s in pergola), [s.id for s in pergola]
+    assert len(ends) >= 4, ends  # it thins at many heights, not on one line
     # the top rail is broken: a planter at each tree, not one rail across the facade
     tops = [r for r in RAILS if ".ring.top" in r.id]
     assert sum(r.path.length for r in tops) < 0.5 * (DSN["u_range"][1] - DSN["u_range"][0])
-    print(f"    strips standing at 6 m {low}, at 14 m {mid}, at the top {high}; per tree at the top {[b['at_the_top'] for b in per_bundle]}; they stop at {len(ends)} heights; {len(pergola)} leaders run on into the pergola")
+    print(f"    strips standing at 6 m {low}, at 14 m {mid}, at the top {high}; per tree at the top {[b['at_the_top'] for b in per_bundle]}; they stop at {len(ends)} heights")
+
+
+STRAIGHT_RADIUS_M = 30.0  # a stretch of strip curving less than this reads as straight
+STOREY_RUN_M = 3.5  # about a storey: no strip runs straighter than that for longer
+
+
+def _sweep(st):
+    """A strip's curvature in the facade surface from where it leaves its trunk to its head: its longest
+    straight run, its tightest radius past its fork, its tightest in its last 2 m, and the lean it arrives at."""
+    from bower.clt_block import DV
+    k0, k1 = int(st.zp / DV) + 1, st.k_end()
+    run = longest = 0.0
+    past, tip = [0.0], [0.0]
+    for k in range(k0, k1):
+        ds = DV / math.cos(0.5 * (st.th[k] + st.th[k + 1]))
+        kappa = abs(st.th[k + 1] - st.th[k]) / ds
+        run = run + ds if kappa < 1.0 / STRAIGHT_RADIUS_M else 0.0
+        longest = max(longest, run)
+        if k * DV > st.fork:
+            (tip if k * DV > st.v_end - 2.0 else past).append(kappa)
+    return longest, max(past), max(tip), abs(math.degrees(st.th[k1]))
+
+
+def test_every_branch_is_one_sweep_not_a_rod_and_an_elbow():
+    """No candelabra: from its fork to its head a strip curves all the way (no run straighter than a
+    radius of STRAIGHT_RADIUS_M for longer than about a storey), turns at radii of metres past its fork,
+    has no sharp turn near its end, and arrives at its rail from below at a slant."""
+    said = []
+    for name, spec in (("C", SPEC), ("C seed 2", dict(SPEC, seed=2)), ("quiet", _character_spec("quiet")), ("climbing frame", _character_spec("climbing_frame"))):
+        dsn = _design(spec)
+        worst_run = worst_past = worst_tip = 0.0
+        least_slant = 90.0
+        for st in dsn["strips"]:
+            run, past, tip, slant = _sweep(st)
+            assert run <= STOREY_RUN_M, (name, st.id, round(run, 2))  # a rod
+            assert past <= 1.0 / 2.8, (name, st.id, round(1.0 / past, 2))  # an elbow past the fork
+            assert tip <= max(1.0 / 3.5, 1.2 * past), (name, st.id, round(1.0 / tip, 2), round(1.0 / max(past, 1e-9), 2))  # a spike at its end
+            if spec.get("character", "espalier") != "climbing_frame" and st.end != "ledger":
+                assert slant >= 4.0, (name, st.id, round(slant, 1))  # it arrives at a slant, not standing upright under its rail
+            worst_run, worst_past, worst_tip = max(worst_run, run), max(worst_past, past), max(worst_tip, tip)
+            least_slant = min(least_slant, slant)
+        said.append(f"{name}: longest straight run {worst_run:.2f} m, tightest radius past the fork {1 / worst_past:.1f} m, near a head {1 / max(worst_tip, 1e-9):.1f} m, least slant at a head {least_slant:.0f} deg")
+    print("    " + "; ".join(said))
+
+
+def test_no_tree_ends_in_a_cap_or_a_ring():
+    """Nothing wraps a corner, a corner tree ends below the parapet, and no tree ends in a cluster:
+    where a tree is highest, a branch or two on each side arrive, each leaning, never a crown of uprights."""
+    corners = [(p.u0, p.u1) for p in FACADE.pieces if p.kind == "curve"]
+    for spec in (SPEC, dict(SPEC, seed=2), dict(SPEC, seed=5), _character_spec("quiet")):
+        dsn = _design(spec)
+        for r in dsn["rails"] + dsn["ledgers"]:
+            assert not any(r["u0"] < c1 and r["u1"] > c0 for c0, c1 in corners), (spec.get("seed"), r["id"], round(r["u0"], 2), round(r["u1"], 2))
+        corner_trees = {bi for bi, b in enumerate(dsn["bundles"]) if any(c0 <= b["u"] <= c1 for c0, c1 in corners)}
+        for st in dsn["strips"]:
+            if st.bundle in corner_trees:
+                assert st.end != "top" and st.v_end < dsn["top_v"] - 1.0, (st.id, st.v_end)
+        for bi in range(len(dsn["bundles"])):
+            mine = [s for s in dsn["strips"] if s.bundle == bi]
+            top = max(s.v_end for s in mine)
+            at_top = [s for s in mine if abs(s.v_end - top) < 1e-6]
+            branches = {(s.side, s.branch) for s in at_top}
+            assert len(branches) <= 4, (bi, [s.id for s in at_top])  # a branch or two each side at most, never a crown of them
+            for s in at_top:  # and each arrives leaning: no cluster of uprights
+                assert abs(math.degrees(s.th[s.k_end()])) >= 6.0 or s.end == "ledger", (bi, s.id, round(math.degrees(s.th[s.k_end()]), 1))
+    print(f"    no rail or ledger round a corner ({len(corners)} corner); the corner tree ends below the parapet; where a tree is highest, a branch or two a side, each leaning in")
 
 
 def test_every_rail_holds_a_balcony_or_a_planter():
@@ -354,18 +420,18 @@ def test_no_strip_stands_in_front_of_glass():
     print(f"    {count} windows and doors on the facade faces, none behind a strip ({o['moved']} moved, {o['narrowed']} narrowed, {o['dropped']} left out for solid wall)")
 
 
-def test_no_timber_stands_above_the_roofline():
-    """Above the parapet there is only the pergola: low, under PERGOLA_MAX_M over the terrace and
-    under the top floor's roof, and planted along its length. No bare hoops."""
-    terrace = SPEC["ground_storey_m"] + SPEC["storeys"] * SPEC["storey_m"]
-    parapet, roof = terrace + 1.1, terrace + SPEC["top_floor"]["height_m"]
-    plants = _plant_faces(preview_faces(SPEC, MEMBERS, REPORT))
+def _above_the_parapet(spec, members, report, dsn):
+    """The highest timber over the terrace, and how many of the pergola's stations have no leaf near them."""
+    terrace = spec["ground_storey_m"] + spec["storeys"] * spec["storey_m"]
+    parapet, roof = terrace + 1.1, terrace + spec["top_floor"]["height_m"]
+    plants = _plant_faces(preview_faces(spec, members, report))
     grid = defaultdict(int)
     for pts in plants:
         c = [sum(q[k] for q in pts) / len(pts) for k in range(3)]
         grid[tuple(math.floor(x / 0.5) for x in c)] += 1
+    ledger_strips = {s.id for s in dsn["strips"] if s.end == "ledger"}
     highest, bare = 0.0, []
-    for m in MEMBERS:
+    for m in members:
         if m.family == "tie":
             continue
         for st in m.path.stations(0.2):
@@ -373,14 +439,30 @@ def test_no_timber_stands_above_the_roofline():
             highest = max(highest, z)
             if z <= parapet:
                 continue
-            assert ".ring.ledger" in m.id or m.id in {s.id for s in DSN["strips"] if s.end == "ledger"}, (m.id, round(z, 2))
+            assert ".ring.ledger" in m.id or m.id in ledger_strips, (m.id, round(z, 2))
             assert z < min(terrace + PERGOLA_MAX_M, roof), (m.id, round(z, 2))
             if ".s." in m.id:
                 key = tuple(math.floor(x / 0.5) for x in st.point)
                 near = sum(grid.get((key[0] + i, key[1] + j, key[2] + k), 0) for i in (-1, 0, 1) for j in (-1, 0, 1) for k in (-1, 0, 1))
                 bare.append(near == 0)
-    assert bare and sum(bare) < 0.15 * len(bare), f"{sum(bare)} of {len(bare)} pergola stations have no leaf near them"
-    print(f"    the highest timber stands {highest - terrace:.2f} m over the terrace ({roof - terrace:.1f} m to the top floor's roof); above the parapet only the pergola, {100 - 100 * sum(bare) / len(bare):.0f}% of it planted")
+    return highest - terrace, parapet - terrace, roof - terrace, bare
+
+
+def test_no_timber_stands_above_the_roofline():
+    """By default nothing stands above the parapet. With a pergola asked for, only the pergola does:
+    low, under PERGOLA_MAX_M over the terrace and under the top floor's roof, planted along its length."""
+    assert not REPORT["facade"]["pergola"]  # off unless asked for, in every character
+    high, parapet, roof, bare = _above_the_parapet(SPEC, MEMBERS, REPORT, DSN)
+    assert high <= parapet and not bare, high
+    spec = copy.deepcopy(SPEC)
+    spec["pergola"] = True
+    members, joints, report = build_clt_block(spec)
+    dsn = _design(spec)
+    pergola = [s for s in dsn["strips"] if s.end == "ledger"]
+    assert report["facade"]["pergola"] and len(pergola) >= 2 and all(s.leader for s in pergola), [s.id for s in pergola]
+    high_p, _, _, bare_p = _above_the_parapet(spec, members, report, dsn)
+    assert bare_p and sum(bare_p) < 0.15 * len(bare_p), f"{sum(bare_p)} of {len(bare_p)} pergola stations have no leaf near them"
+    print(f"    by default the highest timber stands {high:.2f} m over the terrace, under the parapet at {parapet:.1f} m; with a pergola {high_p:.2f} m ({roof:.1f} m to the top floor's roof), {len(pergola)} strips, {100 - 100 * sum(bare_p) / len(bare_p):.0f}% planted")
 
 
 def test_the_planting_varies():
@@ -391,9 +473,19 @@ def test_the_planting_varies():
     centres = [[sum(q[k] for q in pts) / len(pts) for k in range(3)] for pts in plants]
     length_low = sum(min(s.v_end, 8.0) - 1.0 for s in DSN["strips"] if s.v_end > 1.0)
     length_high = sum(max(0.0, min(s.v_end, DSN["top_v"]) - 15.0) for s in DSN["strips"])
+    planters = set()  # what grows in and trails from the planters is not the climbers on the strips
+    for r in DSN["rails"]:
+        if r["trough"] or r["balcony"]:
+            u = r["u0"]
+            while u <= r["u1"]:
+                pt, _ = FACADE.frame(u, r["v"])
+                for dz in range(-3, 2):
+                    planters.add((math.floor(pt[0]), math.floor(pt[1]), math.floor(pt[2]) + dz))
+                u += 0.5
     near = [c for c in centres if BLOCK.outside_distance(c[0], c[1]) > 1.0]
-    low = sum(1 for c in near if 1.0 < c[2] < 8.0) / max(1.0, length_low)
-    high = sum(1 for c in near if 15.0 < c[2] < DSN["top_v"]) / max(1.0, length_high)
+    on_strips = [c for c in near if not any((math.floor(c[0]) + i, math.floor(c[1]) + j, math.floor(c[2])) in planters for i in (-1, 0, 1) for j in (-1, 0, 1))]
+    low = sum(1 for c in on_strips if 1.0 < c[2] < 8.0) / max(1.0, length_low)
+    high = sum(1 for c in on_strips if 15.0 < c[2] < DSN["top_v"]) / max(1.0, length_high)
     assert low > 1.5 * high, (round(low, 1), round(high, 1))
     troughs = [r for r in DSN["rails"] if r["trough"]]
     hanging = 0
@@ -451,13 +543,14 @@ def test_the_characters_differ_and_stay_makeable():
         housed = {j.members[0] for j in joints if j.kind == "housing"}
         assert housed == {m.id for m in strips}, name
         assert len(report["strips_left_out"]) <= 3, (name, report["strips_left_out"])
+        assert len(report["strips_not_grown"]) <= 0.15 * sum(b["n"] for b in dsn["bundles"]), (name, report["strips_not_grown"])
         _, bad = _glass_behind_strips(spec, members)
         assert not bad, (name, bad[:4])
         strip_laps = [j for j in joints if j.kind == "cross_lap" and all(".s." in x for x in j.members)]
         said.append(f"{name}: {len(strips)} strips, {len(strip_laps)} laps between strips, {report['balconies']} balconies, {report['character']['wall']} wall, {report['character']['windows']} windows")
         built[name] = (report, dsn, len(strip_laps))
     # they read differently: the quiet block has the fewest strips and no lattice; the climbing frame crosses into one
-    assert built["quiet"][2] <= 2 and built["climbing_frame"][2] > 10, (built["quiet"][2], built["climbing_frame"][2])
+    assert built["quiet"][2] <= 2 and built["climbing_frame"][2] >= 6, (built["quiet"][2], built["climbing_frame"][2])
     assert len(_design(_character_spec("quiet"))["strips"]) < len(DSN["strips"])
     print("    " + "; ".join(said))
 
@@ -563,11 +656,11 @@ def test_another_seed_gives_another_facade_as_good():
     two = sorted((s.id, round(s.u_at(12.0), 1), round(s.v_end, 1)) for s in dsn["strips"])
     moved = sum(1 for a, b in zip(one, two) if a[1] != b[1])
     assert moved > 0.6 * min(len(one), len(two)), moved
-    assert report["smallest_crossing_deg"] >= LIMITS["crossing_deg"]
+    assert report["smallest_crossing_deg"] is None or report["smallest_crossing_deg"] >= LIMITS["crossing_deg"]  # None: nothing crosses
     assert not [j for j in joints if "uneven" in j.review or j.kind == "alongside"]
     for f in ("rib", "ring"):
         v = report["families"][f]
-        assert v["tightest_through_depth_m"][0] >= LIMITS["through_depth_m"], v
+        assert v["tightest_through_depth_m"] is None or v["tightest_through_depth_m"][0] >= LIMITS["through_depth_m"], v
     v = report["families"]["rib"]
     assert v["tightest_through_width_m"][0] >= LIMITS["through_width_m"] and v["max_twist_deg_per_m"] <= LIMITS["twist_deg_per_m"], v
     print(f"    seed 2: {moved} of {len(one)} strips stand elsewhere at 12 m; {report['laps']} laps (seed 1: {REPORT['laps']}), smallest crossing {report['smallest_crossing_deg']} deg; ends {report['strip_ends']}")
@@ -575,7 +668,7 @@ def test_another_seed_gives_another_facade_as_good():
 
 def test_the_knobs_steer_it_and_it_stays_makeable():
     said = []
-    for name, change in (("no pergola", {"pergola": False}), ("climbing to 17.5 m", {"climb_m": 17.5}), ("a sparse lattice", {"density": {"low": 0.7, "high": 0.3}})):
+    for name, change in (("with a pergola", {"pergola": True}), ("climbing to 17.5 m", {"climb_m": 17.5}), ("a sparse lattice", {"density": {"low": 0.7, "high": 0.3}})):
         spec = copy.deepcopy(SPEC)
         spec.update(change)
         members, joints, report = build_clt_block(spec)
@@ -588,7 +681,7 @@ def test_the_knobs_steer_it_and_it_stays_makeable():
             assert b["through_depth_m"] is None or b["through_depth_m"] >= LIMITS["through_depth_m"], (name, m.id, b)
             assert b["through_width_m"] is None or b["through_width_m"] >= LIMITS["through_width_m"], (name, m.id, b)
         if "pergola" in change:
-            assert "ledger" not in report["strip_ends"] and not [m for m in members if "ledger" in m.id]
+            assert report["strip_ends"].get("ledger", 0) >= 2 and [m for m in members if "ledger" in m.id]
         if "climb_m" in change:
             assert max(st.point[2] for m in strips for st in m.path.stations(0.5)) < 17.5 + 0.3
         said.append(f"{name}: {len(strips)} strips, {report['laps']} laps, {len(report['strips_left_out'])} left out")

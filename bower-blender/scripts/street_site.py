@@ -70,9 +70,9 @@ def facade_faces(centre, angle_deg):
 # How a character sets its trees out: metres between trees along a face, strips in a tree and in a
 # corner tree, and the wall finishes its blocks take turns with.
 SETTING_OUT = {
-    "espalier": {"spacing_m": 11.0, "strips": (13, 16), "corner": (16, 18), "walls": ["larch", "natural"]},
-    "climbing_frame": {"spacing_m": 6.5, "strips": (9, 11), "corner": (11, 13), "walls": ["limewash", "natural"]},
-    "quiet": {"spacing_m": 24.0, "strips": (12, 14), "corner": (14, 16), "walls": ["stained", "limewash"]},
+    "espalier": {"spacing_m": 11.0, "strips": (13, 16), "corner": (11, 13), "walls": ["larch", "natural"]},
+    "climbing_frame": {"spacing_m": 6.5, "strips": (9, 11), "corner": (9, 11), "walls": ["limewash", "natural"]},
+    "quiet": {"spacing_m": 24.0, "strips": (12, 14), "corner": (11, 13), "walls": ["stained", "limewash"]},
 }
 
 
@@ -165,7 +165,7 @@ def spec_for(bld, seed, character="espalier", wall=None):
         "top_floor": {"setback_m": 3.0, "height_m": 3.2, "faces": faces} if depth >= 12.0 else None,
         "facade_faces": faces, "facade_ends_m": [3.0, 3.0], "standoff_m": 1.4,
         "bundles": bundles, "character": character,
-        "climb_m": None, "pergola": depth >= 12.0, "seed": seed,
+        "climb_m": None, "seed": seed,
     }
     if wall:
         spec["wall"] = wall
