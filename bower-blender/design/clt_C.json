@@ -1,0 +1,26 @@
+{
+  "type": "clt_block",
+  "note": "Building C of the street round the park: a calm CLT block of flats (footprint 28.9 by 24 m, centred on the origin, long side along x) with shops on the ground storey, six storeys of flats from 4.5 m (floors 4.5, 7.7 ... 20.5, the top floor at 23.7, roof at 26.9) and a top floor set back 3 m behind a roof terrace on the two street faces, south and east. It wears a Bower facade of bent timber on those two faces: four bundles of strips stand on the pavement between shop bays and fan out into one flush lattice 1.4 m clear of the CLT, wrapping the corner, thinning as it rises and running on over the parapet into a pergola. Built by bower/clt_block.py. Sections, ties and plant numbers are provisional concept values, not engineered sizes.",
+  "id": "C_clt",
+  "footprint_m": [28.9, 24.0],
+  "centre_m": [0.0, 0.0],
+  "ground_storey_m": 4.5,
+  "storey_m": 3.2,
+  "storeys": 6,
+  "top_floor": {"setback_m": 3.0, "height_m": 3.2, "faces": ["south", "east"]},
+  "facade_faces": ["south", "east"],
+  "facade_ends_m": [3.0, 3.0],
+  "standoff_m": 1.4,
+  "bundles": [
+    {"u_m": 8.4, "strips": 14},
+    {"u_m": 19.2, "strips": 16},
+    {"u_m": "corner", "strips": 22},
+    {"u_m": 42.0, "strips": 16}
+  ],
+  "climb_m": null,
+  "density": {"low": 1.0, "high": 0.6},
+  "pergola": true,
+  "balconies": [0.55, 0.3],
+  "flats_m": {"south": [4.6, 11.5, 16.7, 24.1], "east": [5.7, 11.5, 18.6]},
+  "seed": 1
+}
