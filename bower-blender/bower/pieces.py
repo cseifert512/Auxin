@@ -586,17 +586,9 @@ def bolt_holes(s: Structure, meeting: dict, details: dict | None) -> dict:
             out["fits"] = None
             out["points"] = [c0]
             return out
-        at_end = [x for x, (line, at) in enumerate(((la, at_a), (lb, at_b))) if min(at, line.path.length - at) <= END_MEETING_M]
-        face = _facing(la, lb, at_a, at_b, axis, c0)
-        end_line = (la, lb)[at_end[0]] if at_end else None
-        if end_line is not None:  # measured along the timber that ends here, from its end
-            k = at_end[0]
-            from_end = face["s"][k] if (at_a, at_b)[k] <= end_line.path.length / 2.0 else end_line.path.length - face["s"][k]
-        else:
-            k, from_end = None, None
-        inside = face["inside"]
-        out["face_m"] = float(from_end[inside].max() - from_end[inside].min()) if (end_line is not None and inside.any()) else (_spread(face["q"][inside]) if inside.any() else 0.0)
-        out["end_line"] = None if end_line is None else end_line.id
+        fs = _crossing_face(la, lb, at_a, at_b, axis, c0)
+        face, end_line, from_end, inside = fs["face"], fs["end_line"], fs["from_end"], fs["face"]["inside"]
+        out["face_m"], out["end_line"] = fs["face_m"], None if end_line is None else end_line.id
 
         def pick(b_: dict, n: int) -> tuple[list, float]:
             e_, en_, sp_ = b_["edge_mm"] / 1000.0, b_.get("end_mm", b_["edge_mm"]) / 1000.0, b_.get("spacing_mm", 2.0 * b_["edge_mm"]) / 1000.0
@@ -745,6 +737,24 @@ def clashes(lid: str, length: float, feats: list, details: dict | None) -> list:
     return out
 
 
+def clear_place(lid: str, length: float, feats: list, details: dict | None, hole: dict, lo: float = 0.0, hi: float | None = None, step: float = 0.001) -> float | None:
+    """The nearest place along a piece, within [lo, hi], where one of its holes clears every other feature and the ends by the same rule as `clashes`; None where there is none."""
+    hi = length if hi is None else hi
+    at0 = hole["at_m"]
+
+    def clear(x: float) -> bool:
+        moved = dict(hole, at_m=round(x, 4))
+        rest = [f for f in feats if f is not hole]
+        return not any((f.get("for") == hole["for"] and abs(f.get("at_m", -9) - moved["at_m"]) < 1e-9) or f.get("with") == hole["for"]
+                       for f in clashes(lid, length, rest + [moved], details))
+
+    for k in range(int(math.ceil(max(at0 - lo, hi - at0) / step)) + 1):
+        for x in ((at0 - k * step, at0 + k * step) if k else (at0,)):
+            if lo - 1e-9 <= x <= hi + 1e-9 and clear(x):
+                return round(x, 4)
+    return None
+
+
 def _span_leaves(s: Structure, cable: dict, k: int):
     """The direction a span leaves its end k by: toward its next point, or toward its other end where it has no points."""
     pts = cable.get("points_m")
@@ -765,6 +775,46 @@ def _span_leaves(s: Structure, cable: dict, k: int):
 END_MEETING_M = 0.01  # a meeting this near a timber's end is that timber's end meeting the other
 FACE_STEP_M = 0.002  # where two crossing timbers face each other, seen along a bolt, is looked at on a grid this fine
 FACE_REACH_M = 0.5  # and over this much of each timber either side of the meeting
+
+
+def _crossing_face(la, lb, at_a, at_b, axis, c0) -> dict:
+    """Where two crossing timbers face each other along `axis`, and over how much: along the timber that ends at the meeting (from its end) where one does, else the room's longest way."""
+    at_end = [x for x, (line, at) in enumerate(((la, at_a), (lb, at_b))) if min(at, line.path.length - at) <= END_MEETING_M]
+    face = _facing(la, lb, at_a, at_b, axis, c0)
+    end_line = (la, lb)[at_end[0]] if at_end else None
+    from_end = None
+    if end_line is not None:  # measured along the timber that ends here, from its end
+        k = at_end[0]
+        from_end = face["s"][k] if (at_a, at_b)[k] <= end_line.path.length / 2.0 else end_line.path.length - face["s"][k]
+    inside = face["inside"]
+    face_m = float(from_end[inside].max() - from_end[inside].min()) if (end_line is not None and inside.any()) else (_spread(face["q"][inside]) if inside.any() else 0.0)
+    return {"face": face, "end_line": end_line, "from_end": from_end, "face_m": face_m}
+
+
+def facing_stretch(s: Structure, meeting: dict) -> tuple[float | None, dict]:
+    """How far two crossing timbers truly face each other, seen square to both (the way a bolt goes through them), metres; and where:
+    {"axis", "end_line": the timber that ends at the meeting or None, "from_end_m": [least, most] along it from its end where they face,
+    "middle_m": the middle of the shared room, site coordinates}. 0 where they do not face each other at all; None, with "why", where the two
+    run together (no crossing) or the meeting is not one of two timbers."""
+    joins = meeting.get("joins") or []
+    lines = {m.id: structure.as_filed(m) for m in s.lines}
+    if len(joins) != 2 or any(not isinstance(e, dict) or e.get("line") not in lines for e in joins):
+        return None, {"why": "the meeting is not stated between two timbers"}
+    (a_id, at_a), (b_id, at_b) = ((e["line"], float(e["at_m"])) for e in joins)
+    la, lb = lines[a_id], lines[b_id]
+    sa, sb = la.path.station_at(at_a), lb.path.station_at(at_b)
+    pa, pb, ta, tb = (np.asarray(x, dtype=float) for x in (sa.point, sb.point, sa.tangent, sb.tangent))
+    if np.linalg.norm(np.cross(ta, tb)) < math.sin(math.radians(M.RUNNING_DEG)):
+        return None, {"why": "the two run together: they face each other along the run, not across it"}
+    axis = _unit(np.cross(ta, tb))
+    if float(np.dot(pb - pa, axis)) < 0:
+        axis = -axis
+    fs = _crossing_face(la, lb, at_a, at_b, axis, _closest_mid(pa, ta, pb, tb))
+    inside = fs["face"]["inside"]
+    where = {"axis": [round(float(x), 6) for x in axis], "end_line": None if fs["end_line"] is None else fs["end_line"].id,
+             "from_end_m": [round(float(fs["from_end"][inside].min()), 4), round(float(fs["from_end"][inside].max()), 4)] if fs["from_end"] is not None and inside.any() else None,
+             "middle_m": [round(float(x), 4) for x in fs["face"]["q"][inside].mean(axis=0)] if inside.any() else None}
+    return round(fs["face_m"], 4), where
 
 
 def _spread(q: np.ndarray) -> float:

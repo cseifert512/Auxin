@@ -404,7 +404,7 @@ def check(s: Structure, book: Book | None, folder=None, *, most_mm, plants=None)
         return [{"id": CHECK, "asks": ASKS, "book": None, "lines": {"fine": 0, "costs": 0, "no": 0, "unknown": 0}}], [], {}
     if book is None:
         return ([{"id": CHECK, "asks": ASKS, "book": None, "lines": {"fine": 0, "costs": 0, "no": 0, "unknown": 1}}],
-                [N.note(CHECK, [], "unknown", "There is no book of standing figures, so whether the part-built timber stands cannot be asked, and no order is given.")], {})
+                [N.note(CHECK, [], "unknown", "There is no book of standing figures, so whether the part-built timber stands cannot be asked, and no order is given.") | {"waits_on": "engineer"}], {})
     if plants is None and s.living_members and any((v or {}).get("until") for v in (s.line_phases or {}).values()):
         plants = S.plants_answer(folder) if folder is not None else "no folder was given to ask it about"
     found = order(s, book, most_mm, plants)
@@ -463,7 +463,7 @@ def check(s: Structure, book: Book | None, folder=None, *, most_mm, plants=None)
     if len(text) > 400:
         text = text[:396].rsplit(" ", 1)[0] + " ..."
     figures = {k: found[k] for k in ("steps", "untried", "tried_per_step", "most_movement_mm", "cases", "chosen_by", "feet", "feet_stated", "to_the_end")} | {"props": props}
-    notes = [N.note(CHECK, [], "fine", text, figures, rests) | {"measure": True, "more": [head] + lines + tail}]
+    notes = [N.note(CHECK, [], "fine", text, figures, rests) | {"measure": True, "more": [head] + lines + tail, "waits_on": None}]
     tally = {"fine": 0, "costs": 0, "no": len(found["never"]), "unknown": 0}
     for line in dict.fromkeys(x for case in FEET for x in ends[case]):
         cases = [case for case in FEET if line in ends[case]]
@@ -489,6 +489,7 @@ def check(s: Structure, book: Book | None, folder=None, *, most_mm, plants=None)
             cures.append("state a meeting to a piece that braces it, or a stiffer join")
         moves = [{"do": "meet" if c.startswith("state a meeting") else "foot", "words": c[0].upper() + c[1:] + "."} for c in cures]
         n = N.note(CHECK, [line], says, lead + " Could: " + "; or ".join(cures) + ".", {"cases": cases, **e}, rests, moves)
+        n["waits_on"] = "designer" if says == "unknown" else "engineer"  # how the feet hold is not stated; or whether it holds without the prop
         if line in feet_at and feet_at[line] is not None:
             n["at"] = feet_at[line]
         notes.append(n)
@@ -497,6 +498,7 @@ def check(s: Structure, book: Book | None, folder=None, *, most_mm, plants=None)
         for line in found["never"]:
             n = N.note(CHECK, [line], "no", f"{line} can never be placed: it has nothing to bear on, no foot and no stated meeting with a piece that goes up.", {}, rests,
                        [{"do": "meet", "words": "State a meeting with a piece that goes up, or give it a foot."}])
+            n["waits_on"] = "designer"
             first = next((m for m in s.lines if m.id == line), None)
             if first is not None:
                 n["at"] = [round(c, 4) for c in first.path.anchors[0].co]
@@ -543,7 +545,7 @@ def answer(folder) -> dict:
         except Exception as error:  # noqa: BLE001  a voice answers in words, never with a traceback
             trouble = _scrub(f"The order could not be worked out: {type(error).__name__}: {error}", folder)
     if trouble is not None:
-        notes = [N.note(CHECK, [], "unknown", trouble)]
+        notes = [N.note(CHECK, [], "unknown", trouble) | {"waits_on": "engineer" if "book of standing" in trouble else "designer" if "cannot be read" in trouble else None}]
         checks = [{"id": CHECK, "asks": ASKS, "book": None, "lines": {w: 0 for w in N.SAYS}}]
         paint = {}
     return {"schema": VOICE_SCHEMA, "voice": VOICE, "of": of, "made_by": MADE_BY, "took_s": round(time.perf_counter() - began, 3), "checks": checks, "notes": notes, "paint": paint}

@@ -917,6 +917,91 @@ def test_the_maker_s_verdict_is_a_check_at_the_table_with_a_no_for_what_does_not
         assert making.send_check(s, None, folder, details=cat)[1] == notes and not making.send_check.asked  # kept between looks
 
 
+def _restrung(record, command):
+    """A restring offered by the maker's verdict, done to a record as the table would do it: its --from and --to."""
+    words = command.split()
+    cid = words[words.index("restring") + 2]
+    cable = next(c for c in record["cables"] if c["id"] == cid)
+    for w in words:
+        for key, field in (("--from=", 0), ("--to=", 1)):
+            if w.startswith(key):
+                value = w[len(key):]
+                if cable["kind"] == "span":
+                    line, at = value.split("@")
+                    cable["ends"][field] = {"line": line, "at_m": float(at)}
+                    cable.pop("points_m", None)
+                else:
+                    cable["from_m" if field == 0 else "to_m"] = float(value)
+    return cid
+
+
+def test_each_cable_s_offer_is_one_restring_and_passes_the_clash_check_it_answers():
+    if not HEDGESCREEN.exists():
+        print("    passed over: no finish-1/hedgescreen on this machine")
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        folder, s = _hedgescreen_copy(tmp)
+        cat = a_hedgescreen_catalogue()
+        notes = making.send_check(s, None, folder, details=cat)[1]
+        commands = [m["command"] for n in notes for m in n["moves"] if "restring" in m.get("command", "")]
+        cids = [c.split()[c.split().index("restring") + 2] for c in commands]
+        assert len(cids) == len(set(cids)) and {"P2.c1", "S10", "S11"} <= set(cids)  # one restring a cable, with both its ends where both move
+        p2 = next(c for c in commands if " P2.c1 " in c)
+        assert "--from=0.0440" in p2 and "--to=" in p2
+
+        def all_restrung(record):
+            for c in commands:
+                _restrung(record, c)
+
+        (Path(tmp) / "after").mkdir()
+        folder2, s2 = _hedgescreen_copy(Path(tmp) / "after", all_restrung)
+        after = making.send_check(s2, None, folder2, details=cat)[1]
+        assert not [n["text"] for n in after if set(n["about"]) & set(cids) and n["says"] == "no"], [n["text"] for n in after if set(n["about"]) & set(cids)]
+
+
+def test_a_hole_with_no_clear_place_in_its_cable_s_run_says_so():
+    a = _straight_for_shop("A", (0.0, 0.0, 0.0), (0.08, 0.0, 0.0))
+    s = Structure("short", [a])
+    s.cables = [{"id": "C.1", "kind": "along", "line": "A", "from_m": 0.0, "to_m": None, "side": "width+", "fixing": "eye-10"}]
+    notes = making.send_check(s, None, None, details=a_catalogue())[1]
+    words = [m["words"] for n in notes if n["about"] == ["C.1"] for m in n["moves"]]
+    assert any(w.startswith("No place along A within C.1's run clears its hole of every other feature and the ends") for w in words), words
+    assert not any(m.get("command") for n in notes for m in n["moves"])
+
+
+def test_every_note_says_who_it_waits_on():
+    from test_assembly import a_book as a_standing_book, two_posts_and_a_beam
+
+    from bower import assembly
+
+    allowed = {"maker", "designer", "engineer", None}
+    s = _curved_through_a_skew()
+    making_notes = making.check(s, a_book())[1]
+    send_notes = making.send_check(s, None, None, details=a_catalogue())[1]
+    order_notes = assembly.check(two_posts_and_a_beam(), a_standing_book(), most_mm=None)[1] + assembly.check(two_posts_and_a_beam(), None, most_mm=None)[1]
+    for n in making_notes + send_notes + order_notes:
+        assert "waits_on" in n and n["waits_on"] in allowed, n
+        assert (n["waits_on"] is None) == (n["says"] == "fine"), n
+    assert {n["waits_on"] for n in send_notes} == {"designer"}  # the poor fit and the lap's cut: both the table's to change
+    assert {n["waits_on"] for n in order_notes if n["says"] != "fine"} == {"designer", "engineer"}
+
+
+def test_the_facing_stretch_is_a_plain_measure_the_meetings_check_can_call():
+    s = _branch_on_a_post(2)
+    metres, where = pieces.facing_stretch(s, s.meetings[0])
+    assert abs(metres - 0.334) < 0.002 and where["end_line"] == "B" and where["from_end_m"][0] < 0.002 and len(where["middle_m"]) == 3
+    cat = a_catalogue(bolts=[{"id": "M12", "hole_mm": 13, "washer_mm": 36, "edge_mm": 30, "end_mm": 60, "spacing_mm": 50, "status": "guess", "source": MADE_UP}])
+    assert abs(pieces.bolt_holes(s, s.meetings[0], cat)["face_m"] - metres) < 1e-3
+    run = Structure("run", [_straight_for_shop("A", (0.0, 0.0, 0.0), (2.0, 0.0, 0.0)), _straight_for_shop("B", (0.0, 0.0601, 0.0), (2.0, 0.0601, 0.0))])
+    assert pieces.facing_stretch(run, {"joins": [{"line": "A", "at_m": 1.0}, {"line": "B", "at_m": 1.0}]})[0] is None
+    if HEDGESCREEN.exists():
+        with tempfile.TemporaryDirectory() as tmp:
+            folder, hs = _hedgescreen_copy(tmp)
+            assert pieces.facing_stretch(hs, next(m for m in hs.meetings if m["id"] == "MT.3"))[0] == 0.0
+            note = next(n for n in making.send_check(hs, None, folder, details=a_hedgescreen_catalogue())[1] if n["about"] == ["MT.3"])
+            assert note["moves"][-1]["words"].endswith("The meetings check offers the move: run B2's end on past P3 and lap it, flush on one layer.")
+
+
 def _straight_for_shop(name, start, end):
     third = tuple((y - x) / 3.0 for x, y in zip(start, end))
     a = Anchor(start, tuple(p - t for p, t in zip(start, third)), tuple(p + t for p, t in zip(start, third)), (0.0, 0.0, 1.0))

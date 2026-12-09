@@ -575,6 +575,14 @@ def twist(along: list) -> tuple[float, float]:
     return math.degrees(high - low), math.degrees(max((abs(p["turn"]) for p in along), default=0.0))
 
 
+def waits_on(check_id: str, says: str) -> str | None:
+    """Who must answer a making note: the maker where the book has no figure (an unknown here is always that), the designer where a rib does
+    not fit the line or costs it and the table can reshape it; nobody where it is fine."""
+    if says == "fine":
+        return None
+    return "maker" if says == "unknown" else "designer"
+
+
 def check(s: Structure, book: Book, step: float = STEP_M, folder=None) -> tuple[list, list, dict]:
     """Every line of a structure against the making line: the checks run, their notes, and what is said along each line.
 
@@ -591,7 +599,7 @@ def check(s: Structure, book: Book, step: float = STEP_M, folder=None) -> tuple[
         if (check_id, text) in notes:
             notes[check_id, text]["about"].append(line.id)
         else:
-            notes[check_id, text] = N.note(check_id, line.id, says, text, figures, rests_on, moves)
+            notes[check_id, text] = N.note(check_id, line.id, says, text, figures, rests_on, moves) | {"waits_on": waits_on(check_id, says)}
 
     counts = {key: {word: 0 for word in N.SAYS} for key in ASKS}
     rules = [book.get(key) for key in ("bend.fine_ratio", "bend.least_ratio", "lamella.thinnest_mm", "lamella.standard_mm", "layer.standard_mm", "bend.full_strength_ratio")]
@@ -624,7 +632,7 @@ def check(s: Structure, book: Book, step: float = STEP_M, folder=None) -> tuple[
     out = list(notes.values())
     if len(s.lines) > 1:
         checks.append({"id": COUNT, "asks": ASKS_COUNT, "book": book.name, "structures": {"fine": 1, "costs": 0, "no": 0, "unknown": 0}})
-        out.append(N.note(COUNT, [], "fine", *count(weighed), rules) | {"measure": True})
+        out.append(N.note(COUNT, [], "fine", *count(weighed), rules) | {"measure": True, "waits_on": None})
     return checks, out, paint
 
 
@@ -957,48 +965,92 @@ def _send(s: Structure, folder, details) -> tuple[list, list]:
     meetings = {m.get("id"): m for m in s.meetings}
     cables = {c.get("id"): c for c in s.cables if isinstance(c, dict)}
 
-    def add(about, says, text, figures=None, moves=()):
+    def add(about, says, text, figures=None, moves=(), waits_on="designer"):
         key = (says, text)
         if key not in seen:
             seen.add(key)
-            notes.append(N.note(SEND, about, says, text, figures or {}, (), list(moves)))
+            notes.append(N.note(SEND, about, says, text, figures or {}, (), list(moves)) | {"waits_on": waits_on})
 
     def joined(m, **flags):
         ends = " ".join(f"{e['line']}@{float(e['at_m']):.4f}" for e in m["joins"])
         more = " ".join(f"--{k}={v}" for k, v in flags.items())
         return f"{table} join {folder_word} {m['id']} {ends} --what={m['what']} {more}".strip()
 
-    def moved_cable(cable, line_id, at, to):
+    def restrung(cable, moved: dict):
+        """One restring for a cable, with every end of it that moves: `moved` is {(line, old at): new at}."""
+        def to_of(line_id, at):
+            return next((v for (l_, a_), v in moved.items() if l_ == line_id and abs(a_ - at) < 1e-3), None)
+
         if cable.get("kind") == "span":
             ends = [dict(e) for e in cable.get("ends") or []]
+            if len(ends) != 2 or not all(isinstance(e, dict) for e in ends):
+                return None
             for e in ends:
-                if isinstance(e, dict) and e.get("line") == line_id and abs(float(e.get("at_m", -1)) - at) < 1e-3:
+                to = to_of(e.get("line"), float(e.get("at_m", -1)))
+                if to is not None:
                     e["at_m"] = to
-            if all(isinstance(e, dict) for e in ends) and len(ends) == 2:
-                return f"{table} restring {folder_word} {cable['id']} --from={ends[0]['line']}@{float(ends[0]['at_m']):.4f} --to={ends[1]['line']}@{float(ends[1]['at_m']):.4f}"
-            return None
-        which = "from" if abs(float(cable.get("from_m") or 0.0) - at) < 1e-3 else "to"
-        return f"{table} restring {folder_word} {cable['id']} --{which}={to:.4f}"
+            return f"{table} restring {folder_word} {cable['id']} --from={ends[0]['line']}@{float(ends[0]['at_m']):.4f} --to={ends[1]['line']}@{float(ends[1]['at_m']):.4f}"
+        line_id = cable.get("line")
+        length = filed_len.get(line_id, 0.0)
+        a0 = float(cable.get("from_m") or 0.0)
+        b0 = length if cable.get("to_m") is None else float(cable["to_m"])
+        parts = [f"--{w}={to:.4f}" for w, at in (("from", a0), ("to", b0)) for to in [to_of(line_id, at)] if to is not None]
+        return f"{table} restring {folder_word} {cable['id']} " + " ".join(parts) if parts else None
+
+    def run_of(cable, line_id, at, length):
+        """Where along its piece a cable's end may go: an along cable's end stays its side of the other end; a span's end anywhere on the piece."""
+        if cable.get("kind") != "along":
+            return 0.0, length
+        a0 = float(cable.get("from_m") or 0.0)
+        b0 = length if cable.get("to_m") is None else float(cable["to_m"])
+        return (0.0, b0 - 0.001) if abs(at - a0) <= abs(at - b0) else (a0 + 0.001, length)
 
     # what does not fit, and what fits poorly: from each piece's features
-    for piece in P.of(s, details=details):
-        for x in ((piece.get("making") or {}).get("features") or {}).get("faults") or []:
-            about = [a for a in (x.get("for"), x.get("with")) if a]
-            moves = []
-            if x.get("clash"):
-                to = round(x["at_m"] + x["away"] * x["move_mm"] / 1000.0, 4)
-                command = moved_cable(cables[x["for"]], x["piece"], x["at_m"], to) if x["for"] in cables else None
-                words = f"Move {x['for']}" + (f" or {x['with']}" if x.get("with") else "") + f" {x['move_mm']:.0f} mm along {x['piece']}."
-                moves.append({"do": "move", "words": words} | ({"command": command} if command else {}))
-            elif x.get("would") is not None and x["for"] in meetings:
-                m, w = meetings[x["for"]], x["would"]
-                if w.get("count"):
-                    moves.append({"do": "join", "words": f"Bolt it with {w['count']} {m.get('with')}.", "command": joined(m, **{"with": m.get("with"), "count": w["count"]})})
-                if w.get("bolt"):
-                    moves.append({"do": "join", "words": f"Bolt it with {m.get('count')} {w['bolt']}.", "command": joined(m, **{"with": w["bolt"], "count": m.get("count")})})
-                if w.get("face_mm"):
-                    moves.append({"do": "draw", "words": f"Give the two a longer overlap: {w['face_mm']:.0f} mm where they face each other, seen along the bolt."})
-            add(about, x["says"], x["text"], {k: x[k] for k in ("move_mm", "would") if k in x}, moves)
+    filed_len = {m.id: as_filed(m).path.length for m in s.lines}
+    made = P.of(s, details=details)
+    faults = [(piece, x) for piece in made for x in ((piece.get("making") or {}).get("features") or {}).get("faults") or []]
+    feats_of = {piece["id"]: ((piece.get("making") or {}).get("features") or {}).get("features") or [] for piece in made}
+    moved, nowhere = {}, {}  # each cable's ends that must move, to the nearest place that clears everything: {cable: {(line, at): to}}
+    for piece, x in faults:
+        if x.get("clash") and x["for"] in cables:
+            key = (x["piece"], x["at_m"])
+            if key in moved.get(x["for"], {}) or key in nowhere.get(x["for"], {}):
+                continue
+            feats = feats_of[x["piece"]]
+            hole = next((f for f in feats if f["kind"] == "hole" and f.get("for") == x["for"] and abs(f["at_m"] - x["at_m"]) < 1e-9), None)
+            length = filed_len[x["piece"]]
+            lo, hi = run_of(cables[x["for"]], x["piece"], x["at_m"], length)
+            to = None if hole is None else P.clear_place(x["piece"], length, feats, details, hole, lo, hi)
+            (moved if to is not None else nowhere).setdefault(x["for"], {})[key] = to
+    offered = set()
+    for piece, x in faults:
+        about = [a for a in (x.get("for"), x.get("with")) if a]
+        moves = []
+        if x.get("clash"):
+            cid = x["for"] if x["for"] in cables else None
+            if cid is not None and (x["piece"], x["at_m"]) in nowhere.get(cid, {}):
+                moves.append({"do": "move", "words": f"No place along {x['piece']} within {cid}'s run clears its hole of every other feature and the ends: move {x.get('with') or 'the piece'} instead, or the cable to another piece."})
+            elif cid is not None and cid not in offered:
+                offered.add(cid)
+                command = restrung(cables[cid], moved[cid])
+                where = ", ".join(f"{line}@{at:.3f} m to {to:.3f} m" for (line, at), to in moved[cid].items())
+                moves.append({"do": "restring", "words": f"Move {cid}'s ends to the nearest places that clear everything ({where}), in one restring."} | ({"command": command} if command else {}))
+            elif cid is not None:
+                moves.append({"do": "restring", "words": f"The one restring offered for {cid} moves this end too."})
+            else:
+                moves.append({"do": "move", "words": f"Move {x['for']}" + (f" or {x['with']}" if x.get("with") else "") + f" {x['move_mm']:.0f} mm along {x['piece']}."})
+        elif x.get("would") is not None and x["for"] in meetings:
+            m, w = meetings[x["for"]], x["would"]
+            if w.get("count"):
+                moves.append({"do": "join", "words": f"Bolt it with {w['count']} {m.get('with')}.", "command": joined(m, **{"with": m.get("with"), "count": w["count"]})})
+            if w.get("bolt"):
+                moves.append({"do": "join", "words": f"Bolt it with {m.get('count')} {w['bolt']}.", "command": joined(m, **{"with": w["bolt"], "count": m.get("count")})})
+            if w.get("face_mm"):
+                end = [e for e in m["joins"] if min(float(e["at_m"]), filed_len.get(e["line"], 0.0) - float(e["at_m"])) <= P.END_MEETING_M]
+                other = [e["line"] for e in m["joins"] if e not in end]
+                moves.append({"do": "draw", "words": f"Give the two a longer overlap: {w['face_mm']:.0f} mm where they face each other, seen along the bolt"
+                              + (f". The meetings check offers the move: run {end[0]['line']}'s end on past {other[0]} and lap it, flush on one layer." if end and other else ".")})
+        add(about, x["says"], x["text"], {k: x[k] for k in ("move_mm", "would") if k in x}, moves, waits_on="designer")
     # what is not stated, of each meeting, cable and foot
     filed = {m.id: as_filed(m) for m in s.lines}
     for m in s.meetings:
@@ -1032,8 +1084,8 @@ def _send(s: Structure, folder, details) -> tuple[list, list]:
             add([f.get("id")], "unknown", f"{f.get('id')}: the shoe {f['detail']['shoe']!r} is not in the book of details",
                 moves=[{"do": "foot", "words": f"Choose a shoe the book holds: {table} foot {folder_word} {f.get('id')} --shoe={one_of['shoes']}"}])
     if details is None:
-        add([], "unknown", "There is no book of details (book/details.json), so no bolt, fixing or shoe can be sized", moves=[{"do": "book", "words": "Give the book of details."}])
+        add([], "unknown", "There is no book of details (book/details.json), so no bolt, fixing or shoe can be sized", moves=[{"do": "book", "words": "Give the book of details."}], waits_on="maker")
     if not notes:
-        add([], "fine", "Every piece can be made from what is stated: nothing is in another's way, and every meeting, cable and foot is stated.")
+        add([], "fine", "Every piece can be made from what is stated: nothing is in another's way, and every meeting, cable and foot is stated.", waits_on=None)
     counts = {w: sum(1 for n in notes if n["says"] == w) for w in N.SAYS}
     return [{"id": SEND, "asks": ASKS_SEND, "book": (details or {}).get("name"), "things": counts}], json.loads(json.dumps(notes))
