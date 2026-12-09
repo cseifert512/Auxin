@@ -11,6 +11,7 @@ import json
 import math
 import sys
 import tempfile
+from dataclasses import replace as _replace
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -315,6 +316,227 @@ def test_a_snapshot_s_timber_is_read():
         for station, point, axis in zip(stations, filed["points_m"], filed["depth_axes"]):
             assert math.dist(station.point, point) < 2e-4, line.id  # the curve itself comes back
             assert math.dist(station.depth_axis, axis) < 0.01, line.id  # its facing only nearly: within about half a degree
+
+
+# --- trained trees: living members, bonds and phases --------------------------------------
+
+CROSS_AT = None  # how far along each rib the two cross, worked out once
+
+
+def _rib(name: str, x: float, lean: float) -> Member:
+    """A lattice rib, 80 by 220 mm, on an arc in the upright plane y = 0, its depth square to that plane as a lattice's is to its surface."""
+    path = arc_path((x, 0.0, 0.0), (lean * math.cos(math.radians(70.0)), 0.0, math.sin(math.radians(70.0))), (lean, 0.0, -1.0), 8.5, 3.6)
+    return Member(name, "primary", 0.08, 0.22, BezierPath(Anchor(a.co, a.handle_left, a.handle_right, (0.0, 1.0, 0.0)) for a in path.anchors), None, "rib", (f"{name}.foot", f"{name}.top"))
+
+
+def _crossing(a: BezierPath, b: BezierPath) -> tuple[float, float]:
+    """Where two lines that cross are nearest each other: how far along each."""
+    best = min((math.dist(a.station_at(a.length * i / 400).point, b.station_at(b.length * j / 400).point), a.length * i / 400, b.length * j / 400) for i in range(401) for j in range(401))
+    _, x, y = best
+    for step in (0.004, 0.001, 0.00025, 0.0000625):
+        _, x, y = min((math.dist(a.station_at(x + i * step).point, b.station_at(y + j * step).point), x + i * step, y + j * step) for i in range(-4, 5) for j in range(-4, 5))
+    return x, y
+
+
+def crossed() -> Structure:
+    """Two ribs that cross flush in one layer, each standing on a foot, a willow trained along each on the same face, and one bond where they cross."""
+    global CROSS_AT
+    lines = [_rib("R.A", 0.0, 1.0), _rib("R.B", 2.4, -1.0)]
+    if CROSS_AT is None:
+        CROSS_AT = _crossing(*(structure.as_filed(m).path for m in lines))
+    stock = {"diameter_mm": 30, "length_m": 3.5, "age_years": 3, "standing": {"status": "given", "source": "made up for a test"}}
+    counts = {"diameter_mm": 80, "by": "y10", "standing": {"status": "given", "source": "a target made up for a test"}}
+    return Structure(
+        name="crossed",
+        lines=lines,
+        feet=structure.ground_ends(lines),
+        beds=[{"id": "bed.A", "at_m": [0.15, -0.35, 0.0], "radius_m": 0.3, "depth_m": 0.6}, {"id": "bed.B", "at_m": [2.25, -0.35, 0.0], "radius_m": 0.3, "depth_m": 0.6}],
+        plants=[{"id": f"PL.{k}", "taxon": "salix-alba", "bed": f"bed.{k}", "climbs": [], "stock": dict(stock), "cut": "not_cut"} for k in "AB"],
+        phases=[{"id": "y0", "name": "Planted", "year": 0}, {"id": "y3", "name": "Year 3", "year": 3}, {"id": "y5", "name": "Year 5", "year": 5}, {"id": "y10", "name": "Year 10", "year": 10}],
+        living_members=[
+            {"id": "LM.A", "plant": "PL.A", "along": "R.A", "from_m": 0.0, "to_m": None, "side": "depth-", "gap_m": 0.0, "after": None, "tie_every_m": 0.5, "counts": dict(counts)},
+            {"id": "LM.B", "plant": "PL.B", "along": "R.B", "from_m": 0.0, "to_m": None, "side": "depth-", "gap_m": 0.03, "after": None, "tie_every_m": 0.5, "counts": dict(counts)},
+        ],
+        bonds=[{"id": "BD.1", "joins": [{"living": "LM.A", "at_m": round(CROSS_AT[0], 4)}, {"living": "LM.B", "at_m": round(CROSS_AT[1], 4)}], "how": "crossed", "held_by": "tied", "bark": "left",
+                "plan": [{"state": "held", "by": "y0"}, {"state": "grown_over", "by": "y5"}, {"state": "tested", "by": "y10", "test": {"what": "pulled apart square to the face"}}]}],
+        standing={"status": "guess", "source": "made up for a test"},
+    )
+
+
+def test_a_trained_tree_holds_together_and_comes_back():
+    s = crossed()
+    assert structure.faults(s) == [], structure.faults(s)
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = _written(s, tmp)
+        filed = json.loads((folder / structure.STRUCTURE_FILE).read_text(encoding="utf-8"))
+        assert all(key in filed["living_members"][0] for key in structure.LIVING_DERIVED) and all(key in filed["bonds"][0] for key in structure.BOND_DERIVED)
+        back = structure.read(folder)
+        for kind in structure.KINDS:
+            assert getattr(back, kind) == getattr(s, kind), kind  # what is worked out is never read back
+        before = (folder / structure.STRUCTURE_FILE).read_bytes()
+        structure.write(back, folder, replace=True)
+        assert (folder / structure.STRUCTURE_FILE).read_bytes() == before
+        # a structure with none of the three is written as it was before they came
+        plain = json.loads((_written(small(), tmp) / structure.STRUCTURE_FILE).read_text(encoding="utf-8"))
+        assert not any(kind in plain for kind in structure.LATER_KINDS)
+
+
+def test_each_fault_of_a_trained_tree_is_named():
+    def change(act, *words):
+        s = crossed()
+        act(s)
+        found = structure.faults(s)
+        assert any(all(word in fault for word in words) for fault in found), f"{words} not in {found}"
+
+    lm, bd, ph = (lambda s: s.living_members[0]), (lambda s: s.bonds[0]), (lambda s: s.phases)
+    change(lambda s: lm(s).update(plant="PL.C"), "LM.A", "its plant 'PL.C' is not a plant")
+    change(lambda s: lm(s).update(along="R.C"), "LM.A", "'R.C', which is not a line or a cable")
+    change(lambda s: lm(s).update(after="LM.C"), "LM.A", "grows on from 'LM.C', which is not a living member")
+    change(lambda s: lm(s).update(after="LM.A"), "LM.A", "grows on from itself")
+    change(lambda s: lm(s).update(after="LM.B"), "LM.A", "a member of another plant")
+    change(lambda s: (s.living_members[1].update(plant="PL.A", after="LM.A"), lm(s).update(after="LM.B")), "LM.A", "come round to itself")
+    change(lambda s: lm(s)["counts"].update(by="y7"), "LM.A", "counts by 'y7', which is not a phase")
+    change(lambda s: lm(s)["counts"].pop("standing"), "LM.A", "counts is the thickness")
+    change(lambda s: lm(s).update(to_m=3.7), "LM.A", "to_m 3.7 runs off the end of R.A", "3.600 m long")
+    change(lambda s: lm(s).update(from_m=-0.2), "LM.A", "from_m -0.2 runs off the end of R.A")
+    change(lambda s: lm(s).update(from_m=2.0, to_m=1.0), "LM.A", "from_m before to_m")
+    change(lambda s: lm(s).update(side="top"), "LM.A", "side 'top'")
+    change(lambda s: lm(s).update(gap_m=-0.01), "LM.A", "gap_m")
+    change(lambda s: lm(s).update(tie_every_m=0), "LM.A", "tie_every_m")
+    change(lambda s: bd(s)["joins"][1].update(at_m=3.65), "BD.1", "its end at 3.65 m is off LM.B, which runs 3.600 m")
+    change(lambda s: lm(s).update(to_m=2.0), "BD.1", "is off LM.A, which runs 2.000 m")  # a member shortened leaves its bond's end off it
+    change(lambda s: bd(s)["joins"].append({"living": "LM.A", "at_m": 1.0}), "BD.1", "joins exactly two things")
+    change(lambda s: bd(s).update(joins=[{"living": "LM.A", "at_m": 1.0}]), "BD.1", "joins exactly two things")
+    change(lambda s: bd(s).update(joins=[{"line": "R.A", "at_m": 1.0}, {"line": "R.B", "at_m": 1.0}]), "BD.1", "joins two lines")
+    change(lambda s: bd(s).update(joins=[{"living": "LM.A", "at_m": 1.0}, {"living": "LM.A", "at_m": 2.0}]), "BD.1", "joins LM.A to itself")
+    change(lambda s: bd(s)["joins"][0].update(line="R.A"), "BD.1", "not both or neither")
+    change(lambda s: bd(s)["joins"][0].update(living="LM.C"), "BD.1", "'LM.C' is not on a living member")
+    change(lambda s: bd(s).update(joins=[{"living": "LM.A", "at_m": 1.0}, {"line": "R.B", "at_m": 4.0}]), "BD.1", "its end at 4.0 m is off R.B")
+    change(lambda s: bd(s).update(how="grafted"), "BD.1", "how 'grafted'")
+    change(lambda s: bd(s).update(held_by="glued"), "BD.1", "held_by 'glued'")
+    change(lambda s: bd(s).update(bark="peeled"), "BD.1", "bark 'peeled'")
+    change(lambda s: bd(s)["plan"][1].update(by="y3", state="grown_over") or bd(s)["plan"][0].update(by="y5"), "BD.1", "phases are out of order")
+    change(lambda s: bd(s)["plan"][1].update(state="knitting"), "BD.1", "state 'knitting' is not one of")
+    change(lambda s: bd(s)["plan"][1].update(state="merged_wood"), "BD.1", "state 'merged_wood' is not one of")
+    change(lambda s: bd(s)["plan"][2].pop("test"), "BD.1", "tested by y10 and names no test")
+    change(lambda s: bd(s)["plan"][2].update(test={"what": " "}), "BD.1", "names no test")
+    change(lambda s: bd(s)["plan"][1].update(by="y15"), "BD.1", "grown_over by 'y15', which is not a phase")
+    change(lambda s: bd(s)["plan"].__setitem__(1, {"state": "held", "by": "y5"}), "BD.1", "goes back down, or stays on, the ladder")
+    change(lambda s: bd(s)["plan"].insert(1, {"state": "parted", "by": "y3"}), "BD.1", "goes on after parted")
+    change(lambda s: bd(s).update(plan=[]), "BD.1", "its plan is a list of steps")
+    change(lambda s: ph(s).reverse(), "phases are in order of year", "y5 (year 5) comes after y10 (year 10)")
+    change(lambda s: ph(s).append({"id": "y10b", "name": "Year 10 again", "year": 10}), "y10b", "is the same year as y10")
+    change(lambda s: ph(s).append({"id": "y10", "name": "Year 11", "year": 11}), "y10", "2 things have this id")
+    change(lambda s: ph(s).append({"id": "y11", "name": "Year 11", "year": 10.5}), "y11", "a whole count of growing seasons")
+    change(lambda s: s.plants[0].update(cut="topped"), "PL.A", "cut 'topped'")
+    change(lambda s: s.plants[0]["stock"].update(diameter_mm=0), "PL.A", "stock: diameter_mm")
+    change(lambda s: s.plants[0]["stock"].pop("standing"), "PL.A", "stock: its standing")
+    change(lambda s: s.living_members.pop(0), "PL.A", "at least one thing to climb")  # a plant that is trained as nothing and climbs nothing
+
+
+def test_a_living_member_s_run_is_worked_out():
+    s = crossed()
+    a, b = (structure.living_record(s, m) for m in s.living_members)
+    line = structure.as_filed(s.lines[0])
+    for k, point in enumerate(a["points_m"]):  # on the depth- face, the bark on it, the centre half the stock's 30 mm out
+        st = line.path.station_at(line.path.length * k / (len(a["points_m"]) - 1))
+        assert math.dist(point, add(st.point, mul(st.depth_axis, -(0.11 + 0.015)))) < 2e-4, k
+    assert abs(b["points_m"][0][1] - -(0.11 + 0.03 + 0.015)) < 1e-6  # the second stands its 30 mm gap off
+    assert a["centre_at_mm"] == 30 and abs(a["length_m"] - 3.6) < 1e-3
+    assert abs(a["tightest_bend_m"] - 8.5) < 0.01, a["tightest_bend_m"]  # off the face across the plane of the bend, so bent as its rib
+    # on the side face towards the centre of its bend, a stem's bend is its rib's less how far in it lies
+    radius = structure.living_record(s, dict(s.living_members[0], side="width+"))["tightest_bend_m"]
+    assert abs(radius - (8.5 - (0.04 + 0.015))) < 0.002, radius
+    # a straight run has no bend; a stock with no diameter leaves the points on the line the bark is tied along
+    s.plants[0]["stock"]["diameter_mm"] = None
+    bare = structure.living_record(s, s.living_members[0])
+    assert bare["centre_at_mm"] is None and abs(bare["points_m"][0][1] - -0.11) < 1e-6
+    straight = Structure(name="straight", lines=[Member("S", "primary", 0.08, 0.22, BezierPath([Anchor((0, 0, 0), (0, 0, 0), (0, 0, 1), (0, 1, 0)), Anchor((0, 0, 3), (0, 0, 2), (0, 0, 3), (0, 1, 0))]))],
+                         beds=[{"id": "bed", "at_m": [0, -0.3, 0], "radius_m": 0.3}], plants=[{"id": "P", "taxon": "salix-alba", "bed": "bed", "climbs": []}])
+    run = structure.living_record(straight, {"id": "L", "plant": "P", "along": "S", "from_m": 0.5, "to_m": 2.5, "side": "depth+", "gap_m": 0.01, "after": None, "tie_every_m": None, "counts": None})
+    assert run["tightest_bend_m"] is None and run["tightest_bend_at_m"] is None and abs(run["length_m"] - 2.0) < 1e-9
+    assert run["points_m"][0] == [0.0, 0.12, 0.5] and run["points_m"][-1] == [0.0, 0.12, 2.5]
+    # along a cable it lies on the cable, from where it starts along it
+    straight.cables = [{"id": "S.c1", "kind": "along", "line": "S", "from_m": 0.0, "to_m": None, "side": "width+", "off_m": 0.05, "diameter_mm": 4, "standing": {"status": "guess", "source": "a test"}}]
+    on_cable = {"id": "L", "plant": "P", "along": "S.c1", "from_m": 1.0, "to_m": None, "side": None, "gap_m": None, "after": None, "tie_every_m": None, "counts": None}
+    assert structure.faults(_replace(straight, living_members=[on_cable])) == []
+    run = structure.living_record(straight, on_cable)
+    assert run["points_m"][0] == [0.09, 0.0, 1.0] and abs(run["length_m"] - 2.0) < 1e-9
+    assert any("side and gap_m are for a member along a line" in f for f in structure.faults(_replace(straight, living_members=[dict(on_cable, side="depth+")])))
+
+
+def test_a_bond_s_ends_gap_and_angle_are_worked_out():
+    s = crossed()
+    bond = structure.bond_record(s, s.bonds[0])
+    assert bond["gap_mm"] == 0.0 and bond["gap_unknown"] is None  # the second lies its stock's thickness off, so their barks touch where they cross
+    one, two = bond["ends_m"]
+    assert abs(one[0] - 1.2) < 1e-3 and abs(two[0] - 1.2) < 1e-3 and abs(one[1] - -0.125) < 1e-6 and abs(two[1] - -0.155) < 1e-6
+    ta, tb = (structure.as_filed(m).path.station_at(at).tangent for m, at in zip(s.lines, CROSS_AT))
+    assert abs(bond["angle_deg"] - math.degrees(math.acos(abs(sum(x * y for x, y in zip(ta, tb)))))) < 0.01
+    s.living_members[1]["gap_m"] = 0.0  # both on the face: they would pass through each other by a stock's thickness
+    assert structure.bond_record(s, s.bonds[0])["gap_mm"] == -30.0
+    s.plants[1]["stock"]["diameter_mm"] = None
+    bare = structure.bond_record(s, s.bonds[0])
+    assert bare["gap_mm"] is None and "PL.B has no stock diameter" in bare["gap_unknown"]
+    # a stem held to a timber: from its bark to the timber's face
+    s = crossed()
+    s.bonds[0]["joins"][1] = {"line": "R.B", "at_m": CROSS_AT[1]}
+    held = structure.bond_record(s, s.bonds[0])
+    assert held["gap_mm"] == 0.0 and abs(held["ends_m"][1][1]) < 1e-6
+    s.bonds[0]["joins"][1]["at_m"] = 7.0
+    assert structure.bond_record(s, s.bonds[0])["ends_m"] is None  # off its line: nothing is worked out
+
+
+def test_a_bond_moves_with_its_rib():
+    s = crossed()
+    before = structure.bond_record(s, s.bonds[0])
+    line = s.lines[0]
+    shifted = BezierPath(Anchor(add(a.co, (0.0, 0.0, 0.1)), add(a.handle_left, (0.0, 0.0, 0.1)), add(a.handle_right, (0.0, 0.0, 0.1)), a.depth_axis) for a in line.path.anchors)
+    s.lines[0] = _replace(line, path=shifted)
+    after = structure.bond_record(s, s.bonds[0])
+    assert abs(after["ends_m"][0][2] - before["ends_m"][0][2] - 0.1) < 1e-4 and after["ends_m"][1] == before["ends_m"][1]
+    assert after["gap_mm"] > 50.0  # the two stems are now apart where the bond says they meet
+
+
+def test_the_record_refuses_what_nobody_could_have_seen():
+    from bower import record as R
+
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = _written(crossed(), tmp)
+
+        def refused(line, *words):
+            try:
+                R.add(folder, line)
+            except R.RecordError as error:
+                assert all(word in str(error) for word in words), f"{error} does not say {words}"
+                return
+            raise AssertionError(f"{line} was taken")
+
+        taped = {"on": "2029-06-12", "about": "LM.A", "at_m": 1.2, "diameter_mm": 41, "by": "tape"}
+        seen = {"on": "2031-05-02", "about": "BD.1", "state": "grown_over", "by": "seen"}
+        R.add(folder, taped)
+        R.add(folder, seen)
+        refused({"on": "2034-09-20", "about": "BD.1", "state": "tested", "by": "seen"}, "tested names its test")
+        refused({"on": "2034-09-20", "about": "BD.1", "state": "tested", "by": "pulled", "test": {"what": "pulled apart", "result": "gave at 2 kN"}}, "tested names its test")
+        refused({"on": "2033-05-02", "about": "BD.1", "state": "merged_wood", "by": "seen"}, "merged_wood shows only in a cut section")
+        refused({"on": "2033-05-02", "about": "BD.1", "state": "shared_ring", "by": "seen"}, "shared_ring shows only in a cut section")
+        refused({"on": "2033-05-02", "about": "BD.1", "state": "knitting", "by": "seen"}, "state 'knitting'")
+        refused({"on": "2033-05-02", "about": "LM.A", "state": "held", "by": "seen"}, "'LM.A' is not a bond")
+        refused({"on": "2033-05-02", "about": "BD.1", "at_m": 1.0, "diameter_mm": 50, "by": "tape"}, "'BD.1' is not a living member")
+        refused(dict(taped, at_m=3.7), "at_m 3.7 is off LM.A, which runs 3.600 m")
+        refused(dict(taped, on="12 June 2029"), "YYYY-MM-DD")
+        refused(dict(taped, state="held"), "one of them only")
+        refused({k: v for k, v in taped.items() if k != "by"}, "how it was known")
+        cut = {"on": "2033-05-02", "about": "BD.1", "state": "merged_wood", "by": "cut"}
+        tested = {"on": "2034-09-20", "about": "BD.1", "state": "tested", "by": "pulled", "test": {"what": "pulled apart square to the face", "result": "gave at 2 kN", "source": "made up for a test"}}
+        R.add(folder, cut)
+        R.add(folder, tested)
+        assert R.read(folder, structure.read(folder)) == [taped, seen, cut, tested]  # in the order added
+        # what is there is never rewritten: a line put in by hand that is wrong stops the record being read, or added to
+        with open(folder / R.RECORD_FILE, "a", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps({"on": "2035-01-01", "about": "BD.1", "state": "shared_ring", "by": "seen"}) + "\n")
+        refused(taped, "line 5", "shared_ring shows only in a cut section")
+        assert (folder / R.RECORD_FILE).read_text(encoding="utf-8").count("\n") == 5
 
 
 if __name__ == "__main__":

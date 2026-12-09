@@ -37,7 +37,42 @@ has a shape of its own.
     plants     one plant each: its `taxon` (the plant library's id for it, not checked here:
                this code holds no plant biology), its `bed`, and what it is given to climb
                (`climbs`), in order from the ground: cables, or lines where it is to climb
-               the timber itself
+               the timber itself. A tree trained as a living member climbs nothing, and its
+               `climbs` may be empty. A plant may say what goes in the ground, `stock`
+               (`diameter_mm`, `length_m`, `age_years`, each null where not said, and a
+               `standing`), and how it is to be cut, `cut`, in the plant library's words (CUTS).
+               Both are the design's choices, not biology
+    phases     the times the design is looked at: `id`, `name` and `year`, a count of growing
+               seasons after planting, in order of year with each year once
+    living_members
+               a stem trained along a line or a cable, as the plant is meant to grow it: its
+               `plant`, what it goes `along`, from `from_m` to `to_m` along that (`to_m` null:
+               to its end). Along a line it lies on one face of the section (`side`, as a
+               cable's) with `gap_m` clear between that face and its bark on the day it goes
+               in; along a cable it lies on the cable, and has no side or gap. `after` is the
+               member of the same plant it grows on from, null where it comes from the bed.
+               `tie_every_m` is how far apart it is tied. `counts` is the thickness it must
+               reach before it counts as structure: `diameter_mm`, by which phase (`by`), and a
+               `standing` that says who gave it; null where nothing has been asked of it.
+               Distances along a member (a bond's or the record's `at_m`) are measured along
+               what it follows, from where the member starts, so it goes where its line goes.
+               Written beside it for a reader with no curves, and never read back: `points_m`,
+               its centre line at the stock's thickness (`centre_at_mm`; where the plant's stock
+               has no diameter, null, and the points are the line its bark is tied along),
+               `length_m`, and the tightest bend on its run, `tightest_bend_m` (a radius, null
+               where it runs straight) and where that is, `tightest_bend_at_m`
+    bonds      a join meant between two stems, or a stem and a timber: `joins`, two ends, each
+               `{"living": member, "at_m": ...}` or, for one end at most, `{"line": line,
+               "at_m": ...}`. `how` (crossed, side_by_side), `held_by` (tied, screwed) and
+               `bark` (left, cut) are the method, in the plant library's words. `plan` is the
+               ladder the design hopes for, each step `{"state": ..., "by": phase}`, from
+               planned, held, grown_over, tested and parted, never back down it; a tested
+               step names its `test` (`{"what": ...}`). What happened is not kept here but in
+               the folder's record (bower/record.py). Written beside it, never read back:
+               `ends_m`, where each end is (a stem's centre at the stock's thickness, a line's
+               centre line); `gap_mm`, clear between the two barks (or bark and timber) at the
+               thickness they go in, null with `gap_unknown` saying why where a stock has no
+               diameter; and `angle_deg`, the angle the two cross at, 0 to 90
     modules    a named set of things that repeats, or travels as one piece. Modules of one
                `type` are copies of each other: each says where it stands (`origin_m`), how far
                it is turned about the upright axis (`turn_deg`, anticlockwise seen from above)
@@ -64,6 +99,7 @@ Metres, Z up, Y north. Pure Python (no bpy).
 """
 from __future__ import annotations
 
+import bisect
 import hashlib
 import json
 import math
@@ -82,9 +118,18 @@ SCHEMA = "bower.structure/1"
 TIMBER_SCHEMA = "bower.centrelines/1"  # bower/snapshot.py's CENTRELINE_SCHEMA
 STRUCTURE_FILE, TIMBER_FILE = "structure.json", "centrelines.json"
 AXES = {"up": "+Z", "north": "+Y"}
-KINDS = ("places", "feet", "beds", "cables", "plants", "modules", "views")  # each a list of things with IDs
-TO_COME = ("meetings", "features", "living_members", "bonds", "containers", "routes", "sensors", "temporaries", "phases")
+KINDS = ("places", "feet", "beds", "cables", "plants", "modules", "views", "phases", "living_members", "bonds")  # each a list of things with IDs
+LATER_KINDS = ("phases", "living_members", "bonds")  # written only where there are any, so a structure without them is written as it was before they came
+TO_COME = ("meetings", "features", "containers", "routes", "sensors", "temporaries")
 STATUSES = ("measured", "book", "given", "guess")
+# The plant library's own words (Horti-code-ture/packages/core/src/living): how a stem is cut, and how two are joined
+CUTS = ("not_cut", "pollarded", "coppiced", "pleached", "clipped")
+HOWS, HELD_BY, BARKS = ("crossed", "side_by_side"), ("tied", "screwed"), ("left", "cut")
+PLAN_STATES = ("planned", "held", "grown_over", "tested", "parted")  # a bond's plan climbs this ladder, and parted can only end it
+LIVING_DERIVED = ("points_m", "length_m", "centre_at_mm", "tightest_bend_m", "tightest_bend_at_m")  # written for a reader with no curves, never read back
+BOND_DERIVED = ("ends_m", "gap_mm", "gap_unknown", "angle_deg")
+BEND_STEP_M, BEND_SPAN = 0.02, 5  # a bend is read off points this far apart, as the circle through a point and the points this many steps either side
+STRAIGHT_M = 1000.0  # a bend wider than this is straight
 CABLE_KINDS = ("along", "span")
 SIDES = {"depth+": ("depth", 1.0), "depth-": ("depth", -1.0), "width+": ("width", 1.0), "width-": ("width", -1.0)}  # which face a cable stands off
 SURFACES = ("smooth", "textured")
@@ -116,6 +161,9 @@ class Structure:
     plants: list = field(default_factory=list)
     modules: list = field(default_factory=list)
     views: list = field(default_factory=list)
+    phases: list = field(default_factory=list)
+    living_members: list = field(default_factory=list)
+    bonds: list = field(default_factory=list)
     site: dict = field(default_factory=_site)
     dressing: dict = field(default_factory=dict)
     standing: dict = field(default_factory=lambda: {"status": "guess", "source": "not said"})
@@ -330,6 +378,7 @@ def faults(s: Structure) -> list[str]:
     for cable in s.cables:
         out += [f"{cable.get('id')}: {fault}" for fault in _cable_faults(cable, filed)]
 
+    trained = {member.get("plant") for member in s.living_members}
     for plant in s.plants:
         pid = plant.get("id")
         if not isinstance(plant.get("taxon"), str) or not plant["taxon"]:
@@ -337,10 +386,17 @@ def faults(s: Structure) -> list[str]:
         if not named(plant.get("bed"), "beds"):
             out.append(f"{pid}: its bed {plant.get('bed')!r} is not a bed of this structure")
         climbs = plant.get("climbs")
-        if not isinstance(climbs, list) or not climbs:
-            out.append(f"{pid}: a plant is given at least one thing to climb (climbs), a cable or a line")
+        if not isinstance(climbs, list) or (not climbs and pid not in trained):
+            out.append(f"{pid}: a plant is given at least one thing to climb (climbs), a cable or a line, or is trained as a living member")
         else:
             out += [f"{pid}: climbs {step!r}, which is not a cable or a line of this structure" for step in climbs if not (isinstance(step, str) and named(step, "cables", "lines"))]
+        out += [f"{pid}: {fault}" for fault in _plant_faults(plant)]
+
+    out += _phase_faults(s.phases)
+    for member in s.living_members:
+        out += [f"{member.get('id')}: {fault}" for fault in _living_faults(s, member, known, filed)]
+    for bond in s.bonds:
+        out += [f"{bond.get('id')}: {fault}" for fault in _bond_faults(s, bond, known, filed)]
 
     home = {}
     for module in s.modules:
@@ -501,6 +557,343 @@ def cable_record(s: Structure, cable: dict) -> dict:
     except StructureError:
         return {**cable, "points_m": None, "length_m": None}
     return {**cable, "points_m": [[round(c, 4) + 0.0 for c in p] for p in points], "length_m": round(sum(math.dist(a, b) for a, b in zip(points, points[1:])), 4)}
+
+
+def _standing_wrong(standing) -> bool:
+    return not isinstance(standing, dict) or standing.get("status") not in STATUSES or not isinstance(standing.get("source"), str) or not standing["source"].strip()
+
+
+def _plant_faults(plant: dict) -> list[str]:
+    """What is wrong with what a plant says of its stock and its cutting, each fault in words without the plant's id."""
+    out, stock = [], plant.get("stock")
+    if stock is not None:
+        if not isinstance(stock, dict):
+            return ["stock is what goes in the ground: diameter_mm, length_m and age_years, with its standing"]
+        for key in ("diameter_mm", "length_m"):
+            if stock.get(key) is not None and not (_number(stock[key]) and stock[key] > 0):
+                out.append(f"stock: {key} is a size above nothing, or null where none is said")
+        if stock.get("age_years") is not None and not (_number(stock["age_years"]) and stock["age_years"] >= 0):
+            out.append("stock: age_years is a count of years, or null where none is said")
+        if _standing_wrong(stock.get("standing")):
+            out.append(f"stock: its standing says which of {STATUSES} holds for its figures, and the source")
+    if plant.get("cut") is not None and plant["cut"] not in CUTS:
+        out.append(f"cut {plant['cut']!r} is not one of the plant library's words {CUTS}")
+    return out
+
+
+def _year(phase) -> int | None:
+    year = phase.get("year") if isinstance(phase, dict) else None
+    return year if isinstance(year, int) and not isinstance(year, bool) and year >= 0 else None
+
+
+def phase_years(s: Structure) -> dict:
+    """Each phase's year, by its id."""
+    return {p["id"]: _year(p) for p in s.phases if isinstance(p, dict) and isinstance(p.get("id"), str) and _year(p) is not None}
+
+
+def _phase_faults(phases: list) -> list[str]:
+    out, last = [], None
+    for phase in phases:
+        pid = phase.get("id")
+        if not isinstance(phase.get("name"), str) or not phase["name"].strip() or _year(phase) is None:
+            out.append(f"{pid}: a phase has a name and a year, a whole count of growing seasons after planting")
+            continue
+        if last is not None and phase["year"] <= last["year"]:
+            word = "is the same year as" if phase["year"] == last["year"] else "comes after"
+            out.append(f"{pid}: phases are in order of year, each year once, and {pid} (year {phase['year']}) {word} {last['id']} (year {last['year']})")
+            continue
+        last = phase
+    return out
+
+
+def _run_faults(s: Structure, member: dict, filed: dict) -> tuple[list, str | None, float | None]:
+    """What is wrong with where a living member runs, without its id; and what it follows ("lines" or "cables") and how long that is."""
+    along = member.get("along")
+    cable = next((c for c in s.cables if isinstance(c, dict) and c.get("id") == along), None) if isinstance(along, str) else None
+    if isinstance(along, str) and along in filed:
+        kind, length = "lines", filed[along].path.length
+    elif cable is not None:
+        try:
+            points = cable_points(s, cable, s.sample_spacing_m / 10.0)
+        except StructureError:
+            return [f"it goes along {along}, a cable that does not hold together"], None, None
+        kind, length = "cables", sum(math.dist(a, b) for a, b in zip(points, points[1:]))
+    else:
+        return [f"it goes along {along!r}, which is not a line or a cable of this structure"], None, None
+    out, start, end = [], member.get("from_m"), member.get("to_m")
+    for word, at in (("from_m", start), ("to_m", end)):
+        if not (word == "to_m" and at is None) and not (_number(at) and -ON_LINE_M <= at <= length + ON_LINE_M):
+            out.append(f"{word} {at!r} runs off the end of {along}, which is {length:.3f} m long")
+    if not out and not start < (length if end is None else end) - 1e-9:
+        out.append(f"runs from {start} to {'its end' if end is None else end} along {along}: a member runs forward along what it follows, from_m before to_m")
+    if kind == "lines":
+        if member.get("side") not in SIDES:
+            out.append(f"side {member.get('side')!r} is not one of {tuple(SIDES)}")
+        if not (_number(member.get("gap_m")) and member["gap_m"] >= 0):
+            out.append("gap_m is the clear gap between the face and the bark on the day it goes in, nought or more")
+    elif member.get("side") is not None or member.get("gap_m") is not None:
+        out.append("it goes along a cable and lies on it: side and gap_m are for a member along a line, and are null or left out")
+    return out, kind, length
+
+
+def _living_faults(s: Structure, member: dict, known: dict, filed: dict) -> list[str]:
+    """What is wrong with one living member, each fault in words without its id."""
+    out = _run_faults(s, member, filed)[0]
+    mid, plant = member.get("id"), member.get("plant")
+    if not (plant in known and known[plant][0] == "plants"):
+        out.append(f"its plant {plant!r} is not a plant of this structure")
+    after = member.get("after")
+    if after is not None:
+        if not (after in known and known[after][0] == "living_members"):
+            out.append(f"it grows on from {after!r}, which is not a living member of this structure")
+        elif after == mid:
+            out.append("it grows on from itself")
+        elif known[after][1].get("plant") != plant:
+            out.append(f"it grows on from {after}, a member of another plant")
+        else:
+            seen, at = {mid}, after
+            while at in known and known[at][0] == "living_members" and at not in seen:
+                seen.add(at)
+                at = known[at][1].get("after")
+            if at == mid:
+                out.append("the members it grows on from come round to itself")
+    if member.get("tie_every_m") is not None and not (_number(member["tie_every_m"]) and member["tie_every_m"] > 0):
+        out.append("tie_every_m is how far apart it is tied, above nothing, or null")
+    counts = member.get("counts")
+    if counts is not None:
+        if not isinstance(counts, dict) or not (_number(counts.get("diameter_mm")) and counts["diameter_mm"] > 0) or _standing_wrong(counts.get("standing")):
+            out.append(f"counts is the thickness it must reach (diameter_mm), the phase by which (by) and a standing that says which of {STATUSES} holds and its source, or null")
+        if isinstance(counts, dict) and counts.get("by") not in phase_years(s):
+            out.append(f"counts by {counts.get('by')!r}, which is not a phase of this structure")
+    return out
+
+
+def _run_length(s: Structure, member: dict, filed: dict) -> float | None:
+    """How far a living member runs, or nothing where where it runs does not hold together."""
+    wrong, _, length = _run_faults(s, member, filed)
+    if wrong:
+        return None
+    start, end = min(max(member["from_m"], 0.0), length), length if member.get("to_m") is None else min(max(member["to_m"], 0.0), length)
+    return end - start
+
+
+def _joins_faults(s: Structure, bond: dict, known: dict, filed: dict) -> list[str]:
+    """What is wrong with the two ends of a bond, without its id."""
+    joins = bond.get("joins")
+    if not isinstance(joins, list) or len(joins) != 2 or not all(isinstance(end, dict) for end in joins):
+        return ["a bond joins exactly two things, each a living member or a line, and how far along it (at_m)"]
+    out, kinds = [], []
+    for end in joins:
+        at = end.get("at_m")
+        if ("living" in end) == ("line" in end):
+            out.append("each end of a bond is a living member or a line, not both or neither")
+            kinds.append(None)
+        elif "living" in end:
+            kinds.append("living")
+            name = end["living"]
+            if not (isinstance(name, str) and name in known and known[name][0] == "living_members"):
+                out.append(f"its end on {name!r} is not on a living member of this structure")
+                continue
+            run = _run_length(s, known[name][1], filed)
+            if run is not None and not (_number(at) and -ON_LINE_M <= at <= run + ON_LINE_M):
+                out.append(f"its end at {at!r} m is off {name}, which runs {run:.3f} m")
+        else:
+            kinds.append("line")
+            name = end["line"]
+            if not (isinstance(name, str) and name in filed):
+                out.append(f"its end on {name!r} is not on a line of this structure")
+                continue
+            length = filed[name].path.length
+            if not (_number(at) and -ON_LINE_M <= at <= length + ON_LINE_M):
+                out.append(f"its end at {at!r} m is off {name}, which is {length:.3f} m long")
+    if kinds == ["line", "line"]:
+        out.append("joins two lines: a bond has a living member at one end at least")
+    if kinds == ["living", "living"] and joins[0]["living"] == joins[1]["living"]:
+        out.append(f"joins {joins[0]['living']} to itself")
+    return out
+
+
+def _bond_faults(s: Structure, bond: dict, known: dict, filed: dict) -> list[str]:
+    """What is wrong with one bond, each fault in words without its id."""
+    out = _joins_faults(s, bond, known, filed)
+    for key, words in (("how", HOWS), ("held_by", HELD_BY), ("bark", BARKS)):
+        if bond.get(key) not in words:
+            out.append(f"{key} {bond.get(key)!r} is not one of the plant library's words {words}")
+    plan, years = bond.get("plan"), phase_years(s)
+    if not isinstance(plan, list) or not plan or not all(isinstance(step, dict) for step in plan):
+        return out + ["its plan is a list of steps, each a state and the phase it is reached by"]
+    last_year, last_rung = None, -1
+    for n, step in enumerate(plan):
+        state, by = step.get("state"), step.get("by")
+        if state not in PLAN_STATES:
+            out.append(f"its plan's state {state!r} is not one of {PLAN_STATES}")
+            continue
+        if state == "tested":
+            test = step.get("test")
+            if not (isinstance(test, dict) and isinstance(test.get("what"), str) and test["what"].strip()):
+                out.append(f"its plan has it tested by {by} and names no test: a tested step says what the test is to be (test: {{\"what\": ...}})")
+        if by not in years:
+            out.append(f"its plan has {state} by {by!r}, which is not a phase of this structure")
+            continue
+        if last_year is not None and years[by] < last_year:
+            out.append(f"its plan's phases are out of order: {state} by {by} (year {years[by]}) after a step due by year {last_year}")
+        rung = PLAN_STATES.index(state)
+        if state == "parted" and n != len(plan) - 1:
+            out.append("its plan goes on after parted")
+        elif state != "parted" and rung <= last_rung:
+            out.append(f"its plan goes back down, or stays on, the ladder {PLAN_STATES[:4]}: {state} after {PLAN_STATES[last_rung]}")
+        last_year, last_rung = max(years[by], last_year if last_year is not None else years[by]), max(rung, last_rung)
+    return out
+
+
+def stock_diameter_mm(s: Structure, member: dict) -> float | None:
+    """How thick a living member's plant is when it goes in, or nothing where its stock does not say."""
+    plant = next((p for p in s.plants if isinstance(p, dict) and p.get("id") == member.get("plant")), None)
+    stock = plant.get("stock") if plant else None
+    d = stock.get("diameter_mm") if isinstance(stock, dict) else None
+    return d if _number(d) and d > 0 else None
+
+
+def _stem(s: Structure, member: dict):
+    """A function from a distance along a living member and a thickness (mm) to its centre there and the way it runs, and how far it runs.
+
+    Along a line the bark is held `gap_m` off the face it lies on, so a thicker stem's centre
+    is further out from that face. Along a cable the stem's centre is the cable's.
+    """
+    filed = {m.id: as_filed(m) for m in s.lines if m.id == member.get("along")}
+    wrong, kind, length = _run_faults(s, member, filed)
+    if wrong:
+        raise StructureError(f"{member.get('id')}: " + "; ".join(wrong))
+    start = min(max(member["from_m"], 0.0), length)
+    run = (length if member.get("to_m") is None else min(max(member["to_m"], 0.0), length)) - start
+    if kind == "lines":
+        m = filed[member["along"]]
+        way, sign = SIDES[member["side"]]
+        face = (m.depth if way == "depth" else m.width) / 2.0 + member["gap_m"]
+
+        def at(a: float, diameter_mm: float):
+            st = m.path.station_at(start + min(max(a, 0.0), run))
+            off = sign * (face + diameter_mm / 2000.0)
+            return tuple(p + q * off for p, q in zip(st.point, st.depth_axis if way == "depth" else st.width_axis)), st.tangent
+
+        return at, run
+    cable = next(c for c in s.cables if isinstance(c, dict) and c.get("id") == member["along"])
+    points = cable_points(s, cable, s.sample_spacing_m / 10.0)
+    along = [0.0]
+    for p, q in zip(points, points[1:]):
+        along.append(along[-1] + math.dist(p, q))
+
+    def at(a: float, diameter_mm: float):
+        d = start + min(max(a, 0.0), run)
+        i = min(max(bisect.bisect_right(along, d) - 1, 0), len(points) - 2)
+        f = (d - along[i]) / (along[i + 1] - along[i]) if along[i + 1] > along[i] else 0.0
+        return tuple(p + (q - p) * f for p, q in zip(points[i], points[i + 1])), unit(tuple(q - p for p, q in zip(points[i], points[i + 1])))
+
+    return at, run
+
+
+def stem_points(s: Structure, member: dict, diameter_mm: float | None = None, spacing: float | None = None) -> list:
+    """Where a living member runs, start to end, at most `spacing` apart (the structure's own where none is given): each (distance along it, centre, the way it runs).
+
+    For a stem `diameter_mm` thick: where none is given, the plant's stock, and where that has
+    none, no thickness at all, which is the line its bark is tied along. Refused, in words, for
+    a member whose run does not hold together.
+    """
+    at, run = _stem(s, member)
+    d = (stock_diameter_mm(s, member) or 0.0) if diameter_mm is None else diameter_mm
+    spacing = s.sample_spacing_m if spacing is None else spacing
+    count = max(1, math.ceil(run / spacing * (1 - 1e-6)))
+    return [(run * j / count, *at(run * j / count, d)) for j in range(count + 1)]
+
+
+def _circle_radius(a, b, c) -> float:
+    """The radius of the circle through three points: endless where they are in a line."""
+    ab, ac = tuple(q - p for p, q in zip(a, b)), tuple(q - p for p, q in zip(a, c))
+    twice_area = math.sqrt(sum(v * v for v in (ab[1] * ac[2] - ab[2] * ac[1], ab[2] * ac[0] - ab[0] * ac[2], ab[0] * ac[1] - ab[1] * ac[0])))
+    return math.inf if twice_area < 1e-15 else math.dist(a, b) * math.dist(b, c) * math.dist(c, a) / (2.0 * twice_area)
+
+
+def _bend_and_length(s: Structure, member: dict) -> tuple[float | None, float | None, float]:
+    """The tightest bend on a living member's run (a radius, None where straight), where it is, and the stem's own length, at the stock's thickness."""
+    points = stem_points(s, member, spacing=BEND_STEP_M)
+    k = min(BEND_SPAN, (len(points) - 1) // 2)
+    tightest, where = math.inf, None
+    for i in range(k, len(points) - k) if k else ():
+        r = _circle_radius(points[i - k][1], points[i][1], points[i + k][1])
+        if r < tightest:
+            tightest, where = r, points[i][0]
+    length = sum(math.dist(p[1], q[1]) for p, q in zip(points, points[1:]))
+    return (None, None, length) if tightest > STRAIGHT_M else (tightest, where, length)
+
+
+def living_record(s: Structure, member: dict) -> dict:
+    """One living member as structure.json holds it: what defines it, then its run worked out. One that does not hold together is written with nothing worked out."""
+    try:
+        points = stem_points(s, member)
+        tightest, where, length = _bend_and_length(s, member)
+    except StructureError:
+        return {**member, **{key: None for key in LIVING_DERIVED}}
+    return {
+        **member,
+        "points_m": [[round(c, 4) + 0.0 for c in p] for _, p, _ in points],
+        "length_m": round(length, 4),
+        "centre_at_mm": stock_diameter_mm(s, member),
+        "tightest_bend_m": None if tightest is None else round(tightest, 3),
+        "tightest_bend_at_m": None if where is None else round(where, 3),
+    }
+
+
+def off_section(point, st, line: Member) -> float:
+    """How far a point is outside a timber's section at one of its stations: below nothing where it is inside."""
+    u = tuple(p - q for p, q in zip(point, st.point))
+    a = abs(sum(x * y for x, y in zip(u, st.width_axis))) - line.width / 2.0
+    b = abs(sum(x * y for x, y in zip(u, st.depth_axis))) - line.depth / 2.0
+    return max(a, b) if a <= 0 and b <= 0 else math.hypot(max(a, 0.0), max(b, 0.0))
+
+
+def bond_ends(s: Structure, bond: dict) -> list:
+    """Each end of a bond: its `point` (a stem's centre at its stock's thickness, a line's centre line), the way it runs there (`tangent`), and its `member` and `diameter_mm`, or its `line` and `station`."""
+    known, filed = things(s), {m.id: as_filed(m) for m in s.lines}
+    wrong = _joins_faults(s, bond, known, filed)
+    if wrong:
+        raise StructureError(f"{bond.get('id')}: " + "; ".join(wrong))
+    out = []
+    for end in bond["joins"]:
+        if "living" in end:
+            member = known[end["living"]][1]
+            d = stock_diameter_mm(s, member)
+            point, tangent = _stem(s, member)[0](end["at_m"], d or 0.0)
+            out.append({"point": point, "tangent": tangent, "member": member, "diameter_mm": d})
+        else:
+            st = filed[end["line"]].path.station_at(end["at_m"])
+            out.append({"point": st.point, "tangent": st.tangent, "line": filed[end["line"]], "station": st})
+    return out
+
+
+def bond_record(s: Structure, bond: dict) -> dict:
+    """One bond as structure.json holds it: what defines it, then where its ends are, the gap between them as they go in, and the angle they cross at."""
+    try:
+        ends = bond_ends(s, bond)
+    except StructureError:
+        return {**bond, "ends_m": None, "gap_mm": None, "gap_unknown": "the bond does not hold together", "angle_deg": None}
+    stems = [end for end in ends if "member" in end]
+    bare = [end["member"].get("plant") for end in stems if end["diameter_mm"] is None]
+    gap, unknown = None, None
+    if bare:
+        unknown = f"{' and '.join(dict.fromkeys(bare))} {'have' if len(set(bare)) > 1 else 'has'} no stock diameter, so the gap at the thickness they go in is not known"
+    elif len(stems) == 2:
+        gap = math.dist(ends[0]["point"], ends[1]["point"]) - (stems[0]["diameter_mm"] + stems[1]["diameter_mm"]) / 2000.0
+    else:
+        line = next(end for end in ends if "line" in end)
+        gap = off_section(stems[0]["point"], line["station"], line["line"]) - stems[0]["diameter_mm"] / 2000.0
+    cos = abs(sum(a * b for a, b in zip(ends[0]["tangent"], ends[1]["tangent"])))
+    return {
+        **bond,
+        "ends_m": [[round(c, 4) + 0.0 for c in end["point"]] for end in ends],
+        "gap_mm": None if gap is None else round(gap * 1000.0, 1) + 0.0,
+        "gap_unknown": unknown,
+        "angle_deg": round(math.degrees(math.acos(min(1.0, cos))), 2) + 0.0,
+    }
 
 
 def _colours_wrong(colours) -> bool:
@@ -715,10 +1108,14 @@ def write(s: Structure, folder, replace: bool = False, sound: bool = True) -> di
         "standing": s.standing,
         "timber": {"file": TIMBER_FILE, "lines": len(s.lines), "sample_spacing_m": s.sample_spacing_m, "sha256": hashlib.sha256(timber).hexdigest()},
         "site": s.site,
-        **{kind: getattr(s, kind) for kind in KINDS},
+        **{kind: getattr(s, kind) for kind in KINDS if kind not in LATER_KINDS or getattr(s, kind)},
         "cables": [cable_record(s, cable) if isinstance(cable, dict) else cable for cable in s.cables],
         "dressing": s.dressing,
     }
+    if s.living_members:
+        record["living_members"] = [living_record(s, member) if isinstance(member, dict) else member for member in s.living_members]
+    if s.bonds:
+        record["bonds"] = [bond_record(s, bond) if isinstance(bond, dict) else bond for bond in s.bonds]
     # Each file is written beside itself and then put in place whole, so that whoever is reading a
     # working copy while it is written sees the old file or the new one and never half of one.
     for name, content in ((TIMBER_FILE, timber), (STRUCTURE_FILE, (json.dumps(record, indent=1) + "\n").encode("utf-8"))):
@@ -747,6 +1144,9 @@ def read(folder, sound: bool = True) -> Structure:
     lines, exact = lines_from(json.loads(timber.decode("utf-8")))
     if isinstance(record.get("cables"), list):  # in memory a cable holds only what defines it: its points are worked out from the lines
         record["cables"] = [{k: v for k, v in cable.items() if k not in CABLE_DERIVED} if isinstance(cable, dict) else cable for cable in record["cables"]]
+    for kind, derived in (("living_members", LIVING_DERIVED), ("bonds", BOND_DERIVED)):  # and so are a living member's run and a bond's ends
+        if isinstance(record.get(kind), list):
+            record[kind] = [{k: v for k, v in thing.items() if k not in derived} if isinstance(thing, dict) else thing for thing in record[kind]]
     s = Structure(
         name=record["name"],
         lines=lines,

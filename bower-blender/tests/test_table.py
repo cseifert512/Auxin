@@ -6,6 +6,7 @@ Needs no Blender. The figures in the book used here are made up for these tests.
 """
 from __future__ import annotations
 
+import json
 import math
 import sys
 import tempfile
@@ -17,14 +18,14 @@ sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from bower import book as books  # noqa: E402
-from bower import making, structure, table  # noqa: E402
+from bower import making, room, structure, table  # noqa: E402
 from bower import notes as N  # noqa: E402
 from bower.book import BookError  # noqa: E402
 from bower.centreline import Anchor, BezierPath, arc_path, cross, dot, norm, sub, unit  # noqa: E402
 from bower.member import Member  # noqa: E402
 from bower.structure import Structure, StructureError  # noqa: E402
 from bower.table import TableError  # noqa: E402
-from test_structure import _twisted, small  # noqa: E402
+from test_structure import _twisted, crossed, small  # noqa: E402
 
 
 def _figure(value, status="guess", source="made up for a test", read=False) -> dict:
@@ -243,6 +244,92 @@ def test_a_working_copy_may_be_unsound_and_a_frozen_one_may_not():
         kept = structure.read(frozen)
         assert kept.name == "posts-2" and kept.made["table"]["begun_from"] == "two-posts" and "frozen" in kept.made["table"]
         _refused(lambda: table.freeze(working, frozen), "is already there")
+
+
+def _room(s: Structure) -> dict:
+    """What the room check says of each living member and bond, by id: (says, the note)."""
+    checks, notes, paint = room.check(s)
+    assert paint == {} and checks[0]["id"] == room.CHECK
+    return {n["about"][0]: (n["says"], n) for n in notes}
+
+
+def test_room_for_a_stem_at_the_thickness_it_is_to_reach():
+    s = crossed()
+    said = _room(s)
+    assert said["LM.A"][0] == said["LM.B"][0] == "fine" and "BD.1" in said["LM.A"][1]["text"]  # on the lattice's face, clear over the lap; meeting only where bonded
+    s.bonds = []
+    said = _room(s)
+    assert said["LM.A"][0] == "no" and said["LM.A"][1]["figures"]["meets"][0]["with"] == "LM.B"
+    assert abs(said["LM.A"][1]["figures"]["meets"][0]["into_mm"] - 50.0) < 1.0  # 80 mm stems whose centres are 30 mm apart
+    s = crossed()
+    s.living_members[0]["side"] = "width+"  # on a side face it meets the rib that crosses
+    said = _room(s)
+    assert said["LM.A"][0] == "no" and [m["with"] for m in said["LM.A"][1]["figures"]["meets"]] == ["R.B"]
+    assert said["LM.A"][1]["moves"][0]["do"] == "retrain" and "flush, one-layer lattice" in said["LM.A"][1]["moves"][0]["words"]
+    s = crossed()
+    s.cables.append({"id": "R.A.c1", "kind": "along", "line": "R.A", "from_m": 0.5, "to_m": 1.5, "side": "depth-", "off_m": 0.05, "diameter_mm": 4, "standing": {"status": "guess", "source": "a test"}})
+    said = _room(s)  # a cable on the face the stem lies on: the stem's 80 mm comes out past the cable's centre
+    assert said["LM.A"][0] == "no" and said["LM.A"][1]["figures"]["meets"][0]["with"] == "R.A.c1"
+    s.cables[0]["side"] = "depth+"
+    assert _room(s)["LM.A"][0] == "fine"  # on the other face it is no matter
+    s = crossed()
+    s.living_members[1]["gap_m"] = 0.0
+    said = _room(s)
+    assert said["BD.1"][0] == "no" and "30 mm into each other" in said["BD.1"][1]["text"]
+    s = crossed()
+    s.living_members[0]["counts"] = None
+    assert _room(s)["LM.A"][0] == "unknown"
+
+
+def test_a_trained_tree_is_put_at_the_table_and_its_bond_follows_its_rib():
+    from bower import record as R
+
+    with tempfile.TemporaryDirectory() as tmp:
+        s = crossed()
+        bare = replace(s, name="ribs", plants=[], phases=[], living_members=[], bonds=[])
+        frozen = Path(tmp) / "frozen" / "ribs"
+        structure.write(bare, frozen)
+        working = Path(tmp) / "working" / "willows"
+        table.start(frozen, working)
+        for phase_id, year in (("y0", 0), ("y10", 10), ("y5", 5), ("y3", 3)):
+            table.phase(working, phase_id, year, f"Year {year}")
+        assert [p["id"] for p in table.read(working).phases] == ["y0", "y3", "y5", "y10"]  # each put where its year puts it
+        for plant in s.plants:  # planted before it is trained: told, not refused
+            table.plant(working, plant["id"], plant["taxon"], plant["bed"], "-", stock={k: v for k, v in plant["stock"].items() if k != "standing"}, cut="not_cut")
+        assert any("at least one thing to climb" in fault for fault in structure.faults(table.read(working)))
+        _refused(lambda: table.train(working, "LM.A", "PL.A", "R.A", to_m=3.9), "runs off the end of R.A", error=TableError)
+        for member in s.living_members:
+            table.train(working, member["id"], member["plant"], member["along"], side=member["side"], gap_m=member["gap_m"], tie_every_m=0.5, counts=(80, "y10"))
+        ends = [{"living": "LM.A", "at_m": s.bonds[0]["joins"][0]["at_m"]}, {"living": "LM.B", "at_m": s.bonds[0]["joins"][1]["at_m"]}]
+        plan = [{"state": "held", "by": "y0"}, {"state": "grown_over", "by": "y5"}, {"state": "tested", "by": "y10"}]
+        _refused(lambda: table.bond(working, "BD.1", ends, "crossed", "tied", "left", plan), "names no test", error=TableError)
+        plan[2]["test"] = {"what": "pulled apart square to the face"}
+        table.bond(working, "BD.1", ends, "crossed", "tied", "left", plan)
+        assert structure.faults(table.read(working)) == []
+
+        def filed():
+            return json.loads((working / structure.STRUCTURE_FILE).read_text(encoding="utf-8"))
+
+        before, files = filed(), [(working / name).read_bytes() for name in (structure.STRUCTURE_FILE, structure.TIMBER_FILE)]
+        assert before["bonds"][0]["gap_mm"] == 0.0
+        table.nudge(working, "R.A", -1, (0.0, 0.0, 0.2))  # the top of one rib lifted: its stem and the bond's end on it go with it
+        after = filed()
+        assert after["living_members"][0]["points_m"] != before["living_members"][0]["points_m"] and after["living_members"][1] == before["living_members"][1]
+        assert math.dist(after["bonds"][0]["ends_m"][0], before["bonds"][0]["ends_m"][0]) > 0.01 and after["bonds"][0]["ends_m"][1] == before["bonds"][0]["ends_m"][1]
+        assert after["bonds"][0]["gap_mm"] > 1.0 and after["bonds"][0]["angle_deg"] != before["bonds"][0]["angle_deg"]
+        table.back(working)
+        assert [(working / name).read_bytes() for name in (structure.STRUCTURE_FILE, structure.TIMBER_FILE)] == files
+        table.take(working, "bonds", "BD.1")
+        assert table.read(working).bonds == [] and table.back(working) == ["BD.1"] and table.read(working).bonds[0]["id"] == "BD.1"
+        found = table.look(working, a_book(), registry={})
+        assert found["checks"][-2]["id"] == room.CHECK and found["checks"][-2]["stems"]["fine"] == 2 and "2 fine" in table.in_words(found)
+        line = {"on": "2026-04-01", "about": "BD.1", "state": "held", "by": "seen"}
+        table.record(working, line)
+        _refused(lambda: table.record(working, {"on": "2027-04-01", "about": "BD.1", "state": "tested", "by": "seen"}), "tested names its test", error=TableError)
+        kept = Path(tmp) / "frozen" / "willows-1"
+        table.freeze(working, kept)
+        assert R.read(kept, structure.read(kept)) == [line]  # the frozen copy carries the record as it stood
+        _refused(lambda: R.add(kept, dict(line, on="2027-04-01")), "is a frozen copy", error=R.RecordError)
 
 
 if __name__ == "__main__":

@@ -690,7 +690,7 @@ def _lines(text: str, width: int = 46) -> list:
 
 def _tally(check: dict) -> str:
     """How many things a check found fine, costly, impossible or could not say, from whichever tally it gives."""
-    for key in ("lines", "plants", "faults"):
+    for key in ("lines", "plants", "stems", "faults"):
         counts = check.get(key)
         if isinstance(counts, dict):
             return ", ".join(f"{count} {word}" for word, count in counts.items() if count) or "nothing to say"

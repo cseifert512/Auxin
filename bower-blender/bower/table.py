@@ -24,8 +24,11 @@ Three things are kept true by every move, because they follow from what a thing 
                           more than the line's new direction asks
 
 A cable is said in terms of the timber it is fixed to (bower/structure.py), so a moved line
-takes its cables with it and nothing more need be done for them. A plant is given what it
-climbs by name, and is not moved by anything.
+takes its cables with it and nothing more need be done for them. So is a living member, and a
+bond is said in terms of the members it joins, so a moved line takes its stems and their bonds
+with it too: their runs, ends, gaps and angles are worked out again on every write. A plant is
+given what it climbs by name, and is not moved by anything. A tree trained along a line is not
+yet trained along the line's copies.
 
 A working copy may be unsound for a while. What does not hold together is told as notes, like
 any other answer, and is refused only when the copy is frozen (`freeze`). A move that is wrong
@@ -41,8 +44,13 @@ Pure Python (no bpy).
     python -m bower.table nudge <working folder> <line> <anchor> <dx> <dy> <dz>
     python -m bower.table string <working folder> <line> [--side= --off= --diameter= --from= --to= --id=]
     python -m bower.table unstring <working folder> <cable>
-    python -m bower.table plant <working folder> <plant id> <taxon> <bed> <climbs,comma,separated>
+    python -m bower.table plant <working folder> <plant id> <taxon> <bed> <climbs,comma,separated or -> [--stock-diameter= --stock-length= --stock-age= --cut=]
     python -m bower.table unplant <working folder> <plant id>
+    python -m bower.table phase <working folder> <phase id> <year> <name>
+    python -m bower.table train <working folder> <member id> <plant> <line or cable> [--from= --to= --side= --gap= --after= --tie= --counts=<mm>@<phase>]
+    python -m bower.table bond <working folder> <bond id> <member>@<at_m> <member or line:<line>>@<at_m> --how= --held= --bark= --plan=<state>@<phase>,... [--test=<what>]
+    python -m bower.table untrain|unbond|unphase <working folder> <id>
+    python -m bower.table record <working folder> '<json line>'      add what happened to the record (bower/record.py)
     python -m bower.table back <working folder>          take the last change back
     python -m bower.table freeze <working folder> <new frozen folder>
 """
@@ -51,6 +59,7 @@ from __future__ import annotations
 import copy
 import json
 import math
+import shutil
 import sys
 import time
 from dataclasses import replace as _replace
@@ -59,6 +68,8 @@ from pathlib import Path
 
 from . import making
 from . import notes as N
+from . import record as R
+from . import room
 from . import structure
 from . import voices
 from .book import Book, read as read_book
@@ -108,14 +119,17 @@ def start(frozen, working, replace: bool = False) -> Structure:
 def freeze(working, frozen) -> Structure:
     """Freeze the working copy as a new structure. Refused, in words, while anything in it does not hold together.
 
-    Only the structure is frozen: notes, voices' answers and the journal are about the working
-    copy and stay with it.
+    Only the structure is frozen, with its record as it stands: notes, voices' answers and the
+    journal are about the working copy and stay with it.
     """
     frozen = Path(frozen)
     s = read(working)
+    R.read(working, s)  # a record that does not hold together is not frozen
     at_table = {key: value for key, value in s.made.get("table", {}).items() if key != "copies"}
     s = _replace(s, name=frozen.name, made={**s.made, "table": {**at_table, "frozen": _now()}})
     structure.write(s, frozen)
+    if (Path(working) / R.RECORD_FILE).exists():
+        shutil.copyfile(Path(working) / R.RECORD_FILE, frozen / R.RECORD_FILE)
     return s
 
 
@@ -141,6 +155,8 @@ def look(folder, book: Book | None = None, ask: bool = True, registry: dict | No
     if ask:
         voices.ask(folder, registry, s, timeout_s)
     checks, found, paint = making.check(s, book or book_of_making())
+    more_checks, more_found, _ = room.check(s)
+    checks, found = checks + more_checks, found + more_found
     known, faults = structure.things(s), structure.faults(s)
     for fault in faults:
         about = fault.split(":", 1)[0]
@@ -192,7 +208,7 @@ def in_words(found: dict) -> str:
     """Notes as lines of plain text, most pressing first."""
     out = []
     for check in found["checks"]:
-        counts = next((check[key] for key in ("lines", "plants", "faults") if isinstance(check.get(key), dict)), None)  # a check counts lines, plants or faults
+        counts = next((check[key] for key in ("lines", "plants", "stems", "faults") if isinstance(check.get(key), dict)), None)  # a check counts lines, plants or faults
         if counts is not None:
             tally = ", ".join(f"{n} {word}" for word, n in counts.items() if n)
         elif isinstance(check.get("faults"), int):
@@ -359,7 +375,7 @@ def back(folder, by: str = "agent") -> list:
     pairs = last["copies"]["was"] if "copies" in last else None
     if "copies" in last and pairs is None:  # there were no pairs kept before the change
         s.made.get("table", {}).pop("copies", None)
-    undo = {"by": by, "did": "back", **{key: last[key] for key in ("line", "cable", "plant") if key in last}}
+    undo = {"by": by, "did": "back", **{key: last[key] for key in ("line", "cable", "plant", "thing") if key in last}}
     changed = _put(folder, s, {i: _path(curves["was"]) for i, curves in last.get("lines", {}).items()}, undo, things, pairs)
     kept = [json.dumps(e, separators=(",", ":")) for e in entries[:-1]]  # the change and its taking back both leave the journal
     (Path(folder) / JOURNAL_FILE).write_bytes(("\n".join(kept) + ("\n" if kept else "")).encode("utf-8"))
@@ -610,21 +626,35 @@ def unstring(folder, cable_id: str, by: str = "hand") -> list:
     return _put(folder, s, {}, {"by": by, "did": "unstring", "cable": cable_id}, {i: ("cables", None, None) for i in gone}, pairs)
 
 
-def plant(folder, plant_id: str, taxon: str, bed: str, climbs, by: str = "hand", note: str | None = None) -> list:
+def plant(folder, plant_id: str, taxon: str, bed: str, climbs, by: str = "hand", note: str | None = None, stock: dict | None = None, cut: str | None = None) -> list:
     """Plant a plant in a bed, or change one, and say what it is given to climb, in order from the ground.
 
     `taxon` is the plant library's id for it and is not checked here. `climbs` is cables, or
-    lines where it is to climb the timber itself, as a list or as one string split by commas.
+    lines where it is to climb the timber itself, as a list or as one string split by commas
+    ("-" for nothing, for a tree that is trained as a living member). `stock` is what goes in
+    the ground (diameter_mm, length_m, age_years): where it has no standing it is given by
+    whoever put it. `cut` is how it is to be cut, in the plant library's words.
     """
     s = read(folder)
-    climbs = [step.strip() for step in climbs.split(",") if step.strip()] if isinstance(climbs, str) else list(climbs)
+    climbs = [step.strip() for step in climbs.split(",") if step.strip() and step.strip() != "-"] if isinstance(climbs, str) else list(climbs)
     known = structure.things(s)
     if plant_id in known and known[plant_id][0] != "plants":
         raise TableError(f"{plant_id!r} is already the name of something in {s.name} that is not a plant")
     thing = {"id": plant_id, "taxon": taxon, "bed": bed, "climbs": climbs}
+    if stock is not None:
+        thing["stock"] = {"diameter_mm": None, "length_m": None, "age_years": None, **stock}
+        thing["stock"].setdefault("standing", {"status": "given", "source": f"a buying decision, given at the table by {by}"})
+    if cut is not None:
+        thing["cut"] = cut
     if note:
         thing["note"] = note
-    return _put(folder, s, {}, {"by": by, "did": "plant", "plant": plant_id}, {plant_id: ("plants", thing, None)}, own={plant_id})
+    own = {plant_id}
+    if not climbs:  # a tree to be trained is planted before its living members are drawn: told until then, not refused
+        wrong = [f"{plant_id}: {fault}" for fault in structure._plant_faults(thing)] + ([] if known.get(bed, ("",))[0] == "beds" else [f"{plant_id}: its bed {bed!r} is not a bed of {s.name}"])
+        if wrong or not taxon:
+            raise TableError("; ".join(wrong) or f"{plant_id}: a plant has a taxon, the plant library's id for it")
+        own = set()
+    return _put(folder, s, {}, {"by": by, "did": "plant", "plant": plant_id}, {plant_id: ("plants", thing, None)}, own=own)
 
 
 def unplant(folder, plant_id: str, by: str = "hand") -> list:
@@ -633,6 +663,102 @@ def unplant(folder, plant_id: str, by: str = "hand") -> list:
     if not any(isinstance(p, dict) and p.get("id") == plant_id for p in s.plants):
         raise TableError(f"{plant_id!r} is not a plant of {s.name}")
     return _put(folder, s, {}, {"by": by, "did": "unplant", "plant": plant_id}, {plant_id: ("plants", None, None)})
+
+
+# --- living members, bonds, phases and the record -----------------------------------------
+
+LIVING_FIELDS = ("from_m", "to_m", "side", "gap_m", "after", "tie_every_m", "counts", "note")  # what a living member may be given
+
+
+def _new_or_same(s: Structure, thing_id: str, kind: str) -> None:
+    known = structure.things(s)
+    if thing_id in known and known[thing_id][0] != kind:
+        raise TableError(f"{thing_id!r} is already the name of something in {s.name} that is not one of its {kind.replace('_', ' ')}")
+
+
+def train(folder, member_id: str, plant_id: str, along: str, by: str = "hand", **fields) -> list:
+    """Train a plant along a line or a cable as a living member, or change one.
+
+    Where nothing is said it runs the whole of what it follows, lying on the depth+ face of a
+    line with no gap. `counts` given as (diameter_mm, phase) is a target given by whoever gave
+    it, and says that nobody has sized it.
+    """
+    s = read(folder)
+    wrong = sorted(set(fields) - set(LIVING_FIELDS))
+    if wrong:
+        raise TableError(f"a living member is given {', '.join(LIVING_FIELDS)}, not {', '.join(wrong)}")
+    _new_or_same(s, member_id, "living_members")
+    on_line = along in {m.id for m in s.lines}
+    member = {"id": member_id, "plant": plant_id, "along": along, "from_m": 0.0, "to_m": None, "side": "depth+" if on_line else None, "gap_m": 0.0 if on_line else None, "after": None, "tie_every_m": None, "counts": None}
+    member.update({key: value for key, value in fields.items() if key != "note"})
+    if isinstance(member["counts"], (tuple, list)):
+        diameter, phase = member["counts"]
+        member["counts"] = {"diameter_mm": diameter, "by": phase, "standing": {"status": "given", "source": f"a target, given at the table by {by}; nobody has sized it"}}
+    if fields.get("note"):
+        member["note"] = fields["note"]
+    return _put(folder, s, {}, {"by": by, "did": "train", "thing": member_id}, {member_id: ("living_members", member, None)}, own={member_id})
+
+
+def bond(folder, bond_id: str, ends, how: str, held_by: str, bark: str, plan, by: str = "hand", note: str | None = None) -> list:
+    """Put a bond between two living members, or a living member and a line, or change one.
+
+    `ends` is two of {"living": member, "at_m": ...} or {"line": line, "at_m": ...}; `plan` is
+    its steps, each {"state": ..., "by": phase}, a tested step with its {"test": {"what": ...}}.
+    """
+    s = read(folder)
+    _new_or_same(s, bond_id, "bonds")
+    thing = {"id": bond_id, "joins": [dict(end) for end in ends], "how": how, "held_by": held_by, "bark": bark, "plan": [dict(step) for step in plan]}
+    if note:
+        thing["note"] = note
+    return _put(folder, s, {}, {"by": by, "did": "bond", "thing": bond_id}, {bond_id: ("bonds", thing, None)}, own={bond_id})
+
+
+def phase(folder, phase_id: str, year: int, name: str, by: str = "hand") -> list:
+    """Add a phase where its year puts it, or change one where it is (a change that puts it out of order is told, as a fault)."""
+    s = read(folder)
+    _new_or_same(s, phase_id, "phases")
+    at = next((n for n, p in enumerate(s.phases) if isinstance(p, dict) and isinstance(p.get("year"), int) and p["year"] > year), len(s.phases))
+    return _put(folder, s, {}, {"by": by, "did": "phase", "thing": phase_id}, {phase_id: ("phases", {"id": phase_id, "name": name, "year": year}, at)}, own={phase_id})
+
+
+def take(folder, kind: str, thing_id: str, by: str = "hand") -> list:
+    """Take away a living member, a bond or a phase. Whatever named it is left as it is, and the notes say it names something that is not there."""
+    s = read(folder)
+    if kind not in ("living_members", "bonds", "phases") or not any(isinstance(x, dict) and x.get("id") == thing_id for x in getattr(s, kind)):
+        raise TableError(f"{thing_id!r} is not one of the {kind.replace('_', ' ')} of {s.name}")
+    return _put(folder, s, {}, {"by": by, "did": "take", "thing": thing_id}, {thing_id: (kind, None, None)})
+
+
+def record(folder, line: dict) -> dict:
+    """Add a line to the working copy's record of what happened. It does not change the design, and is not taken back."""
+    try:
+        return R.add(folder, line)
+    except R.RecordError as error:
+        raise TableError(str(error)) from None
+
+
+def _options(args: list, names: dict) -> dict:
+    if not all(a.startswith("--") and "=" in a for a in args):
+        raise TableError("options are given as --name=value")
+    given = dict(a[2:].split("=", 1) for a in args)
+    if set(given) - set(names):
+        raise TableError(f"takes --{', --'.join(names)}")
+    return {names[key]: value for key, value in given.items()}
+
+
+def _number_or_none(value: str):
+    """A number as typed: a whole one stays whole."""
+    if value in ("", "none", "null"):
+        return None
+    return int(value) if value.lstrip("-").isdigit() else float(value)
+
+
+def _end(text: str) -> dict:
+    """A bond's end as typed: member@at_m, or line:<line>@at_m."""
+    name, _, at = text.rpartition("@")
+    if not name:
+        raise TableError(f"a bond's end is <member>@<at_m> or line:<line>@<at_m>, not {text!r}")
+    return {"line": name[5:], "at_m": float(at)} if name.startswith("line:") else {"living": name, "at_m": float(at)}
 
 
 def watch(folder, every: float = 0.25, say=print) -> None:
@@ -671,9 +797,37 @@ if __name__ == "__main__":
         elif len(args) == 3 and args[0] in ("unstring", "unplant"):
             print("changed: " + ", ".join((unstring if args[0] == "unstring" else unplant)(args[1], args[2])))
             print(in_words(look(args[1])))
-        elif len(args) == 6 and args[0] == "plant":
-            print("changed: " + ", ".join(plant(args[1], args[2], args[3], args[4], args[5])))
+        elif len(args) >= 6 and args[0] == "plant":
+            given = _options(args[6:], {"stock-diameter": "diameter_mm", "stock-length": "length_m", "stock-age": "age_years", "cut": "cut"})
+            cut = given.pop("cut", None)
+            stock = {key: _number_or_none(value) for key, value in given.items()} or None
+            print("changed: " + ", ".join(plant(args[1], args[2], args[3], args[4], args[5], stock=stock, cut=cut)))
             print(in_words(look(args[1])))
+        elif len(args) == 5 and args[0] == "phase":
+            print("changed: " + ", ".join(phase(args[1], args[2], int(args[3]), args[4])))
+            print(in_words(look(args[1])))
+        elif len(args) >= 5 and args[0] == "train":
+            given = _options(args[5:], {"from": "from_m", "to": "to_m", "side": "side", "gap": "gap_m", "after": "after", "tie": "tie_every_m", "counts": "counts"})
+            fields = {key: (_number_or_none(value) if key in ("from_m", "to_m", "gap_m", "tie_every_m") else value) for key, value in given.items()}
+            if "counts" in fields:
+                diameter, _, by_phase = fields["counts"].partition("@")
+                fields["counts"] = (_number_or_none(diameter), by_phase)
+            print("changed: " + ", ".join(train(args[1], args[2], args[3], args[4], **fields)))
+            print(in_words(look(args[1])))
+        elif len(args) >= 5 and args[0] == "bond":
+            given = _options(args[5:], {"how": "how", "held": "held_by", "bark": "bark", "plan": "plan", "test": "test"})
+            steps = [dict(zip(("state", "by"), step.split("@", 1))) for step in given.get("plan", "").split(",") if step]
+            for step in steps:
+                if step.get("state") == "tested" and "test" in given:
+                    step["test"] = {"what": given["test"]}
+            print("changed: " + ", ".join(bond(args[1], args[2], [_end(args[3]), _end(args[4])], given.get("how"), given.get("held_by"), given.get("bark"), steps)))
+            print(in_words(look(args[1])))
+        elif len(args) == 3 and args[0] in ("untrain", "unbond", "unphase"):
+            kind = {"untrain": "living_members", "unbond": "bonds", "unphase": "phases"}[args[0]]
+            print("changed: " + ", ".join(take(args[1], kind, args[2])))
+            print(in_words(look(args[1])))
+        elif len(args) == 3 and args[0] == "record":
+            print(json.dumps(record(args[1], json.loads(args[2]))))
         elif len(args) == 2 and args[0] == "back":
             print("changed: " + ", ".join(back(args[1])))
             print(in_words(look(args[1])))
@@ -681,5 +835,5 @@ if __name__ == "__main__":
             print(json.dumps(structure.summary(freeze(args[1], args[2])), indent=1))
         else:
             sys.exit(__doc__[__doc__.index("    python -m") :])
-    except (StructureError, TableError, KeyboardInterrupt) as error:
+    except (StructureError, TableError, R.RecordError, json.JSONDecodeError, KeyboardInterrupt) as error:
         sys.exit(str(error))

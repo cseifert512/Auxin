@@ -509,6 +509,7 @@ python -m bower.table plant work/grove A.p1 wisteria-sinensis A.bed A.E.1.c1
 python -m bower.table unplant work/grove A.p1
 python -m bower.table unstring work/grove A.E.1.c1
 python -m bower.table back work/grove                       # take the last change back, whoever made it
+python -m bower.table phase work/grove y10 10 "Year 10"     # and the moves for a trained tree: see Trees trained along the timber
 python -m bower.table freeze work/grove ../releases/trial-grove-stop2
 ```
 
@@ -553,6 +554,95 @@ changed (`restring`) or a span put between two lines from the sidebar, only from
 watched; two changes made in the same instant can lose one of them, since nothing locks the
 folder; Blender's own undo has not been tried against it; what a note offers is words and
 numbers, not drawn.
+
+## Trees trained along the timber
+
+A structure folder can hold a tree trained along a rib, the joins meant between stems, and
+the times the design is looked at. Three kinds in `structure.json` say what is meant; what
+happens is kept apart, in `record.jsonl` beside it. The building side holds no plant figure:
+how fast a stem thickens, or whether two join, is the plant library's to say.
+
+```json
+"phases": [{"id": "y0", "name": "Planted", "year": 0}, {"id": "y10", "name": "Year 10", "year": 10}],
+"plants": [{"id": "PL.A", "taxon": "salix-alba", "bed": "bed.A", "climbs": [],
+            "stock": {"diameter_mm": 30, "length_m": 3.5, "age_years": 3, "standing": {...}}, "cut": "not_cut"}],
+"living_members": [{"id": "LM.A", "plant": "PL.A", "along": "R.A", "from_m": 0.0, "to_m": null,
+                    "side": "depth-", "gap_m": 0.0, "after": null, "tie_every_m": 0.5,
+                    "counts": {"diameter_mm": 80, "by": "y10", "standing": {...}}}],
+"bonds": [{"id": "BD.1", "joins": [{"living": "LM.A", "at_m": 2.5237}, {"living": "LM.B", "at_m": 2.5237}],
+           "how": "crossed", "held_by": "tied", "bark": "left",
+           "plan": [{"state": "held", "by": "y0"}, {"state": "grown_over", "by": "y5"},
+                    {"state": "tested", "by": "y10", "test": {"what": "..."}}]}]
+```
+
+- **A phase** is a name and a year, a count of growing seasons after planting. Phases are in
+  order of year, each year once.
+- **A plant** may say what goes in the ground (`stock`) and how it is to be cut (`cut`, in the
+  plant library's words: not_cut, pollarded, coppiced, pleached, clipped). Both are the
+  design's choices. A tree that is trained climbs nothing, so its `climbs` may be empty.
+- **A living member** is a stem as the plant is meant to grow it, said in terms of what it
+  follows, as a cable is: a line or a cable, from `from_m` to `to_m` along it. Along a line it
+  lies on one face (`side`) with `gap_m` clear between the face and its bark the day it goes
+  in, and as it thickens its bark stays there and its centre moves out. Along a cable it lies
+  on the cable. `after` is the member of the same plant it grows on from. `counts` is the
+  thickness it must reach before it counts as structure, by which phase, and who gave it.
+  Distances along a member are measured along what it follows from where the member starts.
+- **A bond** joins two living members, or a member and a line, each end a distance along it.
+  `how`, `held_by` and `bark` are the method in the plant library's words. `plan` climbs the
+  ladder planned, held, grown_over, tested, never back down it, by phases in order; parted can
+  only end it, and a tested step names its test.
+
+Worked out on every write, written beside each for a reader with no curves, and never read
+back: a member's `points_m` (its centre at the stock's thickness, `centre_at_mm`), `length_m`,
+and its tightest bend (`tightest_bend_m`, null where it runs straight) and where; a bond's
+`ends_m`, the gap between the two barks (or bark and timber) at the thickness they go in
+(`gap_mm`, null with `gap_unknown` saying why where a stock has no diameter) and the angle
+the two cross at (`angle_deg`). Because a stem is said along its line and a bond along its
+stems, a rib moved at the table takes its stems and their bonds with it, and their gaps and
+angles change with it.
+
+A structure is refused, in words, for a member that names a plant, a line or cable, an `after`
+member or a phase that is not there, or whose run goes off the end of its line; for a bond
+whose end is off its member, that does not have exactly two ends, or that joins two lines;
+for a plan out of order, going back down the ladder, with a word not on it, or tested with no
+test named; and for phases out of order or twice over.
+
+**Is there room for the stem?** The one question about a tree the building side answers
+alone (`bower/room.py`, a check at the table beside the checks on making): at the thickness
+each member is meant to reach, does it run into a timber, a cable, or another stem? Two stems
+bonded to each other are meant to meet at their bond and are not told of it there. On a
+flush, one-layer lattice a stem on the lattice's face (depth+ or depth-) runs clear over every
+lap, and one on a side face meets every rib that crosses. It also says where two stems to be
+joined would pass through each other on the day they go in.
+
+**The record** (`bower/record.py`): one line for each thing seen or measured, about a member
+(`diameter_mm` at `at_m`) or a bond (`state`), each with the day (`on`) and how it was known
+(`by`). Added to, never rewritten. A line that says tested and names no test (what, result,
+source) is refused, and so is merged_wood or shared_ring of a join nobody cut (`by` must be
+cut): those show only in a cut section. Freezing a working copy carries its record as it
+stood, and a frozen copy's record is not added to.
+
+At the table, as a designer would:
+
+```
+python -m bower.table phase work/w y5 5 "Year 5"
+python -m bower.table plant work/w PL.A salix-alba bed.A - --stock-diameter=30 --stock-length=3.5 --stock-age=3 --cut=not_cut
+python -m bower.table train work/w LM.A PL.A R.A --side=depth- --gap=0 --tie=0.5 --counts=80@y10
+python -m bower.table bond work/w BD.1 LM.A@2.5237 LM.B@2.5237 --how=crossed --held=tied --bark=left --plan=held@y0,grown_over@y5,tested@y10 --test="..."
+python -m bower.table untrain|unbond|unphase work/w <id>
+python -m bower.table record work/w '{"on": "2029-06-12", "about": "LM.A", "at_m": 1.2, "diameter_mm": 41, "by": "tape"}'
+```
+
+`../releases/crossed-willows-v1` was made this way: two lattice ribs that cross flush in one
+layer, each on a foot, two white willows in beds at their feet, one trained along the outer
+face of each rib, and a bond where they cross. The second stem stands its stock's 30 mm off
+its face so that it lies over the first where they cross, barks touching.
+
+Not there yet: what counts as structure in each phase is not worked out; the plants' voice
+does not yet ask the plant library how thick a stem will be or whether a join takes; a tree
+trained on a line in a module is not trained on the line's copies; a stem's gap is one figure
+for its whole run, so a stem cannot be bowed over another only where they cross; Blender
+does not draw stems or bonds.
 
 ## Regenerate the scene
 
@@ -614,10 +704,12 @@ python tests/survey_envelope_validity.py     # slower: random walks of edits
 
 `test_structure.py` is for the structure folder (`bower/structure.py`): one
 folder that says what a structure is, of any form, for drawing and checking
-to read. It also reads the lines of `../releases/six-bay-radial-v3`.
+to read, trained trees and their bonds and phases included, and the record
+beside it (`bower/record.py`). It also reads the lines of `../releases/six-bay-radial-v3`.
 
 `test_table.py` is for the table without Blender: the book of figures, the
-check on making, the moves and the notes. `test_cables.py` is for cables,
+check on making, the room for a stem, the moves (a trained tree's too, and its bond
+following its rib) and the notes. `test_cables.py` is for cables,
 plants and voices: where a cable's points fall, stringing one along a line and
 its copies, planting, taking either away and back, and how a voice that
 answers, fails, hangs or cannot be started is told. The Blender side is checked by
@@ -670,7 +762,9 @@ bower/ground.py                 the ground at a pier: root zones, footings, feed
 bower/blender_lines.py          writes the lines into Blender and measures them against the timber there
 bower/blender_ground.py         writes root zones, footings and hand-overs into Blender
 bower/snapshot.py               what a snapshot carries: centrelines, schedules, manifest
-bower/structure.py              a structure folder of any form: lines, places, feet, beds, plants, modules, views. Reads, writes, checks
+bower/structure.py              a structure folder of any form: lines, places, feet, beds, plants, modules, views, phases, living members, bonds. Reads, writes, checks
+bower/record.py                 a structure's record of what happened (record.jsonl): added to, never rewritten
+bower/room.py                   the check on whether there is room for each stem at the thickness it is to reach
 bower/book.py                   the figures a check rests on, each with its source and whether it was read
 bower/notes.py                  how a check speaks: fine, costs, no or unknown, about which lines, resting on which figures
 bower/making.py                 the check on whether our own line can make each rib: its bends, its twist, its length

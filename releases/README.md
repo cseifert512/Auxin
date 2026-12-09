@@ -17,6 +17,7 @@ snapshot under a new name.
 | `six-bay-radial-open-pier` | 2026-11-14 | A study, not a design that has been chosen: the room of `six-bay-radial-v1` with the ring that the lattice's legs stand on at each pier opened to 1.2 m, so that the plants at a pier stand further apart. It exists so that the drawings can show that room; its joints are as v1 cuts them. Every member is milled and closed; 18 laps do not come out clean. Made in a windowless Blender on `1788fd0` from the design the trial of it was grown on; not tagged. |
 | `six-bay-meadow-v1` | 2026-11-15 | The opened-pier room standing on sloping ground: a site that falls 1 in 25, with each pier's legs cut to that pier's own level (`foot_z_m`, 0 to 0.48 m below the highest pier), so no platform is levelled for it. Nothing above the feet has moved; seven hoops are long enough to gain a scarf (620 joints). From `design/six_bay_meadow.json`, source commit `45d6fd8`, tag `model/six-bay-meadow-v1`. For `bower-blender/studies/inhabited-room/`, where its site is. |
 | `six-bay-meadow-v2` | 2026-11-15 | The same room on the same sloping ground with slimmer arches, 180 by 300 mm in place of 260 by 400, so that they read as kin to the lattice they carry: the arches go from 45% of the timber to 30% (13.7 m3 in all, from 17.4). The same 620 joints, meshes closed, no collisions. A provisional section, not an engineered one. From `design/six_bay_meadow.json`, source commit `146c23a`, tag `model/six-bay-meadow-v2`. The inhabited-room study and its grown run use this one. |
+| `crossed-willows-v1` | 2026-12-08 | A structure folder, not an export of the room: an example of a tree trained along the timber (`bower-blender` README, "Trees trained along the timber"). Two lattice ribs, 80 by 220 mm, that cross flush in one layer, each on a foot; a white willow (`salix-alba`, 30 mm stock, 3.5 m long, three years old, not cut) in a bed at each foot, trained along the outer face of its rib to reach 80 mm by year 10, a target nobody has sized; phases y0, y3, y5 and y10; and one bond where the two stems cross, crossed, tied, bark left, planned held by y0, grown over by y5 and tested by y10. The ribs were drawn in Python and everything else put with the table's moves (`python -m bower.table`). Not a design anyone has chosen. |
 
 ## What a snapshot holds
 
@@ -28,6 +29,13 @@ snapshot under a new name.
 | `members.csv`, `joints.csv` | The schedules. |
 | `design.json` | The parameters the snapshot was generated from. |
 | `manifest.json` | Name, source commit, counts, the checks at export, and a hash of every file. |
+
+A structure folder (`bower-blender/bower/structure.py`) is frozen here too, by
+`python -m bower.table freeze`. It holds `structure.json`, which carries the hash of its
+timber, and `centrelines.json`, with each anchor's facing and each end's cut
+as well; and `record.jsonl`, what was seen or measured, where there is one.
+It has no `bower.blend`, `bower.glb` or manifest. Read it with
+`python -m bower.structure <folder>`.
 
 Everything is keyed by member ID (`R1.rib.ccw.03`, `R1.B2.arch.L`, ...). IDs
 are persistent, so work attached to a member carries over to a later snapshot.

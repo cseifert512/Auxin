@@ -1,0 +1,649 @@
+{
+ "schema": "bower.structure/1",
+ "name": "crossed-willows-v1",
+ "units": "m",
+ "axes": {
+  "up": "+Z",
+  "north": "+Y"
+ },
+ "made": {
+  "by": "two crossing ribs and their beds drawn in Python (no table move draws a line yet); then phased, planted, trained and bonded at the table (python -m bower.table)",
+  "note": "Rib sections are the lattice's (80 by 220 mm) with their depth square to the plane the two lie in, so the two lie flush in one layer and are lapped where they cross.",
+  "table": {
+   "begun_from": "crossed-willows-base",
+   "begun": "2026-12-09T05:53:39+00:00",
+   "frozen": "2026-12-09T05:53:52+00:00"
+  }
+ },
+ "standing": {
+  "status": "given",
+  "source": "an example of the kinds for a trained tree (living members, bonds, phases), drawn to show them; not a design anyone has chosen"
+ },
+ "timber": {
+  "file": "centrelines.json",
+  "lines": 2,
+  "sample_spacing_m": 0.1,
+  "sha256": "d988fe999033dd0564d33cfcdbf188dac4543ae4de269602b2162733e3c8c01f"
+ },
+ "site": {
+  "latitude_deg": null,
+  "ground": {
+   "type": "flat",
+   "level_m": 0.0
+  },
+  "soil": null,
+  "nearby": []
+ },
+ "places": [],
+ "feet": [
+  {
+   "id": "R.A.foot",
+   "line": "R.A",
+   "end": "start",
+   "at_m": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "detail": null
+  },
+  {
+   "id": "R.B.foot",
+   "line": "R.B",
+   "end": "start",
+   "at_m": [
+    2.4,
+    0.0,
+    0.0
+   ],
+   "detail": null
+  }
+ ],
+ "beds": [
+  {
+   "id": "bed.A",
+   "at_m": [
+    0.15,
+    -0.35,
+    0.0
+   ],
+   "radius_m": 0.3,
+   "depth_m": 0.6
+  },
+  {
+   "id": "bed.B",
+   "at_m": [
+    2.25,
+    -0.35,
+    0.0
+   ],
+   "radius_m": 0.3,
+   "depth_m": 0.6
+  }
+ ],
+ "cables": [],
+ "plants": [
+  {
+   "id": "PL.A",
+   "taxon": "salix-alba",
+   "bed": "bed.A",
+   "climbs": [],
+   "stock": {
+    "diameter_mm": 30,
+    "length_m": 3.5,
+    "age_years": 3,
+    "standing": {
+     "status": "given",
+     "source": "a buying decision, given at the table by hand"
+    }
+   },
+   "cut": "not_cut"
+  },
+  {
+   "id": "PL.B",
+   "taxon": "salix-alba",
+   "bed": "bed.B",
+   "climbs": [],
+   "stock": {
+    "diameter_mm": 30,
+    "length_m": 3.5,
+    "age_years": 3,
+    "standing": {
+     "status": "given",
+     "source": "a buying decision, given at the table by hand"
+    }
+   },
+   "cut": "not_cut"
+  }
+ ],
+ "modules": [],
+ "views": [
+  {
+   "id": "front",
+   "projection": "persp",
+   "location_m": [
+    1.2,
+    -7.0,
+    1.6
+   ],
+   "target_m": [
+    1.2,
+    0.0,
+    1.5
+   ],
+   "lens_mm": 35.0,
+   "season": "summer",
+   "year": 10
+  },
+  {
+   "id": "plan",
+   "projection": "ortho",
+   "location_m": [
+    1.2,
+    0.0,
+    20.0
+   ],
+   "target_m": [
+    1.2,
+    0.0,
+    0.0
+   ],
+   "ortho_scale_m": 5.0
+  }
+ ],
+ "phases": [
+  {
+   "id": "y0",
+   "name": "Planted",
+   "year": 0
+  },
+  {
+   "id": "y3",
+   "name": "Year 3",
+   "year": 3
+  },
+  {
+   "id": "y5",
+   "name": "Year 5",
+   "year": 5
+  },
+  {
+   "id": "y10",
+   "name": "Year 10",
+   "year": 10
+  }
+ ],
+ "living_members": [
+  {
+   "id": "LM.A",
+   "plant": "PL.A",
+   "along": "R.A",
+   "from_m": 0.0,
+   "to_m": null,
+   "side": "depth-",
+   "gap_m": 0,
+   "after": null,
+   "tie_every_m": 0.5,
+   "counts": {
+    "diameter_mm": 80,
+    "by": "y10",
+    "standing": {
+     "status": "given",
+     "source": "a target, given at the table by hand; nobody has sized it"
+    }
+   },
+   "points_m": [
+    [
+     0.0,
+     -0.125,
+     0.0
+    ],
+    [
+     0.0348,
+     -0.125,
+     0.0938
+    ],
+    [
+     0.0706,
+     -0.125,
+     0.1871
+    ],
+    [
+     0.1076,
+     -0.125,
+     0.28
+    ],
+    [
+     0.1456,
+     -0.125,
+     0.3725
+    ],
+    [
+     0.1847,
+     -0.125,
+     0.4645
+    ],
+    [
+     0.2249,
+     -0.125,
+     0.5561
+    ],
+    [
+     0.2662,
+     -0.125,
+     0.6472
+    ],
+    [
+     0.3086,
+     -0.125,
+     0.7378
+    ],
+    [
+     0.352,
+     -0.125,
+     0.8279
+    ],
+    [
+     0.3964,
+     -0.125,
+     0.9174
+    ],
+    [
+     0.442,
+     -0.125,
+     1.0065
+    ],
+    [
+     0.4885,
+     -0.125,
+     1.095
+    ],
+    [
+     0.5361,
+     -0.125,
+     1.1829
+    ],
+    [
+     0.5848,
+     -0.125,
+     1.2703
+    ],
+    [
+     0.6344,
+     -0.125,
+     1.3571
+    ],
+    [
+     0.6851,
+     -0.125,
+     1.4433
+    ],
+    [
+     0.7368,
+     -0.125,
+     1.5289
+    ],
+    [
+     0.7895,
+     -0.125,
+     1.6139
+    ],
+    [
+     0.8432,
+     -0.125,
+     1.6983
+    ],
+    [
+     0.8978,
+     -0.125,
+     1.782
+    ],
+    [
+     0.9535,
+     -0.125,
+     1.8651
+    ],
+    [
+     1.0101,
+     -0.125,
+     1.9475
+    ],
+    [
+     1.0677,
+     -0.125,
+     2.0292
+    ],
+    [
+     1.1263,
+     -0.125,
+     2.1103
+    ],
+    [
+     1.1858,
+     -0.125,
+     2.1907
+    ],
+    [
+     1.2462,
+     -0.125,
+     2.2703
+    ],
+    [
+     1.3076,
+     -0.125,
+     2.3493
+    ],
+    [
+     1.3699,
+     -0.125,
+     2.4275
+    ],
+    [
+     1.4331,
+     -0.125,
+     2.505
+    ],
+    [
+     1.4972,
+     -0.125,
+     2.5817
+    ],
+    [
+     1.5623,
+     -0.125,
+     2.6577
+    ],
+    [
+     1.6282,
+     -0.125,
+     2.7329
+    ],
+    [
+     1.695,
+     -0.125,
+     2.8073
+    ],
+    [
+     1.7626,
+     -0.125,
+     2.8809
+    ],
+    [
+     1.8311,
+     -0.125,
+     2.9538
+    ],
+    [
+     1.9005,
+     -0.125,
+     3.0258
+    ]
+   ],
+   "length_m": 3.6,
+   "centre_at_mm": 30,
+   "tightest_bend_m": 8.5,
+   "tightest_bend_at_m": 0.64
+  },
+  {
+   "id": "LM.B",
+   "plant": "PL.B",
+   "along": "R.B",
+   "from_m": 0.0,
+   "to_m": null,
+   "side": "depth-",
+   "gap_m": 0.03,
+   "after": null,
+   "tie_every_m": 0.5,
+   "counts": {
+    "diameter_mm": 80,
+    "by": "y10",
+    "standing": {
+     "status": "given",
+     "source": "a target, given at the table by hand; nobody has sized it"
+    }
+   },
+   "points_m": [
+    [
+     2.4,
+     -0.155,
+     0.0
+    ],
+    [
+     2.3652,
+     -0.155,
+     0.0938
+    ],
+    [
+     2.3294,
+     -0.155,
+     0.1871
+    ],
+    [
+     2.2924,
+     -0.155,
+     0.28
+    ],
+    [
+     2.2544,
+     -0.155,
+     0.3725
+    ],
+    [
+     2.2153,
+     -0.155,
+     0.4645
+    ],
+    [
+     2.1751,
+     -0.155,
+     0.5561
+    ],
+    [
+     2.1338,
+     -0.155,
+     0.6472
+    ],
+    [
+     2.0914,
+     -0.155,
+     0.7378
+    ],
+    [
+     2.048,
+     -0.155,
+     0.8279
+    ],
+    [
+     2.0036,
+     -0.155,
+     0.9174
+    ],
+    [
+     1.958,
+     -0.155,
+     1.0065
+    ],
+    [
+     1.9115,
+     -0.155,
+     1.095
+    ],
+    [
+     1.8639,
+     -0.155,
+     1.1829
+    ],
+    [
+     1.8152,
+     -0.155,
+     1.2703
+    ],
+    [
+     1.7656,
+     -0.155,
+     1.3571
+    ],
+    [
+     1.7149,
+     -0.155,
+     1.4433
+    ],
+    [
+     1.6632,
+     -0.155,
+     1.5289
+    ],
+    [
+     1.6105,
+     -0.155,
+     1.6139
+    ],
+    [
+     1.5568,
+     -0.155,
+     1.6983
+    ],
+    [
+     1.5022,
+     -0.155,
+     1.782
+    ],
+    [
+     1.4465,
+     -0.155,
+     1.8651
+    ],
+    [
+     1.3899,
+     -0.155,
+     1.9475
+    ],
+    [
+     1.3323,
+     -0.155,
+     2.0292
+    ],
+    [
+     1.2737,
+     -0.155,
+     2.1103
+    ],
+    [
+     1.2142,
+     -0.155,
+     2.1907
+    ],
+    [
+     1.1538,
+     -0.155,
+     2.2703
+    ],
+    [
+     1.0924,
+     -0.155,
+     2.3493
+    ],
+    [
+     1.0301,
+     -0.155,
+     2.4275
+    ],
+    [
+     0.9669,
+     -0.155,
+     2.505
+    ],
+    [
+     0.9028,
+     -0.155,
+     2.5817
+    ],
+    [
+     0.8377,
+     -0.155,
+     2.6577
+    ],
+    [
+     0.7718,
+     -0.155,
+     2.7329
+    ],
+    [
+     0.705,
+     -0.155,
+     2.8073
+    ],
+    [
+     0.6374,
+     -0.155,
+     2.8809
+    ],
+    [
+     0.5689,
+     -0.155,
+     2.9538
+    ],
+    [
+     0.4995,
+     -0.155,
+     3.0258
+    ]
+   ],
+   "length_m": 3.6,
+   "centre_at_mm": 30,
+   "tightest_bend_m": 8.5,
+   "tightest_bend_at_m": 0.64
+  }
+ ],
+ "bonds": [
+  {
+   "id": "BD.1",
+   "joins": [
+    {
+     "living": "LM.A",
+     "at_m": 2.5237
+    },
+    {
+     "living": "LM.B",
+     "at_m": 2.5237
+    }
+   ],
+   "how": "crossed",
+   "held_by": "tied",
+   "bark": "left",
+   "plan": [
+    {
+     "state": "held",
+     "by": "y0"
+    },
+    {
+     "state": "grown_over",
+     "by": "y5"
+    },
+    {
+     "state": "tested",
+     "by": "y10",
+     "test": {
+      "what": "the ties at the crossing cut, then the two stems pulled apart square to the face they lie on, and the load at which the join gives read"
+     }
+    }
+   ],
+   "ends_m": [
+    [
+     1.2,
+     -0.125,
+     2.2096
+    ],
+    [
+     1.2,
+     -0.155,
+     2.2096
+    ]
+   ],
+   "gap_mm": 0.0,
+   "gap_unknown": null,
+   "angle_deg": 74.02
+  }
+ ],
+ "dressing": {}
+}
