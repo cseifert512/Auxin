@@ -7,6 +7,7 @@ import { distance } from '../src/math/vec3.ts';
 import { loadGrowable } from '../src/node/load-taxa.ts';
 import { Simulation } from '../src/sim/engine.ts';
 import { param } from '../src/sim/model.ts';
+import { JOIN_SETTINGS, joinSensitivity } from '../src/sim/join-sensitivity.ts';
 import { PLANTING_DAY, type PlantingPlan, parsePlantingPlan, plantingOn } from '../src/sim/planting.ts';
 import { toRenderData } from '../src/sim/render-data.ts';
 import { designReport, formatDesignReport } from '../src/sim/report.ts';
@@ -361,5 +362,32 @@ describe('a plan with along and no leads grows byte for byte as it did before le
     expect(hash(new Simulation(plantingOn(rods.bower, rodsPlan, { taxa, years: 3, seed: 7 })).runUntil('2029-12-31'))).toBe(ROD_HASH);
     const trained = plan({ plantId: 'rod', taxonId: ROD, stationId: 'foot', train: { along: ['bow'], faceToward: [0, -1, 0], offFaceM: 0.02 }, stock: { lengthM: 2.0, diameterMm: { value: STOCK_MM, ...GIVEN } } });
     expect(hash(grow(trained, '2029-12-31'))).toBe(BOW_HASH);
+  });
+});
+
+describe("a join sensitivity run gives each stem led from a stool its own foot, beside the plant's thickest (TrainingPlan.leads; asked for by the design tool, 9 December 2026)", () => {
+  it("a bound stool of three leads reads three feet keyed by lead and stem, the thickest of them the plant's own figure", () => {
+    const plants = [stool(THREE)];
+    // bound where the stems up the two crossing blades come nearest, above the bed
+    const first = growGrove(plants, '2028-12-31');
+    const [x, y] = [mains(first).find((a) => hostsOf(a).includes('E1'))!, mains(first).find((a) => hostsOf(a).includes('E2'))!];
+    let at: [number, number, number] = [0, 0, 0];
+    let best = Infinity;
+    for (let i = 0; i < x.alive; i++) {
+      if (x.contact[i]!.z < 1) continue;
+      for (let j = 0; j < y.alive; j++) {
+        const m = distance(x.contact[i]!, y.contact[j]!);
+        if (m < best) [best, at] = [m, [(x.contact[i]!.x + y.contact[j]!.x) / 2, (x.contact[i]!.y + y.contact[j]!.y) / 2, (x.contact[i]!.z + y.contact[j]!.z) / 2]];
+      }
+    }
+    const plan = parsePlantingPlan({ schemaVersion: 1, name: 'grove', plants, binds: [{ id: 'cross', plants: ['A', 'A'], at, year: 2029, reachM: 0.12 }] });
+    const s = joinSensitivity((t) => plantingOn(grove.bower, plan, { taxa: t, plantingYear: 2027, years: 3 }), taxa, '2029-12-31', JOIN_SETTINGS.filter((x) => x.id === 'as_modelled'));
+    const j = s.runs[0]!.joins[0]!;
+    for (const feet of [j.foot, ...j.footByYear.map((y) => y.foot)]) {
+      const f = feet.find((x) => x.plantId === 'A')!;
+      expect(f.stems!.map((st) => [st.lead, st.stem])).toEqual([[0, 0], [1, 0], [2, 0]]);
+      expect(f.mm).toBe(Math.max(...f.stems!.map((st) => st.mm!)));
+    }
+    expect(j.footByYear.at(-1)!.foot).toEqual(j.foot);
   });
 });

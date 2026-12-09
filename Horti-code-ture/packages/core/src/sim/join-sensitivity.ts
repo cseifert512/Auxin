@@ -64,8 +64,9 @@ export interface JoinRead {
   conducts: string | null;
   /** Diameter of each stem at the join at the last year's end it stood, mm, and how far apart their barks were then. */
   atJoin: { year: number; mm: [number, number]; gapMm: number } | null;
-  /** Diameter at the foot of each plant of the join at the end, mm: its thickest main stem on its own roots; null where it has none. */
-  foot: { plantId: string; mm: number | null }[];
+  /** Diameter at the foot of each plant of the join at the end, mm: its thickest main stem on its own roots; null where it has none.
+   *  A plant whose stems are led from its stool (`train.leads`) also gives each led stem's own, keyed by lead and stem. */
+  foot: Foot[];
   /** Diameter of each stem at the join on the day it was made, mm; null where it was never made. */
   madeMm: [number, number] | null;
   /** How far apart the two stems' barks stood where they were bound, on the day, mm (`Join.bindGapMm`); null where it was never made. */
@@ -73,7 +74,14 @@ export interface JoinRead {
   /** Diameter of each stem at the join at each year's end it stood, mm. */
   girth: { year: number; mm: [number, number]; gapMm: number }[];
   /** Diameter at the foot of each plant of the join at each year's end of the run, mm, as `foot`. */
-  footByYear: { year: number; foot: { plantId: string; mm: number | null }[] }[];
+  footByYear: { year: number; foot: Foot[] }[];
+}
+
+/** One plant's diameter at the foot, mm, and where its stems are led from its stool, each led stem's own (0-based lead and stem). */
+export interface Foot {
+  plantId: string;
+  mm: number | null;
+  stems?: { lead: number; stem: number; mm: number | null }[];
 }
 
 export interface CutRead {
@@ -114,15 +122,19 @@ function scheduleOf(j: Join): { state: JoinState; day: number; forestalled: bool
   return out;
 }
 
-/** A plant's diameter at the foot now, mm: its thickest main stem on its own roots; null where it has none. */
-function footOf(sim: Simulation, plantId: string): number | null {
+/** A plant's diameter at the foot now, mm: its thickest main stem on its own roots; null where it has none. Where its stems
+ *  are led from its stool, each led stem's own as well, so each can be held to its own count; a led stem cut away or dead
+ *  at its foot is null. Plants with no led stems give no `stems`, so what they read is as it was. */
+function footOf(sim: Simulation, plantId: string): Foot {
   const plant = sim.plants.get(plantId);
-  if (!plant || plant.status !== 'alive') return null;
-  const feet = plant.axisIds
-    .map((id) => sim.axes.get(id)!)
-    .filter((a) => a.parent === null && a.removedDay === null && a.alive > 0 && a.removedDayAt[0] === null)
-    .map((a) => 2 * a.radiusMm[0]!);
-  return feet.length ? Math.max(...feet) : null;
+  if (!plant || plant.status !== 'alive') return { plantId, mm: null };
+  const roots = plant.axisIds.map((id) => sim.axes.get(id)!).filter((a) => a.parent === null);
+  const standing = (a: (typeof roots)[number]) => a.removedDay === null && a.alive > 0 && a.removedDayAt[0] === null;
+  const feet = roots.filter(standing).map((a) => 2 * a.radiusMm[0]!);
+  const foot: Foot = { plantId, mm: feet.length ? Math.max(...feet) : null };
+  const led = roots.filter((a) => a.led !== undefined);
+  if (led.length) foot.stems = led.map((a) => ({ lead: a.led!.lead, stem: a.led!.stem, mm: standing(a) ? 2 * a.radiusMm[0]! : null })).sort((x, y) => x.lead - y.lead || x.stem - y.stem);
+  return foot;
 }
 
 const bindsOf = (sim: Simulation) => sim.scenario.events.flatMap((e) => (e.type === 'bind' ? [{ id: e.bind.id, plants: e.bind.plants }] : []));
@@ -136,7 +148,7 @@ function runByYear(sim: Simulation, until: string): Map<string, JoinRead['footBy
   for (let year = first; year <= last; year++) {
     const end = `${year}-12-31`;
     sim.runUntil(end < until ? end : until);
-    for (const p of plants) out.get(p)!.push({ year, foot: [{ plantId: p, mm: footOf(sim, p) }] });
+    for (const p of plants) out.get(p)!.push({ year, foot: [footOf(sim, p)] });
   }
   return out;
 }
@@ -149,7 +161,7 @@ function read(sim: Simulation, setting: JoinRunSetting, feet: Map<string, JoinRe
   const joins: JoinRead[] = bindIds.map(({ id, plants }) => {
     const j = sim.joins.joins.find((x) => x.id === id);
     const own = [...new Set(plants)];
-    const foot = own.map((plantId) => ({ plantId, mm: footOf(sim, plantId) }));
+    const foot = own.map((plantId) => footOf(sim, plantId));
     const years = feet.get(own[0]!) ?? [];
     const footByYear = years.map((y, i) => ({ year: y.year, foot: own.flatMap((p) => feet.get(p)?.[i]?.foot ?? []) }));
     if (!j) return { joinId: id, made: null, takes: null, seasons: null, ifTakes: null, states: [], conductsFrom: from, conducts: null, atJoin: null, foot, madeMm: null, madeGapMm: null, girth: [], footByYear };
