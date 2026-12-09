@@ -128,11 +128,11 @@ function climbers(name, base, at, skip) {
       assert.equal(out.schema, 'bower.voice/1');
       assert.equal(out.voice, 'plants');
       assert.equal(typeof out.took_s, 'number');
-      assert.deepEqual(out.checks.map((c) => c.id), ['plants.taxon', 'plants.hold', 'plants.reach', 'plants.cover']);
+      assert.deepEqual(out.checks.map((c) => c.id), ['plants.taxon', 'plants.hold', 'plants.reach', 'plants.lead', 'plants.cover']);
       for (const c of out.checks) assert.deepEqual(Object.keys(c.plants).sort(), ['costs', 'fine', 'no', 'unknown']);
       assert.deepEqual(out.checks[0].plants, { fine: 0, costs: 0, no: 1, unknown: 0 }, 'the one name the library does not hold');
-      // cover is asked only of a climber whose route can be measured, so the shrub is not in its count
-      for (const c of out.checks.slice(1).filter((x) => x.id !== 'plants.cover')) assert.equal(Object.values(c.plants).reduce((a, b) => a + b, 0), PLANTS.length - 1, 'every plant the library holds counted once');
+      // cover and lead are asked only of a climber whose route can be measured, so the shrub is not in their counts
+      for (const c of out.checks.slice(1).filter((x) => x.id !== 'plants.cover' && x.id !== 'plants.lead')) assert.equal(Object.values(c.plants).reduce((a, b) => a + b, 0), PLANTS.length - 1, 'every plant the library holds counted once');
       const order = ['no', 'costs', 'unknown', 'fine'];
       for (let i = 1; i < out.notes.length; i++) assert.ok(order.indexOf(out.notes[i - 1].says) <= order.indexOf(out.notes[i].says), 'most pressing first');
       for (const n of out.notes) {
@@ -360,7 +360,7 @@ test('paint, paint by phase and stems: each member painted along its points, eac
   // year 0: the stem is its stock
   for (const mem of s.living_members) {
     const plant = s.plants.find((p) => p.id === mem.plant);
-    assert.deepEqual(willowsOut.stems[mem.id].y0, { low_mm: plant.stock.diameter_mm, high_mm: plant.stock.diameter_mm, from: 'stock' });
+    assert.deepEqual(willowsOut.stems[mem.id].y0, { low_mm: plant.stock.diameter_mm, high_mm: plant.stock.diameter_mm, from: 'stock', status: 'given' });
   }
   assert.deepEqual(Object.keys(willowsOut.paint_by_phase), ['y10']);
 });
@@ -461,7 +461,7 @@ test('a grown run for this very state adds a second figure, a guess, and gives t
     assert.equal(grownFigures.length, 1 + g.bonds.length);
     assert.ok(grownFigures.every((x) => x.status === 'guess'));
     for (const p of r.members.find((x) => x.id === id).phases) {
-      if (p.foot) assert.deepEqual(out2.stems[id][p.phase], { low_mm: Math.round(p.foot.low * 10) / 10, high_mm: Math.round(p.foot.high * 10) / 10, from: 'grown' });
+      if (p.foot) assert.deepEqual(out2.stems[id][p.phase], { low_mm: Math.round(p.foot.low * 10) / 10, high_mm: Math.round(p.foot.high * 10) / 10, from: 'grown', status: 'guess' });
     }
   }
   assert.equal(grownWord({ foot: { low: 85, high: 90 }, bonds: [] }, 80), 'fine');

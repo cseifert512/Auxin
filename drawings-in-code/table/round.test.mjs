@@ -8,7 +8,7 @@ import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { COVER, REACH, lengthAfter, speak as plantsSpeak } from './plants.mjs';
+import { COVER, LEAD, REACH, lengthAfter, speak as plantsSpeak } from './plants.mjs';
 import { PLACE, SITTING_M, speak as sunSpeak } from './sun.mjs';
 import { LIBRARY, heldTaxa, nearestTaxa, taxaLines, voiceLine } from './taxa.mjs';
 
@@ -198,4 +198,71 @@ test('sun.place: a neighbour shades in every year; a 4 m wall due south takes th
   assert.equal(south.figures.afternoon_shaded_by_timber, 0);
   assert.deepEqual(south.figures.blocks_counted, ['WALL']);
   assert.match(south.text, /the neighbours shade \d+% of a midsummer afternoon \(noon to six by the sun\), the timber 0% more/);
+});
+
+// --- a route is one path; the free stem from the bed ---------------------------------------------
+
+const crossing = () => ({
+  phases: [{ id: 'y0', year: 0 }, { id: 'y5', year: 5 }],
+  beds: [{ id: 'E', at_m: [0, 0, 0.5], radius_m: 0.4 }],
+  cables: [
+    { id: 'c3', diameter_mm: 4, surface: 'smooth', points_m: [[0, 0, 1], [1, 0, 1], [2, 0, 1], [3, 0, 1]] },
+    { id: 'c4', diameter_mm: 4, surface: 'smooth', points_m: [[1, 0.1, 1], [1, 0.1, 2], [1, 0.1, 3]] },
+  ],
+  plants: [{ id: 'P', taxon: 'lonicera-periclymenum-graham-thomas', bed: 'E', climbs: ['c3', 'c4'] }],
+});
+
+test('a route is one path: the note says where a plant leaves each cable, and the length of a cable on nobody\'s route, with the offer', async () => {
+  const out = await plantsSpeak(folderOf(crossing()));
+  const p = out.notes.find((n) => n.check === COVER && n.about[0] === 'P');
+  assert.match(p.text, /It climbs 1\.0 m of c3 \(3\.0 m long, from 0\.0 m to 1\.0 m along it\), leaving it where c4 comes nearest and all of c4 \(2\.0 m long\)\./);
+  const c3 = out.notes.find((n) => n.check === COVER && n.about[0] === 'c3');
+  assert.equal(c3.figures.on_no_route_m, 2);
+  assert.equal(c3.figures.on_routes_m, 1);
+  assert.ok(c3.moves.some((mv) => mv.words === 'Another plant on c3 alone would cover it.'));
+  assert.ok(!out.notes.some((n) => n.check === COVER && n.about[0] === 'c4'), 'a cable climbed whole has no such note');
+  const reach = out.notes.find((n) => n.check === REACH);
+  assert.match(reach.text, /leaving it where c4 comes nearest/);
+});
+
+test('lead: free stem from the bed past the library\'s unsupported reach is no, with the bed moved as a move; within it fine; no figure unknown', async () => {
+  const reach = json(join(LIBRARY, 'species', 'lonicera-periclymenum-graham-thomas', 'model.json')).params['mechanics.searcherReachM'].value;
+  const near = (await plantsSpeak(folderOf(crossing()))).notes.find((n) => n.check === LEAD);
+  assert.equal(near.says, 'fine');
+  const s = crossing();
+  s.beds[0].at_m = [-1.2, 0, 0.5]; // 1.3 m from c3's start
+  s.plants.push({ id: 'Q', taxon: 'clematis-viticella-etoile-violette', bed: 'E', climbs: ['c4'] });
+  const out = await plantsSpeak(folderOf(s));
+  const no = out.notes.find((n) => n.check === LEAD && n.about[0] === 'P');
+  assert.equal(no.says, 'no');
+  assert.ok(no.figures.free_m > reach);
+  assert.match(no.text, new RegExp(`the library gives ${reach} m .* as the farthest a shoot of it stands out unsupported`));
+  const bed = no.moves.find((mv) => mv.do === 'bed');
+  assert.ok(Math.hypot(bed.at[0] - 0, bed.at[1] - 0, 0.5) <= reach + 1e-9, 'the bed moved within reach of where it starts');
+  assert.match(bed.command, /^python -m bower\.table bed .* E --at=/);
+  assert.ok(no.moves.some((mv) => /A cane or a starter line/.test(mv.words)));
+  const q = out.notes.find((n) => n.check === LEAD && n.about[0] === 'Q');
+  assert.equal(q.says, 'unknown');
+  assert.match(q.text, /mechanics\.searcherReachM/);
+  assert.deepEqual(out.checks.find((c) => c.id === LEAD).plants, { fine: 0, costs: 0, no: 1, unknown: 1 });
+});
+
+test('thickness by phase: each trained stem\'s foot at every phase in the thickness note, with its standing or the library figure missing', async () => {
+  const release = resolve(here, '../../releases/crossed-willows-v1');
+  const f = mkdtempSync(join(tmpdir(), 'table-round-'));
+  for (const n of ['structure.json', 'centrelines.json']) writeFileSync(join(f, n), readFileSync(join(release, n)));
+  const s = json(join(f, 'structure.json'));
+  s.phases = [{ id: 'y0', year: 0 }, { id: 'y3', year: 3 }, { id: 'y10', year: 10 }];
+  for (const m of s.living_members) if (m.counts) m.counts.by = 'y10';
+  writeFileSync(join(f, 'structure.json'), JSON.stringify(s));
+  const out = await plantsSpeak(f);
+  const n = out.notes.find((x) => x.check === 'living.thick');
+  const t = n.figures.thickness_by_phase;
+  assert.deepEqual(Object.keys(t), ['y0', 'y3', 'y10']);
+  assert.equal(t.y0.from, 'stock');
+  assert.equal(t.y0.status, 'given');
+  assert.equal(t.y3.status, 'unknown');
+  assert.match(t.y3.missing, /^a stem of salix-alba measured at the foot 3 seasons after planting .*species\/salix-alba\/observations\.json$/);
+  assert.ok(['guess', 'book', 'measured'].includes(t.y10.status) || t.y10.status === 'unknown');
+  assert.deepEqual(out.stems[n.about[0]], t, 'the drawing reads the same rows');
 });

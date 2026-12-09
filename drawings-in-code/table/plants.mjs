@@ -53,6 +53,7 @@ export const SCHEMA = 'bower.voice/1';
 export const HOLD = 'plants.hold';
 export const REACH = 'plants.reach';
 export const COVER = 'plants.cover';
+export const LEAD = 'plants.lead';
 export const HELD = 'living.held';
 export const LREACH = 'living.reach';
 export const BEND = 'living.bend';
@@ -69,6 +70,7 @@ const ASKS = {
   [HOLD]: 'Can each plant hold on to what it is given to climb?',
   [REACH]: 'Can each plant get to the end of what it is given, and how soon?',
   [COVER]: 'How far along its route has each plant got, year by year?',
+  [LEAD]: 'Can each plant reach from its bed to the first thing it climbs?',
   [HELD]: 'How is each trained stem held?',
   [LREACH]: 'Does each trained stem reach the end of its run, and by when?',
   [BEND]: 'Can each trained stem be bent to its rib?',
@@ -462,7 +464,7 @@ function routeOf(plant, bed, things, step) {
     }
     const stations = s.points.map((_, idx) => (Math.min(entry, exit) <= idx && idx <= Math.max(entry, exit) ? base + Math.abs(cum[idx] - cum[entry]) : null));
     const length = Math.abs(cum[exit] - cum[entry]);
-    legs.push({ id: s.id, from_m: r3(cum[entry]), to_m: r3(cum[exit]), length_m: r3(length), stations, ...(i < given.length - 1 ? { gap_after_m: gap, gap_between: [s.points[exit], given[i + 1].points[nextEntry]] } : {}) });
+    legs.push({ id: s.id, from_m: r3(cum[entry]), to_m: r3(cum[exit]), length_m: r3(length), of_m: r3(cum.at(-1)), stations, ...(i < given.length - 1 ? { gap_after_m: gap, gap_between: [s.points[exit], given[i + 1].points[nextEntry]] } : {}) });
     base += length;
     if (i < given.length - 1) {
       base += gap;
@@ -513,6 +515,58 @@ export function lengthAfter(model, n) {
 }
 
 /**
+ * Where a route takes a plant on each thing it climbs, in words: a route is one path, leaving each thing where the
+ * next comes nearest it, and going to the far (higher) end of the last.
+ */
+function pathWords(route) {
+  const legs = route.legs;
+  const part = (l, i) => {
+    const whole = Math.abs(l.length_m - l.of_m) < 0.01;
+    const on = `${whole ? 'all' : m(l.length_m)} of ${l.id} (${m(l.of_m)} long${whole ? '' : `, from ${m(Math.min(l.from_m, l.to_m))} to ${m(Math.max(l.from_m, l.to_m))} along it`})`;
+    return i < legs.length - 1 && !whole ? `${on}, leaving it where ${legs[i + 1].id} comes nearest` : on;
+  };
+  return `It climbs ${list(legs.map(part))}.`;
+}
+
+/**
+ * The free stem from a climber's bed to where it first reaches what it climbs, against the farthest the library says a
+ * shoot of its kind stands out unsupported (mechanics.searcherReachM, its own figure: the generic one is not about the
+ * plant, as the simulator also holds, sim/planting.ts checkLeads). The simulator refuses a lead longer than it.
+ */
+function leadOne(t, route, plant, bed, structure, things, folder) {
+  const label = t.profile.names.label;
+  const reach = t.model?.params?.['mechanics.searcherReachM'];
+  const free = route.lead_m;
+  const first = route.legs[0]?.id;
+  const figures = { free_m: r3(free), reach_m: reach && typeof reach.value === 'number' ? reach.value : null, first: first ?? null };
+  if (!reach || typeof reach.value !== 'number') {
+    return { says: 'unknown', text: `${label}: ${m(free)} of free stem from ${bed.id} to ${first}. The plant library gives no figure for how far a shoot of it stands out unsupported (mechanics.searcherReachM), so whether it gets there by itself is not known.`, figures, rests_on: [], moves: [{ words: `A figure for how far a shoot of ${label} stands out unsupported (mechanics.searcherReachM) in the plant library would answer this.` }] };
+  }
+  const rests = [theirFigure(`${t.id}.model.mechanics.searcherReachM`, reach)];
+  if (free <= reach.value + 1e-9) return { says: 'fine', text: `${label}: ${m(free)} of free stem from ${bed.id} to ${first}, within the ${reach.value} m a shoot of it stands out unsupported (${IN_WORDS[reach.status]}).`, figures, rests_on: rests, moves: [] };
+  const moves = [];
+  // the bed moved nearer: on the line from where the stem meets the first thing back towards the bed, as near as the reach allows
+  const at = route.first_at;
+  const dz = at[2] - bed.at_m[2];
+  if (Math.abs(dz) < reach.value) {
+    const rh = Math.floor(Math.sqrt(reach.value ** 2 - dz ** 2) * 100) / 100;
+    const [ux, uy] = [bed.at_m[0] - at[0], bed.at_m[1] - at[1]];
+    const n = Math.hypot(ux, uy);
+    if (n > 1e-9) {
+      const xy = [at[0] + (ux / n) * rh, at[1] + (uy / n) * rh].map((v) => Math.round(v * 100) / 100);
+      const radius = isNum(bed.radius_m) ? bed.radius_m : null;
+      const others = (structure.plants ?? []).filter((x) => x.bed === bed.id && x.id !== plant.id).map((x) => x.id);
+      moves.push({ do: 'bed', bed: bed.id, at: xy, command: `python -m bower.table bed ${folder} ${bed.id} --at=${xy.join(',')}${radius ? ` --radius=${radius}` : ''}`, words: `Move ${bed.id} to ${xy.join(', ')}, within ${reach.value} m of where ${label} starts on ${first}${others.length ? ` (it moves ${list(others)} too)` : ''}.` });
+    }
+  }
+  // a nearer thing to start on: any cable or line of the structure within reach of the bed
+  const near = [...things.values()].filter((x) => x.points?.length && x.id !== first).map((x) => [x.id, Math.min(...x.points.map((q) => dist(bed.at_m, q)))]).filter(([, d]) => d <= reach.value).sort((a, b) => a[1] - b[1]).slice(0, 3);
+  if (near.length) moves.push({ words: `Start it on ${list(near.map(([id, d]) => `${id} (${m(d)} from the bed)`))}, leading on to ${first}.` });
+  moves.push({ words: `A cane or a starter line from ${bed.id} to ${first}, so the stem has something to climb across the ${m(free)}.` });
+  return { says: 'no', text: `${label}: ${m(free)} of free stem from ${bed.id} to ${first}, and the library gives ${reach.value} m (${IN_WORDS[reach.status]}) as the farthest a shoot of it stands out unsupported: it does not get there by itself, and the simulator refuses to grow it so.`, figures, rests_on: rests, moves };
+}
+
+/**
  * A route as stretches, in the order a stem climbs it: through the air from the bed to the first thing it climbs,
  * along each thing (from_m and to_m along that thing's own points), and through the air from one to the next. An air
  * stretch has "on": null, from_m 0 and to_m its length, and the two points it is between.
@@ -535,7 +589,7 @@ function coverOne(lib, t, route, phases) {
   const stretches = stretchesOf(route);
   const airs = stretches.filter((x) => x.on === null);
   const figures = { route_m: r3(R), route: stretches, by_phase: {} };
-  const said = [`${label}: its route is ${m(R)}.`];
+  const said = [`${label}: its route is ${m(R)}.`, pathWords(route)];
   if (airs.length) said.push(`Of that, ${list(airs.map((a, k) => `${m(a.to_m)} ${k === 0 && route.lead_m > 0 ? 'from the bed to the first thing it climbs' : 'from one support to the next'}`))} is through the air, with nothing to climb.`);
   const leader = t.model?.params?.['extension.leaderMPerSeason'];
   if (!t.model || !leader || typeof leader.value !== 'number') {
@@ -622,7 +676,7 @@ function reachOne(lib, t, route) {
   if (route.gaps.length) figures.gaps = route.gaps;
   const restsOn = [];
   const moves = [];
-  const said = [`${label}: its route is ${m(R)}, ${m(route.lead_m)} of it from the bed to the first thing it climbs, which nothing here judges.`];
+  const said = [`${label}: its route is ${m(R)}, ${m(route.lead_m)} of it from the bed to the first thing it climbs, which nothing here judges.`, pathWords(route)];
   if (route.gaps.length) said.push(`It has to cross ${list(route.gaps.map((g) => m(g.gap_m)))} with nothing to climb between one support and the next, which nothing here judges either.`);
 
   if (knownStem) {
@@ -1256,7 +1310,7 @@ export async function speak(folder, lib = null, { grown = null, today = null } =
   lib ??= plants.length || members.length ? await openLibrary() : null;
   const book = lib ? `the plant library at ${lib.dir}, read with ${lib.readWith}` : 'the plant library (not opened: no plants)';
 
-  const counts = { [HOLD]: Object.fromEntries(SAYS.map((w) => [w, 0])), [REACH]: Object.fromEntries(SAYS.map((w) => [w, 0])), [COVER]: Object.fromEntries(SAYS.map((w) => [w, 0])) };
+  const counts = { [HOLD]: Object.fromEntries(SAYS.map((w) => [w, 0])), [REACH]: Object.fromEntries(SAYS.map((w) => [w, 0])), [COVER]: Object.fromEntries(SAYS.map((w) => [w, 0])), [LEAD]: Object.fromEntries(SAYS.map((w) => [w, 0])) };
   const grouped = new Map();
   const paint = new Map(); // support id -> letters' words, one a point
   const step = isNum(timber.sample_spacing_m) ? timber.sample_spacing_m : 0;
@@ -1285,6 +1339,7 @@ export async function speak(folder, lib = null, { grown = null, today = null } =
   };
 
   const things = lib ? supports(structure, timber, lib) : new Map();
+  const onRoutes = new Map(); // thing id -> [[from, to, plant id]] along it, of every plant's route
   if (plants.length) {
     const beds = new Map((structure.beds ?? []).map((b) => [b.id, b]));
     const cableSizes = (structure.cables ?? []).map((c) => c.diameter_mm).filter(isNum);
@@ -1357,6 +1412,13 @@ export async function speak(folder, lib = null, { grown = null, today = null } =
       tell(REACH, [plant.id, ...climbs], found);
       counts[REACH][found.says] += 1;
 
+      // lead: the free stem from the bed to the first thing it climbs
+      if (climbs_at_all && !route.missing && t.model && route.legs.length) {
+        const l = leadOne(t, route, plant, beds.get(plant.bed), structure, things, folder);
+        tell(LEAD, [plant.id, route.legs[0].id], l);
+        counts[LEAD][l.says] += 1;
+      }
+      if (!route.missing) for (const leg of route.legs) (onRoutes.get(leg.id) ?? onRoutes.set(leg.id, []).get(leg.id)).push([Math.min(leg.from_m, leg.to_m), Math.max(leg.from_m, leg.to_m), plant.id]);
       // cover: how far along its route, by phase (a measure); only for a climber whose route can be measured
       if (climbs_at_all && !route.missing) {
         const c = coverOne(lib, t, route, phases);
@@ -1364,6 +1426,33 @@ export async function speak(folder, lib = null, { grown = null, today = null } =
         counts[COVER][c.says] += 1;
       }
     }
+  }
+
+  // cables on nobody's route, or on it only in part: a measure, with the offer that would cover the rest
+  for (const cable of structure.cables ?? []) {
+    const s = things.get(cable.id);
+    if (!s?.points || s.points.length < 2 || !counts[COVER]) continue;
+    const L = along(s.points).at(-1);
+    const spans = (onRoutes.get(cable.id) ?? []).sort((a, b) => a[0] - b[0]);
+    let covered = 0;
+    let reachTo = 0;
+    for (const [a, b] of spans) {
+      if (b > reachTo) covered += b - Math.max(a, reachTo);
+      reachTo = Math.max(reachTo, b);
+    }
+    const free = L - covered;
+    if (free <= step) continue;
+    const who = [...new Set(spans.map((x) => x[2]))];
+    const found = {
+      says: 'fine',
+      measure: true,
+      text: `${cable.id} (${m(L)} long): ${m(free)} of it is on no plant's route${who.length ? `; ${list(spans.map(([x, y, id]) => `${id} climbs it from ${m(x)} to ${m(y)} along it`))}, each route being one path that meets or leaves it where the thing before or after comes nearest` : ''}.`,
+      figures: { cable: cable.id, length_m: r3(L), on_routes_m: r3(covered), on_no_route_m: r3(free), plants: who },
+      rests_on: [],
+      moves: [{ words: `Another plant on ${cable.id} alone would cover it.` }, ...(who.length ? [{ words: `Or end ${list(who)}'s route${who.length === 1 ? '' : 's'} on ${cable.id}.` }] : [])],
+    };
+    tell(COVER, [cable.id], found);
+    counts[COVER].fine += 1;
   }
 
   // --- trained trees: each living member, then each bond, then what they carry
@@ -1483,6 +1572,26 @@ export async function speak(folder, lib = null, { grown = null, today = null } =
           thick.more.push(G.other);
         }
       }
+      // how thick at the foot, every phase, for a drawing and for the thickness note (figures.thickness_by_phase)
+      // in the order things rank: a measured range of stems, a grown run for this state, any other observation, nothing
+      // at year 0 the stem is its stock, which the structure gives. Each with its standing, or the library figure missing.
+      const footRows = Object.fromEntries(phases.map((ph) => {
+        if (ph.year === 0) {
+          return [ph.id, isNum(p.stock.diameterMm)
+            ? { low_mm: p.stock.diameterMm, high_mm: p.stock.diameterMm, from: 'stock', status: 'given' }
+            : { low_mm: null, high_mm: null, from: null, status: 'unknown', missing: `the stock's diameter (plants[${mem.plant}].stock.diameter_mm, given)` }];
+        }
+        const a = ask(ph.year, 0);
+        const ranged = a.known && endObservation(a, 'low')?.statistic === 'range' && endObservation(a, 'high')?.statistic === 'range';
+        const foot = grownAt(G.run, mem.id, ph.id)?.foot ?? null;
+        if (!ranged && foot) return [ph.id, { low_mm: r1(foot.low), high_mm: r1(foot.high), from: 'grown', status: 'guess' }];
+        if (a.known) {
+          const st = spanFigures(a, 'mm').map((f) => f.status);
+          return [ph.id, { low_mm: r1(a.value.low.value), high_mm: r1(a.value.high.value), from: 'observed', status: st.includes('guess') || !st.length ? 'guess' : st[0], low_from: a.value.low.from, high_from: a.value.high.from }];
+        }
+        return [ph.id, { low_mm: null, high_mm: null, from: null, status: 'unknown', missing: `a stem of ${p.taxonId} measured at the foot ${ph.year} seasons after planting (stem_diameter or stem_girth at that age), or a ring width (ring_width) covering those seasons, in Horti-code-ture/species/${p.taxonId}/observations.json${isNum(p.stock.diameterMm) ? '' : "; a ring width also needs the stock's diameter given"}` }];
+      }));
+      if (phases.length) thick.figures = { ...thick.figures, thickness_by_phase: footRows };
       tell(THICK, [mem.id], thick);
       livingCounts[THICK][thick.says] += 1;
       livingCounts[CARRIES].unknown += 1;
@@ -1510,17 +1619,7 @@ export async function speak(folder, lib = null, { grown = null, today = null } =
         }
       }
 
-      // how thick at the foot, every phase, for a drawing
-      // in the order things rank: a measured range of stems, a grown run for this state, any other observation, nothing
-      // at year 0 the stem is its stock, which the structure gives
-      stems[mem.id] = Object.fromEntries(phases.map((ph) => {
-        if (ph.year === 0) return [ph.id, isNum(p.stock.diameterMm) ? { low_mm: p.stock.diameterMm, high_mm: p.stock.diameterMm, from: 'stock' } : { low_mm: null, high_mm: null, from: null }];
-        const a = ask(ph.year, 0);
-        const ranged = a.known && endObservation(a, 'low')?.statistic === 'range' && endObservation(a, 'high')?.statistic === 'range';
-        const foot = grownAt(G.run, mem.id, ph.id)?.foot ?? null;
-        if (!ranged && foot) return [ph.id, { low_mm: r1(foot.low), high_mm: r1(foot.high), from: 'grown' }];
-        return [ph.id, a.known ? { low_mm: r1(a.value.low.value), high_mm: r1(a.value.high.value), from: 'observed' } : { low_mm: null, high_mm: null, from: null }];
-      }));
+      stems[mem.id] = footRows;
     }
 
     for (const b of bonds) {
@@ -1625,6 +1724,7 @@ export async function speak(folder, lib = null, { grown = null, today = null } =
   Object.assign(painted, livingPaint, bondPaint);
   // The climber's two questions are listed where a plant was asked them, or where there are no plants at all.
   const checks = plants.length && !asked ? [] : [HOLD, REACH].map((id) => ({ id, asks: ASKS[id], book, plants: counts[id] }));
+  if (Object.values(counts[LEAD]).some(Boolean)) checks.push({ id: LEAD, asks: ASKS[LEAD], book, plants: counts[LEAD] });
   if (Object.values(counts[COVER]).some(Boolean)) checks.push({ id: COVER, asks: ASKS[COVER], book, measure: true, plants: counts[COVER] });
   if (taxonCounts.no) checks.unshift({ id: TAXON, asks: ASKS[TAXON], book, plants: taxonCounts });
   if (members.length) for (const id of LIVING) checks.push({ id, asks: ASKS[id], book, stems: livingCounts[id] });

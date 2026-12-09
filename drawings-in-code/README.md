@@ -395,6 +395,23 @@ the observation it comes from. A relative's figure or a specific gravity is list
 kind's. The building side holds no plant figure, so this is how a standing check there will come by one. For
 white willow today: one stiffness, measured on branches, and no weight, so the answer is unknown.
 
+**Can each plant reach from its bed to the first thing it climbs?** (`plants.lead`). The simulator refuses to grow a
+climber whose lead has more free stem between its bed and where it is first tied than a shoot of its kind stands out
+unsupported. A designer met that only when a growth run failed, so the voice now says it while the design is drawn:
+"1.0 m of free stem from W.bed to B1.c1, and the library gives 0.8 m (a provisional assumption, so a guess)". A no
+offers the bed moved to within reach (a whole command, and it says which other plants the bed takes with it), a
+nearer thing to start on, or a cane across the gap. Where the library gives no such figure for a kind
+(`mechanics.searcherReachM`) the answer is unknown and names it.
+
+**A route is one path.** A plant's `climbs` is a route in order: it leaves a cable where the next one meets it. The
+cover and reach notes say where each plant leaves each cable, and a cable that is only partly on anyone's route gets
+a note of its own with the length nobody climbs (`on_routes_m`, `on_no_route_m`, `plants`) and the offer that would
+cover it.
+
+**How thick each trained stem is, year by year** (`living.thick`, `thickness_by_phase.<phase>` with `low_mm`,
+`high_mm`, `from`, `status` and `missing`), so a picture can draw the stems thickening. Where no measurement of that
+kind at that age exists the year is unknown and says which is missing: for white willow today, years 3 and 5.
+
 ### The sun at the table
 
 ```bash
