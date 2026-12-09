@@ -19,11 +19,17 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from bower import making, structure, table  # noqa: E402
+from bower import making, structure, table, travel, voices
+from bower import notes as N  # noqa: E402
 from bower.book import BookError  # noqa: E402
 from bower.table import TableError  # noqa: E402
-from test_cables import _files, _refused, _started  # noqa: E402
+from test_cables import FAKE, _files, _refused, _started  # noqa: E402
 from test_table import a_book  # noqa: E402
+
+# Every test here carries its own books or none: bower-blender/book/ is not in git, so no test reads it.
+BOOK_VARIABLES = (table.MAKING_BOOK_VARIABLE, table.CARE_BOOK_VARIABLE, table.TRAVEL_BOOK_VARIABLE, "BOWER_STANDING_BOOK_DIR")
+NO_BOOKS = tempfile.mkdtemp(prefix="no-books-")
+os.environ.update({var: NO_BOOKS for var in BOOK_VARIABLES})
 
 
 def _lines(folder) -> dict:
@@ -216,9 +222,10 @@ def test_two_movers_at_once_lose_nothing():
 def test_a_checkout_with_no_book_still_answers():
     with tempfile.TemporaryDirectory() as tmp:
         working = _started(tmp)
-        books = table.BOOKS
-        table.BOOKS = Path(tmp) / "no-books"
-        table.BOOKS.mkdir()
+        books = Path(tmp) / "no-books"
+        books.mkdir()
+        was = {var: os.environ.get(var) for var in BOOK_VARIABLES}
+        os.environ.update({var: str(books) for var in BOOK_VARIABLES})
         try:
             assert table.book_of_making() is None
             found = table.look(working, registry={})
@@ -233,10 +240,11 @@ def test_a_checkout_with_no_book_still_answers():
             assert any(n["check"] == "care.reach" and n["says"] == "unknown" and "There is no book of care figures" in n["text"] for n in found["notes"])
             assert found["checks"][-1]["id"] == table.SOUND and found["checks"][0]["lines"]["unknown"] == len(table.read(working).lines)
             assert "There is no book" in table.in_words(found)
-            (table.BOOKS / "making.json").write_text(json.dumps({"schema": "bower.book/1", "name": "faulty", "figures": {"a": {"value": 1}}}), encoding="utf-8")
+            (books / "making.json").write_text(json.dumps({"schema": "bower.book/1", "name": "faulty", "figures": {"a": {"value": 1}}}), encoding="utf-8")
             _refused(lambda: table.look(working, registry={}), error=BookError)  # a book that is there and faulty is still refused
         finally:
-            table.BOOKS = books
+            for var, value in was.items():
+                os.environ[var] = value
 
 
 def test_the_commands_say_what_they_did_in_words():
@@ -249,13 +257,14 @@ def test_the_commands_say_what_they_did_in_words():
             return done.returncode, done.stdout + done.stderr
 
         code, said = run("draw", str(working), "P.3", "--like=P.1", "--module=P", "--anchors=" + json.dumps([[0.3, 0.0, 0.0], [0.4, 0.1, 1.5], [0.8, 0.2, 2.5]]))
-        assert code == 0 and said.startswith("changed: P.3, P.3.start.foot, Q.3"), said
+        assert code == 0 and said.startswith("Drew P.3, and its copies Q.3, T.3; put feet where ends stand on the ground (P.3.start.foot, Q.3.start.foot, T.3.start.foot)."), said
         code, said = run("remove", str(working), "P.3")
         assert code == 1 and "P.3 cannot be removed while things hang on it: it is in module P" in said and "Traceback" not in said, said
         code, said = run("remove", str(working), "P.3", "--with")
-        assert code == 0 and "changed: " in said, said
+        assert code == 0 and said.startswith("Took away P.3, Q.3, T.3, with their feet (P.3.start.foot, Q.3.start.foot, T.3.start.foot)."), said
+        assert " -> " in said and "notes went away" in said and said.rstrip().endswith("makes one.") and "[costs]" not in said  # only what changed
         code, said = run("site", str(working), "--latitude=52.2", "--north=12")
-        assert code == 0 and json.loads(said)["north_deg"] == 12.0, said
+        assert code == 0 and said.startswith("Said where it stands: latitude_deg 52.2, north_deg 12.0.") and table.read(working).site["north_deg"] == 12.0, said
         code, said = run("draw", str(working), "P.3", "--like=P.1")
         assert code == 1 and "draw is given --like" in said and "Traceback" not in said, said
 
@@ -432,7 +441,8 @@ def test_an_offered_move_is_taken_by_its_number_or_its_command():
         note = found["notes"][joined["note"]]
         assert note["check"] == "timber.meet" and any(m.get("n") == joined["n"] for m in note["moves"])
         words = table.in_words(found, folder=working)
-        assert f"could [{joined['n']}]: " in words and words.splitlines()[-1] == f"{len(offers)} moves are offered: python -m bower.table take {working} <n>"
+        many = "moves are" if len(offers) != 1 else "move is"  # however many the checks offer
+        assert f"could [{joined['n']}]: " in words and words.splitlines()[-1] == f"{len(offers)} {many} offered: python -m bower.table take {working} <n>"
         assert table.take(working, joined["n"]) == ["MT.1"] and [m["what"] for m in table.read(working).meetings] == ["lap"]
         assert table.journal(working)[-1]["did"] == "join"
         _refused(lambda: table.take(working, joined["n"]), "the folder has changed since its notes were written", "look again")  # the notes are now stale
@@ -449,6 +459,201 @@ def test_an_offered_move_is_taken_by_its_number_or_its_command():
         assert table.take(working, command) == ["MT.1"]  # a command, as a note gives it, is taken without a number
         table.look(working, a_book(), registry={})
         _refused(lambda: table.take(working, 99), "no move 99 is offered")
+
+
+
+def _cli(*args) -> tuple[int, str]:
+    done = subprocess.run([sys.executable, "-m", "bower.table", *map(str, args)], cwd=REPO, capture_output=True, text=True, env={**os.environ, "PYTHONPATH": str(REPO)})
+    return done.returncode, done.stdout + done.stderr
+
+
+def test_said_runs_no_check_and_look_and_said_print_only_what_is_asked():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        code, said = _cli("said", working)
+        assert code == 1 and "nothing has been looked at" in said and not (working / N.NOTES_FILE).exists(), said
+        table.look(working, registry={})
+        written = (working / N.NOTES_FILE).read_bytes()
+        code, said = _cli("said", working)
+        assert code == 0 and not said.startswith("These notes are of an earlier state"), said
+        table.phase(working, "PH.1", 2030, "first")
+        code, said = _cli("said", working)
+        assert code == 0 and said.startswith("These notes are of an earlier state of the folder") and (working / N.NOTES_FILE).read_bytes() == written, said  # printed as they are, no check run
+        code, about = _cli("said", working, "--about=P.1")
+        assert code == 0 and all("P.1" in line for line in about.splitlines() if line.startswith("[")) and len(about) < len(said), about
+        code, one = _cli("said", working, "--check=timber.meet")
+        assert code == 0 and one.splitlines()[1].startswith("Where do the timbers meet") and not any(line.startswith("Can our line") for line in one.splitlines()), one
+        code, wrong = _cli("look", working, "--check=no.such")
+        assert code == 1 and "'no.such' is not a check that answered here" in wrong
+
+
+def test_a_move_says_only_what_changed_and_all_says_everything():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        _cli("look", working, "--wait=all")  # the voices answer, as they will after the move
+        code, quiet = _cli("phase", working, "PH.1", "2030", "first")
+        assert code == 0 and quiet.splitlines()[0] == "Added the phase PH.1 (first, year 2030)." and quiet.rstrip().endswith("makes one.") and len(quiet.splitlines()) < 12, quiet
+        code, loud = _cli("back", working, "--all")
+        assert code == 0 and loud.startswith("Took back the last change: added the phase PH.1") and "[costs]" in loud and len(loud.splitlines()) > 12, loud
+        before, after = {"checks": [{"id": "c", "asks": "Is it?", "lines": {"fine": 1}}], "notes": [N.note("c", ["X"], "fine", "fine as it is")]}, None
+        after = {"checks": [{"id": "c", "asks": "Is it?", "lines": {"no": 1}}], "notes": [N.note("c", ["X"], "no", "it is not"), N.note("c", ["Y"], "unknown", "new")], "offers": []}
+        said = table.changes_in_words(before, after, "F").splitlines()
+        assert said[0] == "Is it?  1 fine -> 1 no" and said[1] == "[no] X: it is not  (was fine)" and said[2] == "[unknown] Y: new" and said[-1].startswith("2 notes and 0 offered moves in all")
+
+
+def test_a_measure_is_shown_and_counted_apart_and_paints_nothing():
+    measured = N.note("plants.leaf", ["P.1"], "fine", "In leaf from April to October.")
+    measured["measure"] = True
+    found = {"checks": [{"id": "plants.leaf", "asks": "When is it in leaf?", "plants": {"fine": 1}}], "notes": [measured, N.note("plants.leaf", ["P.2"], "unknown", "Not known.")], "offers": []}
+    words = table.in_words(found)
+    assert "When is it in leaf?  1 measured, 1 unknown" in words and "[measure] P.1: In leaf" in words and "[fine]" not in words
+    later = {**found, "notes": [{**measured, "text": "In leaf from May to October."}, found["notes"][1]]}
+    assert "[measure] P.1: In leaf from May" in table.changes_in_words(found, later)
+    assert table.changes_in_words(found, found).splitlines()[0] == "Nothing the checks say has changed."
+
+
+def test_several_offers_are_taken_from_one_look_and_taken_back_one_at_a_time():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = Path(tmp) / "working" / "willows"
+        table.start(REPO.parent / "releases" / "crossed-willows-v1", working)
+        table.plant(working, "T.oak", "quercus-robur", "bed.A", "-", stock={"diameter_mm": 40, "length_m": 3.0, "age_years": 4})  # a tree waiting for its first stem: one more offer
+        table.journal(working)  # its plant is the first entry
+        before = _files(working)
+        found = table.look(working, a_book(), registry={})
+        joins = [o["n"] for o in found["offers"] if " join " in o["command"]]
+        firsts = [o["n"] for o in found["offers"] if " train " in o["command"]][:1]
+        assert joins and firsts, found["offers"]
+        made = table.take(working, firsts + joins[:1])
+        assert [n for n, _ in made] == firsts + joins[:1] and [e["did"] for e in table.journal(working)[-2:]] != [] and len(table.journal(working)) == 3  # each journalled by itself
+        table.back(working)
+        assert len(table.journal(working)) == 2
+        table.back(working)
+        assert _files(working) == before
+        found = table.look(working, a_book(), registry={})
+        written = json.loads((working / N.NOTES_FILE).read_text(encoding="utf-8"))
+        written["offers"].append({"n": 99, "note": 0, "command": f"python -m bower.table train {working} T.oak.S9 T.oak no.such.line"})  # an offer that will be refused
+        (working / N.NOTES_FILE).write_text(json.dumps(written), encoding="utf-8")
+        _refused(lambda: table.take_offers(working, [firsts[0], 99, joins[0]]), "move 99 was refused, and the rest not made", f"Made before it: {firsts[0]}")
+        assert len(table.journal(working)) == 2  # the first was made, and stays
+        table.back(working)
+        found = table.look(working, a_book(), registry={})
+        made = table.take_offers(working, check="timber.meet")
+        assert [n for n, _ in made] == joins
+        _refused(lambda: table.take_offers(working, check="timber.meet"), "the folder has changed")
+
+
+def test_parts_says_what_is_there_and_a_face_is_taken_by_its_word():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        told = table.parts(working)
+        p1 = next(line for line in told["lines"] if line["id"] == "P.1")
+        assert p1["module"] == "P" and set(p1["faces"]) == set(structure.SIDES) and p1["copies"] and p1["ends"][0]["bed"] == "P.bed"
+        words = table.parts_in_words(told)
+        assert "Modules:" in words and "    faces: " in words and "at bed P.bed" in words
+        one = table.parts(working, "P.1")
+        assert one["kind"] == "lines" and one["copies"] and table.parts_in_words(one).startswith("P.1: one of the lines")
+        code, printed = _cli("parts", working, "--json")
+        assert code == 0 and json.loads(printed)["name"] == told["name"]
+        table.plant(working, "P.willow", "salix-alba", "P.bed", "-", stock={"diameter_mm": 30, "length_m": 3.0, "age_years": 3})
+        planted = {p["id"]: p["bed"] for p in table.read(working).plants}
+        assert planted == {"P.vine": "P.bed", "P.willow": "P.bed", "Q.willow": "Q.bed", "T.willow": "T.bed"}, planted  # a tree is copied at once
+        code, said = _cli("train", working, "P.LM1", "P.willow", "P.1", "--side=towards-middle")
+        side = structure.face_named(table.read(working), "P.1", "towards-middle")
+        assert code == 0 and "changed" not in said.splitlines()[0] and said.startswith(f"Trained P.LM1 along P.1 on its {side} face (towards the middle at ") and "and its copies Q.LM1 along Q.1, T.LM1 along T.1" in said, said
+        assert next(m for m in table.read(working).living_members if m["id"] == "P.LM1")["side"] == side
+        _refused(lambda: table.train(working, "P.LM2", "P.willow", "P.1", side="sideways"), "'sideways' is not a face")
+        climbed = table.plant(working, "P.ivy", "hedera-helix", "P.bed", "P.1")
+        assert climbed == ["P.ivy"] and "not planted in Q, T" in table.did_words(table.journal(working)[-1])
+
+
+
+def test_how_a_module_travels_is_asked_in_the_look_and_a_calendar_is_printed_as_it_is():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        found = table.look(working, registry={})
+        told = [c for c in found["checks"] if c["id"] == travel.CHECK]
+        assert told and any(n["check"] == travel.CHECK for n in found["notes"])  # with no book of travel it still answers, in words
+    calendar = {**N.note("gives.calendar", ["P.1"], "fine", "In flower in May."), "measure": True, "rows": ["        J F M", "leaf    . L L", "flower  . . F"], "more": ["        J F M", "leaf    . L L", "flower  . . F", "L in leaf."]}
+    found = {"checks": [{"id": "gives.calendar", "asks": "When?", "plants": {"fine": 1}}], "notes": [calendar], "offers": []}
+    words = table.in_words(found).splitlines()
+    assert words[1] == "[measure] P.1: In flower in May." and words[2:5] == ["              J F M", "      leaf    . L L", "      flower  . . F"]
+    assert table.in_words(found, more=True).count("leaf    . L L") == 1  # with more, the rows are in the evidence once
+    assert "gives" in voices.VOICES and voices.VOICES["gives"]["run"][-1].endswith("gives.mjs")
+
+
+def test_when_a_line_is_there_is_said_on_it_and_its_copies_and_taken_back():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        _refused(lambda: table.stays(working, "P.1", until="PH.9"), "'PH.9' (--until) is not a phase", "none: add one")
+        table.phase(working, "PH.1", 3, "established")
+        table.phase(working, "PH.2", 10, "thinned")
+        before = _files(working)
+        _refused(lambda: table.stays(working, "P.9", until="PH.2"), "'P.9' is not a line")
+        _refused(lambda: table.stays(working, "P.1", start="PH.2", until="PH.1"), "not later than PH.2")
+        _refused(lambda: table.stays(working, "P.1"), "--always")
+        assert table.stays(working, "P.1", until="PH.2") == ["line_phases"]
+        s = table.read(working)
+        assert {k: v for k, v in s.line_phases.items()} == {i: {"from": None, "until": "PH.2"} for i in ("P.1", "Q.1", "T.1")}
+        assert not structure.present(s, "Q.1", "PH.2") and structure.present(s, "Q.1", "PH.1")
+        assert table.did_words(table.journal(working)[-1]) == "P.1 is there from the start and is taken away at year 10 (thinned), and so are its copies Q.1, T.1."
+        line = next(x for x in table.parts(working)["lines"] if x["id"] == "Q.1")
+        assert line["stays"] == {"from": None, "until": "PH.2"} and "taken away at year 10" in table.parts_in_words(table.parts(working))
+        _refused(lambda: table.take_thing(working, "phases", "PH.2"), "PH.2 cannot be taken away while lines say they come or go with it: P.1, Q.1, T.1")
+        code, said = _cli("stays", working, "P.1", "--always")
+        assert code == 0 and said.startswith("P.1 is there always, and so are its copies Q.1, T.1.") and table.read(working).line_phases == {}, said
+        table.back(working)
+        table.back(working)
+        assert _files(working) == before
+        table.stays(working, "P.2", start="PH.1")
+        table.remove(working, "P.2", take_with=True)
+        assert all(not k.endswith(".2") for k in table.read(working).line_phases)  # when a line is there goes with it
+        table.back(working)
+        assert table.read(working).line_phases["P.2"] == {"from": "PH.1", "until": None}
+
+
+def test_a_sensor_is_put_on_its_copies_too_and_goes_with_what_it_is_on():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        before = _files(working)
+        _refused(lambda: table.sense(working, "SN.1", "P.1", "smell", at_m=1.0), "reads 'smell'")
+        _refused(lambda: table.sense(working, "SN.1", "P.9", "strain", at_m=1.0), "'P.9' is not in")
+        assert table.sense(working, "SN.1", "P.1", "strain", at_m=1.0, note="at the foot") == ["SN.1", "Q.SN.1", "T.SN.1"]
+        on = {x["id"]: (x["on"], x["at_m"]) for x in table.read(working).sensors}
+        assert on == {"SN.1": ("P.1", 1.0), "Q.SN.1": ("Q.1", 1.0), "T.SN.1": ("T.1", 1.0)}, on
+        assert table.did_words(table.journal(working)[-1]) == "Put the sensor SN.1, reading strain, on P.1 at 1 m, and its copies Q.SN.1, reading strain, on Q.1 at 1 m, T.SN.1, reading strain, on T.1 at 1 m."
+        assert "SN.1  reads strain, on P.1 at 1 m" in table.parts_in_words(table.parts(working)) and "SN.1" in table.parts(working, "P.1")["hangs"]["sensors"]
+        _refused(lambda: table.remove(working, "P.1"), "sensors on it or on those: SN.1")
+        code, said = _cli("unsense", working, "SN.1")
+        assert code == 0 and said.startswith("Took away SN.1, Q.SN.1, T.SN.1."), said
+        table.back(working)
+        table.back(working)
+        assert _files(working) == before
+        table.plant(working, "P.willow", "salix-alba", "P.bed", "-", stock={"diameter_mm": 30, "length_m": 3.0, "age_years": 3})
+        table.train(working, "P.LM1", "P.willow", "P.1", side="width+")
+        code, said = _cli("sense", working, "SN.2", "P.LM1", "--at=0.5", "--reads=sap")
+        assert code == 0 and [x["on"] for x in table.read(working).sensors] == ["P.LM1", "Q.LM1", "T.LM1"], said
+        table.take_thing(working, "living_members", "P.LM1")
+        assert table.read(working).sensors == [] and "SN.2" in table.did_words(table.journal(working)[-1])  # it went with its stem, and the line says so
+
+
+def test_the_command_line_waits_a_little_for_a_slow_voice_and_leaves_it_answering():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        script = Path(tmp) / "slow_voice.py"
+        script.write_text(FAKE.replace("print(json.dumps(answer))", "time.sleep(2.0)\nopen(folder + '/../runs.txt', 'a').write('x')\nprint(json.dumps(answer))"), encoding="utf-8")
+        registry = {"plants": {"asks": "What do the plants say of it?", "run": [sys.executable, str(script), "good"], "when": lambda s: True}}
+        began = time.perf_counter()
+        found = table.look(working, registry=registry, wait_s=0.3)
+        assert time.perf_counter() - began < 1.9 and not found["voices"]["plants"]["answered"] and found["voices"]["plants"]["why"].startswith("still working")
+        assert any("is still working" in n["text"] for n in found["notes"] if n["check"] == "voice.plants")
+        assert "The plants voice is still working" in table.changes_in_words(None, found, working)
+        table.look(working, registry=registry, wait_s=0.0)  # asked again while it works: not started twice
+        for _ in range(300):
+            if (voices.answer_of(working, "plants") or {}).get("of") == N.state(working):
+                break
+            time.sleep(0.05)
+        found = table.look(working, registry=registry, wait_s=0.0)
+        assert found["voices"]["plants"]["answered"] and (working.parent / "runs.txt").read_text() == "x" and not (working / "voice.plants.asking").exists()
 
 
 if __name__ == "__main__":

@@ -15,7 +15,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
 from bower import book as books  # noqa: E402
-from bower import travel  # noqa: E402
+from bower import structure, travel  # noqa: E402
 from bower.centreline import Anchor, BezierPath  # noqa: E402
 from bower.member import Member  # noqa: E402
 from bower.structure import Structure  # noqa: E402
@@ -53,6 +53,11 @@ def frame(size: float, prefix: str = "F", at=(0.0, 0.0)) -> list:
     return [straight(f"{prefix}{k}", a, b, (0.0, 0.0, 1.0) if k % 2 == 0 else (0.0, 0.0, 1.0)) for k, (a, b) in enumerate(corners)]
 
 
+def said(note: dict) -> str:
+    """All a note says: its short text and the sentences behind it."""
+    return " ".join([note["text"]] + note.get("more", []))
+
+
 def held(lines: list, what: str) -> list:
     """Meetings stated at a frame's four corners, each `what`."""
     return [{"id": f"MT.{k}", "joins": [{"line": lines[k].id, "at_m": lines[k].path.length - SIDE / 2.0}, {"line": lines[(k + 1) % 4].id, "at_m": SIDE / 2.0}], "what": what} for k in range(4)]
@@ -69,14 +74,14 @@ def test_with_no_book_it_says_the_box_and_unknown():
     checks, notes, paint = travel.check(s, None)
     (note,) = notes
     assert note["says"] == "unknown" and paint == {} and checks[0]["book"] is None
-    assert "no modules" in note["text"] and "without the book" in note["text"]
+    assert "no modules" in said(note) and "without the book" in said(note)
     assert abs(note["figures"]["whole"]["box_m"][0] - 6.0) < 1e-3
 
 
 def test_a_tall_post_travels_lying_down_on_one_lorry():
     s = Structure("post", [straight("P", (0.0, 0.0, 0.0), (0.0, 0.0, 6.0), (1.0, 0.0, 0.0))])
     (note,) = travel.check(s, a_book())[1]
-    assert note["says"] == "costs" and "lying on its side" in note["text"] and "one standard lorry" in note["text"] and "one piece" in note["text"]
+    assert note["says"] == "costs" and "lying on its side" in said(note) and "one standard lorry" in said(note) and "one piece" in said(note)
     l, w, h = note["figures"]["whole"]["box_m"]
     assert abs(l - 6.0) < 1e-3 and abs(w - SIDE) < 1e-3 and abs(h - SIDE) < 1e-3
     assert abs(note["figures"]["whole"]["kg"] - 6.0 * SIDE * SIDE * 500) < 0.1 and note["figures"]["whole"]["to_a_load"] == 2 * 24
@@ -84,25 +89,25 @@ def test_a_tall_post_travels_lying_down_on_one_lorry():
 
 def test_a_frame_wider_than_the_bed_goes_as_a_wide_or_high_load():
     (note,) = travel.check(stated(frame(3.2)), a_book())[1]
-    assert note["says"] == "costs" and "wide, long or high load" in note["text"]
+    assert note["says"] == "costs" and "wide, long or high load" in said(note)
 
 
 def test_a_frame_too_big_for_any_lorry_says_no_and_what_is_over():
     (note,) = travel.check(stated(frame(7.0)), a_book())[1]  # glued at its corners: one piece
-    assert note["says"] == "no" and "fits no lorry in the book" in note["text"] and "over the" in note["text"]
+    assert note["says"] == "no" and "fits no lorry in the book" in said(note) and "over the" in said(note)
 
 
 def test_timbers_that_meet_with_nothing_stated_are_not_taken_to_be_one_piece():
     (note,) = travel.check(Structure("frame", frame(7.0)), a_book())[1]
-    assert note["says"] == "unknown" and "nothing says how its 4 timbers are held" in note["text"]
-    assert "Assembled whole in the workshop" in note["text"] and "Loose, its largest timber" in note["text"] and len(note["figures"]["unsaid"]) == 4
+    assert note["says"] == "unknown" and "Nothing says how the 4 timbers of the structure are held" in said(note)
+    assert "Assembled whole in the workshop" in said(note) and "Its largest timber loose" in said(note) and len(note["figures"]["unsaid"]) == 4
 
 
 def test_opening_stated_bolted_meetings_says_whether_the_pieces_fit():
     (note,) = travel.check(stated(frame(7.0), "bolted"), a_book())[1]
-    assert note["says"] == "costs" and "opened for the road, it travels as 4 pieces" in note["text"], note["text"]
+    assert note["says"] == "costs" and "opened for the road, the structure travels as 4 pieces" in said(note), said(note)
     (note,) = travel.check(stated(frame(7.0), "lap"), a_book())[1]  # glued laps stay together
-    assert note["says"] == "no" and "opened" not in note["text"]
+    assert note["says"] == "no" and "opened" not in said(note)
 
 
 def test_modules_of_one_type_are_told_once():
@@ -110,7 +115,51 @@ def test_modules_of_one_type_are_told_once():
     modules = [{"id": m, "type": "square", "origin_m": [x, 0.0, 0.0], "members": [f"{m}{k}" for k in range(4)]} for m, x in (("A", 0.0), ("B", 3.0))]
     checks, notes, _ = travel.check(stated(lines, modules=modules), a_book())
     (note,) = notes
-    assert note["about"] == ["A", "B"] and note["text"].startswith("A and B travel alike") and checks[0]["modules"]["costs"] == 2
+    assert note["about"] == ["A", "B"] and "A and B travel alike" in said(note) and checks[0]["modules"]["costs"] == 2
+
+
+def test_a_note_is_short_and_the_rest_is_behind_it():
+    import re
+
+    for s in (Structure("frame", frame(7.0)), stated(frame(7.0), "bolted"), stated(frame(7.0)), Structure("post", [straight("P", (0.0, 0.0, 0.0), (0.0, 0.0, 6.0), (1.0, 0.0, 0.0))])):
+        checks, notes, _ = travel.check(s, a_book())
+        for note in notes:
+            assert len(re.findall(r"\.(?: |$)", note["text"])) <= 2 and note["more"], note["text"]
+            assert not any("not this check's to promise" in line for line in note["more"]) and any("not this check's to promise" in line for line in checks[0]["more"])
+
+
+def answers(found) -> str:
+    """A short fingerprint of a check's whole answer, to hold it unchanged."""
+    import hashlib
+    import json
+
+    return hashlib.sha256(json.dumps(found, sort_keys=True).encode()).hexdigest()[:16]
+
+
+WAS = {"crossed-willows-v1": "19df1ce845726dd1", "trial-grove-stop1": "a76210ab58735440"}  # travel.check's whole answer with the real book, taken before lines could come and go
+
+
+def test_with_no_line_phases_the_answer_is_as_it_was():
+    try:
+        real = travel.book()
+    except Exception:  # the book of loads is not on this machine
+        return
+    for name, was in WAS.items():
+        folder = REPO.parent / "releases" / name
+        if folder.exists():
+            assert answers(travel.check(structure.read(folder, sound=False), real)) == was, name
+
+
+def test_what_travels_is_what_is_there_in_the_first_year():
+    s = Structure("frame", frame(7.0))
+    s.phases = [{"id": "y0", "name": "Planted", "year": 0}, {"id": "y10", "name": "Ten", "year": 10}]
+    before = travel.check(s, a_book())
+    s.line_phases = {s.lines[0].id: {"from": "y10", "until": None}}  # the first timber comes in year 10
+    checks, notes, _ = travel.check(s, a_book())
+    assert notes[0]["figures"]["timbers"] == before[1][0]["figures"]["timbers"] - 1
+    assert checks[0]["more"][-1] == f"What travels is what is there in year 0: {s.lines[0].id} is not there then, and is left out."
+    s.line_phases = {s.lines[0].id: {"from": None, "until": "y10"}}  # taken away later: it travels
+    assert travel.check(s, a_book())[1] == before[1]
 
 
 def test_it_never_says_fine():

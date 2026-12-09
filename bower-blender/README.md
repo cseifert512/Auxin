@@ -502,7 +502,9 @@ Anything else changes the same folder, while the window is open or not, and the 
 follows it:
 
 ```
-python -m bower.table look work/grove                       # ask the checks, the plants' too, and print what they say
+python -m bower.table parts work/grove                      # what is there: modules, lines and their faces in words, beds, plants, stems, years (parts <folder> <id> for one thing; --json)
+python -m bower.table look work/grove                       # ask the checks, the plants' too, and print what they say (--about=<id> --check=<check id> --more)
+python -m bower.table said work/grove                       # print what was last said, asking nothing again
 python -m bower.table nudge work/grove A.E.1 2 0.2 0 0.1    # move one anchor of a line, in metres
 python -m bower.table string work/grove A.E.1 --off=0.08    # a cable along a line and its copies (--side= --off= --diameter= --from= --to= --id=)
 python -m bower.table plant work/grove A.p1 wisteria-sinensis A.bed A.E.1.c1
@@ -513,7 +515,7 @@ python -m bower.table remove work/grove A.X.1 --with        # a line, and with -
 python -m bower.table join work/grove MT.1 A.E.1@4.86 A.E.2@4.86 --what=bound --over=1   # say what holds two timbers (lap, bolted, bound, splice)
 python -m bower.table unjoin work/grove MT.1
 python -m bower.table site work/grove --latitude=51.5 --north=0   # where it stands: north in degrees clockwise from +Y
-python -m bower.table take work/grove 3                     # take the third move the checks offered at the last look
+python -m bower.table take work/grove 3                     # take the third move the checks offered at the last look (several numbers, or --check=<check id> for all of one check's)
 python -m bower.table back work/grove                       # take the last change back, whoever made it
 python -m bower.table phase work/grove y10 10 "Year 10"     # and the moves for a trained tree: see Trees trained along the timber
 python -m bower.table freeze work/grove ../releases/trial-grove-stop2
@@ -537,6 +539,24 @@ anything hangs on the line (cables, plants climbing it, trained stems, bonds, st
 joints, its copies), naming them; `--with` takes them all, as one change that `back` puts
 back to the byte.
 
+**What a move prints.** One line saying what it did, naming every copy it made ("Trained
+A.w.E1 along A.E.1 on its depth- face, and its copy B.w.E1 along B.W.1"); then only what
+changed in what the checks say, set against the notes of before the move: each question
+whose tally changed, each note that is new or reads differently, how many went away; then
+how many notes and offers there are in all. `--all` on a move prints everything, as `look`
+does. `said` prints the last notes and never asks a check again: where the folder has
+changed since, its first line says the notes are of an earlier state.
+
+**What is there, and which face is which.** `parts` lists the modules and which is a copy
+of which, each line (its word, length, section, where each end is, its copies), the beds
+with the lines that start in each, and the cables, plants, stems, bonds, stated meetings
+and years. For each line it names the four faces in words, worked out at the line's
+middle from the frame the solids are drawn with: up, down, towards or away from the
+upright axis through its module's origin, clockwise or anticlockwise round it; and where a
+face turns more than 30 degrees along the line it says so with the word at each end.
+`train` and `string` take a face by word as well as by name (`--side=towards`), and the
+move's line says which face that came to.
+
 **Taking an offered move.** A note may offer moves, and where the move is a whole command
 `look` numbers it (`could [3]: ...`) and ends by saying how many are offered. `take <n>`
 makes that move, as the command itself would: journalled the same, taken back by `back`
@@ -544,13 +564,24 @@ the same. It is refused once the folder has changed since the look (the numbers 
 that look), and `table.take(folder, command)` takes only one table move in this folder:
 another program, another folder, or anything a shell would chain is refused in words, and
 no shell is ever run. An offer with a blank still in it (`--north=<degrees>`) is shown and
-not numbered.
+not numbered. Several numbers, or `--check=`, are taken in order with one look at the end,
+each journalled by itself; if one is refused the rest are not made.
 
 **Paint, one question at a time.** `notes.json` holds the paint of all the checks laid
 over each other (`paint`: the worst word wins at each step along a thing) and each check's
 own paint kept apart (`paint_by_check`, by the check's id, or `voice.<id>` where a voice
 gives one paint for all it asks). A check paints only where it has something to say: a
 line a check says nothing of is not in that check's paint.
+
+**A place, and a note that only measures.** A note about one place carries `at`, a point in
+the structure's own coordinates, and one about a stretch `from_to`; so does an offered move
+that acts at one place. A note may carry `"measure": true`: it states what is there and
+judges nothing. It prints as `[measure]` and is tallied apart from the four words.
+
+**Timber that is there only for some years.** A line may be there from one year and taken
+away at another (`"lines": {"P.X": {"phases": {"from": null, "until": "y10"}}}` in
+`structure.json`; a line with no entry is always there). The standing sieve then asks
+year by year over the timber that is there. No move at the table sets it yet.
 
 **One hand at a time.** Every move holds `table.lock` in the working folder while it reads,
 changes and writes. A second mover waits ten seconds and is then told who holds it. A lock
@@ -572,6 +603,9 @@ Two kinds of check answer. The checks here ask:
   stored as design.
 - **Is there room for each stem, and from which year does each count** (`bower/room.py`,
   `bower/counts.py`): see Trees trained along the timber.
+- **Is anything waiting to be trained** (`trees.waiting`, in `bower/table.py`): a tree put
+  in with its stock and no stem yet is unknown, with the `train` command offered, not a
+  fault. A tree is copied into the other modules when it is planted.
 - **Can a gardener get to everything that has to be tended** (`bower/reach.py`): every tie,
   join, tip and foot of a trained stem, by its height above the ground, against the heights
   a person tends from the ground, from steps and from a tower or lift. It offers the `train`
@@ -587,10 +621,12 @@ Two kinds of check answer. The checks here ask:
   and one from the Construction and Use regulations; the rest are labelled guesses, and no
   height limit was found in what was read.
 
-Their figures are in `book/` (`making.json`, `care.json`, and `standing.json` for the
-standing sieve below), each with where it comes from and whether that source was read; a
-figure with no source is refused. `book/` is not in git, and with no book a check answers
-unknown and says so.
+Their figures are in `book/` (`making.json`, `care.json`, `travel.json`, and
+`standing.json` for the standing sieve below), each with where it comes from and whether
+that source was read; a figure with no source is refused. `book/` is not in git, and with
+no book a check answers unknown and says so. `BOWER_MAKING_BOOK_DIR`, `BOWER_CARE_BOOK_DIR`
+and `BOWER_STANDING_BOOK_DIR` point a check at another folder of books; the tests point
+them at an empty one and carry their own figures, so they pass on a fresh clone.
 
 The other kind is a voice: a check that lives outside this code and answers by command
 (`bower/voices.py`). There are three.
@@ -877,7 +913,9 @@ as recorded. `test_drawing.py` is for drawing and removing a line, the lock (two
 programs moving at once, which takes half a minute), the site, stated joints and a
 table with no book. `test_meetings.py` is for where timbers meet, `test_standing.py`
 for the standing sieve against closed forms (it needs numpy and scipy), and
-`test_reach.py` for what a gardener can get to. The Blender side is checked by
+`test_reach.py` for what a gardener can get to, `test_room.py` holds the room check's
+written-out geometry to the function it copies, and `test_travel.py` is for what fits a
+lorry. The Blender side is checked by
 running it, windowless and then in a window, on a working folder made for the
 purpose (the check changes it). Both need Node and `../Horti-code-ture/species`
 for the plants' voice, and say so and do not pass without them:

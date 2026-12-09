@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import sys
 import tempfile
 from dataclasses import replace
@@ -26,6 +27,10 @@ from bower.member import Member  # noqa: E402
 from bower.structure import Structure, StructureError  # noqa: E402
 from bower.table import TableError  # noqa: E402
 from test_structure import _twisted, crossed, small  # noqa: E402
+
+# Every test here carries its own book (a_book) or none: bower-blender/book/ is not in git, so no test reads it.
+NO_BOOKS = tempfile.mkdtemp(prefix="no-books-")
+os.environ.update({var: NO_BOOKS for var in (table.MAKING_BOOK_VARIABLE, table.CARE_BOOK_VARIABLE, table.TRAVEL_BOOK_VARIABLE, "BOWER_STANDING_BOOK_DIR")})
 
 
 def _figure(value, status="guess", source="made up for a test", read=False) -> dict:
@@ -304,7 +309,7 @@ def test_where_two_stems_meet_unbonded_the_table_offers_the_bond_that_joins_them
     (a, b) = offer["joins"]
     assert (a["living"], b["living"]) == ("LM.A", "LM.B") and abs(a["at_m"] - CROSS_AT[0]) < 0.03 and abs(b["at_m"] - CROSS_AT[1]) < 0.03
     assert offer["command"].startswith(f"python -m bower.table bond crossed BD.1 LM.A@{a['at_m']:.4f} LM.B@{b['at_m']:.4f} --how=crossed --held=tied --bark=left")
-    assert "--plan" not in offer["command"] and "left for the designer to give" in offer["words"]
+    assert offer["command"].endswith(f'--plan=held@y0,tested@y10 --test="{room.TEST_WHAT}"') and "a default for the designer to change" in offer["words"]  # a plan the table takes
     with tempfile.TemporaryDirectory() as tmp:  # the command, with the designer's plan, is a bond the table takes, and the offer is gone
         frozen = Path(tmp) / "frozen" / "crossed"
         structure.write(s, frozen)
@@ -320,8 +325,8 @@ def test_where_two_stems_meet_unbonded_the_table_offers_the_bond_that_joins_them
     s = crossed()  # a third stem laid along the first: they run side by side
     s.bonds = []
     s.living_members.append({"id": "LM.C", "plant": "PL.B", "along": "R.A", "from_m": 0.4, "to_m": 1.4, "side": "depth-", "gap_m": 0.02, "after": None, "tie_every_m": 0.5, "counts": dict(s.living_members[0]["counts"])})
-    offers = [m for m in _room(s)["LM.C"][1]["moves"] if m.get("do") == "bond"]
-    beside = next(m for m in offers if m["joins"][1]["living"] == "LM.A")
+    offers = [m for n in room.check(s)[1] if set(n["about"]) == {"LM.A", "LM.C"} for m in n["moves"] if m.get("do") == "bond"]
+    (beside,) = offers
     assert beside["how"] == "side_by_side" and beside["angle_deg"] < 1.0 and "so side_by_side" in beside["words"]
 
 
@@ -340,7 +345,11 @@ def test_a_trained_tree_is_put_at_the_table_and_its_bond_follows_its_rib():
         assert [p["id"] for p in table.read(working).phases] == ["y0", "y3", "y5", "y10"]  # each put where its year puts it
         for plant in s.plants:  # planted before it is trained: told, not refused
             table.plant(working, plant["id"], plant["taxon"], plant["bed"], "-", stock={k: v for k, v in plant["stock"].items() if k != "standing"}, cut="not_cut")
-        assert any("at least one thing to climb" in fault for fault in structure.faults(table.read(working)))
+        assert not any("at least one thing to climb" in fault for fault in structure.faults(table.read(working)))  # a tree with its stock is to be trained, not unsound
+        found = table.look(working, a_book(), registry={})
+        waiting = [n for n in found["notes"] if n["about"] == ["PL.A"] and "nothing is trained from it yet" in n["text"]]
+        assert len(waiting) == 1 and waiting[0]["says"] == "unknown" and waiting[0]["moves"][0]["do"] == "train"
+        assert waiting[0]["moves"][0]["command"].startswith(f"python -m bower.table train {working} PL.A.S1 PL.A R.A")  # the line that starts at its bed
         _refused(lambda: table.train(working, "LM.A", "PL.A", "R.A", to_m=3.9), "runs off the end of R.A", error=TableError)
         for member in s.living_members:
             table.train(working, member["id"], member["plant"], member["along"], side=member["side"], gap_m=member["gap_m"], tie_every_m=0.5, counts=(80, "y10"))
@@ -375,6 +384,108 @@ def test_a_trained_tree_is_put_at_the_table_and_its_bond_follows_its_rib():
         table.freeze(working, kept)
         assert R.read(kept, structure.read(kept)) == [line]  # the frozen copy carries the record as it stood
         _refused(lambda: R.add(kept, dict(line, on="2027-04-01")), "is a frozen copy", error=R.RecordError)
+
+
+# --- room for a stem: the same answers, found quickly; each meeting of two stems told and offered once ---
+
+ROOM_WAS = {  # what the room check found before it was made fast (its figures then, each stem: what it ran into, where along it, mm into it)
+    "posts-trees-1": {"P.LM1": [["Q.LM1", 2.84, 54.9]], "Q.LM1": [["P.LM1", 2.84, 54.9]]},
+    "grove-trees-1": json.loads('''{"LM.A.E1": [["LM.A.E2", 4.864, 18.2], ["B.LM.A.E2", 5.722, 12.3], ["LM.A.NE", 2.253, 18.4]], "B.LM.A.E1": [["LM.A.E2", 5.722, 12.3], ["B.LM.A.E2", 4.864, 18.2], ["B.LM.A.NE", 2.253, 18.4]], "LM.A.E2": [["LM.A.E1", 4.864, 18.2], ["B.LM.A.E1", 5.722, 12.3], ["LM.A.SE", 2.253, 18.4]], "B.LM.A.E2": [["LM.A.E1", 5.722, 12.3], ["B.LM.A.E1", 4.864, 18.2], ["B.LM.A.SE", 2.253, 18.4]], "LM.A.NE": [["LM.A.E1", 2.257, 18.4], ["LM.A.N2", 2.257, 18.4]], "B.LM.A.NE": [["B.LM.A.E1", 2.257, 18.4], ["B.LM.A.N2", 2.257, 18.4]], "LM.A.N1": [["LM.A.N2", 4.864, 18.2], ["LM.A.NW", 2.253, 18.4]], "B.LM.A.N1": [["B.LM.A.N2", 4.864, 18.2], ["B.LM.A.NW", 2.253, 18.4]], "LM.A.N2": [["LM.A.NE", 2.253, 18.4], ["LM.A.N1", 4.864, 18.2]], "B.LM.A.N2": [["B.LM.A.NE", 2.253, 18.4], ["B.LM.A.N1", 4.864, 18.2]], "LM.A.NW": [["LM.A.N1", 2.257, 18.4], ["LM.A.W2", 2.257, 18.4]], "B.LM.A.NW": [["B.LM.A.N1", 2.257, 18.4], ["B.LM.A.W2", 2.257, 18.4]], "LM.A.W1": [["LM.A.W2", 4.864, 18.2], ["LM.A.SW", 2.253, 18.4]], "B.LM.A.W1": [["B.LM.A.W2", 4.864, 18.2], ["B.LM.A.SW", 2.253, 18.4]], "LM.A.W2": [["LM.A.NW", 2.253, 18.4], ["LM.A.W1", 4.864, 18.2]], "B.LM.A.W2": [["B.LM.A.NW", 2.253, 18.4], ["B.LM.A.W1", 4.864, 18.2]], "LM.A.SW": [["LM.A.W1", 2.257, 18.4], ["LM.A.S2", 2.257, 18.4]], "B.LM.A.SW": [["B.LM.A.W1", 2.257, 18.4], ["B.LM.A.S2", 2.257, 18.4]], "LM.A.S1": [["LM.A.S2", 4.864, 18.2], ["LM.A.SE", 2.253, 18.4]], "B.LM.A.S1": [["B.LM.A.S2", 4.864, 18.2], ["B.LM.A.SE", 2.253, 18.4]], "LM.A.S2": [["LM.A.SW", 2.253, 18.4], ["LM.A.S1", 4.864, 18.2]], "B.LM.A.S2": [["B.LM.A.SW", 2.253, 18.4], ["B.LM.A.S1", 4.864, 18.2]], "LM.A.SE": [["LM.A.E2", 2.257, 18.4], ["LM.A.S1", 2.257, 18.4]], "B.LM.A.SE": [["B.LM.A.E2", 2.257, 18.4], ["B.LM.A.S1", 2.257, 18.4]]}'''),
+}
+ROOM_FOLDERS = {"posts-trees-1": REPO / "work" / "posts-trees-1", "grove-trees-1": REPO / "work" / "room-slow" / "grove-trees-1"}  # working folders, not in git: passed over where absent
+
+
+def test_room_finds_what_it_found_before_it_was_made_fast():
+    for name, folder in ROOM_FOLDERS.items():
+        if not folder.exists():
+            print(f"    passed over: no {folder} on this machine")
+            continue
+        s = structure.read(folder, sound=False)
+        found = room._clashes(s)["found"]
+        now = {mid: [[what, round(at, 3), round(into, 1)] for what, at, into, *_ in clashes] for mid, clashes in found.items() if clashes}
+        assert now == ROOM_WAS[name], name
+
+
+def test_room_on_the_grove_has_not_become_slow_by_an_order():
+    """Guards against the search becoming ten times slower (it took over eight minutes before), not against a busy machine: the best of three, against a generous limit."""
+    import time
+
+    folder = ROOM_FOLDERS["grove-trees-1"]
+    if not folder.exists():
+        print(f"    passed over: no {folder} on this machine")
+        return
+    s = structure.read(folder, sound=False)
+    took = []
+    for _ in range(3):
+        began = time.perf_counter()
+        room.check(s, folder)
+        took.append(time.perf_counter() - began)
+    print(f"    room on 24 stems in {min(took):.3f} s at best of three")
+    assert min(took) < 3.0, took
+
+
+def _offers(notes: list) -> list:
+    return [m for n in notes for m in n["moves"] if m.get("do") == "bond"]
+
+
+def test_room_tells_and_offers_each_meeting_of_two_stems_once():
+    s = crossed()
+    s.bonds = []
+    checks, notes, _ = room.check(s)
+    (pair,) = [n for n in notes if n["says"] == "no"]
+    assert pair["about"] == ["LM.A", "LM.B"] and checks[0]["stems"]["no"] == 2  # one note for the two, each stem still counted
+    assert pair["text"].startswith("LM.A and LM.B would run ") and [m["stem"] for m in pair["figures"]["meets"]] == ["LM.A", "LM.B"]
+    (offer,) = _offers(notes)
+    assert offer["bond"] == "BD.1"
+    s.cables.append({"id": "BD.1", "kind": "along", "line": "R.B", "from_m": 0.5, "to_m": 1.0, "side": "depth+", "off_m": 0.05, "diameter_mm": 4, "standing": {"status": "guess", "source": "a test"}})
+    assert [o["bond"] for o in _offers(room.check(s)[1])] == ["BD.2"]  # the next id not in use
+    folder = ROOM_FOLDERS["grove-trees-1"]
+    if folder.exists():  # two modules alike: a pair whose copy is offered is not offered again, and the note says the bond makes the copy
+        notes = room.check(structure.read(folder, sound=False), folder)[1]
+        offers = _offers(notes)
+        pairs = [frozenset(n["about"]) for n in notes if len(n["about"]) == 2]
+        assert len(pairs) == len(set(pairs)) == len(offers) and [o["bond"] for o in offers] == [f"BD.{k}" for k in range(1, len(offers) + 1)]
+        assert not any(frozenset(c) in pairs for n in notes for c in n["figures"].get("copies", []))
+        copied = next(n for n in notes if n["figures"].get("copies"))
+        assert "makes its copies itself" in _offers([copied])[0]["words"]
+
+
+def test_room_offers_a_bond_the_table_takes():
+    s = crossed()
+    s.bonds = []
+    with tempfile.TemporaryDirectory() as tmp:
+        frozen = Path(tmp) / "frozen" / "crossed"
+        structure.write(s, frozen)
+        working = Path(tmp) / "working" / "w"
+        table.start(frozen, working)
+        (offer,) = _offers(room.check(table.read(working), working)[1])
+        assert "--plan=held@y0,tested@y10" in offer["command"]
+        table.take_offer(working, offer["command"])
+        assert [b["id"] for b in table.read(working).bonds] == ["BD.1"]
+    bare = replace(crossed(), bonds=[], phases=[])
+    for member in bare.living_members:
+        member["counts"] = None
+    with tempfile.TemporaryDirectory() as tmp:  # no phases: the year of planting is offered first, then the bond planned in it
+        frozen = Path(tmp) / "frozen" / "crossed"
+        structure.write(bare, frozen, sound=False)
+        working = Path(tmp) / "working" / "w"
+        table.start(frozen, working)
+        s = table.read(working)
+        for member in s.living_members:
+            member["counts"] = {"diameter_mm": 80, "by": None}
+        moves = next(n["moves"] for n in room.check(s, working)[1] if len(n["about"]) == 2)
+        phase, bond = [m for m in moves if m.get("do") in ("phase", "bond")]
+        assert phase["do"] == "phase" and "needs a year to be planned in" in phase["words"] and "--plan=held@y0,tested@y0" in bond["command"]
+        table.take_offer(working, phase["command"])
+        table.take_offer(working, bond["command"])
+        assert [b["id"] for b in table.read(working).bonds] == ["BD.1"]
+
+
+def test_a_room_note_is_about_the_stem_and_names_what_it_runs_into():
+    s = crossed()
+    s.living_members[0]["side"] = "width+"  # on a side face it meets the rib that crosses
+    note = next(n for n in room.check(s)[1] if n["says"] == "no")
+    assert note["about"] == ["LM.A"] and note["text"].startswith("LM.A would run into R.B (") and note["figures"]["meets"][0]["with"] == "R.B"
 
 
 if __name__ == "__main__":

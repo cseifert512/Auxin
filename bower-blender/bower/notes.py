@@ -33,6 +33,13 @@ thrown away for a better one without anything else changing.
                        printed only when asked for
             phase      the phase (by id) the note is about, where it is about one year; left out
                        where it is not about a year
+            measure    true where the note measures and does not judge (which months a planting
+                       is in leaf): there is no pass mark for it. Its `says` is fine in the file,
+                       so a reader that does not know the key is not misled into alarm, but it is
+                       shown as [measure], counted apart ("1 measured", never "1 fine") and paints
+                       nothing. Left out where the note judges
+            rows       lines of text of one fixed width (a calendar of months), printed under the
+                       note as they are, without --more. Left out where there is no table
         paint    for each line, what is said at each step along it (`step_m` apart), one
                  letter a step: f fine, c costs, n no, u unknown. This is what colours a
                  line where it is tight, and not the whole of it

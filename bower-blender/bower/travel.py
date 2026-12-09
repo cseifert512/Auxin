@@ -52,7 +52,9 @@ Pure Python (no bpy).
 from __future__ import annotations
 
 import math
+import re
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 from . import notes as N
@@ -400,8 +402,27 @@ def _largest(measured: list) -> dict:
     return max(measured, key=lambda u: (u["box"]["length_m"], u["volume_m3"]))
 
 
-def _module(s: Structure, unit: dict, fig, found: list) -> tuple[str, str, dict]:
-    """What can honestly be said of how one module travels: the word, the words, the figures."""
+def _headline(word: str, figures: dict, fig) -> str:
+    """The one figure about a measured piece that matters most, as a few words."""
+    l, w, h = figures["box_m"]
+    if word == "no" and "over_largest" not in figures:
+        return f"{figures['kg']:.0f} kg, more than a lorry carries"
+    if word == "no":
+        over = figures["over_largest"][0]  # e.g. "width 5.06 m, 0.06 m over the 5.00 m"
+        name, rest = over.split(" ", 1)
+        size, by = rest.split(", ", 1)
+        return f"{size} {dict(length='long', width='wide', height='high')[name]}, {by.split(' over')[0]} over the largest load in the book"
+    box = f"{l:.2f} by {w:.2f} by {h:.2f} m"
+    if word == "costs" and "over_bed" in figures:
+        return f"{box}, a wide, long or high load"
+    if word == "costs":
+        return f"{box}, on one standard lorry"
+    return box
+
+
+def _module(s: Structure, unit: dict, fig, found: list) -> tuple[str, str, dict, list]:
+    """What can honestly be said of how one module travels: the word, two sentences at most, the figures, and the rest as short sentences.
+    The text names the module as {OF} ("the 12 timbers of {OF}") and {WHO} ("{WHO} travels"), filled in by `check`."""
     whole = _measure(s, unit, fig)
     hold = held(s, unit, found)
     measure = lambda lines: _measure(s, {"id": "piece", "type": None, "lines": lines}, fig)  # noqa: E731
@@ -410,49 +431,76 @@ def _module(s: Structure, unit: dict, fig, found: list) -> tuple[str, str, dict]
     loose = measure([max(unit["lines"], key=lambda lid: (lines[lid].path.length, lines[lid].width * lines[lid].depth))])  # the longest timber, measured alone
     loose_word, _, loose_fig = _verdict(loose, fig)
     lb = loose["box"]
-    weighs = f", and weighs about {loose_fig['kg']:.0f} kg" if "kg" in loose_fig else ""
-    loose_words = (f"Loose, its largest timber, {loose['lines'][0]}, fits in a box {_m(lb['length_m'])} by {_m(lb['width_m'])} by {_m(lb['height_m'])}{weighs}; "
-                   f"curved timbers nest, so how many go to a load is not worked out.")
+    loose_kg = f" and {loose_fig['kg']:.0f} kg" if "kg" in loose_fig else ""
     whole_word, whole_text, whole_fig = _verdict(whole, fig)
-    assembled = f"Assembled whole in the workshop, it {whole_text[0].lower() + whole_text[1:]}" if count > 1 else ""
     figures = {"timbers": count, "whole": {**whole_fig, "says": whole_word}, "largest_timber": {**loose_fig, "line": loose["lines"][0], "says": loose_word}}
+    more = []
+    if count > 1:
+        more.append(f"Assembled whole in the workshop, it {whole_text[0].lower() + whole_text[1:]}")
+    more.append(f"Its largest timber loose, {loose['lines'][0]}, fits in a box {_m(lb['length_m'])} by {_m(lb['width_m'])} by {_m(lb['height_m'])}.")
+    more.append("Curved timbers nest, so how many loose timbers go to a load is not worked out.")
     if hold["beyond"]:
         figures["meets_outside"] = hold["beyond"]
-    outside = (f" Its timbers {_names(hold['beyond'])} also meet timbers of another module with nothing stated there; travelling apart, those meetings are made on site."
-               if hold["beyond"] else "")
+        more.append(f"Its timbers {_names(hold['beyond'])} also meet timbers of another module with nothing stated there; travelling apart, those meetings are made on site.")
     if hold["unsaid"]:
         figures["unsaid"] = [list(p) for p in hold["unsaid"]]
         joined = sorted({lid for p in hold["unsaid"] for lid in p})
-        stated = len(hold["shut"]) < count
-        alone = [lid for lid in unit["lines"] if lid not in joined and any(piece == [lid] for piece in hold["shut"])]
-        apart = f" {len(alone)} of its timbers meet no other timber of it at all, and would travel loose." if alone else ""
         n_pairs = len(hold["unsaid"])
-        text = (f"nothing says how {'some of ' if stated else ''}its {count} timbers are held to each other: {n_pairs} pair{'s' if n_pairs != 1 else ''} of them "
-                f"({_names(joined)}) {'meet' if n_pairs != 1 else 'meets'}, or {'are' if n_pairs != 1 else 'is'} drawn to one node, with no meeting stated there, so what travels as one piece is not known.{apart}{outside} {assembled} {loose_words}")
-        return "unknown", " ".join(text.split()), figures
+        more.insert(0, f"{n_pairs} pair{'s' if n_pairs != 1 else ''} of its timbers ({_names(joined)}) {'meet' if n_pairs != 1 else 'meets'}, or {'are' if n_pairs != 1 else 'is'} drawn to one node, with no meeting stated there.")
+        alone = [lid for lid in unit["lines"] if lid not in joined and any(piece == [lid] for piece in hold["shut"])]
+        if alone:
+            more.insert(1, f"{len(alone)} of its timbers meet no other timber of it at all, and would travel loose.")
+        some = "some of " if len(hold["shut"]) < count else ""
+        whole_says = f" Assembled whole it would be {_headline(whole_word, whole_fig, fig)}; its" if count > 1 else " Its"
+        text = (f"Nothing says how {some}the {count} timbers of {{OF}} are held to each other, so what travels as one piece is not known."
+                f"{whole_says} largest loose timber is {lb['length_m']:.2f} m long{loose_kg}.")
+        return "unknown", text, figures, more
     shut = [measure(piece) for piece in hold["shut"]]
     said = [(_verdict(p, fig), p) for p in shut]
+    if len(shut) == 1 and count > 1:
+        more.pop(0)  # the one stated piece is the whole, said below
     figures["pieces"] = [{"lines": p["lines"], "says": v[0], "box_m": v[2].get("box_m")} for v, p in said]
+    biggest = lambda pairs: max(pairs, key=lambda vp: (vp[1]["box"]["length_m"], vp[1]["volume_m3"]))  # noqa: E731
     if all(v[0] != "no" for v, _ in said):
-        (word, text, _), piece = max(said, key=lambda vp: (vp[1]["box"]["length_m"], vp[1]["volume_m3"]))
-        many = f"As stated, it travels as {len(shut)} piece{'s' if len(shut) != 1 else ''}; the largest ({_names(piece['lines'])}) {text[0].lower() + text[1:]}"
-        if len(shut) == 1:
-            return word, f"As stated, it travels as one piece, held together by its stated meetings: it {text[0].lower() + text[1:]}", figures
-        return word, f"{many} {assembled}", figures
+        (word, text, vfig), piece = biggest(said)
+        more.insert(0, f"The largest piece ({_names(piece['lines'])}) {text[0].lower() + text[1:]}")
+        n = len(shut)
+        return word, f"As stated, {{WHO}} travels as {'one piece' if n == 1 else f'{n} pieces'}, held by its stated meetings. The largest is {_headline(word, vfig, fig)}.", figures, more
     opened = [measure(piece) for piece in hold["opened"]]
     said_open = [(_verdict(p, fig), p) for p in opened]
     figures["opened"] = [{"lines": p["lines"], "says": v[0], "box_m": v[2].get("box_m")} for v, p in said_open]
-    over = [p for v, p in said if v[0] == "no"]
-    first = f"As stated, with every meeting kept shut, {len(over)} of its {len(shut)} piece{'s' if len(shut) != 1 else ''} fit{'s' if len(over) == 1 and len(shut) != 1 else ''} no lorry in the book ({_verdict(over[0], fig)[1]})."
+    over = [(v, p) for v, p in said if v[0] == "no"]
+    more.insert(0, f"With every stated meeting kept shut, the piece {_names(over[0][1]['lines'])} {over[0][0][1][0].lower() + over[0][0][1][1:]}")
     if len(opened) > len(shut) and all(v[0] != "no" for v, _ in said_open):
-        (word, text, _), piece = max(said_open, key=lambda vp: (vp[1]["box"]["length_m"], vp[1]["volume_m3"]))
-        return word, f"{first} With its stated bolted and bound meetings opened for the road, it travels as {len(opened)} pieces; the largest ({_names(piece['lines'])}) {text[0].lower() + text[1:]}", figures
-    tail = " Opening its stated bolted and bound meetings does not part it enough." if any(m.get("what") in OPENED for m in (getattr(s, "meetings", None) or []) if isinstance(m, dict)) else ""
-    return "no", f"{first}{tail}", figures
+        (word, text, vfig), piece = biggest(said_open)
+        more.insert(1, f"Opened, the largest piece ({_names(piece['lines'])}) {text[0].lower() + text[1:]}")
+        return word, (f"As stated, {len(over)} of its pieces fit{'s' if len(over) == 1 else ''} no lorry in the book; with its bolted and bound meetings opened for the road, {{WHO}} travels as {len(opened)} pieces. "
+                      f"The largest is {_headline(word, vfig, fig)}."), figures, more
+    if any(m.get("what") in OPENED for m in (getattr(s, "meetings", None) or []) if isinstance(m, dict)):
+        more.append("Opening its stated bolted and bound meetings does not part it enough.")
+    return "no", f"As stated, {len(over)} of its {len(shut)} piece{'s' if len(shut) != 1 else ''} fit{'s' if len(over) == 1 else ''} no lorry in the book. The piece {_names(over[0][1]['lines'])} is {_headline('no', over[0][0][2], fig)}.", figures, more
 
 
 def _names(lines: list) -> str:
     return ", ".join(lines) if len(lines) <= 4 else f"{', '.join(lines[:3])} and {len(lines) - 3} more"
+
+
+def _in_the_first_year(s: Structure) -> tuple[Structure, str | None]:
+    """The structure as it is in its first year, and a sentence naming the lines left out, or the structure as it is and None where every line is there then."""
+    years = structure.phase_years(s)
+    if not s.line_phases or not years:
+        return s, None
+    first = min(years, key=years.get)
+    there, later = [], []
+    for line in s.lines:
+        try:
+            (there if structure.present(s, line.id, first) else later).append(line)
+        except (KeyError, TypeError, AttributeError):  # its phases name no phase: the structure's fault to tell
+            there.append(line)
+    if not later:
+        return s, None
+    ids = [x.id for x in later]
+    return replace(s, lines=there), f"What travels is what is there in year {years[first]}: {', '.join(ids)} {'is' if len(ids) == 1 else 'are'} not there then, and {'is' if len(ids) == 1 else 'are'} left out."
 
 
 def check(s: Structure, bk: Book | None, found: list | None = None) -> tuple[list, list, dict]:
@@ -462,6 +510,12 @@ def check(s: Structure, bk: Book | None, found: list | None = None) -> tuple[lis
     `find` gave for this structure, where it has already been searched (at the table it has)."""
     if not s.lines:
         return [], [], {}
+    s, first_year = _in_the_first_year(s)
+    if not s.lines:  # nothing there in the first year: nothing travels then
+        return [], [], {}
+    if first_year is not None:
+        there = {x.id for x in s.lines}
+        found = None if found is None else [m for m in found if all(e["line"] in there for e in m["between"])]
     fig, rests, why = _figures(bk)
     unit_list, none_said = units(s)
     if found is None:
@@ -472,32 +526,37 @@ def check(s: Structure, bk: Book | None, found: list | None = None) -> tuple[lis
         try:
             told.append((unit, *_module(s, unit, fig, found)))
         except (ValueError, StructureError) as error:
-            told.append((unit, "unknown", f"cannot be measured: its lines do not hold together ({error}).", {}))
+            told.append((unit, "unknown", "{WHO} cannot be measured: its lines do not hold together.", {}, [str(error)]))
     # one note for each type of module: modules of one type whose answers agree travel alike
     groups = []
-    for unit, says, text, figures in told:
+    for entry in told:
+        unit, says, _, figures, _ = entry
+
         def alike(g):
             other = g[0]
             return (unit.get("type") is not None and other[0].get("type") == unit.get("type") and other[1] == says and "whole" in figures and "whole" in other[3]
                     and all(abs(a - b) <= ALIKE_M for a, b in zip(figures["whole"]["box_m"], other[3]["whole"]["box_m"])) and abs(figures["whole"]["volume_m3"] - other[3]["whole"]["volume_m3"]) <= ALIKE_M)
         home = next((g for g in groups if alike(g)), None)
         if home is None:
-            groups.append([(unit, says, text, figures)])
+            groups.append([entry])
         else:
-            home.append((unit, says, text, figures))
+            home.append(entry)
     notes, counts = [], {word: 0 for word in N.SAYS}
     for group in groups:
-        unit, says, text, figures = group[0]
+        unit, says, text, figures, more = group[0]
         ids = [g[0]["id"] for g in group]
-        who = f"{' and '.join(ids)} travel alike. For each," if len(ids) > 1 else (f"Module {unit['id']}:" if unit["id"] != s.name else "The whole structure:")
-        text = f"{who} {text}"
-        if none_said:
-            text = f"{none_said} {text}"
-        notes.append(N.note(CHECK, ids, says, text, figures, rests_on=rests))
+        name = f"each of {' and '.join(ids)}" if len(ids) > 1 else (unit["id"] if unit["id"] != s.name else "the structure")
+        text = text.replace("{OF}", name).replace("{WHO}", name)
+        text = text[0].upper() + text[1:]
+        more = ([f"{' and '.join(ids)} travel alike: one note for all of them."] if len(ids) > 1 else []) + ([none_said] if none_said else []) + more
+        note = N.note(CHECK, ids, says, text, figures, rests_on=rests)
+        note["more"] = [one for line in more for one in re.split(r"(?<=\.) +(?=[A-Z0-9])", line)]  # each its own short sentence
+        notes.append(note)
         counts[says] += len(ids)
     more = ["Travel on a real road with a real haulier is not this check's to promise, so it never says fine: at best it says what a lorry load takes.",
             "A piece is only what the structure says is held together: timbers that meet with nothing stated between them are not taken to be held.",
-            "Loads are counted side by side on the bed, never stacked, and without the packing, straps or frames a load needs."] + ([why] if why else [])
+            "Loads are counted side by side on the bed, never stacked, and without the packing, straps or frames a load needs."] + ([why] if why else []) + (
+            [first_year] if first_year else [])
     return [{"id": CHECK, "asks": ASKS, "book": bk.name if fig is not None else None, "modules": counts, "more": more}], notes, {}
 
 

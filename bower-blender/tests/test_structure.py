@@ -433,7 +433,7 @@ def test_each_fault_of_a_trained_tree_is_named():
     change(lambda s: s.plants[0].update(cut="topped"), "PL.A", "cut 'topped'")
     change(lambda s: s.plants[0]["stock"].update(diameter_mm=0), "PL.A", "stock: diameter_mm")
     change(lambda s: s.plants[0]["stock"].pop("standing"), "PL.A", "stock: its standing")
-    change(lambda s: s.living_members.pop(0), "PL.A", "at least one thing to climb")  # a plant that is trained as nothing and climbs nothing
+    change(lambda s: (s.living_members.pop(0), s.plants[0].pop("stock")), "PL.A", "at least one thing to climb")  # a plant that is trained as nothing, climbs nothing and is no tree to be trained
 
 
 def test_a_living_member_s_run_is_worked_out():
@@ -565,6 +565,59 @@ def test_the_record_refuses_what_nobody_could_have_seen():
             f.write(json.dumps({"on": "2035-01-01", "about": "BD.1", "state": "shared_ring", "by": "seen"}) + "\n")
         refused(taped, "line 5", "shared_ring shows only in a cut section")
         assert (folder / R.RECORD_FILE).read_text(encoding="utf-8").count("\n") == 5
+
+
+
+def test_a_line_s_faces_are_said_in_words():
+    post = structure.faces(small(), "P.1")  # a post leaning out from its module: two faces turn as it rises
+    assert sorted(post["faces"][f]["word"] for f in structure.SIDES) == sorted(structure.FACE_WORDS[2:]) or {post["up"], post["down"]} <= set(structure.SIDES)
+    assert post["towards the middle"] != post["away from the middle"] and post["faces"][post["towards the middle"]]["word"] == "towards the middle"
+    assert set(post["turns"]) == {"depth+", "depth-"} and all(t["deg"] > structure.FACE_TURNS_DEG for t in post["turns"].values())
+    assert post["turns"]["depth+"]["start"] == "away from the middle" and post["turns"]["depth+"]["end"] == "down"
+    rib = structure.faces(crossed(), "R.A")  # a leaning rib, its faces steady along it
+    assert rib["towards the middle"] == "width+" and rib["away from the middle"] == "width-" and not rib["turns"]
+    assert {rib["faces"]["depth+"]["word"], rib["faces"]["depth-"]["word"]} == {"clockwise", "anticlockwise"}
+    s = crossed()
+    assert structure.face_named(s, "R.A", "towards-middle") == "width+" and structure.face_named(s, "R.A", "away") == "width-" and structure.face_named(s, "R.A", "sideways") is None
+
+
+def test_a_line_may_be_there_for_some_phases_only():
+    s = _replace(crossed(), line_phases={"R.B": {"from": None, "until": "y10"}})
+    assert structure.faults(s) == []
+    first, last = s.phases[0]["id"], "y10"
+    assert structure.present(s, "R.B", first) and not structure.present(s, "R.B", last) and structure.present(s, "R.A", last)
+    assert structure.lines_in(s, first) == ["R.A", "R.B"] and structure.lines_in(s, last) == ["R.A"]
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = _written(s, tmp)
+        record = json.loads((folder / structure.STRUCTURE_FILE).read_text(encoding="utf-8"))
+        assert record["lines"] == {"R.B": {"phases": {"from": None, "until": "y10"}}}
+        assert structure.read(folder).line_phases == s.line_phases
+        plain = Path(tmp) / "plain" / "crossed"
+        structure.write(crossed(), plain)
+        assert "lines" not in json.loads((plain / structure.STRUCTURE_FILE).read_text(encoding="utf-8"))  # a structure without it is written as before
+    for stay, words in (({"from": "y10", "until": first}, "not later than"), ({"from": "y99", "until": None}, "not a phase"),
+                        ({"until": None, "when": "always"}, "nothing else"), ("always", "each a phase id or null")):
+        assert any(w in f for f in structure.faults(_replace(s, line_phases={"R.B": stay})) for w in [words]), (stay, structure.faults(_replace(s, line_phases={"R.B": stay})))
+    assert any("not a line of this structure" in f for f in structure.faults(_replace(s, line_phases={"R.Z": {"from": None, "until": None}})))
+
+
+def test_a_sensor_is_on_a_line_a_stem_or_a_bond():
+    s = crossed()
+    s.sensors = [{"id": "SN.1", "on": "R.A", "at_m": 1.0, "reads": "movement"}, {"id": "SN.2", "on": s.living_members[0]["id"], "at_m": 0.5, "reads": "strain", "note": "a test"},
+                 {"id": "SN.3", "on": s.bonds[0]["id"], "reads": "sap"}]
+    assert structure.faults(s) == []
+    assert structure.sensor_point(s, s.sensors[0]) == [round(c, 4) for c in structure.as_filed(s.lines[0]).path.station_at(1.0).point]
+    assert all(len(structure.sensor_point(s, x)) == 3 for x in s.sensors)
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = _written(s, tmp)
+        assert structure.read(folder).sensors == s.sensors
+    for sensor, words in (({"id": "SN.9", "on": "R.Z", "at_m": 1.0, "reads": "movement"}, "not a line, a living member or a bond"),
+                          ({"id": "SN.9", "on": "R.A", "at_m": 99.0, "reads": "movement"}, "99 m along R.A"),
+                          ({"id": "SN.9", "on": "R.A", "reads": "movement"}, "how far along R.A"),
+                          ({"id": "SN.9", "on": "R.A", "at_m": 1.0, "reads": "smell"}, "not one of"),
+                          ({"id": "SN.9", "on": s.bonds[0]["id"], "at_m": 1.0, "reads": "sap"}, "has no at_m")):
+        faults = structure.faults(_replace(s, sensors=[sensor]))
+        assert any(words in f and f.startswith("SN.9") for f in faults), (words, faults)
 
 
 if __name__ == "__main__":

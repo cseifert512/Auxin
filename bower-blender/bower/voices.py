@@ -43,6 +43,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -84,6 +85,11 @@ VOICES = {
     "sun": {
         "asks": "Does each plant get the light its kind needs, where it is put?",
         "run": ["node", str(REPO_ROOT / "drawings-in-code" / "table" / "sun.mjs")],
+        "when": lambda s: bool(s.plants),
+    },
+    "gives": {
+        "asks": "What does the planting give back, year by year?",
+        "run": ["node", str(REPO_ROOT / "drawings-in-code" / "table" / "gives.mjs")],
         "when": lambda s: bool(s.plants),
     },
 }
@@ -256,3 +262,57 @@ def collect(folder, running: dict, wait: bool = False, timeout_s: float = TIMEOU
 def ask(folder, registry: dict | None = None, s=None, timeout_s: float = TIMEOUT_S) -> list:
     """Ask every voice that has something to say, wait for them (no longer than `timeout_s` each), and write their answers down."""
     return collect(folder, start(folder, registry, s), wait=True, timeout_s=timeout_s)
+
+
+# --- asked from the command line, and left to answer ---------------------------------------
+
+ASKING = "voice.{}.asking"  # beside the folder while a voice is being asked by a process of its own: {"of", "began", "pid"}
+
+
+def _asking_file(folder, voice_id: str) -> Path:
+    return Path(folder) / ASKING.format(voice_id)
+
+
+def asking(folder, voice_id: str, of: str, timeout_s: float = TIMEOUT_S) -> bool:
+    """Whether a process of its own is asking this voice of the folder in the state `of` now, and has not been at it longer than it may be."""
+    try:
+        said = json.loads(_asking_file(folder, voice_id).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(said, dict) and said.get("of") == of and time.time() - float(said.get("began", 0)) < timeout_s + 10.0
+
+
+def ask_apart(folder, wanted: dict, of: str, timeout_s: float = TIMEOUT_S) -> list:
+    """Ask these voices ({id: its entry in a registry}) in a process of their own, which outlives the one asking, and writes each answer down as `ask` does. Gives back those started; one already being asked of this state is not asked again."""
+    started = {}
+    for voice_id, voice in wanted.items():
+        if asking(folder, voice_id, of, timeout_s):
+            continue
+        started[voice_id] = {"asks": voice["asks"], "run": [str(x) for x in voice["run"]]}
+    if not started:
+        return []
+    for voice_id in started:
+        part = _asking_file(folder, voice_id).with_suffix(".part")
+        part.write_text(json.dumps({"of": of, "began": time.time(), "pid": None}), encoding="utf-8")
+        structure._put_in_place(part, _asking_file(folder, voice_id))
+    flags = {}
+    if os.name == "nt":
+        flags["creationflags"] = 0x00000008 | 0x00000200  # DETACHED_PROCESS, CREATE_NEW_PROCESS_GROUP: it goes on when the asker stops, with no window
+    else:
+        flags["start_new_session"] = True
+    env = {**os.environ, "PYTHONPATH": str(REPO_ROOT / "bower-blender") + os.pathsep + os.environ.get("PYTHONPATH", "")}
+    subprocess.Popen([sys.executable, "-m", "bower.voices", str(Path(folder).resolve()), json.dumps(started), str(timeout_s)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     cwd=str(REPO_ROOT / "bower-blender"), env=env, close_fds=True, **flags)
+    return list(started)
+
+
+if __name__ == "__main__":  # python -m bower.voices <folder> '<{id: {asks, run}}>' <timeout_s>: what ask_apart starts
+    _folder, _wanted, _timeout = sys.argv[1], json.loads(sys.argv[2]), float(sys.argv[3])
+    try:
+        ask(_folder, {voice_id: {**voice, "when": lambda s: True} for voice_id, voice in _wanted.items()}, timeout_s=_timeout)
+    finally:
+        for _voice_id in _wanted:
+            try:
+                _asking_file(_folder, _voice_id).unlink()
+            except OSError:
+                pass

@@ -185,6 +185,107 @@ def test_crossed_willows_cross_once_near_two_and_a_half_metres_along_each():
         assert painted and all(abs(at - 2.52) <= M.PAINT_LEAST_M for at in painted), (rib, painted)
 
 
+def off_centre(s, line_id: str, point) -> float:
+    """How far a point is from a line's centre, read on the line as filed, the solids' own evaluation of it, every centimetre."""
+    path = structure.as_filed(next(x for x in s.lines if x.id == line_id)).path
+    return min(math.dist(point, st.point) for st in path.stations(0.01))
+
+
+def test_each_meeting_note_and_offered_join_is_at_a_place_on_the_lines_it_names():
+    willows = RELEASES / "crossed-willows-v1"
+    side = Structure("side", [straight("A", (0.0, 0.0, 1.0), (2.0, 0.0, 1.0), (0.0, 0.0, 1.0)), straight("B", (0.0, 0.11, 1.0), (2.0, 0.11, 1.0), (0.0, 0.0, 1.0))])
+    for s in [crossed(), crossed(0.05), side] + ([structure.read(willows)] if willows.exists() else []):
+        checks, notes, paint = M.check(s, folder="here")
+        placed = [n for n in notes if n["figures"].get("between")]
+        assert placed and all("at" in n for n in placed)
+        for n in placed:
+            size = max(max(x.width, x.depth) for x in s.lines)
+            for end in n["figures"]["between"]:
+                assert off_centre(s, end["line"], n["at"]) <= size + max(n["figures"]["gap_m"], 0.0), (s.name, n["at"], end["line"])
+            join = next(m for m in n["moves"] if m.get("do") == "join")
+            assert join["at"] == n["at"]
+            for point in n.get("from_to", []):
+                assert off_centre(s, n["about"][0], point) <= 0.011  # on the first line's centre
+    assert [len(n["from_to"]) for n in M.check(side)[1] if "from_to" in n] == [2]
+
+
+def answers(found) -> str:
+    """A short fingerprint of a check's whole answer, to hold it unchanged."""
+    import hashlib
+    import json
+
+    return hashlib.sha256(json.dumps(found, sort_keys=True).encode()).hexdigest()[:16]
+
+
+WAS = {"crossed-willows-v1": "9936fd1bb638d873", "trial-grove-stop1": "74b5e27cef274957"}  # meetings.at_table's checks, notes and paint, taken before lines could come and go
+
+
+def test_with_no_line_phases_the_answer_is_as_it_was():
+    for name, was in WAS.items():
+        folder = RELEASES / name
+        if folder.exists():
+            assert answers(M.at_table(structure.read(folder, sound=False), "here")[:3]) == was, name
+
+
+def in_years(s, **stays):
+    """The structure with phases at years 0, 10 and 20, and each named line there only when told."""
+    s.phases = [{"id": "y0", "name": "Planted", "year": 0}, {"id": "y10", "name": "Ten", "year": 10}, {"id": "y20", "name": "Twenty", "year": 20}]
+    s.line_phases = {lid: {"from": a, "until": b} for lid, (a, b) in stays.items()}
+    return s
+
+
+def test_a_meeting_on_a_line_taken_away_says_until_when():
+    (note,) = [n for n in M.check(in_years(crossed(), Y=(None, "y10")))[1] if n["figures"].get("between")]
+    assert note["text"].endswith(" This meeting is there only until year 10, when Y is taken away.") and note["figures"]["years"] == {"from": None, "until": 10}
+    (note,) = [n for n in M.check(in_years(crossed(), X=("y0", "y20"), Y=("y10", None)))[1] if n["figures"].get("between")]
+    assert "only from year 10, when Y comes, until year 20, when X is taken away." in note["text"]  # there from the first year is there always
+    (plain,) = [n for n in M.check(crossed())[1] if n["figures"].get("between")]
+    assert "years" not in plain["figures"] and "This meeting is there only" not in plain["text"]
+
+
+def test_lines_never_there_together_do_not_meet_and_a_meeting_stated_between_them_is_a_fault():
+    s = in_years(crossed(), X=(None, "y10"), Y=("y10", None))
+    assert M.find(s) == []
+    s = stated(s, {"id": "MT.1", "what": "lap", "joins": joins("X", 1.0, "Y", 1.0)})
+    (fault,) = [n for n in M.check(s)[1] if n["says"] == "no"]
+    assert fault["about"] == ["MT.1", "X", "Y"] and "never there in the same year: X is there until year 10; Y is there from year 10." in fault["text"]
+
+
+def nudged(s, line_id: str, dz: float):
+    """The structure with one line lifted by dz."""
+    from dataclasses import replace
+
+    lines = []
+    for m in s.lines:
+        if m.id == line_id:
+            up = lambda v: (v[0], v[1], v[2] + dz)  # noqa: E731
+            m = replace(m, path=structure.path_of([Anchor(up(a.co), up(a.handle_left), up(a.handle_right), a.depth_axis) for a in m.path.anchors]))
+        lines.append(m)
+    return replace(s, lines=lines)
+
+
+def test_the_memo_measures_what_moved_and_never_serves_a_stale_answer():
+    first = M.at_table(crossed(), "here")[:3]
+    lifted = M.at_table(nudged(crossed(), "Y", 0.13), "here")[:3]
+    assert lifted != first and [m["word"] for m in M.find(nudged(crossed(), "Y", 0.13))] == ["near"]  # lifted 130 mm: 30 mm clear of the other, near
+    assert M.at_table(crossed(), "here")[:3] == first  # nudged back: as the first look, not what the memo kept of the nudge
+    folder = RELEASES / "trial-grove-stop1"
+    if not folder.exists():
+        return
+    s = structure.read(folder, sound=False)
+    first = M.at_table(s, "here")[:3]
+    took = []
+    for k, dz in enumerate((0.01, 0.02, 0.03)):  # a second look after one line is nudged, each time a new nudge
+        s = structure.read(folder, sound=False)  # read again, as the table does after every move
+        moved = nudged(s, s.lines[k].id, dz)
+        t0 = time.perf_counter()
+        M.at_table(moved, "here")
+        took.append(time.perf_counter() - t0)
+    print(f"    the grove looked at again after one line moved: {min(took) * 1000:.0f} ms at best of three")
+    assert min(took) < 0.1
+    assert M.at_table(structure.read(folder, sound=False), "here")[:3] == first
+
+
 def test_the_grove_search_has_not_become_slow_by_an_order():
     """Guards against the search becoming ten times slower, not against a busy machine: the best of three runs, against a generous limit."""
     folder = RELEASES / "trial-grove-stop1"
@@ -196,6 +297,7 @@ def test_the_grove_search_has_not_become_slow_by_an_order():
     M.find(s)  # the first look works out each line's facing once
     took = []
     for _ in range(3):
+        M._PAIRS.clear()  # every pair measured afresh: this times the search, not the memo
         began = time.perf_counter()
         found = M.find(s)
         took.append(time.perf_counter() - began)

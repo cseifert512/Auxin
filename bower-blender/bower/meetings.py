@@ -47,6 +47,7 @@ Pure Python (no bpy).
 """
 from __future__ import annotations
 
+import copy
 import math
 
 from . import notes as N
@@ -397,6 +398,8 @@ def _measure(la: _Line, lb: _Line, group: dict, touch: float, near: float) -> di
     pa, pb = la.path.station_at(at_a).point, lb.path.station_at(at_b).point
     if word != "crossing":
         out.pop("lap", None)
+    if span_a[1] - span_a[0] > max(la.w, la.d):  # a stretch, not a point: where it runs along the first line
+        out["from_to"] = [[round(c, 4) + 0.0 for c in la.path.station_at(x).point] for x in span_a]
     out.update({
         "between": [{"line": la.id, "at_m": round(at_a, 4), "from_m": round(span_a[0], 4), "to_m": round(span_a[1], 4)},
                     {"line": lb.id, "at_m": round(at_b, 4), "from_m": round(span_b[0], 4), "to_m": round(span_b[1], 4)}],
@@ -411,35 +414,118 @@ def _measure(la: _Line, lb: _Line, group: dict, touch: float, near: float) -> di
     return out
 
 
+# --- when a line is there -----------------------------------------------------------------
+
+
+def stay(s: Structure, line_id: str) -> tuple[int | None, int | None]:
+    """The years a line is there: from (None: from the start) and until, when it is taken away (None: never).
+
+    A line whose phases name no phase of the structure is taken to be there always; that fault is the structure's to tell."""
+    stays = s.line_phases if isinstance(getattr(s, "line_phases", None), dict) else {}
+    given = stays.get(line_id)
+    if not isinstance(given, dict):
+        return None, None
+    years = structure.phase_years(s)
+    first = min(years.values()) if years else None
+    start, until = years.get(given.get("from")), years.get(given.get("until"))
+    return (None if start is None or start == first else start), until
+
+
+def window(s: Structure, line_ids) -> tuple[int | None, int | None, str | None, str | None]:
+    """The years a set of lines are all there together: from, until, and the line that comes last and the one taken away first (None where there is none)."""
+    start = until = came = goes = None
+    for lid in dict.fromkeys(line_ids):
+        a, b = stay(s, lid)
+        if a is not None and (start is None or a > start):
+            start, came = a, lid
+        if b is not None and (until is None or b < until):
+            until, goes = b, lid
+    return start, until, came, goes
+
+
+def together(s: Structure, a: str, b: str) -> bool:
+    """Whether two lines are ever there in the same year."""
+    start, until, _, _ = window(s, (a, b))
+    return start is None or until is None or start < until
+
+
+def while_words(s: Structure, line_ids) -> str:
+    """When a set of lines are there together, as a clause ("until year 10, when P.X is taken away"), or nothing where they are there always."""
+    start, until, came, goes = window(s, line_ids)
+    said = ([f"from year {start}, when {came} comes"] if start is not None else []) + ([f"until year {until}, when {goes} is taken away"] if until is not None else [])
+    return ", ".join(said)
+
+
+# --- the memo: what was found between two lines, kept while neither changes --------------------
+
+_LINES: dict = {}  # a line's own key -> its _Line
+_PAIRS: dict = {}  # two lines' keys and the search's figures -> the meetings found between them, without ids
+MEMO_MOST = 20_000
+
+
+def _line_key(m) -> tuple:
+    """All that what is found on a line rests on: its id, its path, its section, its nodes."""
+    return (m.id, m.path, m.width, m.depth, tuple(m.nodes or ()))
+
+
+def _line(m) -> _Line:
+    filed = structure.as_filed(m)
+    key = _line_key(filed)
+    line = _LINES.get(key)
+    if line is None:
+        if len(_LINES) > MEMO_MOST:
+            _LINES.clear()
+        line = _LINES[key] = _Line(filed)
+    return line
+
+
 def find(s: Structure, near_m: float = NEAR_M, touch_m: float = TOUCH_M) -> list[dict]:
-    """Every place two timber lines touch, cross or come near, worked out from the solids, in the order of the lines."""
+    """Every place two timber lines touch, cross or come near, worked out from the solids, in the order of the lines.
+
+    Only lines that are ever there in the same year meet. What is found between two lines is kept,
+    while neither line's path, section and nodes change, so that a second look after one line has
+    moved measures only the pairs with that line."""
     lines = []
     for m in s.lines:
         try:
-            lines.append(_Line(structure.as_filed(m)))
+            lines.append(_line(m))
         except ValueError:  # a line with no facing cannot be swept: it is left out, and check says so
             continue
+    keys = {id(line): _line_key(line.member) for line in lines}
     found = []
+    if len(_PAIRS) > MEMO_MOST:
+        _PAIRS.clear()
     for i, la in enumerate(lines):
         for lb in lines[i:]:
-            same = lb is la
-            tested = {}
-            pairs = _candidates(la, lb, same, near_m)
-            if same:  # one line against itself: each pair once, and never its own neighbouring stations
-                pairs = {(min(p), max(p)) for p in pairs if abs(p[0] - p[1]) * la.f >= SELF_APART * la.diag + near_m}
-            for x, y in pairs:
-                g = _box_gap(la, la.fine(x), lb, lb.fine(y))
-                if g <= near_m:
-                    tested[(x, y)] = g
-            meetings = []
-            for group in _groups(tested):
-                m = _measure(la, lb, {p: tested[p] for p in group}, touch_m, near_m)
-                if m is not None:
-                    meetings.append(m)
-            meetings.sort(key=lambda m: m["between"][0]["at_m"])
+            if not together(s, la.id, lb.id):
+                continue
+            pair_key = (keys[id(la)], keys[id(lb)], near_m, touch_m)
+            meetings = _PAIRS.get(pair_key)
+            if meetings is None:
+                meetings = _PAIRS[pair_key] = _between(la, lb, near_m, touch_m)
             for n, m in enumerate(meetings, 1):
-                found.append({"id": f"found.{'+'.join(sorted((la.id, lb.id)))}.{n}", **m})
+                found.append({"id": f"found.{'+'.join(sorted((la.id, lb.id)))}.{n}", **copy.deepcopy(m)})
     return found
+
+
+def _between(la: _Line, lb: _Line, near_m: float, touch_m: float) -> list[dict]:
+    """The meetings between two lines, in order along the first."""
+    same = lb is la
+    tested = {}
+    pairs = _candidates(la, lb, same, near_m)
+    if same:  # one line against itself: each pair once, and never its own neighbouring stations
+        pairs = {(min(p), max(p)) for p in pairs if abs(p[0] - p[1]) * la.f >= SELF_APART * la.diag + near_m}
+    for x, y in pairs:
+        g = _box_gap(la, la.fine(x), lb, lb.fine(y))
+        if g <= near_m:
+            tested[(x, y)] = g
+    meetings = []
+    for group in _groups(tested):
+        m = _measure(la, lb, {p: tested[p] for p in group}, touch_m, near_m)
+        if m is not None:
+            meetings.append(m)
+    meetings.sort(key=lambda m: m["between"][0]["at_m"])
+    return meetings
 
 
 # --- the check ----------------------------------------------------------------------------
@@ -545,6 +631,34 @@ def _apart_at(s: Structure, stated_ends) -> tuple[float | None, str | None]:
     return math.sqrt(_dot(d, d)) - ext(la, a) - ext(lb, b), None
 
 
+def _while(s: Structure, m: dict, text: str, figures: dict) -> tuple[str, dict]:
+    """A meeting's words and figures, said with when it is there, where one of its lines comes or goes."""
+    ids = [e["line"] for e in m["between"]]
+    clause = while_words(s, ids)
+    if not clause:
+        return text, figures
+    start, until, _, _ = window(s, ids)
+    return f"{text} This meeting is there only {clause}.", {**figures, "years": {"from": start, "until": until}}
+
+
+def _stays(s: Structure, line_ids) -> str:
+    """When each of some lines is there, in words."""
+    said = []
+    for lid in line_ids:
+        start, until = stay(s, lid)
+        when = " ".join(([f"from year {start}"] if start is not None else []) + ([f"until year {until}"] if until is not None else [])) or "always"
+        said.append(f"{lid} is there {when}")
+    return "; ".join(said)
+
+
+def _placed(note: dict, m: dict) -> dict:
+    """A note about a meeting, given its place: `at`, and `from_to` where the meeting is a stretch."""
+    note["at"] = m["at"]
+    if "from_to" in m:
+        note["from_to"] = m["from_to"]
+    return note
+
+
 def _offer(s: Structure, folder, m: dict, taken: set) -> dict:
     """A move that would state a found meeting: the exact join command, with what it is chosen from what was found."""
     meeting_id = next(f"MT.{n}" for n in range(1, 100_000) if f"MT.{n}" not in taken)
@@ -562,7 +676,7 @@ def _offer(s: Structure, folder, m: dict, taken: set) -> dict:
         why += ", so bolted"
     command = f"python -m bower.table join {folder} {meeting_id} {a['line']}@{a['at_m']:.4f} {b['line']}@{b['at_m']:.4f} --what={what}" + (f" --over={over:g}" if over is not None else "")
     words = f"State what this meeting is, {a['at_m']:.3f} m along {a['line']} and {b['at_m']:.3f} m along {b['line']}: {why}. The choice is the designer's to change. {command}"
-    move = {"do": "join", "meeting": meeting_id, "joins": [{"line": a["line"], "at_m": a["at_m"]}, {"line": b["line"], "at_m": b["at_m"]}], "what": what, "command": command, "words": words}
+    move = {"do": "join", "meeting": meeting_id, "at": m["at"], "joins": [{"line": a["line"], "at_m": a["at_m"]}, {"line": b["line"], "at_m": b["at_m"]}], "what": what, "command": command, "words": words}
     if over is not None:
         move["over_m"] = over
     return move
@@ -631,6 +745,12 @@ def check(s: Structure, found: list | None = None, folder=None) -> tuple[list, l
         if ends is None:
             notes.append(N.note(CHECK, [st.get("id", "?")], "no", f"{st.get('id', 'A stated meeting')} does not name the two lines it joins and how far along each."))
             continue
+        (la, _), (lb, _) = ends
+        if la in swept and lb in swept and not together(s, la, lb):
+            text = f"{st['id']} is stated {st.get('what')!r} between {la} and {lb}, which are never there in the same year: {_stays(s, (la, lb))}."
+            notes.append(N.note(CHECK, [st["id"], la, lb], "no", text, {"meeting": st["id"], "years": {lid: list(stay(s, lid)) for lid in (la, lb)}},
+                                moves=[{"words": "Take the meeting away, or keep one timber there until the other comes."}]))
+            continue
         here = [m for m in found if m["id"] not in claimed and _at_place(ends, m)]
         if not here:
             apart, why = _apart_at(s, ends)
@@ -641,8 +761,12 @@ def check(s: Structure, found: list | None = None, folder=None) -> tuple[list, l
             else:
                 text = (f"{st['id']} is stated {st.get('what')!r} between {la} at {at_a:.2f} m and {lb} at {at_b:.2f} m, but nothing meets there: "
                         f"the two timbers are about {_mm(apart) if apart < 1 else f'{apart:.2f} m'} apart at those places, further than the {_mm(NEAR_M)} this tool calls near.")
-            notes.append(N.note(CHECK, about, "no", text, {"meeting": st["id"], "apart_m": None if apart is None else round(apart, 4)},
-                                moves=[{"words": "Move the meeting to where the two timbers meet, or bring the timbers together there."}]))
+            note = N.note(CHECK, about, "no", text, {"meeting": st["id"], "apart_m": None if apart is None else round(apart, 4)},
+                          moves=[{"words": "Move the meeting to where the two timbers meet, or bring the timbers together there."}])
+            if not why:  # between the two places it is stated at
+                pa, pb = (structure.as_filed(next(x for x in s.lines if x.id == lid)).path.station_at(at).point for lid, at in ends)
+                note["at"] = [round((x + y) / 2.0, 4) + 0.0 for x, y in zip(pa, pb)]
+            notes.append(note)
             for line_id, at in ends:
                 if line_id in swept:
                     heard(line_id, at, at, "no")
@@ -654,7 +778,8 @@ def check(s: Structure, found: list | None = None, folder=None) -> tuple[list, l
         if st.get("what") == "lap" and says == "costs":
             figures["notch_m"] = [round(LAP_SHARE * -m["gap_m"], 4), round((1 - LAP_SHARE) * -m["gap_m"], 4)]
         a, b = m["between"]
-        notes.append(N.note(CHECK, [st["id"]] + list(dict.fromkeys([a["line"], b["line"]])), says, text, figures))
+        text, figures = _while(s, m, text, figures)
+        notes.append(_placed(N.note(CHECK, [st["id"]] + list(dict.fromkeys([a["line"], b["line"]])), says, text, figures), m))
         for end in m["between"]:
             heard(end["line"], end["from_m"], end["to_m"], says)
 
@@ -669,7 +794,8 @@ def check(s: Structure, found: list | None = None, folder=None) -> tuple[list, l
             depth = -m["gap_m"]
             figures["notch_m"] = [round(LAP_SHARE * depth, 4), round((1 - LAP_SHARE) * depth, 4)]
             figures["lap"] = m["lap"]
-        notes.append(N.note(CHECK, about, says, text, figures, moves=moves + [_offer(s, folder, m, taken)]))
+        text, figures = _while(s, m, text, figures)
+        notes.append(_placed(N.note(CHECK, about, says, text, figures, moves=moves + [_offer(s, folder, m, taken)]), m))
         for end in m["between"]:
             heard(end["line"], end["from_m"], end["to_m"], says)
     counts = {word: 0 for word in N.SAYS}

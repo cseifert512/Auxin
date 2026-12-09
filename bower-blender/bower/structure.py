@@ -83,7 +83,14 @@ has a shape of its own.
                where they run into each other, null with `gap_unknown` saying why where that
                cannot be said; and `angle_deg`, 0 to 90. Two timbers stated to meet that are far
                apart are not refused: the meetings check says so
-    modules    a named set of things that repeats, or travels as one piece. Modules of one
+    sensors    something fixed to the structure to read it: `on`, a line, a living member or a
+               bond; `at_m`, how far along it (left out on a bond, which is one place); `reads`
+               (movement, strain, moisture, sap, temperature or light); and an optional `note`.
+               Where it is is worked out (`sensor_point`), never kept
+    lines      (beside the timber, not a list) when a line is there, where it is not there
+               always: `{"<line id>": {"phases": {"from": phase or null, "until": phase or
+               null}}}`, there from the start of `from` and taken away at the start of `until`
+    modules  a named set of things that repeats, or travels as one piece. Modules of one
                `type` are copies of each other: each says where it stands (`origin_m`), how far
                it is turned about the upright axis (`turn_deg`, anticlockwise seen from above)
                and whether it is `mirrored`, and a structure is refused where two of one type,
@@ -137,9 +144,10 @@ SCHEMA = "bower.structure/1"
 TIMBER_SCHEMA = "bower.centrelines/1"  # bower/snapshot.py's CENTRELINE_SCHEMA
 STRUCTURE_FILE, TIMBER_FILE = "structure.json", "centrelines.json"
 AXES = {"up": "+Z", "north": "+Y"}
-KINDS = ("places", "feet", "beds", "cables", "plants", "modules", "views", "phases", "living_members", "bonds", "meetings")  # each a list of things with IDs
-LATER_KINDS = ("phases", "living_members", "bonds", "meetings")  # written only where there are any, so a structure without them is written as it was before they came
-TO_COME = ("features", "containers", "routes", "sensors", "temporaries")
+KINDS = ("places", "feet", "beds", "cables", "plants", "modules", "views", "phases", "living_members", "bonds", "meetings", "sensors")  # each a list of things with IDs
+LATER_KINDS = ("phases", "living_members", "bonds", "meetings", "sensors")  # written only where there are any, so a structure without them is written as it was before they came
+TO_COME = ("features", "containers", "routes", "temporaries")
+SENSOR_READS = ("movement", "strain", "moisture", "sap", "temperature", "light")  # what a sensor on the structure reads
 MEETING_WHATS = ("lap", "bolted", "bound", "splice")  # what the designer says holds two timbers together
 MEETING_DERIVED = ("ends_m", "gap_mm", "gap_unknown", "angle_deg")  # written for a reader with no curves, never read back
 STATUSES = ("measured", "book", "given", "guess")
@@ -186,6 +194,8 @@ class Structure:
     living_members: list = field(default_factory=list)
     bonds: list = field(default_factory=list)
     meetings: list = field(default_factory=list)
+    sensors: list = field(default_factory=list)
+    line_phases: dict = field(default_factory=dict)  # line id -> {"from": phase id or None, "until": phase id or None}: when it is there (see present)
     site: dict = field(default_factory=_site)
     dressing: dict = field(default_factory=dict)
     standing: dict = field(default_factory=lambda: {"status": "guess", "source": "not said"})
@@ -409,13 +419,15 @@ def faults(s: Structure) -> list[str]:
         if not named(plant.get("bed"), "beds"):
             out.append(f"{pid}: its bed {plant.get('bed')!r} is not a bed of this structure")
         climbs = plant.get("climbs")
-        if not isinstance(climbs, list) or (not climbs and pid not in trained):
+        if not isinstance(climbs, list) or (not climbs and pid not in trained and not isinstance(plant.get("stock"), dict)):  # a tree with its stock and no stem yet is to be trained: the table says so, as unknown
             out.append(f"{pid}: a plant is given at least one thing to climb (climbs), a cable or a line, or is trained as a living member")
         else:
             out += [f"{pid}: climbs {step!r}, which is not a cable or a line of this structure" for step in climbs if not (isinstance(step, str) and named(step, "cables", "lines"))]
         out += [f"{pid}: {fault}" for fault in _plant_faults(plant)]
 
     out += _phase_faults(s.phases)
+    out += _line_phase_faults(s)
+    out += [f"{sensor.get('id')}: {fault}" for sensor in s.sensors for fault in _sensor_faults(s, sensor, known, filed)]
     for member in s.living_members:
         out += [f"{member.get('id')}: {fault}" for fault in _living_faults(s, member, known, filed)]
     for bond in s.bonds:
@@ -632,6 +644,82 @@ def _year(phase) -> int | None:
 def phase_years(s: Structure) -> dict:
     """Each phase's year, by its id."""
     return {p["id"]: _year(p) for p in s.phases if isinstance(p, dict) and isinstance(p.get("id"), str) and _year(p) is not None}
+
+
+def present(s: Structure, line_id: str, phase_id: str) -> bool:
+    """Whether a line is there in a phase: from the start of its `from` (the first, where null) until the start of its `until` (never taken away, where null). A line with no phases is there always."""
+    stay = s.line_phases.get(line_id)
+    if not stay:
+        return True
+    years = phase_years(s)
+    year = years[phase_id]
+    start, until = stay.get("from"), stay.get("until")
+    return (start is None or years[start] <= year) and (until is None or year < years[until])
+
+
+def lines_in(s: Structure, phase_id: str) -> list:
+    """The ids of the lines there in a phase, in the structure's order."""
+    return [m.id for m in s.lines if present(s, m.id, phase_id)]
+
+
+def _sensor_faults(s: Structure, sensor: dict, known: dict, filed: dict) -> list[str]:
+    """What is wrong with a sensor, without its id."""
+    out = []
+    on = sensor.get("on")
+    kind = known.get(on, (None,))[0] if isinstance(on, str) else None
+    if sensor.get("reads") not in SENSOR_READS:
+        out.append(f"reads {sensor.get('reads')!r}, which is not one of {SENSOR_READS}")
+    if sensor.get("note") is not None and not isinstance(sensor["note"], str):
+        out.append("its note is words, or left out")
+    if set(sensor) - {"id", "on", "at_m", "reads", "note"}:
+        out.append(f"holds {', '.join(sorted(set(sensor) - {'id', 'on', 'at_m', 'reads', 'note'}))}, which a sensor has no place for")
+    if kind not in ("lines", "living_members", "bonds"):
+        return out + [f"is on {on!r}, which is not a line, a living member or a bond of this structure"]
+    if kind == "bonds":
+        return out + (["is on a bond, which is one place: it has no at_m"] if "at_m" in sensor else [])
+    length = filed[on].path.length if kind == "lines" else _run_length(s, known[on][1], filed)
+    at = sensor.get("at_m")
+    if not _number(at):
+        out.append(f"says how far along {on} it is (at_m), in metres")
+    elif length is not None and not -ON_LINE_M <= at <= length + ON_LINE_M:
+        out.append(f"is {at:g} m along {on}, which runs {length:.3f} m")
+    return out
+
+
+def sensor_point(s: Structure, sensor: dict) -> list:
+    """Where a sensor is, [x, y, z]: on a line's centre line, on a stem's centre at its stock's thickness, or at the middle of a bond's two ends."""
+    known = things(s)
+    kind, thing = known[sensor["on"]]
+    if kind == "lines":
+        point = as_filed(thing).path.station_at(float(sensor["at_m"])).point
+    elif kind == "living_members":
+        point = _stem(s, thing)[0](float(sensor["at_m"]), stock_diameter_mm(s, thing) or 0.0)[0]
+    else:
+        ends = bond_ends(s, thing)
+        point = tuple((a + b) / 2.0 for a, b in zip(ends[0]["point"], ends[1]["point"]))
+    return [round(float(c), 4) for c in point]
+
+
+def _line_phase_faults(s: Structure) -> list[str]:
+    """What is wrong with when each line is there."""
+    if not isinstance(s.line_phases, dict):
+        return ["lines: is a set of lines by id, each with when it is there (phases)"]
+    out, years, ids = [], phase_years(s), {m.id for m in s.lines}
+    for line_id, stay in s.line_phases.items():
+        if line_id not in ids:
+            out.append(f"{line_id}: says when it is there, but is not a line of this structure")
+            continue
+        if not isinstance(stay, dict) or set(stay) - {"from", "until"}:
+            out.append(f"{line_id}: its phases say from which phase it is there and until which, each a phase id or null, and nothing else")
+            continue
+        wrong = [f"{key} {stay.get(key)!r}" for key in ("from", "until") if stay.get(key) is not None and stay.get(key) not in years]
+        if wrong:
+            out.append(f"{line_id}: its phases name {' and '.join(wrong)}, which {'is not a phase' if len(wrong) == 1 else 'are not phases'} of this structure")
+            continue
+        start, until = stay.get("from"), stay.get("until")
+        if start is not None and until is not None and years[until] <= years[start]:
+            out.append(f"{line_id}: is taken away at {until} (year {years[until]}), which is not later than {start} (year {years[start]}), when it comes")
+    return out
 
 
 def _phase_faults(phases: list) -> list[str]:
@@ -1208,6 +1296,8 @@ def write(s: Structure, folder, replace: bool = False, sound: bool = True) -> di
         "cables": [cable_record(s, cable) if isinstance(cable, dict) else cable for cable in s.cables],
         "dressing": s.dressing,
     }
+    if s.line_phases:  # when a line is there, kept beside the timber so its file and hash are as they were
+        record["lines"] = {line_id: {"phases": stay} for line_id, stay in s.line_phases.items()}
     if s.living_members:
         record["living_members"] = [living_record(s, member) if isinstance(member, dict) else member for member in s.living_members]
     if s.bonds:
@@ -1256,10 +1346,109 @@ def read(folder, sound: bool = True) -> Structure:
         planted_on=record.get("planted_on"),
         sample_spacing_m=record["timber"]["sample_spacing_m"],
         exact=exact,
+        line_phases={k: (v["phases"] if isinstance(v, dict) and set(v) == {"phases"} else v) for k, v in record["lines"].items()} if isinstance(record.get("lines"), dict) else record.get("lines", {}),  # a line holds only its phases here; anything else is a fault
     )
     if folder.name != s.name:
         raise StructureError(f"{s.name}: is in a folder called {folder.name!r}")
     return check(s) if sound else s
+
+
+FACE_WORDS = ("up", "down", "towards the middle", "away from the middle", "clockwise", "anticlockwise")  # the ways a face can look, in words; the last two round the middle, seen from above
+FACE_TURNS_DEG = 30.0  # a face that turns more than this along its line is said to, with its words at each end
+
+
+def middle_of(s: Structure, line_id: str) -> tuple:
+    """The upright axis a line's faces are told against, as a point (x, y): its module's origin, or where the structure has no module for it, the middle of its feet (of its lines' ends where it has none)."""
+    module = home(s).get(line_id)
+    if module is not None and _point(module.get("origin_m")):
+        return tuple(module["origin_m"][:2])
+    points = [f["at_m"] for f in s.feet if isinstance(f, dict) and _point(f.get("at_m"))] or [a.co for m in s.lines for a in (m.path.anchors[0], m.path.anchors[-1])]
+    return (sum(p[0] for p in points) / len(points), sum(p[1] for p in points) / len(points))
+
+
+def _face_normals(st) -> dict:
+    return {"width+": st.width_axis, "width-": tuple(-c for c in st.width_axis), "depth+": st.depth_axis, "depth-": tuple(-c for c in st.depth_axis)}
+
+
+def _ways(point, middle, beside=None) -> dict:
+    """The six ways of FACE_WORDS at a point, as unit directions; towards and round the middle are level. A point on the middle's axis is told as if it stood at `beside` (the line's middle)."""
+    inward = (middle[0] - point[0], middle[1] - point[1], 0.0)
+    size = math.hypot(inward[0], inward[1])
+    if size < 1e-3 and beside is not None:
+        inward = (middle[0] - beside[0], middle[1] - beside[1], 0.0)
+        size = math.hypot(inward[0], inward[1])
+    inward = (inward[0] / size, inward[1] / size, 0.0) if size > 1e-9 else (0.0, 0.0, 0.0)
+    round_ = (inward[1], -inward[0], 0.0)  # anticlockwise seen from above, about the middle
+    return {"up": (0.0, 0.0, 1.0), "down": (0.0, 0.0, -1.0), "towards the middle": inward, "away from the middle": tuple(-c for c in inward),
+            "anticlockwise": round_, "clockwise": tuple(-c for c in round_)}
+
+
+def _word_of(normal, ways) -> str:
+    return max(FACE_WORDS, key=lambda w: sum(a * b for a, b in zip(normal, ways[w])))
+
+
+def faces(s: Structure, line, at_m: float | None = None) -> dict:
+    """A line's four faces in words, at `at_m` along it (its middle where not said), from the frame its solid is drawn with.
+
+    Gives back:
+        at_m     where it was told
+        faces    for each of width+, width-, depth+, depth-: the way its outward normal points
+                 (`normal`) and the word of FACE_WORDS it most nearly is (`word`)
+        up, down, towards the middle, away from the middle
+                 which face most nearly looks that way
+        turns    each face that turns more than FACE_TURNS_DEG from one end of the line to the
+                 other: how far (`deg`) and its word at the start and at the end
+    Towards the middle is towards the upright axis through the line's module's origin
+    (`middle_of`). A face that is upright on a line that is level has no towards: its word
+    is then up or down.
+    """
+    line = next(m for m in s.lines if m.id == line) if isinstance(line, str) else line
+    m = as_filed(line)
+    middle = middle_of(s, m.id)
+    at = m.path.length / 2.0 if at_m is None else min(max(float(at_m), 0.0), m.path.length)
+
+    centre = m.path.station_at(m.path.length / 2.0).point
+
+    def told(st) -> dict:
+        ways = _ways(st.point, middle, centre)
+        return {face: {"normal": [round(c, 4) + 0.0 for c in normal], "word": _word_of(normal, ways)} for face, normal in _face_normals(st).items()}
+
+    here = m.path.station_at(at)
+    said = told(here)
+    out = {"line": m.id, "at_m": round(at, 4), "faces": said}
+    ways = _ways(here.point, middle, centre)
+    for word in FACE_WORDS[:4]:
+        out[word] = max(said, key=lambda face: sum(a * b for a, b in zip(said[face]["normal"], ways[word])))
+    start, end = (told(m.path.station_at(x)) for x in (0.0, m.path.length))
+    out["turns"] = {}
+    for face in said:
+        cos = sum(a * b for a, b in zip(start[face]["normal"], end[face]["normal"])) / max(1e-12, math.hypot(*start[face]["normal"]) * math.hypot(*end[face]["normal"]))
+        deg = math.degrees(math.acos(max(-1.0, min(1.0, cos))))
+        if deg > FACE_TURNS_DEG:
+            out["turns"][face] = {"deg": round(deg, 1), "start": start[face]["word"], "end": end[face]["word"]}
+    return out
+
+
+def face_named(s: Structure, line_id: str, word: str, from_m: float | None = None, to_m: float | None = None) -> str | None:
+    """The face (width+, width-, depth+, depth-) that looks the way a word says, at the middle of a run along the line; None where the word is not one of them.
+
+    Takes up, down, towards-middle (towards, in), away (away-from-middle, out), clockwise and anticlockwise.
+    """
+    words = {"up": "up", "down": "down", "towards-middle": "towards the middle", "towards": "towards the middle", "in": "towards the middle", "inward": "towards the middle",
+             "away": "away from the middle", "away-from-middle": "away from the middle", "out": "away from the middle", "outward": "away from the middle",
+             "clockwise": "clockwise", "anticlockwise": "anticlockwise"}
+    key = words.get(str(word).strip().lower().replace(" ", "-").replace("towards-the-middle", "towards-middle").replace("away-from-the-middle", "away-from-middle"))
+    if key is None:
+        return None
+    line = next(m for m in s.lines if m.id == line_id)
+    length = as_filed(line).path.length
+    start = 0.0 if from_m is None else float(from_m)
+    end = length if to_m is None else float(to_m)
+    told = faces(s, line, (start + end) / 2.0)
+    if key in told:
+        return told[key]
+    ways = _ways(as_filed(line).path.station_at((start + end) / 2.0).point, middle_of(s, line_id), as_filed(line).path.station_at(length / 2.0).point)
+    return max(told["faces"], key=lambda face: sum(a * b for a, b in zip(told["faces"][face]["normal"], ways[key])))
 
 
 def summary(s: Structure) -> dict:

@@ -301,7 +301,7 @@ def _lower_end(s: Structure, folder: str, member: dict, figs: dict, figure_id: s
         words += f" {', '.join(off)} would then be off the stem, and the move is refused until {'it is' if len(off) == 1 else 'they are'} moved or taken away."
     if isinstance(counts, dict):
         words += " Its counts is given again as a target given at the table."
-    return {"do": "train", "living": member["id"], "to_m": to_m, "command": command, "words": words}
+    return {"do": "train", "living": member["id"], "to_m": to_m, "at": [round(c, 4) + 0.0 for c in at(last, d)[0]], "command": command, "words": words}
 
 
 def _lower_bond(s: Structure, folder: str, bond: dict, figs: dict, here: dict) -> dict | None:
@@ -324,16 +324,16 @@ def _lower_bond(s: Structure, folder: str, bond: dict, figs: dict, here: dict) -
             if math.dist(p, q) - sum(radii) <= meets_at:
                 h = (p[2] + q[2]) / 2.0 - level
                 if best is None or h < best[0]:
-                    best = (h, a, b)
+                    best = (h, a, b, [round((x + y) / 2.0, 4) + 0.0 for x, y in zip(p, q)])
     if best is None or band(best[0], figs) == here["band"] or best[0] >= here["height_m"]:
         return None
-    h, a, b = best
+    h, a, b, middle = best
     plan = ",".join(f"{step.get('state')}@{step.get('by')}" for step in bond.get("plan", []) if isinstance(step, dict))
     test = next((step.get("test", {}).get("what") for step in bond.get("plan", []) if isinstance(step, dict) and step.get("state") == "tested"), None)
     command = (f"python -m bower.table bond {folder} {bond['id']} {joins[0]['living']}@{a:.4f} {joins[1]['living']}@{b:.4f} "
                f"--how={bond.get('how')} --held={bond.get('held_by')} --bark={bond.get('bark')} --plan={plan}" + (f" --test={shlex.quote(test)}" if test else ""))
     words = f"Move the join down to where the two stems still meet, {a:.3f} m along {joins[0]['living']} and {b:.3f} m along {joins[1]['living']}, {h:.2f} m up: tended {FROM[band(h, figs)]}. Method and plan are given again as they are."
-    return {"do": "bond", "bond": bond["id"], "joins": [{"living": joins[0]["living"], "at_m": round(a, 4)}, {"living": joins[1]["living"], "at_m": round(b, 4)}], "command": command, "words": words}
+    return {"do": "bond", "bond": bond["id"], "at": middle, "joins": [{"living": joins[0]["living"], "at_m": round(a, 4)}, {"living": joins[1]["living"], "at_m": round(b, 4)}], "command": command, "words": words}
 
 
 def _paint(run: float, marks: list) -> dict:
@@ -355,6 +355,33 @@ NOT_LOOKED_AT = [
     "A cable is fixed to its timber along its run, but the structure says where only at its two ends, so only those are counted; the climber tied in all along the cable is not.",
     "Each place is the stem's centre at its stock's thickness; as the stem thickens it moves out from its face by a few centimetres, which is not counted.",
 ]
+
+
+def _first_and_last(s: Structure, places: list, members: dict):
+    """How many places there are to tend in the first year and in the last, and the lines whose ties are not there, where the two counts differ; else None.
+    A tie is on the timber its stem is trained along, and is not a place to tend in a year that timber is not there."""
+    if not s.line_phases:
+        return None
+    years = structure.phase_years(s)
+    if len(years) < 2:
+        return None
+    lines = {x.id for x in s.lines}
+    out = []
+    for phase in (min(years, key=years.get), max(years, key=years.get)):
+        n, gone = 0, set()
+        for p in places:
+            along = members.get(p["of"], {}).get("along") if p["what"] == "tie" else None
+            if along in lines:
+                try:
+                    there = structure.present(s, along, phase)
+                except (KeyError, TypeError, AttributeError):  # its phases name no phase: the structure's fault to tell
+                    there = True
+                if not there:
+                    gone.add(along)
+                    continue
+            n += 1
+        out.append((years[phase], n, sorted(gone)))
+    return out if out[0][1] != out[1][1] else None
 
 
 def check(s: Structure, book: Book | None, folder=None) -> tuple[list, list, dict]:
@@ -412,6 +439,7 @@ def check(s: Structure, book: Book | None, folder=None) -> tuple[list, list, dic
         figures = {"places": len(own), "by_band": tally, "highest_m": top["height_m"], "highest": top["id"]}
         notes.append(N.note(CHECK, mid, says, text, figures, rests_on=rests, moves=moves))
         notes[-1]["more"] = [_said(p) for p in own] + more_tower
+        notes[-1]["at"] = top["at"]  # the highest of its places, the one its text names
         marks = [(p["along_m"], p["band"]) for p in own] + [(at, bond_places[bid]["band"]) for bid, at in bonds_on.get(mid, {}).items()]
         paint[mid] = _paint(own[-1]["along_m"], marks)
 
@@ -430,6 +458,7 @@ def check(s: Structure, book: Book | None, folder=None) -> tuple[list, list, dic
             if move:
                 moves.append(move)
         note = N.note(CHECK, [bid] + [x for x in stems if x], p["says"], text, {"height_m": p["height_m"], "band": p["band"]}, rests_on=rests, moves=moves)
+        note["at"] = p["at"]
         note["more"] = [_said(p)] + ([] if moves or figs is None else ["The two stems meet nowhere lower that is easier to reach: to bring the join down, what they follow would have to cross lower."])
         notes.append(note)
 
@@ -440,7 +469,13 @@ def check(s: Structure, book: Book | None, folder=None) -> tuple[list, list, dic
         text = f"{len(places)} places to tend; what reaching them takes is not known. {why}"
     else:
         text = f"{len(places)} places to tend: {_counted(tally)}. {above} of them need more than the ground to stand on, each counted once."
-    note = N.note(CHECK, [], whole, text, {"places": len(places), "by_band": tally, "above_ground": above}, rests_on=rests)
+    figures = {"places": len(places), "by_band": tally, "above_ground": above}
+    first_last = _first_and_last(s, places, members)
+    if first_last:
+        (y0, n0, _), (y1, n1, gone) = first_last
+        text += f" In year {y0} there are {n0} to tend and in year {y1}, {n1}: a tie on timber that is not there is not tended ({', '.join(gone)})."
+        figures["by_year"] = [[y0, n0], [y1, n1]]
+    note = N.note(CHECK, [], whole, text, figures, rests_on=rests)
     note["more"] = [_said(p) for p in sorted(places, key=lambda p: -p["height_m"])]
     notes.append(note)
 

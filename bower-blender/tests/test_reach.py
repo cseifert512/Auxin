@@ -122,6 +122,66 @@ def test_a_lower_place_is_offered_for_a_join_of_two_stems_that_run_together():
     assert "--plan=held@y0" in note["moves"][0]["command"]
 
 
+def off_stem(s: Structure, member_id: str, point) -> float:
+    """How far a point is from a stem's centre, read every centimetre by structure.stem_points, the evaluation its solid and its places are drawn from."""
+    member = next(m for m in s.living_members if m["id"] == member_id)
+    return min(math.dist(point, p) for _, p, _ in structure.stem_points(s, member, spacing=0.01))
+
+
+def test_each_place_too_high_and_each_move_is_at_its_place_on_the_stem():
+    s = post()
+    _, found, _ = reach.check(s, book())
+    member = next(n for n in found if n["about"] == ["LM0"])
+    assert off_stem(s, "LM0", member["at"]) < 1e-6 and math.isclose(member["at"][2], member["figures"]["highest_m"], abs_tol=1e-6)  # its highest place, on the stem
+    for move in member["moves"]:  # where the run would end: on the stem, at the reach figure's height
+        assert off_stem(s, "LM0", move["at"]) < 1e-6 and math.isclose(move["at"][2], float(move["command"].split("--to=")[1].split()[0]), abs_tol=0.002)
+    s = post(n=2)
+    s.lines[1] = _straight("P1", (0.0, -0.16, 0.0), (0.0, -0.16, 4.0))
+    s.living_members[1]["side"] = "depth+"
+    s.bonds = [{"id": "BD.1", "joins": [{"living": "LM0", "at_m": 3.0}, {"living": "LM1", "at_m": 3.0}], "how": "side_by_side", "held_by": "tied", "bark": "left", "plan": [{"state": "held", "by": "y0"}]}]
+    _, found, _ = reach.check(s, book())
+    note = next(n for n in found if n["about"][:1] == ["BD.1"])
+    size = 0.03 + 0.1  # a stem's thickness and a post's section: the join is between the two stems
+    assert off_stem(s, "LM0", note["at"]) <= size and off_stem(s, "LM1", note["at"]) <= size and math.isclose(note["at"][2], 3.0, abs_tol=1e-6)
+    (move,) = note["moves"]
+    assert off_stem(s, "LM0", move["at"]) <= size and off_stem(s, "LM1", move["at"]) <= size and move["at"][2] < 0.1
+    assert "at" not in next(n for n in found if n["about"] == [])  # the whole has no one place
+
+
+def answers(found) -> str:
+    """A short fingerprint of a check's whole answer, to hold it unchanged."""
+    import hashlib
+
+    return hashlib.sha256(json.dumps(found, sort_keys=True).encode()).hexdigest()[:16]
+
+
+WAS = {  # reach.check's checks, notes and paint with the real book of care, taken before lines could come and go
+    REPO.parent / "releases" / "crossed-willows-v1": "597177b73f51dce9",
+    REPO.parent / "releases" / "trial-grove-stop1": "f8898481b7116f14",
+    REPO / "work" / "room-slow" / "grove-trees-1": "fad697fbb953ed85",  # a working folder, not in git, passed over where absent
+}
+
+
+def test_with_no_line_phases_the_answer_is_as_it_was():
+    care = reach.book_of_care()
+    if care is None:
+        return
+    for folder, was in WAS.items():
+        if folder.exists():
+            assert answers(reach.check(structure.read(folder, sound=False), care, "here")) == was, folder
+
+
+def test_a_tie_on_a_post_taken_away_is_not_tended_after():
+    s = post(n=2)
+    s.phases = [{"id": "y0", "name": "Planted", "year": 0}, {"id": "y10", "name": "Ten", "year": 10}]
+    whole = next(n for n in reach.check(s, book())[1] if n["about"] == [])
+    assert "by_year" not in whole["figures"] and "In year" not in whole["text"]  # with no line phases, as before
+    s.line_phases = {"P1": {"from": None, "until": "y10"}}
+    whole = next(n for n in reach.check(s, book())[1] if n["about"] == [])
+    assert whole["figures"]["by_year"] == [[0, 18], [10, 11]] and whole["text"].endswith("In year 0 there are 18 to tend and in year 10, 11: a tie on timber that is not there is not tended (P1).")
+    assert whole["figures"]["places"] == 18  # the rest of the answer is as it was
+
+
 def test_the_ends_of_a_climbed_cable_are_its_fixings():
     cable = {"id": "C1", "kind": "along", "line": "P0", "from_m": 0.3, "to_m": 3.2, "side": "width+", "off_m": 0.08, "diameter_mm": 4, "standing": {"status": "guess", "source": MADE_UP}}
     fixings = [p for p in reach.tended(post(cables=[cable], climbs=["C1"])) if p["what"] == "cable_fixing"]
