@@ -36,7 +36,6 @@ Pure Python (no bpy).
 """
 from __future__ import annotations
 
-import json
 import math
 from dataclasses import replace
 
@@ -220,7 +219,12 @@ def best_turn(member: Member, book: Book, along: list | None = None) -> float:
 
 
 def turned(member: Member, deg: float) -> Member:
-    """The line with its section turned `deg` about its centre line, the same turn at every anchor: each anchor's facing is the frame the solids use there (`BezierPath`'s station), turned. Positive turns the depth towards the width side."""
+    """The line with its section turned `deg` about its centre line, the same turn at every anchor: each anchor's facing is the frame the solids use there (`BezierPath`'s station), turned, so the line keeps the twist it has.
+
+    The sign, which the table's `reshape --turn=<degrees>` matches: a positive turn takes the
+    depth axis towards the width axis (d' = d cos + w sin, w' = w cos - d sin, where width is depth
+    cross tangent): a left-handed turn about the way the line runs, so anticlockwise seen from
+    behind the start, looking the way it runs (and so `turned(line, -deg)` undoes it). The turn offer's command gives `deg` to one decimal."""
     path, c, s_ = member.path, math.cos(math.radians(deg)), math.sin(math.radians(deg))
     anchors = []
     for i, a in enumerate(path.anchors):
@@ -284,10 +288,6 @@ def _takes(found: dict) -> str:
     return " and ".join(parts)
 
 
-def _vector(v) -> str:
-    return ",".join(f"{c + 0.0:.3f}".replace("-0.000", "0.000") for c in v)
-
-
 def _keeping(line: Member, found: dict, book: Book, along: list, folder) -> tuple[list, list]:
     """What would take less and keep the curve: sentences for the note, and moves, each tried against this check before it is offered."""
     now = weigh(found)
@@ -304,11 +304,11 @@ def _keeping(line: Member, found: dict, book: Book, along: list, folder) -> tupl
         then = laminate(member, book)
         w = weigh(then)
         if _key(w) < best:
-            best, towards = _key(w), member.path.station_at(0.0).depth_axis
+            best = _key(w)
             said.append(f"Turned {abs(deg):.0f} degrees about its centre line, the same curve would take {_takes(then)}.")
-            moves.append({"do": "reshape", "line": line.id, "turn_deg": deg, "depth_towards": [round(c, 3) + 0.0 for c in towards], "then": {"says": then["says"], **{k: v for k, v in w.items() if k != "rank"}},
-                          "command": f"python -m bower.table reshape {folder} {line.id} --depth-towards={_vector(towards)}",
-                          "words": f"Turn its section {abs(deg):.0f} degrees (its depth towards {_vector(towards)} at its start): {then_words(then, w)}."})
+            moves.append({"do": "reshape", "line": line.id, "turn_deg": round(deg, 1), "then": {"says": then["says"], **{k: v for k, v in w.items() if k != "rank"}},
+                          "command": f"python -m bower.table reshape {folder} {line.id} --turn={deg:.1f}",
+                          "words": f"Turn its section {abs(deg):.0f} degrees about its centre line: {then_words(then, w)}."})
     from .pieces import FLAT_BED_MM  # one flat bed forms a centre line within this of its plane: bower/pieces.py's choice, not a figure of the making line
 
     out_mm, point, normal = off_plane(line)
@@ -333,8 +333,8 @@ def _keeping(line: Member, found: dict, book: Book, along: list, folder) -> tupl
             short = f"Faced to the plane of its curve, {facing} in it all along, it would take {_takes(then)}."
             words = f"Face its section to the plane of its curve, {facing} in it all along (where now it turns out of it)"
         said.append(short)
-        moves.append({"do": "reshape", "line": line.id, "anchors": anchors, "plane_normal": [round(c, 4) + 0.0 for c in normal], "moved_mm": round(_moved_mm(line, member), 1), "then": {"says": then["says"], **{k: v for k, v in w.items() if k != "rank"}},
-                      "command": f"python -m bower.table reshape {folder} {line.id} --anchors='{json.dumps(anchors, separators=(',', ':'))}'",
+        moves.append({"do": "reshape", "line": line.id, "anchors": anchors,  # in words only, with no command, until the table's reshape keeps each anchor's facing as given
+                      "plane_normal": [round(c, 4) + 0.0 for c in normal], "moved_mm": round(_moved_mm(line, member), 1), "then": {"says": then["says"], **{k: v for k, v in w.items() if k != "rank"}},
                       "words": f"{words}: {then_words(then, w, 'the curve' if leaves else 'the same curve')}."})
     for way, side, standard, word in WAYS:
         w = found[way]

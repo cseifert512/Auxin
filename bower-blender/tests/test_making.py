@@ -63,10 +63,11 @@ def _laminate_note(found: list, line_id: str) -> dict:
 
 
 def _applied(line: Member, move: dict) -> Member:
-    """A reshape move made on a line, as the table's reshape makes it: the section turned the same all along, or the curve and its facings given anchor by anchor."""
+    """A reshape move made on a line, as the table's reshape makes it: `--turn=<degrees>` read off its command, the section turned by that at every anchor (`making.turned`); or, for the plane offer (in words until reshape keeps each anchor's facing), the curve and its facings given anchor by anchor."""
     if "anchors" in move:
         return replace(line, path=path_of(Anchor(*(tuple(p) for p in a)) for a in move["anchors"]))
-    return making.turned(line, move["turn_deg"])
+    (turn,) = re.findall(r" --turn=(-?[0-9]+\.[0-9])$", move["command"])
+    return making.turned(line, float(turn))
 
 
 def test_a_section_drawn_turned_wrong_is_offered_the_turn_and_the_turn_does_what_it_says():
@@ -75,15 +76,16 @@ def test_a_section_drawn_turned_wrong_is_offered_the_turn_and_the_turn_does_what
     _, found, _ = making.check(_alone(wrong), book, folder="work/a")
     note = _laminate_note(found, "a")
     assert note["says"] == "costs" and "In its width (60 mm)" in note["text"]
-    turns = [m for m in note["moves"] if m["do"] == "reshape" and "depth_towards" in m]
+    turns = [m for m in note["moves"] if m["do"] == "reshape" and "turn_deg" in m and "anchors" not in m]
     assert len(turns) == 1, note["moves"]
     (turn,) = turns
     assert abs(abs(turn["turn_deg"]) - 90.0) < 1e-9
     assert note["moves"][0] is turn  # what keeps the curve comes before the easing
-    assert turn["command"].startswith("python -m bower.table reshape work/a a --depth-towards=") and "--anchors" not in turn["command"]
-    # facing the depth that way puts it in the arc's plane, square to the curve: as the arc drawn right faces
+    assert turn["command"] == f"python -m bower.table reshape work/a a --turn={turn['turn_deg']:.1f}" and "depth-towards" not in turn["words"] + turn["command"]
+    # turned so, its depth lies in the arc's plane, square to the curve: as the arc drawn right faces
     right = _arc()
-    assert abs(abs(dot(turn["depth_towards"], right.path.station_at(0.0).depth_axis)) - 1.0) < 1e-3
+    assert abs(abs(dot(_applied(wrong, turn).path.station_at(0.0).depth_axis, right.path.station_at(0.0).depth_axis)) - 1.0) < 1e-6
+    assert all(math.dist(making.turned(making.turned(wrong, 30.0), -30.0).path.station_at(s).depth_axis, wrong.path.station_at(s).depth_axis) < 1e-6 for s in (0.0, 1.5, 3.0))  # the sign: -deg undoes deg
     assert "13 lamellae of 11 mm in its depth" in turn["words"] and "this check would say costs" in turn["words"]
     # made, the check says what the offer said it would
     for after in (_applied(wrong, turn), right):
@@ -115,7 +117,7 @@ def test_a_rib_that_leaves_its_plane_says_by_how_much():
     assert f"leaves its own plane by up to {out_mm:.0f} mm, and a rib in one plane bends one way only" in note["text"]
     assert note["figures"]["ways_bent"] == 2
     laid = [m for m in note["moves"] if m["do"] == "reshape" and "anchors" in m]
-    assert len(laid) == 1 and laid[0]["command"].startswith("python -m bower.table reshape w o --anchors='")
+    assert len(laid) == 1 and "command" not in laid[0] and laid[0]["words"].startswith("Lay its curve in one plane")  # in words until reshape keeps each anchor's facing
     after = _applied(line, laid[0])
     assert making.off_plane(after)[0] < 0.5  # it now lies in one plane
     assert math.dist(after.path.anchors[0].co, line.path.anchors[0].co) < 2e-5 and math.dist(after.path.anchors[-1].co, line.path.anchors[-1].co) < 2e-5  # its ends kept, to the hundredth of a millimetre a command gives
