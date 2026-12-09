@@ -277,6 +277,7 @@ port 5313.
 ```bash
 node table/plants.mjs <working folder>     # one JSON object on stdout: what the plants say of the structure
 node --test table/                         # its tests, on a copy of bower-blender/work/grove and of releases/crossed-willows-v1
+node table/grow.mjs <working folder>       # grow the folder as it stands (npm run bonds), then say what the table now shows
 ```
 
 The table is a working copy of a structure in a folder, which a hand in Blender and agents change together while
@@ -344,7 +345,7 @@ phase its note is about); and `stems`, how thick each member is at its foot (0 m
 pressing of `living.reach` and `living.bend` (`living.held` is upkeep, not a judgement of the shape, and
 `living.carries` is the same for every stem, so neither is painted), and each bond is one letter (`step_m` 0).
 
-A grown run ranks below a measured range of stems and above nothing. Where `scenes/<folder name>/bonds/bonds.json`
+A grown run ranks below a measured range of stems and above nothing. Where `scenes/<the structure's name>/bonds/bonds.json`
 (`npm run bonds`, below) says it was grown from the folder as it now stands (its `of` is the voice's `of`), the
 thick note adds what the simulator grew by that phase, at the foot and at each bond, cited as guesses (its
 thickening is a provisional assumption). It gives the word by the same rule (fine if every low end reaches the
@@ -354,11 +355,72 @@ state, or one that does not say its state (any report made before 9 December 202
 says one exists. A working copy made by `bower.table start` is not byte for byte its release, so a run grown from
 the release does not answer for the copy: grow the copy itself.
 
+**The record.** Where the working folder holds `record.jsonl` (`bower-blender` README, "The record"), two more
+checks answer, and neither appears without one:
+
+- `record.stems`, for each living member measured: its latest measurement (how thick, how far along it, the day,
+  how many growing seasons after planting) against its `counts`. Fine once it has been measured at or above that
+  thickness; no where the day it was due has passed and it is still short; otherwise unknown, with how far it has
+  to go and in how many seasons. Where a grown run for this state gives a figure at the foot for that same season,
+  or the library has stems measured at that age and place, the note says whether the measured stem is ahead of or
+  behind it and by how much. A measurement's standing is measured.
+- `record.bonds`, for each bond with a recorded state: the latest state and day against its plan. No if it has
+  parted, or if a planned step's day has passed and the state recorded is below it; fine if it has reached every
+  step due by today. Today is the later of the system clock's day and the last day in the record, and the note
+  says which was used.
+
+Days come from `"planted_on"` in `structure.json`: phase year n falls on that day n years on, after n growing
+seasons, as `pipeline/bonds.mjs` (`phaseCalendar`) turns a phase year into a date. A measurement's season is the
+count of anniversaries of planting that have come by its day. With a record and no planting date, one unknown note
+says a recorded day cannot be set against a year, with the move `python -m bower.table planted <folder> <date>`.
+In `living.thick`, a measurement on or after the phase's day at or above the target makes that phase fine, resting
+on the measured figure; the note says it is the record's.
+
+**Growing a working copy.** `node table/grow.mjs <working folder>` runs `pipeline/bonds.mjs` on the folder (the
+script `npm run bonds` runs, called and not copied), with `--no-drawing` unless `--drawing` is given since the
+table reads only `bonds.json`; other options (`--planting-year=`, `--seed=`, `--out=`) pass through. It writes to
+`scenes/<the structure's name>/bonds/`, which is where the voice looks, stamped with the folder's state. Then it
+asks the voice and says in two or three sentences what the table now shows. Two stems over ten years took five
+seconds on 9 December 2026; a structure with many stems takes longer, so run one heavy job at a time.
+
 Every figure an answer rests on is named with its standing, and a guess is called a guess in the words. Where the
 library has no rule or no figure, the answer is unknown and says what is missing. It takes about a third of a
 second on crossed-willows-v1, most of it loading the library, and needs no `npm install`: without
 `Horti-code-ture/node_modules` the taxon and observation files are read as plain JSON, and with it the library's
 own readers check them.
+
+**What is known of each kind's green wood** (`living.wood`, and `green_wood` in the answer, by taxon): how stiff,
+how strong in bending and how heavy the library's own `whatGreenWood` says living wood of that kind is, each with
+the observation it comes from. A relative's figure or a specific gravity is listed and never passed off as this
+kind's. The building side holds no plant figure, so this is how a standing check there will come by one. For
+white willow today: one stiffness, measured on branches, and no weight, so the answer is unknown.
+
+### The sun at the table
+
+```bash
+node table/sun.mjs <working folder>        # one JSON object on stdout: what light each plant gets
+```
+
+A second voice, asked whenever the structure has plants (`sun.light`): does each plant get the light its kind
+needs, where it is put? It asks the plant library's own light model (`packages/core/src/light/`) and holds no plant
+figure itself. Light is read along what each plant grows on (its cables or lines, or a trained tree's stem) and at
+its bed, with every timber line as drawn in the way. The word comes from the library's own rule: hours of direct
+sun on a clear midsummer day, sorted into the RHS's classes, against the classes the plant's profile accepts.
+Within them is fine, shadier is costs, sunnier or a profile the library cannot read is unknown. The library never
+says no about light, so neither does this.
+
+- It needs `site.latitude_deg`. Without one it gives a single unknown note with the move that sets it
+  (`python -m bower.table site <folder> --latitude=<degrees>`), and never assumes one. `site.north_deg` is where
+  true north lies, in degrees clockwise from +Y.
+- It is the light of the bare structure, with nothing in leaf: the most a plant will get. The leaves of other
+  plants, the trained stems themselves and anything beside the structure are not counted, so a fine is marked with
+  the year of planting where the structure has years, and nothing is said of later years.
+- Only the RHS's three thresholds are published figures. The reading of each profile's words, where light is
+  sampled and the season's shares are provisional assumptions, so every note is marked as resting on a guess. What
+  every answer rests on is said once, in the check's own `more`.
+- The rule is copied from the library's `lightReport` (`sim/light-report.ts`), which cannot be called without a
+  growth run; a test holds the copy to the original, and the copy goes when the library gives the rule by itself.
+- Light only: nothing here is about warmth, wind or shelter. About half a second on 24 lines.
 
 ## The design's bonds
 

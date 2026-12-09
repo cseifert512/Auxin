@@ -479,8 +479,8 @@ A working copy of a structure, open in Blender, that answers while it is shaped.
 line, by hand or from another program, and about half a second later the timbers are
 painted with what the checks say of the structure as it now stands. Cables can be strung
 on the lines and plants planted to climb them, and the plants' own check answers a moment
-after the checks here, without the window waiting for it. This is a first version: lines
-can be moved but not yet drawn or removed.
+after the checks here, without the window waiting for it. Lines can be moved, drawn fresh
+and removed, timbers joined, and the place it stands given.
 
 ```
 blender --python scripts/table.py -- work/grove --from=../releases/trial-grove-stop1
@@ -508,6 +508,11 @@ python -m bower.table string work/grove A.E.1 --off=0.08    # a cable along a li
 python -m bower.table plant work/grove A.p1 wisteria-sinensis A.bed A.E.1.c1
 python -m bower.table unplant work/grove A.p1
 python -m bower.table unstring work/grove A.E.1.c1
+python -m bower.table draw work/grove A.X.1 --like=A.E.1 --anchors='[[0,0,0],[0.4,0,2],[1.2,0,4]]' --module=A   # a new line (--section=60x140 --word=)
+python -m bower.table remove work/grove A.X.1 --with        # a line, and with --with everything that hangs on it
+python -m bower.table join work/grove MT.1 A.E.1@4.86 A.E.2@4.86 --what=bound --over=1   # say what holds two timbers (lap, bolted, bound, splice)
+python -m bower.table unjoin work/grove MT.1
+python -m bower.table site work/grove --latitude=51.5 --north=0   # where it stands: north in degrees clockwise from +Y
 python -m bower.table back work/grove                       # take the last change back, whoever made it
 python -m bower.table phase work/grove y10 10 "Year 10"     # and the moves for a trained tree: see Trees trained along the timber
 python -m bower.table freeze work/grove ../releases/trial-grove-stop2
@@ -521,15 +526,65 @@ unsound for a while, and says so as a note: take a cable away that a plant climb
 plant is left, with a note that it climbs something that is not there. Freezing it is
 refused until it holds together.
 
-Two kinds of check answer. The checks here (`bower/making.py`) ask whether our own line can
-make each rib: what lamellae its bend takes in its depth, what layers in its width, how far
-its section twists, whether it fits the bed. Their figures are in `book/making.json`, each
-with where it comes from and whether that source was read; a figure with no source is
-refused. There is no figure yet for how much twist the line can give a rib, so the answer
-there is unknown, and unknown is never rounded up to fine.
+**Drawing a line.** `draw` makes a new line like an existing one: it takes that line's
+section, word and role, and its section faces as the other's does, turned by the smallest
+turn that takes the other's direction to the new curve's and laid square to it. The anchors
+are the curve's control points as the file holds a line's, or bare points, which get a
+smooth curve through them. An end on the ground gets a foot. With `--module` the line is
+drawn in every module of that type, so copies stay copies. `remove` is refused while
+anything hangs on the line (cables, plants climbing it, trained stems, bonds, stated
+joints, its copies), naming them; `--with` takes them all, as one change that `back` puts
+back to the byte.
+
+**One hand at a time.** Every move holds `table.lock` in the working folder while it reads,
+changes and writes. A second mover waits ten seconds and is then told who holds it. A lock
+left by a program that died is broken after half a minute, and the journal says so.
+
+Two kinds of check answer. The checks here ask:
+
+- **Can our own line make each rib** (`bower/making.py`): what lamellae its bend takes in its
+  depth, what layers in its width, how far its section twists, whether it fits the bed.
+  There is no figure yet for how much twist the line can give a rib, so the answer there
+  is unknown, and unknown is never rounded up to fine.
+- **Where do the timbers meet, and what does each meeting take** (`bower/meetings.py`): every
+  place two timbers pass through each other, touch, run together or come within 50 mm,
+  worked out from the solids. A crossing is a lap, and it says how deep each is notched for
+  the lattice to stay flush and one layer. What is found is set against what the structure
+  states (`meetings` in `structure.json`, made with `join`): a found meeting nobody has
+  stated is unknown and offers the `join` command that would state it; a stated one where
+  the timbers are not together is no. Found meetings are worked out each time and never
+  stored as design.
+- **Is there room for each stem, and from which year does each count** (`bower/room.py`,
+  `bower/counts.py`): see Trees trained along the timber.
+- **Can a gardener get to everything that has to be tended** (`bower/reach.py`): every tie,
+  join, tip and foot of a trained stem, by its height above the ground, against the heights
+  a person tends from the ground, from steps and from a tower or lift. It offers the `train`
+  and `bond` commands that would bring a place lower. The heights are stand-in guesses.
+
+Their figures are in `book/` (`making.json`, `care.json`, and `standing.json` for the
+standing sieve below), each with where it comes from and whether that source was read; a
+figure with no source is refused. `book/` is not in git, and with no book a check answers
+unknown and says so.
 
 The other kind is a voice: a check that lives outside this code and answers by command
-(`bower/voices.py`). The one there is now is the plants'
+(`bower/voices.py`). There are three.
+
+The standing sieve (`python bower/standing.py <folder>`, about two seconds on 24 lines,
+most of it starting Python) asks whether the timber stands by itself and how far it moves.
+Each line becomes a chain of short beams, joined where lines name the same node at an end,
+where a meeting is stated, and where timbers are found passing through or touching; it is
+solved under its own weight four ways (joints stiff or pinned, feet held or pinned), and a
+case that falls with nothing resisting is said to fall. It says how many lines are joined
+to nothing. It can say a design does not stand and never that one does: no load
+combinations, no safety factors, no buckling, no wind, no strength in any joint. The timber
+class is a guess. Nothing living is in it. It is a voice and not a check here because it
+needs scipy, which Blender's own Python does not have: it is run by a Python that has it,
+and where none does it says so.
+
+The sun's (`node ../drawings-in-code/table/sun.mjs
+<folder>`) asks the plant library's light model whether each plant gets the light its kind
+needs where it is put, with the timber as drawn in the way and nothing in leaf; it needs
+the site's latitude and says so where there is none. The other is the plants'
 (`node ../drawings-in-code/table/plants.mjs <folder>`, about a quarter of a second), asked
 whenever the structure has plants. It reads each plant from the plant library in
 `../Horti-code-ture` with that library's own readers, and says whether the plant can hold
@@ -548,12 +603,12 @@ Blender is only what shows the working copy and one of the hands on it
 (`bower/blender_table.py`). The moves and the checks (`bower/table.py`) do not know it is
 there.
 
-Not there yet: a line cannot be drawn fresh or removed at the table; a cable cannot be
-changed (`restring`) or a span put between two lines from the sidebar, only from Python
-(`bower.table.restring`, `bower.table.span`); a cable's tube edited in edit mode is not
-watched; two changes made in the same instant can lose one of them, since nothing locks the
-folder; Blender's own undo has not been tried against it; what a note offers is words and
-numbers, not drawn.
+Not there yet: a line is drawn and removed from the command line, not yet by hand in the
+window; a cable cannot be changed (`restring`) or a span put between two lines from the
+sidebar, only from Python (`bower.table.restring`, `bower.table.span`); a cable's tube
+edited in edit mode is not watched; Blender's own undo has not been tried against it; what
+a note offers is words and numbers, not drawn; the standing sieve knows nothing of trained
+stems or of any load but the timber's own weight.
 
 ## Trees trained along the timber
 
@@ -743,6 +798,10 @@ python tests/test_structure.py
 python tests/test_table.py
 python tests/test_cables.py
 python tests/test_counts.py
+python tests/test_drawing.py
+python tests/test_meetings.py
+python tests/test_standing.py
+python tests/test_reach.py
 python tests/survey_envelope_validity.py     # slower: random walks of edits
 ```
 
@@ -759,7 +818,11 @@ its copies, planting, taking either away and back, and how a voice that
 answers, fails, hangs or cannot be started is told; it also holds the tests for a
 tree trained on a line's copies and for a stem that runs against its line.
 `test_counts.py` is for what counts as structure in each year, as planned and
-as recorded. The Blender side is checked by
+as recorded. `test_drawing.py` is for drawing and removing a line, the lock (two
+programs moving at once, which takes half a minute), the site, stated joints and a
+table with no book. `test_meetings.py` is for where timbers meet, `test_standing.py`
+for the standing sieve against closed forms (it needs numpy and scipy), and
+`test_reach.py` for what a gardener can get to. The Blender side is checked by
 running it, windowless and then in a window, on a working folder made for the
 purpose (the check changes it). Both need Node and `../Horti-code-ture/species`
 for the plants' voice, and say so and do not pass without them:

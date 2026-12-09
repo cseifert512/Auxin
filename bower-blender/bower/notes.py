@@ -14,7 +14,10 @@ thrown away for a better one without anything else changing.
                  record is in the notes, so notes about another record are stale too
         took_s   how long every check together took
         checks   each check that was run: its id, the question it asks, the book it leaned on,
-                 and how many things it found fine, costly, impossible or could not say
+                 and how many things it found fine, costly, impossible or could not say. A check
+                 may carry `more`: plain sentences that every one of its answers rests on, said
+                 once here and not under each note (left out where none): printed only when asked
+                 for, under the check's question
         notes    what is worth telling, most pressing first. Each:
             check      which check says so
             about      the things it is about, by ID. Copies of one module share one note
@@ -35,6 +38,10 @@ thrown away for a better one without anything else changing.
                  line where it is tight, and not the whole of it
         voices   for each check that lives outside this code and answers by command
                  (bower/voices.py): whether it answered for this state, and how long it took
+        meetings where the timbers meet, as the meetings check found them for this state
+                 (bower/meetings.py `find`), written by the table so that whatever shows the
+                 structure, and the voices, need not search again
+        green_wood  where a voice sends one, its `green_wood` object, copied unchanged
 
 and, where the structure has phases:
 
@@ -114,8 +121,21 @@ def rests_on_a_guess(note_: dict) -> bool:
 YEARLY = ("phases", "paint_by_phase", "stems", "counts")  # written only where there is something to say of the years
 
 
+def checks_out_of_shape(checks) -> str:
+    """Why a list of checks cannot be written, or nothing where it can: each has an id and the question it asks, and its `more`, where it has one, is a list of plain sentences."""
+    if not isinstance(checks, list) or not all(isinstance(c, dict) and isinstance(c.get("id"), str) and isinstance(c.get("asks"), str) for c in checks):
+        return "each check has an id and the question it asks"
+    for c in checks:
+        if "more" in c and not (isinstance(c["more"], list) and all(isinstance(x, str) for x in c["more"])):
+            return f"the more of check {c['id']} is a list of plain sentences, or is left out"
+    return ""
+
+
 def record(folder, checks: list, notes: list, paint: dict, took_s: float, voices: dict | None = None, **yearly) -> dict:
     """notes.json for these answers about the folder as it stands. `yearly` is any of YEARLY."""
+    wrong = checks_out_of_shape(checks)
+    if wrong:
+        raise ValueError(wrong)
     order = {word: n for n, word in enumerate(PRESSING)}
     out = {
         "schema": SCHEMA,

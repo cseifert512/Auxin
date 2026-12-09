@@ -54,7 +54,10 @@ export const BEND = 'living.bend';
 export const THICK = 'living.thick';
 export const CARRIES = 'living.carries';
 export const JOIN = 'bond.join';
-const LIVING = [HELD, LREACH, BEND, THICK, CARRIES];
+export const RSTEMS = 'record.stems';
+export const RBONDS = 'record.bonds';
+export const WOOD = 'living.wood';
+const LIVING = [HELD, LREACH, BEND, THICK, CARRIES, WOOD];
 const ASKS = {
   [HOLD]: 'Can each plant hold on to what it is given to climb?',
   [REACH]: 'Can each plant get to the end of what it is given, and how soon?',
@@ -63,7 +66,10 @@ const ASKS = {
   [BEND]: 'Can each trained stem be bent to its rib?',
   [THICK]: 'Is each trained stem as thick as it must be to count, by its phase?',
   [CARRIES]: 'What can the trained stems and their joins carry?',
+  [WOOD]: "What is known of each kind's green wood?",
   [JOIN]: 'Can these two stems join here, and by when?',
+  [RSTEMS]: 'How thick has each stem been measured, against what it must reach?',
+  [RBONDS]: 'Where has each join been seen to be, against its plan?',
 };
 const SAYS = ['fine', 'costs', 'no', 'unknown'];
 const PRESSING = ['no', 'costs', 'unknown', 'fine']; // the order notes are told in, as bower/notes.py
@@ -813,6 +819,50 @@ function woodFigures(a) {
   };
 }
 
+/**
+ * What the plant library's `whatGreenWood` says of one kind's green wood, for the building side's standing check,
+ * which may hold no plant figure: each figure with the observation it came from, its standing, one sentence of why,
+ * and the library's rests-on and also-seen lines. A relative's figure or a specific gravity is never this kind's: the
+ * library keeps them apart, and here they are in `more` only. With it, the living.wood note. Pure.
+ */
+export function greenWoodOf(q, taxonId, name, observations) {
+  const a = q.whatGreenWood({ taxonId, name }, observations);
+  const v = a.value;
+  const field = (span) => (span ? { low: span.low.value, high: span.high.value, from: span.low.from === span.high.from ? span.low.from : [span.low.from, span.high.from] } : null);
+  const entry = {
+    stiffness_mpa: field(v?.stiffness ?? null),
+    bending_strength_mpa: field(v?.strength?.bending ?? null),
+    weight_kg_m3: field(v?.weightPerVolume ?? null),
+  };
+  // the standing of what is given: the least of the figures used (guess below book below measured), none where nothing is
+  const standings = a.restsOn.map((o) => STANDING[o.status] ?? 'guess');
+  entry.standing = !standings.length ? null : standings.includes('guess') ? 'guess' : standings.includes('book') ? 'book' : standings.includes('given') ? 'given' : 'measured';
+  entry.why = a.why;
+  const more = [
+    ...a.restsOn.map((o) => `Rests on ${o.id}: ${o.how}, measured on ${o.subject?.part === 'stem' ? 'stems' : o.subject?.part === 'branch' ? 'branches' : 'aerial roots'} (${IN_WORDS[o.status] ?? o.status}; ${o.read ? `source read: ${o.source}` : `source not read: ${o.source}, as told by ${o.via ?? 'an account not named'}`}).`),
+    ...a.alsoSeen.map((o) => `Seen and not this kind's figure: ${o.id}, ${o.whyNot}.`),
+  ];
+  entry.more = more;
+
+  const missing = [...(entry.stiffness_mpa ? [] : ['its stiffness']), ...(entry.weight_kg_m3 ? [] : ['the weight of the living wood'])];
+  const notStem = a.restsOn.filter((o) => o.subject?.part !== 'stem');
+  let says;
+  let text;
+  if (missing.length) {
+    says = 'unknown';
+    text = `Nothing measured gives ${list(missing)}${a.known ? `; what is known rests on ${a.restsOn.length} figure${a.restsOn.length === 1 ? '' : 's'}${notStem.length ? `, measured on ${notStem.some((o) => o.subject?.part === 'branch') ? 'branches' : 'roots'}, not stems` : ''}` : ''}.`;
+  } else if (notStem.length) {
+    says = 'unknown';
+    text = `Its stiffness and weight are known, but measured on ${notStem.some((o) => o.subject?.part === 'branch') ? 'branches' : 'roots'}, not this kind's stems.`;
+  } else {
+    says = 'fine';
+    text = `Its stiffness and weight are measured on this kind's stems.`;
+  }
+  const rests = a.restsOn.map((o) => ({ id: o.id, value: o.value, unit: o.unit, status: STANDING[o.status] ?? 'guess', their_status: o.status, read: !!o.read, source: o.source, statistic: o.statistic, n: o.n ?? null }));
+  const found = { says, text, more: [a.why, ...more], figures: { taxon: taxonId, ...entry, more: undefined }, rests_on: rests, moves: says === 'fine' ? [] : [{ words: `Green wood of ${name}'s own stems, tested for stiffness and weighed as cut, entered in the plant library.` }] };
+  return { entry, found };
+}
+
 /** bond.join: has the library seen stems of these kinds join, brought together this way? */
 function joinFound(q, b, ends, standing) {
   const plan = Array.isArray(b.plan) ? b.plan : [];
@@ -898,15 +948,175 @@ export function grownWord(g, targetMm) {
 
 const bandMm = (b) => (Math.round(b.low) === Math.round(b.high) ? mm(b.low) : `${Math.round(b.low)} to ${mm(b.high)}`);
 
+// --- the record ----------------------------------------------------------------------------
+//
+// What was seen on this building (bower-blender bower/record.py): record.jsonl beside the structure, one line for
+// each thing measured (a living member's `diameter_mm` at `at_m` along it) or seen (a bond's `state`), each with its
+// day (`on`). The table's Python side refuses a wrong line; here a line that cannot be read is told, not used.
+// A measurement is the building's own, so its standing is measured: it outranks every figure the library or a
+// grown run gives.
+//
+// Days and years: `planted_on` in structure.json is the day it was planted, and phase year n falls on that day n
+// years on, after n growing seasons. That is how pipeline/bonds.mjs (`phaseCalendar`) turns a phase year into a
+// date, from its planting year and planting day; here both come from `planted_on`.
+
+const RECORD_FILE = 'record.jsonl';
+// The ladder a bond climbs, in the record's and the plan's words (bower/record.py SEEN; the plan adds planned). merged_wood
+// and shared_ring are what a cut section shows of a join that has grown over, so they stand above it.
+const LADDER = ['planned', 'held', 'grown_over', 'merged_wood', 'shared_ring', 'tested'];
+const STATE_WORDS = { planned: 'planned', held: 'held', grown_over: 'grown over', merged_wood: 'merged wood', shared_ring: 'a shared ring', tested: 'tested', parted: 'parted' };
+
+/** The lines of a folder's record, each with its line number; none where there is no record. */
+export function readRecord(folder) {
+  const file = join(folder, RECORD_FILE);
+  if (!existsSync(file)) return { lines: [], problem: null };
+  const lines = [];
+  const wrong = [];
+  readFileSync(file, 'utf8').split(/\r?\n/).forEach((text, i) => {
+    if (!text.trim()) return;
+    try {
+      const line = JSON.parse(text);
+      if (!line || typeof line.about !== 'string' || typeof line.on !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(line.on)) throw new Error('it has no thing it is about or no day');
+      lines.push({ ...line, n: i + 1 });
+    } catch (error) {
+      wrong.push(`line ${i + 1}: ${error.message}`);
+    }
+  });
+  return { lines, problem: wrong.length ? `Some lines of ${RECORD_FILE} could not be read and are not used (${wrong.join('; ')}).` : null };
+}
+
+/** Phase years as dates, from the day it was planted: year n is that day n years on. Null where no day is given. */
+export function calendarOf(plantedOn) {
+  if (typeof plantedOn !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(plantedOn)) return null;
+  const y0 = Number(plantedOn.slice(0, 4));
+  const day = plantedOn.slice(5);
+  return {
+    plantedOn,
+    dayOf: (n) => `${y0 + n}-${day}`,
+    /** Growing seasons after planting by a day: the anniversaries of planting that have come. */
+    seasonsAt: (iso) => Number(iso.slice(0, 4)) - y0 - (iso.slice(5) < day ? 1 : 0),
+  };
+}
+
+const latest = (xs) => xs.reduce((a, b) => (b.on > a.on || (b.on === a.on && b.n > a.n) ? b : a));
+const measuredFigure = (line) => ({ id: `record.${line.about}.${line.on}.line${line.n}`, value: line.diameter_mm, unit: 'mm', status: 'measured', read: true, source: `${RECORD_FILE} line ${line.n}, ${line.on}, by ${line.by ?? 'not said'}`, at_m: line.at_m ?? null });
+
+/**
+ * record.stems for one living member: its latest measurement against what it must reach and by when, and against
+ * what a grown run for this state or an observation gives for that same season. Pure: everything is handed in.
+ *
+ *   c = { lines (its measurements), counts: {diameter_mm, by} | null, phase: {id, year} | null, cal, today,
+ *         nearM (how far its start is along the stem from the ground, or null), footM (the library's FOOT_M),
+ *         grownFoot(season) -> {low, high} | null, observed(season, alongM) -> library answer | null }
+ */
+export function recordStemFound(c) {
+  const last = latest(c.lines);
+  const s = c.cal.seasonsAt(last.on);
+  const target = c.counts?.diameter_mm ?? null;
+  const rests = [measuredFigure(last)];
+  const at = isNum(last.at_m) ? last.at_m : null;
+  const alongM = at !== null && isNum(c.nearM) ? c.nearM + at : null;
+  const figures = { measured_mm: last.diameter_mm, on: last.on, at_m: at, seasons: s, target_mm: target, due: null };
+  const head = `Measured ${mm(last.diameter_mm)}${at === null ? '' : ` ${Math.round(at * 100) / 100} m along it`} on ${last.on}, ${s} season${s === 1 ? '' : 's'} after planting`;
+  const more = [`The record's latest measurement: ${RECORD_FILE} line ${last.n}, ${last.diameter_mm} mm${at === null ? '' : ` at ${at} m along the member`}, on ${last.on}, by ${last.by ?? 'a means not said'}. A measurement is the building's own: its standing is measured.`];
+  if (c.lines.length > 1) more.push(`${c.lines.length} measurements are recorded; the latest is told.`);
+  let says = 'unknown';
+  let tail;
+  if (target === null || !c.phase) {
+    tail = 'nothing says what it must reach, or by when.';
+  } else {
+    const due = c.cal.dayOf(c.phase.year);
+    figures.due = due;
+    const reached = c.lines.filter((l) => l.diameter_mm >= target);
+    if (reached.length) {
+      const first = reached.reduce((a, b) => (b.on < a.on ? b : a));
+      if (first !== last) rests.push(measuredFigure(first));
+      says = 'fine';
+      tail = `it has been measured at or above the ${mm(target)} it must reach (${mm(first.diameter_mm)} on ${first.on}).`;
+    } else if (c.today >= due) {
+      says = 'no';
+      tail = `it had to be ${mm(target)} by ${due} (${c.phase.id}), and is ${mm(target - last.diameter_mm)} short.`;
+    } else {
+      const left = c.phase.year - s;
+      tail = `it has ${mm(target - last.diameter_mm)} to go to ${mm(target)} in ${left} season${left === 1 ? '' : 's'}, by ${due} (${c.phase.id}).`;
+    }
+  }
+  // against what the simulator grew, or the library measured, for that same season and place
+  const against = [];
+  const footHere = alongM !== null && alongM <= c.footM;
+  const g = footHere && s >= 1 ? c.grownFoot?.(s) : null;
+  if (g) {
+    const d = last.diameter_mm;
+    const by = d < g.low ? `${mm(g.low - d)} behind` : d > g.high ? `${mm(d - g.high)} ahead of` : 'within';
+    against.push(`${by} the simulator's ${bandMm(g)} at the foot for that season (a guess)`);
+    more.push(`As grown by the simulator for this state of the folder, ${s} seasons after planting, at the foot: ${bandMm(g)}. Its thickening is a provisional assumption, so that figure is a guess; the measurement is ${by.replace(' of', '')} it.`);
+    figures.grown = { low: g.low, high: g.high, season: s };
+  } else if (c.grownFoot && alongM !== null && !footHere) {
+    more.push('The grown run gives a figure at the foot and at each bond; this measurement is at neither, so it is not set against it.');
+  }
+  const a = alongM !== null && s >= 0 ? c.observed?.(s, alongM) : null;
+  if (a?.known) {
+    const d = last.diameter_mm;
+    const [lo, hi] = [a.value.low.value, a.value.high.value];
+    const by = d < lo ? `${mm(lo - d)} behind` : d > hi ? `${mm(d - hi)} ahead of` : 'within';
+    against.push(`${by} the ${Math.round(lo)} to ${mm(hi)} stems of this kind were measured at`);
+    more.push(`The plant library for that season and place: ${a.why}`, `The measurement is ${by.replace(' of', '')} that.`);
+    figures.observed = { low: lo, high: hi, season: s };
+    addFigures(rests, spanFigures(a, 'mm'));
+  } else if (a) {
+    more.push(`The plant library has nothing to set it against for that season and place: ${a.why}`);
+  }
+  const text = `${head}: ${tail}${against.length ? ` That is ${list(against)}.` : ''}`;
+  return { says, text, more, figures, rests_on: rests, moves: [] };
+}
+
+/** record.bonds for one bond: its latest recorded state and day against its plan, as of `today`. Pure. */
+export function recordBondFound(c) {
+  const { lines, plan, phaseYear, cal, today } = c; // c.clock: today is the system clock's
+  const last = latest(lines);
+  const rests = [{ id: `record.${last.about}.${last.on}.line${last.n}`, value: last.state, unit: 'state', status: 'measured', read: true, source: `${RECORD_FILE} line ${last.n}, ${last.on}, by ${last.by ?? 'not said'}` }];
+  const figures = { state: last.state, on: last.on, today, due: [] };
+  const more = [`The record's latest state: ${RECORD_FILE} line ${last.n}, ${STATE_WORDS[last.state] ?? last.state}, on ${last.on}, by ${last.by ?? 'a means not said'}.`, `Judged as of ${today}, ${c.dayFrom ?? (c.clock ? 'the system date' : 'the day given')}.`];
+  const head = `Recorded ${STATE_WORDS[last.state] ?? last.state} on ${last.on}`;
+  if (last.state === 'parted') return { says: 'no', text: `${head}: the join has parted.`, more, figures, rests_on: rests, moves: [{ words: 'A new join, or a plan that does without this one.' }] };
+  const rank = LADDER.indexOf(last.state);
+  const steps = (Array.isArray(plan) ? plan : []).filter((st) => st && LADDER.includes(st.state)).map((st) => ({ ...st, year: phaseYear(st.by) }));
+  const unplaced = steps.filter((st) => !Number.isInteger(st.year));
+  const due = steps.filter((st) => Number.isInteger(st.year) && cal.dayOf(st.year) <= today).map((st) => ({ ...st, day: cal.dayOf(st.year) }));
+  figures.due = due.map((st) => ({ state: st.state, by: st.by, day: st.day }));
+  const behind = due.filter((st) => LADDER.indexOf(st.state) > rank);
+  if (behind.length) {
+    const st = behind.reduce((a, b) => (LADDER.indexOf(b.state) > LADDER.indexOf(a.state) ? b : a));
+    return { says: 'no', text: `${head}, but the plan has it ${STATE_WORDS[st.state]} by ${st.day} (${st.by}), which has passed.`, more, figures, rests_on: rests, moves: [] };
+  }
+  if (unplaced.length) {
+    more.push(`The plan names ${list(unplaced.map((st) => `"${st.by}"`))}, which ${unplaced.length === 1 ? 'is' : 'are'} not a phase of the structure.`);
+    return { says: 'unknown', text: `${head}; some steps of its plan name a phase the structure does not have.`, more, figures, rests_on: rests, moves: [] };
+  }
+  const next = steps.filter((st) => cal.dayOf(st.year) > today).sort((a, b) => a.year - b.year)[0];
+  const done = due.length ? `as far as every step due by ${today} (${list(due.map((st) => `${STATE_WORDS[st.state]} by ${st.by}`))})` : `and no step of its plan is due by ${today}`;
+  return { says: 'fine', text: `${head}, ${done}.${next ? ` Next: ${STATE_WORDS[next.state]} by ${cal.dayOf(next.year)} (${next.by}).` : ''}`, more, figures, rests_on: rests, moves: [] };
+}
+
 // --- the answer ----------------------------------------------------------------------------
 
 /** What the plants say of the structure in a folder: the whole voice, as one object. */
-export async function speak(folder, lib = null, { grown = null } = {}) {
+export async function speak(folder, lib = null, { grown = null, today = null } = {}) {
   const began = performance.now();
   const of = state(folder);
-  // the grown run npm run bonds writes for this folder, by its name; `grown` names another file (tests)
-  const grownFile = grown ?? join(here, '..', 'scenes', basename(resolve(folder)), 'bonds', 'bonds.json');
   const structure = JSON.parse(readFileSync(join(folder, 'structure.json'), 'utf8'));
+  // the grown run npm run bonds writes for this folder: scenes/<the structure's name>/bonds, as bonds.mjs names it;
+  // `grown` names another file (tests)
+  const grownFile = grown ?? join(here, '..', 'scenes', basename(String(structure.name ?? basename(resolve(folder)))), 'bonds', 'bonds.json');
+  // the record, and the day it is read against: the system clock's, unless a test gives one
+  const record = readRecord(folder);
+  const cal = calendarOf(structure.planted_on);
+  // the day we stand on: the later of today (the system date, unless a test gives one) and the last day in the
+  // record, since nothing can be recorded later than now
+  const askedDay = today ?? new Date().toISOString().slice(0, 10);
+  const lastRecorded = record.lines.reduce((d, l) => (l.on > d ? l.on : d), '');
+  const day = lastRecorded > askedDay ? lastRecorded : askedDay;
+  const dayFrom = lastRecorded > askedDay ? `the last day in the record, which is later than ${today ? 'the day given' : 'the system date'} (${askedDay})` : today ? 'the day given' : 'the system date';
   const timber = JSON.parse(readFileSync(join(folder, 'centrelines.json'), 'utf8'));
   const plants = Array.isArray(structure.plants) ? structure.plants : [];
   const members = Array.isArray(structure.living_members) ? structure.living_members.filter((x) => x && typeof x.id === 'string') : [];
@@ -1011,6 +1221,9 @@ export async function speak(folder, lib = null, { grown = null } = {}) {
 
   // --- trained trees: each living member, then each bond, then what they carry
   const livingCounts = Object.fromEntries(LIVING.map((id) => [id, zero()]));
+  const recordStemCounts = zero();
+  const greenWood = {};
+  const recordBondCounts = zero();
   const bondCounts = zero();
   const livingPaint = {};
   const paintByPhase = {};
@@ -1087,6 +1300,17 @@ export async function speak(folder, lib = null, { grown = null } = {}) {
         const target = ourFigure({ id: `${mem.id}.counts.diameter_mm`, value: counts_.diameter_mm, unit: 'mm', standing: counts_.standing ?? standing });
         const found = thickFound({ questions: q, taxonId: p.taxonId, name: p.name, observations: p.obs, problem: p.problem, stock: p.stock, grown: p.grown, phase, targetMm: counts_.diameter_mm, ends, ours: [target, ...p.thickFigures] });
         thick = { says: found.says, text: found.text, more: found.more, figures: found.figures, rests_on: found.rests_on, moves: found.moves, phase: phase.id };
+        // the record outranks everything: measured at or above the target on or after the phase's day is fine
+        const recorded = cal
+          ? record.lines.filter((l) => l.about === mem.id && isNum(l.diameter_mm) && l.diameter_mm >= counts_.diameter_mm && l.on >= cal.dayOf(phase.year)).sort((a, b) => (a.on < b.on ? -1 : 1))[0] ?? null
+          : null;
+        if (recorded) {
+          thick.says = 'fine';
+          thick.text = `${thick.text} The record has it at ${mm(recorded.diameter_mm)} on ${recorded.on}, at or after ${cal.dayOf(phase.year)} (${phase.id}): fine, on the record's measurement.`;
+          thick.rests_on = [measuredFigure(recorded), ...thick.rests_on.filter((f) => f.status !== 'guess')];
+          thick.more.push(`The record's measurement (${RECORD_FILE} line ${recorded.n}, by ${recorded.by ?? 'a means not said'}) is the building's own and outranks every figure the library or a grown run gives; the library's figures are still told above, and no longer decide.`);
+          thick.figures.recorded = { mm: recorded.diameter_mm, on: recorded.on, at_m: recorded.at_m ?? null };
+        }
         // a grown run for this very state: a second figure, a guess, which gives the word only where no measured
         // range of stems has
         const g = grownAt(G.run, mem.id, phase.id);
@@ -1095,15 +1319,15 @@ export async function speak(folder, lib = null, { grown = null } = {}) {
           const where = [...(g.foot ? [`at the foot ${bandMm(g.foot)}`] : []), ...g.bonds.map((b) => `at ${b.id} ${bandMm(b)}`)];
           const source = `npm run bonds (drawings-in-code/pipeline/bonds.mjs), grown from this state of the folder; the simulator ${G.run.simulator ?? 'at a commit not said'}, seed ${G.run.seed ?? 'not said'}`;
           const cite = (id, b) => ({ id, value: [r1(b.low), r1(b.high)], unit: 'mm', status: 'guess', their_status: 'provisional_design_assumption', read: false, source });
-          const decided = found.says === 'fine' || found.says === 'no';
+          const decided = found.says === 'fine' || found.says === 'no' || !!recorded;
           if (!decided) { // what the word rests on: where a measured range decides, the run is told and rests nothing
             if (g.foot) thick.rests_on.push(cite(`grown.${mem.id}.${phase.id}.foot`, g.foot));
             for (const b of g.bonds) thick.rests_on.push(cite(`grown.${mem.id}.${phase.id}.${b.id}`, b));
           }
           thick.figures.grown = { foot: g.foot, bonds: g.bonds, says: word, standing: 'guess', source };
           const so = word === 'fine' ? `every low end is at or above ${mm(counts_.diameter_mm)}` : word === 'no' ? `it falls short of ${mm(counts_.diameter_mm)}` : `${mm(counts_.diameter_mm)} lies within its band`;
-          thick.text += ` Grown in the simulator (a guess): ${list(where)}${decided ? '; a measured range outranks it.' : word === 'fine' ? ', enough.' : word === 'no' ? ', short.' : ', within its band.'}`;
-          thick.more.push(`As grown by the simulator for this state of the folder, by ${phase.id}: ${list(where)}. Its thickening is a provisional assumption, so this rests on a guess: ${so}${decided ? ', and a measured range of stems outranks it.' : `, so ${word === 'unknown' ? 'it gives no word either' : `the word is ${word}, resting on that guess`}.`}`, `The run: ${source}.`);
+          thick.text += ` Grown in the simulator (a guess): ${list(where)}${decided ? `; ${recorded ? 'the record' : 'a measured range'} outranks it.` : word === 'fine' ? ', enough.' : word === 'no' ? ', short.' : ', within its band.'}`;
+          thick.more.push(`As grown by the simulator for this state of the folder, by ${phase.id}: ${list(where)}. Its thickening is a provisional assumption, so this rests on a guess: ${so}${decided ? `, and ${recorded ? "the record's measurement" : 'a measured range of stems'} outranks it.` : `, so ${word === 'unknown' ? 'it gives no word either' : `the word is ${word}, resting on that guess`}.`}`, `The run: ${source}.`);
           if (!decided) thick.says = word;
         } else if (G.other) {
           thick.more.push(G.other);
@@ -1172,6 +1396,13 @@ export async function speak(folder, lib = null, { grown = null } = {}) {
         const a = q.whatGreenWood({ taxonId: id, name: p.name }, p.obs);
         wood[id] = woodFigures(a);
         words.push(a.why);
+        // what the building side's standing check may use, and the note on it
+        const { entry, found } = greenWoodOf(q, id, p.name, p.obs);
+        if (p.problem) entry.more.push(p.problem);
+        greenWood[id] = entry;
+        const ofKind = members.filter((x) => plantOf(x).taxonId === id).map((x) => x.id);
+        tell(WOOD, ofKind, found);
+        livingCounts[WOOD][found.says] += ofKind.length;
       }
       const found = {
         says: 'unknown',
@@ -1182,6 +1413,49 @@ export async function speak(folder, lib = null, { grown = null } = {}) {
         moves: [{ words: 'A test of a grown join and of a living stem, loaded until they give, entered in the record.' }],
       };
       tell(CARRIES, members.map((x) => x.id), found);
+    }
+
+    // --- the record: what was measured and seen on this building, against what it must reach and its plan
+    const measures = record.lines.filter((l) => isNum(l.diameter_mm) && byId.has(l.about));
+    const states = record.lines.filter((l) => typeof l.state === 'string' && bonds.some((b) => b.id === l.about));
+    if (measures.length || states.length) {
+      const measured = [...new Set(measures.map((l) => l.about))];
+      const seen = [...new Set(states.map((l) => l.about))];
+      if (!cal) {
+        const found = {
+          says: 'unknown',
+          text: 'No planting date is given, so a day in the record cannot be set against a year.',
+          more: [`The record holds ${measures.length} measurement${measures.length === 1 ? '' : 's'} and ${states.length} state${states.length === 1 ? '' : 's'} seen; a phase is a count of growing seasons after planting, and with no day of planting (planted_on) none has a date.`],
+          figures: {}, rests_on: [], moves: [{ words: `Say the day it was planted: python -m bower.table planted ${folder} <YYYY-MM-DD>.` }],
+        };
+        tell(measures.length ? RSTEMS : RBONDS, [...measured, ...seen], found);
+        for (const _ of measured) recordStemCounts.unknown += 1;
+        for (const _ of seen) recordBondCounts.unknown += 1;
+      } else {
+        for (const id of measured) {
+          const mem = byId.get(id);
+          const p = plantOf(mem);
+          const place = placeOf(mem, byId, p.bed);
+          const counts_ = mem.counts && isNum(mem.counts.diameter_mm) ? mem.counts : null;
+          const run = G.run?.members?.find((x) => x.id === id);
+          const found = recordStemFound({
+            lines: measures.filter((l) => l.about === id), counts: counts_, phase: counts_ ? phaseById.get(counts_.by) ?? null : null, cal, today: day,
+            nearM: place.nearM ?? null, footM: q.FOOT_M,
+            grownFoot: run ? (season) => { const b = run.byYear?.find((y) => y.year === season)?.foot; return b && isNum(b.low) && isNum(b.high) ? { low: b.low, high: b.high } : null; } : null,
+            observed: (season, alongM) => q.howThick({ taxonId: p.taxonId, name: p.name, seasonsSincePlanting: season, stock: p.stock, grown: p.grown, alongM: r3(alongM) }, p.obs),
+          });
+          if (record.problem) found.more.push(record.problem);
+          tell(RSTEMS, [id], found);
+          recordStemCounts[found.says] += 1;
+        }
+        for (const id of seen) {
+          const b = bonds.find((x) => x.id === id);
+          const found = recordBondFound({ lines: states.filter((l) => l.about === id), plan: b.plan, phaseYear: (pid) => phaseById.get(pid)?.year, cal, today: day, clock: !today, dayFrom });
+          if (record.problem) found.more.push(record.problem);
+          tell(RBONDS, [id], found);
+          recordBondCounts[found.says] += 1;
+        }
+      }
     }
   }
 
@@ -1202,6 +1476,9 @@ export async function speak(folder, lib = null, { grown = null } = {}) {
   const checks = plants.length && !asked ? [] : [HOLD, REACH].map((id) => ({ id, asks: ASKS[id], book, plants: counts[id] }));
   if (members.length) for (const id of LIVING) checks.push({ id, asks: ASKS[id], book, stems: livingCounts[id] });
   if (bonds.length) checks.push({ id: JOIN, asks: ASKS[JOIN], book, bonds: bondCounts });
+  const recordBook = `the record (${RECORD_FILE}) beside the structure, read against ${cal ? `planting on ${cal.plantedOn}` : 'no planting date'}, judged as of ${day}, ${dayFrom}`;
+  if (Object.values(recordStemCounts).some(Boolean)) checks.push({ id: RSTEMS, asks: ASKS[RSTEMS], book: recordBook, stems: recordStemCounts });
+  if (Object.values(recordBondCounts).some(Boolean)) checks.push({ id: RBONDS, asks: ASKS[RBONDS], book: recordBook, bonds: recordBondCounts });
   const out = {
     schema: SCHEMA,
     voice: 'plants',
@@ -1211,7 +1488,7 @@ export async function speak(folder, lib = null, { grown = null } = {}) {
     notes,
     paint: painted,
   };
-  if (members.length) Object.assign(out, { paint_by_phase: paintByPhase, stems });
+  if (members.length) Object.assign(out, { paint_by_phase: paintByPhase, stems, green_wood: greenWood });
   return out;
 }
 

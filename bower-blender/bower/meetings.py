@@ -1,0 +1,694 @@
+"""Where the timbers meet: every place two timber lines touch, cross or come near, and what each takes.
+
+Nothing in a structure says where two timbers meet: each line is only its curve, its section and
+the way the section faces. This works it out from the solids, each line being its rectangular
+section swept along its curve and turned as its facing says, and not from how far apart the
+centre lines run alone.
+
+    find(s)   every meeting, each:
+        id          found.<line>+<line>.<n>, the two line ids in sorted order, n counting from 1 along
+                    the first line of `between`. What is found stays worked out and is never stored
+                    as design: MT. ids are the designer's stated meetings (structure.json `meetings`)
+        between     the two lines, each with at_m (how far along it the meeting is: where the two
+                    come closest, or where they run deepest into each other) and from_m, to_m
+                    (the stretch of it the meeting covers)
+        at          the point of the meeting, halfway between the two lines there [x, y, z], m
+        gap_m       the clear distance between the two solids there; below nothing where they
+                    pass through each other, and then how deep. Where they cross, this is
+                    measured along the line square to both (through the depth of a lattice);
+                    where they run together, across their sections
+        angle_deg   the angle between the two lines there, 0 to 90
+        over_m      the length along each line (in the order of `between`) over which they
+                    overlap or touch; nothing for a meeting that is only near
+        word        crossing | touching | running_together | near
+        ends        any line whose end lies in the meeting (an end running into, or up to, the other)
+        jointed_at  any node the two lines are drawn jointed at that lies in the meeting
+
+    check(s)  the same in the form every check speaks (bower/notes.py), check timber.meet, set
+              against what the designer states each meeting is (lap, bolted, bound, splice): a found
+              meeting with one stated at its place is told as that, what it takes; one with nothing
+              stated offers the join command that would state it; a stated one with nothing found
+              at its place says no.
+    at_table(s)  the check's answer and the meetings from one search: (checks, notes, paint, found),
+              for a table that hands the meetings on to other checks.
+
+How it is done: each line is sampled coarsely (COARSE_STEP_M) and only pieces whose bounding
+spheres come within NEAR_M are looked at again, sampled finely (FINE_STEP_M), as short boxes
+tested against each other face by face and edge by edge. Pieces that meet are gathered into
+meetings, and each meeting is measured once where the two lines come closest.
+
+A line is also tested against itself (a line that loops back onto itself), but its own
+neighbouring stations never count: pieces of one line closer together along it than SELF_APART
+section diagonals are passed over.
+
+Every tolerance below is a choice of this tool, not a measurement of anything.
+
+Pure Python (no bpy).
+"""
+from __future__ import annotations
+
+import math
+
+from . import notes as N
+from . import structure
+from .structure import Structure
+
+CHECK = "timber.meet"
+ASKS = "Where do the timbers meet, and what does each meeting take?"
+
+TOUCH_M = 0.001  # two solids this close, or this far into each other, are said to touch. A choice of this tool, not a measurement
+NEAR_M = 0.05  # two solids closer than this and not touching are said to be near: about a hand's thickness. A choice of this tool, not a measurement
+RUNNING_DEG = 20.0  # two lines that meet at less than this angle run together; at this or more they cross. A choice of this tool
+RUN_LENGTH_M = 0.2  # two lines that touch at a shallow angle along at least this length run together; along less they only touch. A choice of this tool
+LAP_SPAN_SLACK = 1.5  # an overlap longer than this many times what a straight crossing at its angle would cover is said to run together, not cross. A choice of this tool
+LAP_SHARE = 0.5  # the share of a crossing's depth cut from the first line, the rest from the second: half each. A choice of this tool, the designer's to change
+COARSE_STEP_M = 0.1  # how far apart each line is sampled in the first, coarse look. A choice of this tool
+FINE_STEP_M = 0.02  # how far apart each line is sampled where the coarse look finds something: what over_m and from_m, to_m are good to. A choice of this tool
+SELF_APART = 3.0  # pieces of one line closer together along it than this many section diagonals (and NEAR_M) never meet each other. A choice of this tool
+END_REACH_M = FINE_STEP_M  # a meeting that comes this close to a line's end takes in that end. A choice of this tool
+BEND_SLACK_M = 0.005  # how far a line may bow off the straight within one coarse step and still be looked at closely: covers a bend down to a radius of about half a metre. A choice of this tool
+STATED_REACH_M = 0.2  # a found meeting within this along each line of a stated one is at its place. A choice of this tool
+PIECE_M = 0.5  # how far either way of a meeting a line is taken as straight, to see whether one ends short of the other. A choice of this tool
+
+
+# --- vectors ------------------------------------------------------------------------------
+
+
+def _sub(a, b):
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+
+def _dot(a, b):
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def _cross(a, b):
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def _unit(a):
+    n = math.sqrt(_dot(a, a))
+    return None if n < 1e-9 else (a[0] / n, a[1] / n, a[2] / n)
+
+
+def _dist2(a, b):
+    return (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2
+
+
+def _angle_deg(ta, tb) -> float:
+    return math.degrees(math.acos(min(1.0, abs(_dot(ta, tb)))))
+
+
+# --- one line, sampled ----------------------------------------------------------------------
+
+
+class _Line:
+    """A timber line as this looks at it: its coarse stations, and its fine stations worked out only where asked for."""
+
+    def __init__(self, member):
+        self.id, self.member, self.path = member.id, member, member.path
+        self.w, self.d, self.length = member.width, member.depth, member.path.length
+        self.diag = math.hypot(self.w, self.d)
+        self.coarse = self.path.stations(COARSE_STEP_M)
+        self.coarse_step = self.length / max(1, len(self.coarse) - 1)
+        self.n = max(1, math.ceil(self.length / FINE_STEP_M * (1 - 1e-6)))
+        self.f = self.length / self.n
+        self._fine = {}
+        self.chunks = []
+        rc = self.diag / 2.0 + self.coarse_step / 2.0
+        for i in range(0, len(self.coarse), 8):
+            idx = list(range(i, min(i + 8, len(self.coarse))))
+            c = tuple(sum(self.coarse[k].point[j] for k in idx) / len(idx) for j in range(3))
+            self.chunks.append((idx, c, max(math.dist(c, self.coarse[k].point) for k in idx) + rc))
+
+    def fine(self, k: int):
+        st = self._fine.get(k)
+        if st is None:
+            st = self._fine[k] = self.path.station_at(k * self.f)
+        return st
+
+    def section_extent(self, st, u) -> float:
+        """Half of how far the section reaches along a direction, at a station."""
+        return abs(_dot(u, st.width_axis)) * self.w / 2.0 + abs(_dot(u, st.depth_axis)) * self.d / 2.0
+
+
+def _box_gap(la: _Line, sa, lb: _Line, sb, long_a: float | None = None, long_b: float | None = None) -> float:
+    """How far apart two short boxes are (one fine step long unless told, each its line's section), tested on all fifteen axes.
+
+    Above nothing it is a distance they are at least apart; at or below nothing they overlap (and the figure is then not how deep)."""
+    A = (sa.tangent, sa.width_axis, sa.depth_axis)
+    B = (sb.tangent, sb.width_axis, sb.depth_axis)
+    ha = ((la.f if long_a is None else long_a) / 2.0, la.w / 2.0, la.d / 2.0)
+    hb = ((lb.f if long_b is None else long_b) / 2.0, lb.w / 2.0, lb.d / 2.0)
+    p, q = sa.point, sb.point
+    t = (q[0] - p[0], q[1] - p[1], q[2] - p[2])
+    R = [[a[0] * b[0] + a[1] * b[1] + a[2] * b[2] for b in B] for a in A]
+    Q = [[abs(x) + 1e-12 for x in row] for row in R]
+    TA = [t[0] * a[0] + t[1] * a[1] + t[2] * a[2] for a in A]
+    best = -math.inf
+    for i in range(3):  # the faces of the first
+        sep = abs(TA[i]) - ha[i] - hb[0] * Q[i][0] - hb[1] * Q[i][1] - hb[2] * Q[i][2]
+        if sep > best:
+            best = sep
+    for j in range(3):  # the faces of the second
+        sep = abs(TA[0] * R[0][j] + TA[1] * R[1][j] + TA[2] * R[2][j]) - hb[j] - ha[0] * Q[0][j] - ha[1] * Q[1][j] - ha[2] * Q[2][j]
+        if sep > best:
+            best = sep
+    for i in range(3):  # an edge of each
+        i1, i2 = (i + 1) % 3, (i + 2) % 3
+        for j in range(3):
+            size2 = 1.0 - R[i][j] * R[i][j]
+            if size2 < 1e-10:
+                continue
+            j1, j2 = (j + 1) % 3, (j + 2) % 3
+            sep = (abs(TA[i2] * R[i1][j] - TA[i1] * R[i2][j]) - ha[i1] * Q[i2][j] - ha[i2] * Q[i1][j] - hb[j1] * Q[i][j2] - hb[j2] * Q[i][j1]) / math.sqrt(size2)
+            if sep > best:
+                best = sep
+    return best
+
+
+def _piece(line: _Line, s: float):
+    """The line near a distance along it as a straight box: its centre, its axes, and its half sizes. Cut short where the line ends."""
+    st = line.path.station_at(s)
+    back, ahead = min(PIECE_M, s), min(PIECE_M, line.length - s)
+    centre = tuple(p + t * (ahead - back) / 2.0 for p, t in zip(st.point, st.tangent))
+    return centre, (st.tangent, st.width_axis, st.depth_axis), ((ahead + back) / 2.0, line.w / 2.0, line.d / 2.0)
+
+
+def _apart(pa, pb, u) -> float:
+    ext = lambda p: sum(h * abs(_dot(a, u)) for h, a in zip(p[2], p[1]))  # noqa: E731
+    return abs(_dot(_sub(pb[0], pa[0]), u)) - ext(pa) - ext(pb)
+
+
+def _closest(la: _Line, sa: float, lb: _Line, sb: float) -> tuple[float, float]:
+    """Where two lines come closest near two distances along them, each kept on its line."""
+    for _ in range(16):
+        a, b = la.path.station_at(sa), lb.path.station_at(sb)
+        c = _dot(a.tangent, b.tangent)
+        den = 1.0 - c * c
+        if den < 1e-6:
+            break
+        r = _sub(a.point, b.point)
+        e, g = -_dot(r, a.tangent), _dot(r, b.tangent)
+        u = (e + c * g) / den
+        v = c * u + g
+        na, nb = min(max(sa + u, 0.0), la.length), min(max(sb + v, 0.0), lb.length)
+        if abs(na - sa) < 1e-7 and abs(nb - sb) < 1e-7:
+            sa, sb = na, nb
+            break
+        sa, sb = na, nb
+    return sa, sb
+
+
+# --- finding ----------------------------------------------------------------------------------
+
+
+def _coarse(la: _Line, lb: _Line, same: bool, near: float) -> list:
+    """The pairs of coarse stations worth a closer look: close enough that their pieces might come within `near`,
+    and, of those, each station's nearest on the other line (every nearest, where a line passes by more than once)."""
+    rca, rcb = la.diag / 2.0 + la.coarse_step / 2.0, lb.diag / 2.0 + lb.coarse_step / 2.0
+    apart = SELF_APART * la.diag + near
+    reach2 = (rca + rcb + near) ** 2
+    close = {}
+    for idx_a, ca, ra in la.chunks:
+        for idx_b, cb, rb in lb.chunks:
+            if math.dist(ca, cb) > ra + rb + near:
+                continue
+            for i in idx_a:
+                pa, sa = la.coarse[i].point, la.coarse[i].s
+                for j in idx_b:
+                    if same and (j <= i or lb.coarse[j].s - sa < apart - la.coarse_step):
+                        continue
+                    d2 = _dist2(pa, lb.coarse[j].point)
+                    if d2 <= reach2:
+                        close[(i, j)] = d2
+    inf = math.inf
+    least = [(i, j) for (i, j), d2 in close.items()
+             if (d2 <= close.get((i, j - 1), inf) and d2 <= close.get((i, j + 1), inf)) or (d2 <= close.get((i - 1, j), inf) and d2 <= close.get((i + 1, j), inf))]
+    # the coarse pieces as boxes, a little longer than the step so the boxes overlap along the line, and a little slack for its bend
+    long_a, long_b = la.coarse_step * 1.5, lb.coarse_step * 1.5
+    return [(i, j) for i, j in least
+            if _box_gap(la, la.coarse[i], lb, lb.coarse[j], long_a, long_b) <= near + BEND_SLACK_M]
+
+
+def _nearest_on(line: _Line, p, k: int, skip=None) -> tuple[float, int]:
+    """The fine station of a line nearest a point, walked to from station k."""
+    best = _dist2(p, line.fine(k).point)
+    while True:
+        moved = False
+        for step in (1, -1):
+            m = k + step
+            if 0 <= m <= line.n and (skip is None or not skip(m)):
+                d2 = _dist2(p, line.fine(m).point)
+                if d2 < best:
+                    best, k, moved = d2, m, True
+                    break
+        if not moved:
+            return best, k
+
+
+def _candidates(la: _Line, lb: _Line, same: bool, near: float) -> set:
+    """The pairs of fine stations worth testing: about each pair of coarse stations found close, each fine station of
+    either line with its nearest fine station of the other."""
+    out = set()
+    apart = SELF_APART * la.diag + near
+    ma, mb = math.ceil(la.coarse_step / (2 * la.f)) + 1, math.ceil(lb.coarse_step / (2 * lb.f)) + 1
+    reach = math.sqrt(la.diag ** 2 / 4 + la.f ** 2 / 4) + math.sqrt(lb.diag ** 2 / 4 + lb.f ** 2 / 4) + near
+    seen_a, seen_b = set(), set()
+    for i, j in _coarse(la, lb, same, near):
+        ka, kb = round(la.coarse[i].s / la.f), round(lb.coarse[j].s / lb.f)
+        for x in range(max(0, ka - ma), min(la.n, ka + ma) + 1):
+            if (x, kb) in seen_a:
+                continue
+            seen_a.add((x, kb))
+            sx = x * la.f
+            skip = (lambda m, sx=sx: abs(m * lb.f - sx) < apart) if same else None
+            if skip and skip(kb):
+                continue
+            d2, y = _nearest_on(lb, la.fine(x).point, kb, skip)
+            if d2 <= reach * reach:
+                out.add((x, y))
+        for y in range(max(0, kb - mb), min(lb.n, kb + mb) + 1):
+            if (y, ka) in seen_b:
+                continue
+            seen_b.add((y, ka))
+            sy = y * lb.f
+            skip = (lambda m, sy=sy: abs(m * la.f - sy) < apart) if same else None
+            if skip and skip(ka):
+                continue
+            d2, x = _nearest_on(la, lb.fine(y).point, ka, skip)
+            if d2 <= reach * reach:
+                out.add((x, y))
+    return out
+
+
+def _groups(pairs) -> list:
+    """Pairs of fine stations gathered into meetings: those within two steps of each other on both lines are one."""
+    left, out = set(pairs), []
+    while left:
+        seed = left.pop()
+        group, todo = [seed], [seed]
+        while todo:
+            x, y = todo.pop()
+            for dx in range(-2, 3):
+                for dy in range(-2, 3):
+                    q = (x + dx, y + dy)
+                    if q in left:
+                        left.discard(q)
+                        group.append(q)
+                        todo.append(q)
+        out.append(group)
+    return out
+
+
+def _span(line: _Line, ks) -> tuple[float, float]:
+    return max(0.0, min(ks) * line.f - line.f / 2.0), min(line.length, max(ks) * line.f + line.f / 2.0)
+
+
+def _measure(la: _Line, lb: _Line, group: dict, touch: float, near: float) -> dict | None:
+    """One meeting, from the pairs of fine stations in it and how far apart each pair's boxes are."""
+    pairs = list(group)
+    first = min(pairs, key=lambda p: (_dist2(la.fine(p[0]).point, lb.fine(p[1]).point), group[p]))
+    sa0, sb0 = la.fine(first[0]), lb.fine(first[1])
+    angle = _angle_deg(sa0.tangent, sb0.tangent)
+    touching = [p for p in pairs if group[p] <= touch]
+    out = {}
+    if angle >= RUNNING_DEG:
+        at_a, at_b = _closest(la, sa0.s, lb, sb0.s)
+        a, b = la.path.station_at(at_a), lb.path.station_at(at_b)
+        n = _unit(_cross(a.tangent, b.tangent))
+        pa, pb = _piece(la, at_a), _piece(lb, at_b)
+        gap = max(_apart(pa, pb, u) for u in (n, a.tangent, b.tangent))
+        angle = _angle_deg(a.tangent, b.tangent)
+        sine = math.sin(math.radians(angle))
+        across_a = _unit(_cross(n, a.tangent))
+        across_b = _unit(_cross(n, b.tangent))
+        wide_a, wide_b = 2 * la.section_extent(a, across_a), 2 * lb.section_extent(b, across_b)
+        thick_a, thick_b = 2 * la.section_extent(a, n), 2 * lb.section_extent(b, n)
+        offset = abs(_dot(_sub(b.point, a.point), n))
+        lap = {"normal": [round(c, 4) for c in n], "thick_m": [round(thick_a, 4), round(thick_b, 4)], "wide_m": [round(wide_a, 4), round(wide_b, 4)],
+               "slot_m": [round(wide_b / sine, 4), round(wide_a / sine, 4)], "offset_m": round(offset, 4)}
+        longest = [wide_b / sine + wide_a / math.tan(math.radians(angle)) if angle < 89.999 else wide_b, wide_a / sine + wide_b / math.tan(math.radians(angle)) if angle < 89.999 else wide_a]
+        out["lap"] = lap
+    else:
+        # running together: across the two sections at each station of the first that has the second beside it, the deepest kept
+        best = None
+        partner = {}
+        for x, y in pairs:
+            d2 = _dist2(la.fine(x).point, lb.fine(y).point)
+            if x not in partner or d2 < partner[x][0]:
+                partner[x] = (d2, y)
+        for x, (_, y) in partner.items():
+            a, b = la.fine(x), lb.fine(y)
+            d = _sub(b.point, a.point)
+            if abs(_dot(d, a.tangent)) > la.f:
+                continue
+            flat = _sub(d, tuple(c * _dot(d, a.tangent) for c in a.tangent))
+            axes = [a.width_axis, a.depth_axis]
+            for v in (b.width_axis, b.depth_axis):
+                u = _unit(_sub(v, tuple(c * _dot(v, a.tangent) for c in a.tangent)))
+                if u is not None:
+                    axes.append(u)
+            g = max(abs(_dot(flat, u)) - la.section_extent(a, u) - lb.section_extent(b, u) for u in axes)
+            if best is None or g < best[0]:
+                best = (g, a, b)
+        if best is None:  # nothing beside: end to end, or nearly so
+            x, y = min(pairs, key=lambda p: group[p])
+            best = (group[(x, y)], la.fine(x), lb.fine(y))
+        gap, a, b = best
+        at_a, at_b = a.s, b.s
+        angle = _angle_deg(a.tangent, b.tangent)
+        longest = None
+    if gap > near:
+        return None
+    if gap > touch:
+        word, over = "near", [0.0, 0.0]
+        ka, kb = [p[0] for p in pairs], [p[1] for p in pairs]
+    else:
+        if not touching:  # the boxes are a coarser look than the measure: take the closest pair
+            touching = [first]
+        ka, kb = [p[0] for p in touching], [p[1] for p in touching]
+        span_a, span_b = _span(la, ka), _span(lb, kb)
+        over = [span_a[1] - span_a[0], span_b[1] - span_b[0]]
+        if longest is not None:
+            hugging = over[0] > LAP_SPAN_SLACK * longest[0] + 2 * la.f or over[1] > LAP_SPAN_SLACK * longest[1] + 2 * lb.f
+            word = "running_together" if hugging else "crossing" if gap < -touch else "touching"
+        else:
+            word = "running_together" if gap < -touch or max(over) >= RUN_LENGTH_M else "touching"
+    span_a, span_b = _span(la, ka), _span(lb, kb)
+    ends = []
+    for line, span in ((la, span_a), (lb, span_b)):
+        if span[0] <= END_REACH_M or span[1] >= line.length - END_REACH_M:
+            ends.append(line.id)
+    shared = set(la.member.nodes) & set(lb.member.nodes)
+    jointed = []
+    for node in sorted(shared):
+        near_end = True
+        for line, span in ((la, span_a), (lb, span_b)):
+            nodes = line.member.nodes
+            if node == nodes[0] and span[0] <= END_REACH_M:
+                continue
+            if node == nodes[-1] and span[1] >= line.length - END_REACH_M:
+                continue
+            near_end = False
+        if near_end:
+            jointed.append(node)
+    pa, pb = la.path.station_at(at_a).point, lb.path.station_at(at_b).point
+    if word != "crossing":
+        out.pop("lap", None)
+    out.update({
+        "between": [{"line": la.id, "at_m": round(at_a, 4), "from_m": round(span_a[0], 4), "to_m": round(span_a[1], 4)},
+                    {"line": lb.id, "at_m": round(at_b, 4), "from_m": round(span_b[0], 4), "to_m": round(span_b[1], 4)}],
+        "at": [round((x + y) / 2.0, 4) for x, y in zip(pa, pb)],
+        "gap_m": round(gap, 4) + 0.0,
+        "angle_deg": round(angle, 1),
+        "over_m": [round(o, 4) for o in over],
+        "word": word,
+        "ends": [e for i, e in enumerate(ends) if e not in ends[:i]],
+        "jointed_at": jointed,
+    })
+    return out
+
+
+def find(s: Structure, near_m: float = NEAR_M, touch_m: float = TOUCH_M) -> list[dict]:
+    """Every place two timber lines touch, cross or come near, worked out from the solids, in the order of the lines."""
+    lines = []
+    for m in s.lines:
+        try:
+            lines.append(_Line(structure.as_filed(m)))
+        except ValueError:  # a line with no facing cannot be swept: it is left out, and check says so
+            continue
+    found = []
+    for i, la in enumerate(lines):
+        for lb in lines[i:]:
+            same = lb is la
+            tested = {}
+            pairs = _candidates(la, lb, same, near_m)
+            if same:  # one line against itself: each pair once, and never its own neighbouring stations
+                pairs = {(min(p), max(p)) for p in pairs if abs(p[0] - p[1]) * la.f >= SELF_APART * la.diag + near_m}
+            for x, y in pairs:
+                g = _box_gap(la, la.fine(x), lb, lb.fine(y))
+                if g <= near_m:
+                    tested[(x, y)] = g
+            meetings = []
+            for group in _groups(tested):
+                m = _measure(la, lb, {p: tested[p] for p in group}, touch_m, near_m)
+                if m is not None:
+                    meetings.append(m)
+            meetings.sort(key=lambda m: m["between"][0]["at_m"])
+            for n, m in enumerate(meetings, 1):
+                found.append({"id": f"found.{'+'.join(sorted((la.id, lb.id)))}.{n}", **m})
+    return found
+
+
+# --- the check ----------------------------------------------------------------------------
+
+
+def _mm(x: float) -> str:
+    mm = x * 1000
+    return f"{mm:.1f} mm" if abs(mm) < 10 else f"{mm:.0f} mm"
+
+
+def _deg(x: float) -> str:
+    return "under a degree" if x < 0.5 else "1 degree" if round(x) == 1 else f"{x:.0f} degrees"
+
+
+def _say(m: dict) -> tuple[str, str, list]:
+    """What one meeting says, in words, and what would change it."""
+    (a, b), word = m["between"], m["word"]
+    where = f"{a['at_m']:.2f} m along {a['line']} and {b['at_m']:.2f} m along {b['line']}" if a["line"] != b["line"] else f"{a['at_m']:.2f} m and {b['at_m']:.2f} m along it"
+    who = f"{a['line']} and {b['line']}" if a["line"] != b["line"] else f"{a['line']} runs into itself: it"
+    jointed = f" They are drawn jointed there ({', '.join(m['jointed_at'])})." if m["jointed_at"] else ""
+    if word == "crossing" and m["ends"]:
+        text = (f"{who} meet at {_deg(m['angle_deg'])}, {where}, and the end of {' and of '.join(m['ends'])} is in the meeting: "
+                f"they run {_mm(-m['gap_m'])} into each other there.{jointed} An end running into another timber is not a lap, and nothing says what joint is meant there.")
+        return "unknown", text, [{"words": "Say what joint is meant where they meet, or stop the end short of the other timber."}]
+    if word == "crossing":
+        lap = m["lap"]
+        depth = -m["gap_m"]
+        cut_a, cut_b = LAP_SHARE * depth, (1.0 - LAP_SHARE) * depth
+        (thick_a, thick_b), (slot_a, slot_b) = lap["thick_m"], lap["slot_m"]
+        share = "half cut from each" if LAP_SHARE == 0.5 else f"{LAP_SHARE * 100:.0f} parts in a hundred of the depth cut from {a['line']} and the rest from {b['line']}"
+        flush = "" if lap["offset_m"] <= TOUCH_M and abs(thick_a - thick_b) <= TOUCH_M else (
+            f" They are not flush here: their centres are {_mm(lap['offset_m'])} apart across the lattice, and they are {_mm(thick_a)} and {_mm(thick_b)} through it.")
+        text = (f"{who} cross at {_deg(m['angle_deg'])}, {where}, passing {_mm(depth)} into each other through the depth of the lattice.{flush} "
+                f"For the lattice to stay flush and one layer each is notched to take the other (a lap): {share}, "
+                f"{a['line']} is notched {_mm(cut_a)} deep over about {_mm(slot_a)} of its length, keeping {_mm(thick_a - cut_a)} of its {_mm(thick_a)}, "
+                f"and {b['line']} is notched {_mm(cut_b)} deep over about {_mm(slot_b)}, keeping {_mm(thick_b - cut_b)} of its {_mm(thick_b)}.{jointed} "
+                f"This is geometry only: nobody has asked whether what is left of each rib is enough.")
+        return "costs", text, []
+    if word == "running_together":
+        how = f"{_mm(-m['gap_m'])} into each other" if m["gap_m"] < -TOUCH_M else "against each other"
+        text = (f"{who} run together, {how}, over {max(m['over_m']):.2f} m ({a['from_m']:.2f} to {a['to_m']:.2f} m along {a['line']}, {b['from_m']:.2f} to {b['to_m']:.2f} m along {b['line']}), "
+                f"at {_deg(m['angle_deg'])} to each other.{jointed} The tool cannot tell a bundle meant to be bound, or a splice, from two timbers drawn into each other.")
+        return "unknown", text, [{"words": "Say whether they are meant to be bound together here; if not, draw them apart."}]
+    if word == "touching":
+        text = f"{who} touch, {where}, at {_deg(m['angle_deg'])}.{jointed} Nothing says whether they are fixed to each other there or only meet."
+        return "unknown", text, [{"words": "Say how they are held where they touch, or draw them apart."}]
+    text = (f"{who} come within {_mm(m['gap_m'])} of each other, {where}, at {_deg(m['angle_deg'])}, without touching. "
+            f"Nothing says whether a hand or a tool gets between them, to finish, fix or look after either.")
+    return "unknown", text, [{"words": f"Draw them at least {_mm(NEAR_M)} apart, or bring them together and say how they are held."}]
+
+
+def at_table(s: Structure, folder=None) -> tuple[list, list, dict, list]:
+    """The check's answer and the meetings it rests on, from one search: (checks, notes, paint, found)."""
+    found = find(s)
+    return (*check(s, found, folder), found)
+
+
+def _stated(s: Structure) -> list:
+    return [m for m in (getattr(s, "meetings", None) or []) if isinstance(m, dict)]
+
+
+def _ends_of(stated: dict):
+    """The two (line, at_m) a stated meeting joins, or None where it does not say two."""
+    joins = stated.get("joins")
+    if not isinstance(joins, list) or len(joins) != 2 or not all(isinstance(j, dict) for j in joins):
+        return None
+    out = []
+    for j in joins:
+        at = j.get("at_m")
+        if not isinstance(j.get("line"), str) or not isinstance(at, (int, float)) or isinstance(at, bool):
+            return None
+        out.append((j["line"], float(at)))
+    return out
+
+
+def _at_place(stated_ends, m: dict) -> bool:
+    """Whether a found meeting is at a stated one's place: the same two lines, within STATED_REACH_M along each (or inside the stretch it covers)."""
+    found_ends = [(e["line"], e) for e in m["between"]]
+    for order in (found_ends, found_ends[::-1]):
+        if all(line == f_line and (abs(at - e["at_m"]) <= STATED_REACH_M or e["from_m"] - STATED_REACH_M <= at <= e["to_m"] + STATED_REACH_M)
+               for (line, at), (f_line, e) in zip(stated_ends, order)):
+            return True
+    return False
+
+
+def _apart_at(s: Structure, stated_ends) -> tuple[float | None, str | None]:
+    """About how far apart the two solids are at a stated meeting's place, or why that cannot be said."""
+    lines = {m.id: m for m in s.lines}
+    stations = []
+    for line_id, at in stated_ends:
+        if line_id not in lines:
+            return None, f"there is no line {line_id}"
+        line = structure.as_filed(lines[line_id])
+        if not -TOUCH_M <= at <= line.path.length + TOUCH_M:
+            return None, f"{at:.3f} m is off {line_id}, which runs {line.path.length:.3f} m"
+        stations.append((line, line.path.station_at(at)))
+    (la, a), (lb, b) = stations
+    d = _sub(b.point, a.point)
+    u = _unit(d)
+    if u is None:
+        return -min(la.width, la.depth, lb.width, lb.depth), None
+    ext = lambda line, st: abs(_dot(u, st.width_axis)) * line.width / 2.0 + abs(_dot(u, st.depth_axis)) * line.depth / 2.0  # noqa: E731
+    return math.sqrt(_dot(d, d)) - ext(la, a) - ext(lb, b), None
+
+
+def _offer(s: Structure, folder, m: dict, taken: set) -> dict:
+    """A move that would state a found meeting: the exact join command, with what it is chosen from what was found."""
+    meeting_id = next(f"MT.{n}" for n in range(1, 100_000) if f"MT.{n}" not in taken)
+    taken.add(meeting_id)
+    (a, b) = m["between"]
+    over = None
+    if m["word"] == "crossing" and not m["ends"]:
+        what, why = "lap", "they cross through each other, so a lap"
+    elif m["angle_deg"] < RUNNING_DEG:
+        what = "bound"
+        over = round(max(m["over_m"]) or max(a["to_m"] - a["from_m"], b["to_m"] - b["from_m"]), 3)
+        why = f"they run alongside within {RUNNING_DEG:g} degrees of each other, so bound over the {over:.2f} m found"
+    else:
+        what, why = "bolted", "they meet at an angle without crossing through each other" if m["word"] != "crossing" else "an end runs into the other, which a lap does not fit"
+        why += ", so bolted"
+    command = f"python -m bower.table join {folder} {meeting_id} {a['line']}@{a['at_m']:.4f} {b['line']}@{b['at_m']:.4f} --what={what}" + (f" --over={over:g}" if over is not None else "")
+    words = f"State what this meeting is, {a['at_m']:.3f} m along {a['line']} and {b['at_m']:.3f} m along {b['line']}: {why}. The choice is the designer's to change. {command}"
+    move = {"do": "join", "meeting": meeting_id, "joins": [{"line": a["line"], "at_m": a["at_m"]}, {"line": b["line"], "at_m": b["at_m"]}], "what": what, "command": command, "words": words}
+    if over is not None:
+        move["over_m"] = over
+    return move
+
+
+def _as_stated(stated: dict, m: dict) -> tuple[str, str]:
+    """What a stated meeting takes, set against what is found at its place."""
+    (a, b), what, gap = m["between"], stated.get("what"), m["gap_m"]
+    sid = stated["id"]
+    where = f"{a['at_m']:.2f} m along {a['line']} and {b['at_m']:.2f} m along {b['line']}"
+    into = gap < -TOUCH_M
+    if what == "lap":
+        if not into:
+            return "no", f"{sid} is stated a lap, but {a['line']} and {b['line']} do not pass into each other there ({where}): {'they touch' if gap <= TOUCH_M else f'they are {_mm(gap)} apart'}, so there is nothing to lap."
+        if m["word"] == "crossing" and "lap" in m:
+            _, text, _ = _say({**m, "ends": []})
+            return "costs", f"{sid} is stated a lap. " + text
+        depth = -gap
+        return "costs", (f"{sid} is stated a lap: {a['line']} and {b['line']} pass {_mm(depth)} into each other there ({where}), at {_deg(m['angle_deg'])}, "
+                         f"so each is notched {_mm(LAP_SHARE * depth)} and {_mm((1 - LAP_SHARE) * depth)} deep if they are to lie flush. This is geometry only: nobody has asked whether what is left of each is enough.")
+    if what == "bolted":
+        if into:
+            return "no", f"{sid} is stated bolted, but {a['line']} and {b['line']} pass {_mm(-gap)} into each other there ({where}), and a bolt cannot hold two timbers that are in each other's space."
+        held = "face to face, with no gap between them" if gap <= TOUCH_M else f"through the {_mm(gap)} gap between them, which takes a spacer that thick"
+        return "costs", f"{sid} is stated bolted: {a['line']} and {b['line']} meet at {_deg(m['angle_deg'])} ({where}) and are bolted {held}. Nothing here says which bolt, or whether it is enough."
+    if what == "bound":
+        over = stated.get("over_m")
+        length = f"over the {over:g} m stated (they are found together over {max(m['over_m']):.2f} m)" if isinstance(over, (int, float)) and not isinstance(over, bool) else f"over the {max(m['over_m']):.2f} m they are found together"
+        gap_words = f"passing {_mm(-gap)} into each other at most" if into else "against each other" if gap <= TOUCH_M else f"{_mm(gap)} apart at the closest"
+        return "costs", f"{sid} is stated bound: {a['line']} and {b['line']} are bound {length}, {gap_words}, at {_deg(m['angle_deg'])} to each other. Nothing here says with what, or whether it holds."
+    if what == "splice":
+        ends = set(m["ends"])
+        if a["line"] in ends and b["line"] in ends and a["line"] != b["line"]:
+            return "costs", f"{sid} is stated a splice: an end of {a['line']} and an end of {b['line']} meet there ({where}), at {_deg(m['angle_deg'])}, over {max(m['over_m']):.2f} m. Nothing here says how the splice is cut or held."
+        return "no", f"{sid} is stated a splice, but a splice is where two ends meet, and {' and '.join(sorted({a['line'], b['line']} - ends)) or 'neither'} has no end there ({where})."
+    return "no", f"{sid} says it is {what!r}, which is none of lap, bolted, bound or splice."
+
+
+def check(s: Structure, found: list | None = None, folder=None) -> tuple[list, list, dict]:
+    """Where every timber meets another, set against the meetings the designer has stated: the check run, its notes, and paint along each line where its meetings are.
+
+    `found` is what `find` gave for this structure, where it has already been searched. `folder` is the working folder as it is to be named in a move's command (the structure's name where none is given)."""
+    found = find(s) if found is None else found
+    folder = s.name if folder is None else folder
+    stated = _stated(s)
+    taken = set(structure.things(s)) | {m.get("id") for m in stated}
+    notes, said, met = [], {}, {}
+    swept = set()
+    for m in s.lines:
+        try:
+            structure.as_filed(m).path.station_at(0.0)
+            swept.add(m.id)
+        except ValueError:
+            pass
+
+    def heard(line_id, lo, hi, says):
+        said.setdefault(line_id, []).append((lo, hi, says))
+        met[line_id] = N.worst([w for w in (met.get(line_id), says) if w])
+
+    claimed = {}  # found id -> the stated meeting at its place
+    for st in stated:
+        ends = _ends_of(st)
+        if ends is None:
+            notes.append(N.note(CHECK, [st.get("id", "?")], "no", f"{st.get('id', 'A stated meeting')} does not name the two lines it joins and how far along each."))
+            continue
+        here = [m for m in found if m["id"] not in claimed and _at_place(ends, m)]
+        if not here:
+            apart, why = _apart_at(s, ends)
+            (la, at_a), (lb, at_b) = ends
+            about = [st["id"]] + [x for x in (la, lb) if x in swept]
+            if why:
+                text = f"{st['id']} is stated {st.get('what')!r} between {la} at {at_a:.2f} m and {lb} at {at_b:.2f} m, but {why}."
+            else:
+                text = (f"{st['id']} is stated {st.get('what')!r} between {la} at {at_a:.2f} m and {lb} at {at_b:.2f} m, but nothing meets there: "
+                        f"the two timbers are about {_mm(apart) if apart < 1 else f'{apart:.2f} m'} apart at those places, further than the {_mm(NEAR_M)} this tool calls near.")
+            notes.append(N.note(CHECK, about, "no", text, {"meeting": st["id"], "apart_m": None if apart is None else round(apart, 4)},
+                                moves=[{"words": "Move the meeting to where the two timbers meet, or bring the timbers together there."}]))
+            for line_id, at in ends:
+                if line_id in swept:
+                    heard(line_id, at - STATED_REACH_M, at + STATED_REACH_M, "no")
+            continue
+        m = min(here, key=lambda m: sum(abs(at - e["at_m"]) for (_, at), e in zip(ends, m["between"])))
+        claimed[m["id"]] = st
+        says, text = _as_stated(st, m)
+        figures = {"meeting": st["id"], "what": st.get("what"), "found": {k: m[k] for k in ("id", "between", "at", "gap_m", "angle_deg", "over_m", "word", "ends", "jointed_at")}}
+        if st.get("what") == "lap" and says == "costs":
+            figures["notch_m"] = [round(LAP_SHARE * -m["gap_m"], 4), round((1 - LAP_SHARE) * -m["gap_m"], 4)]
+        a, b = m["between"]
+        notes.append(N.note(CHECK, [st["id"]] + list(dict.fromkeys([a["line"], b["line"]])), says, text, figures))
+        for end in m["between"]:
+            heard(end["line"], end["from_m"], end["to_m"], says)
+
+    for m in found:
+        if m["id"] in claimed:
+            continue
+        says, text, moves = _say(m)
+        (a, b) = m["between"]
+        about = [a["line"]] if a["line"] == b["line"] else [a["line"], b["line"]]
+        figures = {k: m[k] for k in ("id", "between", "at", "gap_m", "angle_deg", "over_m", "word", "ends", "jointed_at")}
+        if "lap" in m and m["word"] == "crossing" and says == "costs":
+            depth = -m["gap_m"]
+            figures["notch_m"] = [round(LAP_SHARE * depth, 4), round((1 - LAP_SHARE) * depth, 4)]
+            figures["lap"] = m["lap"]
+        notes.append(N.note(CHECK, about, says, text, figures, moves=moves + [_offer(s, folder, m, taken)]))
+        for end in m["between"]:
+            heard(end["line"], end["from_m"], end["to_m"], says)
+    counts = {word: 0 for word in N.SAYS}
+    paint = {}
+    for line in s.lines:
+        if line.id not in swept:
+            counts["unknown"] += 1
+            notes.append(N.note(CHECK, line.id, "unknown", "The way its section faces is not known, so where it meets other timbers cannot be worked out."))
+            continue
+        length = line.path.length
+        steps = max(1, math.ceil(length / s.sample_spacing_m * (1 - 1e-6)))
+        if line.id not in met:
+            counts["unknown"] += 1
+            notes.append(N.note(CHECK, line.id, "unknown", "It touches no other timber: it stands by its foot alone, or it is not yet joined.", moves=[{"words": "Join it to another timber, or say what holds it."}]))
+            paint[line.id] = {"step_m": round(length / steps, 5), "says": "u" * (steps + 1)}
+            continue
+        counts[met[line.id]] += 1
+        letters = []
+        for k in range(steps + 1):
+            at = length * k / steps
+            here = [w for lo, hi, w in said[line.id] if lo - length / steps / 2 <= at <= hi + length / steps / 2]
+            letters.append(N.LETTER[N.worst(here)] if here else "f")
+        paint[line.id] = {"step_m": round(length / steps, 5), "says": "".join(letters)}
+    tally = {word: sum(1 for m in found if m["word"] == word) for word in ("crossing", "touching", "running_together", "near")}
+    checks = [{"id": CHECK, "asks": ASKS, "book": None, "lines": counts, "meetings": tally}] if s.lines else []
+    return checks, notes, paint

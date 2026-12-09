@@ -1,0 +1,201 @@
+"""Where the timbers meet (bower/meetings.py). No Blender needed: python tests/test_meetings.py
+
+The last two tests read snapshots from ../releases; the grove is ignored by git and is passed
+over where it is not on this machine.
+"""
+import math
+import sys
+import time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO))
+
+from bower import meetings as M  # noqa: E402
+from bower import notes as N  # noqa: E402
+from bower import structure  # noqa: E402
+from bower.centreline import Anchor, BezierPath  # noqa: E402
+from bower.member import Member  # noqa: E402
+from bower.structure import Structure  # noqa: E402
+
+RELEASES = REPO.parent / "releases"
+SIDE = 0.1  # the square timbers of these tests, m
+
+
+def straight(line_id, start, end, depth_axis, side=SIDE):
+    """A straight square timber from start to end, its section's depth facing depth_axis."""
+    third = tuple((b - a) / 3.0 for a, b in zip(start, end))
+    a = Anchor(start, tuple(p - t for p, t in zip(start, third)), tuple(p + t for p, t in zip(start, third)), depth_axis)
+    b = Anchor(end, tuple(p - t for p, t in zip(end, third)), tuple(p + t for p, t in zip(end, third)), depth_axis)
+    return Member(line_id, "primary", side, side, BezierPath((a, b)), family="rib")
+
+
+def crossed(lift=0.0):
+    """Two square timbers crossing square to each other in plan, the second lifted by `lift` above the first's level."""
+    up = (0.0, 0.0, 1.0)
+    return Structure("crossed", [straight("X", (0.0, 0.0, 1.0), (2.0, 0.0, 1.0), up), straight("Y", (1.0, -1.0, 1.0 + lift), (1.0, 1.0, 1.0 + lift), up)])
+
+
+def test_two_timbers_crossing_through_each_other_make_one_crossing():
+    found = M.find(crossed())
+    assert len(found) == 1, found
+    m = found[0]
+    assert m["word"] == "crossing" and m["id"] == "found.X+Y.1"
+    assert abs(m["gap_m"] + SIDE) < 1e-6, m["gap_m"]  # the whole depth of one into the other
+    assert abs(m["angle_deg"] - 90.0) < 0.05
+    assert math.dist(m["at"], (1.0, 0.0, 1.0)) < 1e-4
+    assert [abs(e["at_m"] - 1.0) < 1e-4 for e in m["between"]] == [True, True]
+    assert all(SIDE - 1e-9 <= o <= SIDE + 2 * M.FINE_STEP_M for o in m["over_m"]), m["over_m"]
+    assert m["lap"]["thick_m"] == [SIDE, SIDE] and m["lap"]["offset_m"] == 0.0
+
+
+def test_a_crossing_says_it_costs_a_lap_half_each():
+    checks, notes, paint = M.check(crossed())
+    assert checks[0]["id"] == M.CHECK and checks[0]["lines"]["costs"] == 2 and checks[0]["meetings"]["crossing"] == 1
+    (note,) = notes
+    assert note["says"] == "costs" and note["about"] == ["X", "Y"]
+    assert note["figures"]["notch_m"] == [0.05, 0.05]
+    assert "notched 50 mm deep" in note["text"] and "geometry only" in note["text"]
+    step, said = N.said_along(paint, "X")
+    assert "costs" in said and said[0] == "fine" and said[-1] == "fine"
+    assert abs(step * said.index("costs") - 1.0) < 0.1  # painted where they cross, and not along the whole line
+
+
+def test_the_same_lifted_clear_are_near_by_that_gap():
+    found = M.find(crossed(lift=SIDE + 0.03))
+    assert len(found) == 1, found
+    m = found[0]
+    assert m["word"] == "near" and abs(m["gap_m"] - 0.03) < 1e-6, m
+    assert m["over_m"] == [0.0, 0.0]
+    _, notes, _ = M.check(crossed(lift=SIDE + 0.03))
+    assert [n["says"] for n in notes] == ["unknown"] and "30 mm" in notes[0]["text"]
+
+
+def test_lifted_further_than_near_they_do_not_meet():
+    s = crossed(lift=SIDE + M.NEAR_M + 0.01)
+    assert M.find(s) == []
+    _, notes, paint = M.check(s)
+    assert len(notes) == 2 and all("touches no other timber" in n["text"] and n["says"] == "unknown" for n in notes)
+    assert set(paint["X"]["says"]) == {"u"}
+
+
+def test_parallel_timbers_side_by_side_run_together_over_their_length():
+    up = (0.0, 0.0, 1.0)
+    s = Structure("side-by-side", [straight("P", (0.0, 0.0, 0.0), (2.0, 0.0, 0.0), up), straight("Q", (0.5, SIDE, 0.0), (2.5, SIDE, 0.0), up)])
+    (m,) = M.find(s)
+    assert m["word"] in ("running_together", "touching") and abs(m["gap_m"]) <= M.TOUCH_M, m
+    assert all(abs(o - 1.5) <= 2 * M.FINE_STEP_M for o in m["over_m"]), m["over_m"]  # they lie side by side from 0.5 to 2.0 m
+    assert abs(m["between"][0]["from_m"] - 0.5) <= 2 * M.FINE_STEP_M and abs(m["between"][1]["to_m"] - 1.5) <= 2 * M.FINE_STEP_M
+    _, notes, _ = M.check(s)
+    assert notes[0]["says"] == "unknown" and "cannot tell a bundle" in notes[0]["text"]
+
+
+def test_a_line_that_crosses_another_twice_meets_it_twice():
+    up = (0.0, 0.0, 1.0)
+    a = straight("A", (0.0, 0.0, 0.0), (3.0, 0.0, 0.0), up)
+    # a bow lying in the plane of A, crossing it at about 0.5 m and 2.5 m
+    bow = Member("B", "primary", SIDE, SIDE, BezierPath((
+        Anchor((0.5, -0.5, 0.0), (0.5, -0.8, 0.0), (0.5, 0.4, 0.0), up),
+        Anchor((2.5, -0.5, 0.0), (2.5, 0.4, 0.0), (2.5, -0.8, 0.0), up))), family="rib")
+    found = M.find(Structure("twice", [a, bow]))
+    assert [m["word"] for m in found] == ["crossing", "crossing"], found
+    assert [m["id"] for m in found] == ["found.A+B.1", "found.A+B.2"]
+    assert found[0]["between"][0]["at_m"] < 1.5 < found[1]["between"][0]["at_m"]
+
+
+def test_one_search_gives_both_the_answer_and_the_meetings():
+    s = crossed()
+    checks, notes, paint, found = M.at_table(s)
+    assert (checks, notes, paint) == M.check(s, found) == M.check(s)
+    assert [m["id"] for m in found] == ["found.X+Y.1"]
+
+
+def stated(s, *meetings):
+    """The structure with meetings stated by the designer (structure.json `meetings`)."""
+    s.meetings = list(meetings)
+    return s
+
+
+def joins(a, at_a, b, at_b):
+    return [{"line": a, "at_m": at_a}, {"line": b, "at_m": at_b}]
+
+
+def test_a_found_meeting_with_nothing_stated_offers_the_join_that_would_state_it():
+    _, notes, _ = M.check(crossed(), folder="work")
+    (offer,) = [mv for mv in notes[0]["moves"] if mv.get("do") == "join"]
+    assert offer["what"] == "lap" and offer["meeting"] == "MT.1"
+    assert offer["command"] == "python -m bower.table join work MT.1 X@1.0000 Y@1.0000 --what=lap"
+    up = (0.0, 0.0, 1.0)
+    side = Structure("side", [straight("P", (0.0, 0.0, 0.0), (2.0, 0.0, 0.0), up), straight("Q", (0.5, SIDE, 0.0), (2.5, SIDE, 0.0), up)])
+    (offer,) = [mv for mv in M.check(side, folder="work")[1][0]["moves"] if mv.get("do") == "join"]
+    assert offer["what"] == "bound" and abs(offer["over_m"] - 1.5) <= 2 * M.FINE_STEP_M and f"--what=bound --over={offer['over_m']:g}" in offer["command"]
+    (offer,) = [mv for mv in M.check(crossed(lift=SIDE + 0.03), folder="work")[1][0]["moves"] if mv.get("do") == "join"]
+    assert offer["what"] == "bolted"
+
+
+def test_a_found_meeting_with_one_stated_at_its_place_is_told_as_that():
+    lap = M.check(stated(crossed(), {"id": "MT.1", "joins": joins("X", 1.1, "Y", 0.95), "what": "lap"}))[1]
+    assert [(n["says"], n["about"][0]) for n in lap] == [("costs", "MT.1")] and "notched 50 mm deep" in lap[0]["text"]
+    assert not any(mv.get("do") == "join" for mv in lap[0]["moves"])
+    bolted_into = M.check(stated(crossed(), {"id": "MT.1", "joins": joins("Y", 1.0, "X", 1.0), "what": "bolted"}))[1]
+    assert [n["says"] for n in bolted_into] == ["no"] and "into each other" in bolted_into[0]["text"]
+    spaced = M.check(stated(crossed(lift=SIDE + 0.03), {"id": "MT.1", "joins": joins("X", 1.0, "Y", 1.0), "what": "bolted"}))[1]
+    assert [n["says"] for n in spaced] == ["costs"] and "30 mm" in spaced[0]["text"] and "spacer" in spaced[0]["text"]
+    bound = M.check(stated(crossed(lift=SIDE + 0.03), {"id": "MT.1", "joins": joins("X", 1.0, "Y", 1.0), "what": "bound", "over_m": 0.3}))[1]
+    assert [n["says"] for n in bound] == ["costs"] and "0.3 m stated" in bound[0]["text"]
+    no_splice = M.check(stated(crossed(), {"id": "MT.1", "joins": joins("X", 1.0, "Y", 1.0), "what": "splice"}))[1]
+    assert [n["says"] for n in no_splice] == ["no"]
+    up = (0.0, 0.0, 1.0)
+    end_to_end = Structure("ends", [straight("P", (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), up), straight("Q", (0.7, SIDE, 0.0), (2.0, SIDE, 0.0), up)])
+    splice = M.check(stated(end_to_end, {"id": "MT.1", "joins": joins("P", 0.85, "Q", 0.15), "what": "splice"}))[1]
+    assert [n["says"] for n in splice] == ["costs"], splice
+
+
+def test_a_stated_meeting_with_nothing_found_at_its_place_says_no_and_how_far_apart():
+    s = stated(crossed(lift=SIDE + M.NEAR_M + 0.1), {"id": "MT.1", "joins": joins("X", 1.0, "Y", 1.0), "what": "bolted"})
+    checks, notes, paint = M.check(s)
+    (no,) = [n for n in notes if n["says"] == "no"]
+    assert no["about"] == ["MT.1", "X", "Y"] and abs(no["figures"]["apart_m"] - (M.NEAR_M + 0.1)) < 1e-6 and "150 mm" in no["text"]
+    assert not any("touches no other timber" in n["text"] for n in notes)  # a line with a meeting stated is not alone
+    assert checks[0]["lines"]["no"] == 2 and "n" in paint["X"]["says"]
+    missing = M.check(stated(crossed(), {"id": "MT.2", "joins": joins("X", 1.0, "Z", 1.0), "what": "lap"}))[1]
+    assert any(n["says"] == "no" and "there is no line Z" in n["text"] for n in missing)
+
+
+def test_crossed_willows_cross_once_near_two_and_a_half_metres_along_each():
+    folder = RELEASES / "crossed-willows-v1"
+    s = structure.read(folder)
+    found = M.find(s)
+    assert [m["word"] for m in found] == ["crossing"], found
+    m = found[0]
+    assert [e["line"] for e in m["between"]] == ["R.A", "R.B"]
+    assert all(abs(e["at_m"] - 2.52) < 0.01 for e in m["between"]), m["between"]
+    assert abs(m["gap_m"] + 0.22) < 1e-3  # their whole depth: they lie flush in one layer
+    assert not m["ends"]
+
+
+def test_the_grove_search_has_not_become_slow_by_an_order():
+    """Guards against the search becoming ten times slower, not against a busy machine: the best of three runs, against a generous limit."""
+    folder = RELEASES / "trial-grove-stop1"
+    if not folder.exists():
+        print(f"    passed over: no {folder.name} on this machine")
+        return
+    s = structure.read(folder)
+    assert len(s.lines) == 24
+    M.find(s)  # the first look works out each line's facing once
+    took = []
+    for _ in range(3):
+        began = time.perf_counter()
+        found = M.find(s)
+        took.append(time.perf_counter() - began)
+    print(f"    {len(found)} meetings among 24 lines in {min(took):.3f} s at best of three")
+    assert min(took) < 3.0, took
+    assert all(m["word"] in ("crossing", "touching", "running_together", "near") for m in found)
+
+
+if __name__ == "__main__":
+    tests = [fn for name, fn in sorted(globals().items()) if name.startswith("test_")]
+    for fn in tests:
+        fn()
+        print(f"ok  {fn.__name__}")
+    print(f"{len(tests)} passed")

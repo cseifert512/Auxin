@@ -175,9 +175,9 @@ def test_kinds_still_to_come_are_refused():
     with tempfile.TemporaryDirectory() as tmp:
         folder = _written(small(), tmp)
         record = json.loads((folder / structure.STRUCTURE_FILE).read_text(encoding="utf-8"))
-        record["meetings"] = [{"id": "P.meeting.1"}]
+        record["features"] = [{"id": "P.feature.1"}]
         (folder / structure.STRUCTURE_FILE).write_text(json.dumps(record), encoding="utf-8")
-        _refused(lambda: structure.read(folder), "meetings", "no shape for yet")
+        _refused(lambda: structure.read(folder), "features", "no shape for yet")
 
 
 def test_a_file_out_of_shape_is_refused_in_words():

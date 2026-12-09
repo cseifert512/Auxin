@@ -56,10 +56,34 @@ STEM_FROM = ("observed", "grown", "stock", None)  # where a voice's figure for a
 TIMEOUT_S = 20.0  # how long the table waits for a voice before it stops it and says it did not answer
 REASON_CHARS = 2000  # how much of what a voice said on stderr is kept as the reason it failed
 
+def _python_with(module: str) -> list:
+    """A Python that has `module`, to run a voice written in Python: this one where it can find it (looked for, never imported, so the table's process stays as it is; Blender's own Python has no scipy), else the `python` on PATH. Where neither is there, a command that starts and says so in words."""
+    import importlib.util
+    import shutil
+    import sys
+
+    if importlib.util.find_spec(module) is not None:
+        return [sys.executable]
+    found = shutil.which("python") or shutil.which("python3")
+    if found:
+        return [found]
+    return [sys.executable, "-c", f"import sys; sys.exit('This voice needs a Python with {module}: this one ({sys.executable}) lacks it, and there is no python on PATH.')"]
+
+
 VOICES = {
+    "standing": {
+        "asks": "Does the timber stand by itself, and how far does it move?",
+        "run": [*_python_with("scipy"), str(REPO_ROOT / "bower-blender" / "bower" / "standing.py")],
+        "when": lambda s: bool(s.lines),
+    },
     "plants": {
         "asks": "What do the plants say of it?",
         "run": ["node", str(REPO_ROOT / "drawings-in-code" / "table" / "plants.mjs")],
+        "when": lambda s: bool(s.plants),
+    },
+    "sun": {
+        "asks": "Does each plant get the light its kind needs, where it is put?",
+        "run": ["node", str(REPO_ROOT / "drawings-in-code" / "table" / "sun.mjs")],
         "when": lambda s: bool(s.plants),
     },
 }

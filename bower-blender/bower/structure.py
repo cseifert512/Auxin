@@ -75,13 +75,27 @@ has a shape of its own.
                centre line); `gap_mm`, clear between the two barks (or bark and timber) at the
                thickness they go in, null with `gap_unknown` saying why where a stock has no
                diameter; and `angle_deg`, the angle the two cross at, 0 to 90
+    meetings   what the designer says holds two timbers together: `joins`, two ends, each
+               `{"line": ..., "at_m": ...}`, and `what` (lap, bolted, bound or splice), with
+               `over_m`, the length along each that is bound, where it says one. Written beside
+               it, never read back: `ends_m`, the two points on the centre curves; `gap_mm`, about
+               how far apart the two timbers' faces are there (bower/meetings.py), below nothing
+               where they run into each other, null with `gap_unknown` saying why where that
+               cannot be said; and `angle_deg`, 0 to 90. Two timbers stated to meet that are far
+               apart are not refused: the meetings check says so
     modules    a named set of things that repeats, or travels as one piece. Modules of one
                `type` are copies of each other: each says where it stands (`origin_m`), how far
                it is turned about the upright axis (`turn_deg`, anticlockwise seen from above)
                and whether it is `mirrored`, and a structure is refused where two of one type,
                each brought into its own frame, are not the same things to within a millimetre
     views      the cameras a design is judged from, with a season and a year where one is meant
-    site       latitude, ground, soil, what stands nearby
+    site       latitude, ground, soil, what stands nearby. `latitude_deg` is degrees north of the
+               equator (south below nothing), null where none has been given. `north_deg`, where
+               given, is the way true north lies, in degrees clockwise from +Y seen from above
+               (+Y is the drawing's north; 0 where that is true north too), from 0 up to 360;
+               left out where none has been given. `standing`, where there is one, says of each of
+               these by name who gave it and how it is known ({"latitude_deg": {"status": ...,
+               "source": ...}})
     planted_on the day the structure was planted (YYYY-MM-DD), which turns each phase's year into a
                date for setting the record against (bower/counts.py). Left out where none is
                given yet
@@ -123,9 +137,11 @@ SCHEMA = "bower.structure/1"
 TIMBER_SCHEMA = "bower.centrelines/1"  # bower/snapshot.py's CENTRELINE_SCHEMA
 STRUCTURE_FILE, TIMBER_FILE = "structure.json", "centrelines.json"
 AXES = {"up": "+Z", "north": "+Y"}
-KINDS = ("places", "feet", "beds", "cables", "plants", "modules", "views", "phases", "living_members", "bonds")  # each a list of things with IDs
-LATER_KINDS = ("phases", "living_members", "bonds")  # written only where there are any, so a structure without them is written as it was before they came
-TO_COME = ("meetings", "features", "containers", "routes", "sensors", "temporaries")
+KINDS = ("places", "feet", "beds", "cables", "plants", "modules", "views", "phases", "living_members", "bonds", "meetings")  # each a list of things with IDs
+LATER_KINDS = ("phases", "living_members", "bonds", "meetings")  # written only where there are any, so a structure without them is written as it was before they came
+TO_COME = ("features", "containers", "routes", "sensors", "temporaries")
+MEETING_WHATS = ("lap", "bolted", "bound", "splice")  # what the designer says holds two timbers together
+MEETING_DERIVED = ("ends_m", "gap_mm", "gap_unknown", "angle_deg")  # written for a reader with no curves, never read back
 STATUSES = ("measured", "book", "given", "guess")
 # The plant library's own words (Horti-code-ture/packages/core/src/living): how a stem is cut, and how two are joined
 CUTS = ("not_cut", "pollarded", "coppiced", "pleached", "clipped")
@@ -169,6 +185,7 @@ class Structure:
     phases: list = field(default_factory=list)
     living_members: list = field(default_factory=list)
     bonds: list = field(default_factory=list)
+    meetings: list = field(default_factory=list)
     site: dict = field(default_factory=_site)
     dressing: dict = field(default_factory=dict)
     standing: dict = field(default_factory=lambda: {"status": "guess", "source": "not said"})
@@ -403,6 +420,8 @@ def faults(s: Structure) -> list[str]:
         out += [f"{member.get('id')}: {fault}" for fault in _living_faults(s, member, known, filed)]
     for bond in s.bonds:
         out += [f"{bond.get('id')}: {fault}" for fault in _bond_faults(s, bond, known, filed)]
+    for meeting in s.meetings:
+        out += [f"{meeting.get('id')}: {fault}" for fault in meeting_faults(meeting, filed)]
 
     home = {}
     for module in s.modules:
@@ -454,6 +473,12 @@ def faults(s: Structure) -> list[str]:
     latitude = s.site.get("latitude_deg") if isinstance(s.site, dict) else None
     if latitude is not None and not (_number(latitude) and -90.0 <= latitude <= 90.0):
         out.append("site: latitude_deg is between -90 and 90, or null where none has been given")
+    north = s.site.get("north_deg") if isinstance(s.site, dict) else None
+    if north is not None and not (_number(north) and 0.0 <= north < 360.0):
+        out.append("site: north_deg is the way true north lies, in degrees clockwise from +Y, from 0 up to 360, or left out where none has been given")
+    told = s.site.get("standing") if isinstance(s.site, dict) else None
+    if told is not None and (not isinstance(told, dict) or any(not isinstance(said, dict) or said.get("status") not in STATUSES or not isinstance(said.get("source"), str) for said in told.values())):
+        out.append(f"site: its standing says of each thing by name which of {STATUSES} holds and the source")
 
     if s.dressing:
         figure = s.dressing.get("scale_figure", {})
@@ -923,6 +948,49 @@ def bond_record(s: Structure, bond: dict) -> dict:
     }
 
 
+def meeting_faults(meeting: dict, filed: dict) -> list[str]:
+    """What does not hold together in a stated meeting. Two timbers stated to meet that are far apart are not a fault here: the meetings check says so."""
+    out = []
+    joins = meeting.get("joins")
+    if not isinstance(joins, list) or len(joins) != 2 or not all(isinstance(end, dict) for end in joins):
+        return ["a meeting joins exactly two ends, each {\"line\": ..., \"at_m\": ...}"]
+    for end in joins:
+        line, at = end.get("line"), end.get("at_m")
+        if line not in filed:
+            out.append(f"meets {line!r}, which is not a line of this structure")
+        elif not _number(at):
+            out.append(f"its end on {line} says no distance along it (at_m)")
+        elif not -ON_LINE_M <= at <= filed[line].path.length + ON_LINE_M:
+            out.append(f"its end at {at:g} m is off {line}, which runs {filed[line].path.length:.3f} m")
+    if not out and joins[0]["line"] == joins[1]["line"] and abs(joins[0]["at_m"] - joins[1]["at_m"]) <= ON_LINE_M:
+        out.append(f"both its ends are at one place on {joins[0]['line']}")
+    if meeting.get("what") not in MEETING_WHATS:
+        out.append(f"what holds it is one of {', '.join(MEETING_WHATS)}, not {meeting.get('what')!r}")
+    if meeting.get("over_m") is not None and not (_number(meeting["over_m"]) and meeting["over_m"] > 0):
+        out.append("over_m is a length along each timber, or is left out")
+    return out
+
+
+def meeting_record(s: Structure, meeting: dict) -> dict:
+    """One stated meeting as structure.json holds it: what defines it, then the two points on the centre curves, about how far apart the two timbers' faces are there, and the angle they meet at."""
+    filed = {m.id: as_filed(m) for m in s.lines}
+    if meeting_faults(meeting, filed):
+        return {**meeting, "ends_m": None, "gap_mm": None, "gap_unknown": "the meeting does not hold together", "angle_deg": None}
+    from . import meetings as M  # it reads this module, so it is asked here, when a meeting is written
+
+    ends = [(end["line"], float(end["at_m"])) for end in meeting["joins"]]
+    stations = [filed[line].path.station_at(at) for line, at in ends]
+    gap, why = M._apart_at(s, ends)
+    cos = abs(sum(a * b for a, b in zip(stations[0].tangent, stations[1].tangent)))
+    return {
+        **meeting,
+        "ends_m": [[round(c, 4) + 0.0 for c in st.point] for st in stations],
+        "gap_mm": None if gap is None else round(gap * 1000.0, 1) + 0.0,
+        "gap_unknown": why,
+        "angle_deg": round(math.degrees(math.acos(min(1.0, cos))), 2) + 0.0,
+    }
+
+
 def _colours_wrong(colours) -> bool:
     if not isinstance(colours, dict) or set(colours) - set(COLOURED) or not isinstance(colours.get("families", {}), dict):
         return True
@@ -1144,6 +1212,8 @@ def write(s: Structure, folder, replace: bool = False, sound: bool = True) -> di
         record["living_members"] = [living_record(s, member) if isinstance(member, dict) else member for member in s.living_members]
     if s.bonds:
         record["bonds"] = [bond_record(s, bond) if isinstance(bond, dict) else bond for bond in s.bonds]
+    if s.meetings:
+        record["meetings"] = [meeting_record(s, meeting) if isinstance(meeting, dict) else meeting for meeting in s.meetings]
     # Each file is written beside itself and then put in place whole, so that whoever is reading a
     # working copy while it is written sees the old file or the new one and never half of one.
     for name, content in ((TIMBER_FILE, timber), (STRUCTURE_FILE, (json.dumps(record, indent=1) + "\n").encode("utf-8"))):
@@ -1172,7 +1242,7 @@ def read(folder, sound: bool = True) -> Structure:
     lines, exact = lines_from(json.loads(timber.decode("utf-8")))
     if isinstance(record.get("cables"), list):  # in memory a cable holds only what defines it: its points are worked out from the lines
         record["cables"] = [{k: v for k, v in cable.items() if k not in CABLE_DERIVED} if isinstance(cable, dict) else cable for cable in record["cables"]]
-    for kind, derived in (("living_members", LIVING_DERIVED), ("bonds", BOND_DERIVED)):  # and so are a living member's run and a bond's ends
+    for kind, derived in (("living_members", LIVING_DERIVED), ("bonds", BOND_DERIVED), ("meetings", MEETING_DERIVED)):  # and so are a living member's run, a bond's ends and a meeting's
         if isinstance(record.get(kind), list):
             record[kind] = [{k: v for k, v in thing.items() if k not in derived} if isinstance(thing, dict) else thing for thing in record[kind]]
     s = Structure(

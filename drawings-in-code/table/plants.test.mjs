@@ -243,7 +243,7 @@ const one = (out, check, about, phase) => {
 test('a trained willow is not asked a climber\'s questions, and nothing about it reads fine for holding on or reaching', () => {
   for (const n of willowsOut.notes) assert.ok(!['plants.hold', 'plants.reach'].includes(n.check), JSON.stringify(n));
   for (const c of willowsOut.checks.filter((x) => x.plants)) assert.equal(c.plants.fine, 0);
-  assert.deepEqual(willowsOut.checks.map((c) => c.id), ['living.held', 'living.reach', 'living.bend', 'living.thick', 'living.carries', 'bond.join']);
+  assert.deepEqual(willowsOut.checks.map((c) => c.id), ['living.held', 'living.reach', 'living.bend', 'living.thick', 'living.carries', 'living.wood', 'bond.join']);
   for (const c of willowsOut.checks.filter((x) => x.id.startsWith('living.'))) assert.equal(Object.values(c.stems).reduce((a, b) => a + b, 0), 2, c.id);
   assert.equal(Object.values(willowsOut.checks.at(-1).bonds).reduce((a, b) => a + b, 0), 1);
 });
@@ -473,4 +473,173 @@ test('a note says its answer in a sentence or two; what it rests on is in more, 
   assert.match(bond.text, /been seen joined \(17 pairs\), but how often a join takes, and how soon, is not known/);
   for (const words of [/0 mm between the barks/, /74 degrees/, /no measurement behind it/, /taken as guesses/, /shared-ring-sample-18/]) assert.match(bond.more.join(' '), words);
   assert.ok(bond.rests_on.some((f) => f.status === 'guess'), 'still marked as resting on a guess');
+});
+
+// --- the record: what was measured and seen on this building -----------------------------------------------------
+//
+// On a copy of crossed-willows-v1 given a planting date and a record.jsonl made here; today is given, not the clock.
+
+const { recordStemFound, calendarOf } = await import(pathToFileURL(voice).href);
+const grow = await import(pathToFileURL(join(here, 'grow.mjs')).href);
+
+function withRecord(lines, plantedOn = '2015-03-01') {
+  const f = copyOfRelease((s) => (plantedOn ? { ...s, planted_on: plantedOn } : s));
+  made.push(f);
+  writeFileSync(join(f, 'record.jsonl'), lines.map((x) => JSON.stringify(x)).join('\n') + '\n');
+  return f;
+}
+const TODAY = '2026-12-09';
+
+test('a planting date turns phase year n into that day n years on, as bonds.mjs does, and counts seasons by anniversaries', () => {
+  const cal = calendarOf('2015-03-01');
+  assert.equal(cal.dayOf(10), '2025-03-01');
+  assert.equal(cal.seasonsAt('2025-02-28'), 9);
+  assert.equal(cal.seasonsAt('2025-03-01'), 10);
+  assert.equal(calendarOf(undefined), null);
+});
+
+test('record.stems: measured at or above its thickness is fine; past its day and short is no; and it is set against the grown run for that season', async () => {
+  const f = withRecord([
+    { on: '2025-04-02', about: 'LM.A', at_m: 0.0, diameter_mm: 85, by: 'tape' },
+    { on: '2024-06-01', about: 'LM.B', at_m: 0.0, diameter_mm: 70, by: 'tape' },
+  ]);
+  const out2 = await speak(f, null, { grown: grownBeside(f, stateOfFolder(f)), today: TODAY });
+  const a = one(out2, 'record.stems', 'LM.A');
+  assert.equal(a.says, 'fine');
+  assert.ok(a.rests_on.some((x) => x.status === 'measured' && x.value === 85));
+  const b = one(out2, 'record.stems', 'LM.B');
+  assert.equal(b.says, 'no');
+  assert.match(b.text, /10 mm short/);
+  const run = json(committedRun).members.find((x) => x.id === 'LM.B').byYear.find((y) => y.year === 9).foot;
+  assert.equal(b.figures.grown.low, run.low);
+  assert.match(b.text, new RegExp(`${Math.round(run.low - 70)} mm behind the simulator's`));
+  assert.match(b.text, /behind the 92 to 98 mm stems of this kind were measured at/);
+  assert.deepEqual(out2.checks.find((c) => c.id === 'record.stems').stems, { fine: 1, costs: 0, no: 1, unknown: 0 });
+  // living.thick takes the record's measurement: fine, resting on a measured figure, no guess
+  const t = one(out2, 'living.thick', 'LM.A');
+  assert.equal(t.says, 'fine');
+  assert.match(t.text, /The record has it at 85 mm on 2025-04-02/);
+  assert.ok(t.rests_on.some((x) => x.status === 'measured') && !t.rests_on.some((x) => x.status === 'guess'));
+  assert.notEqual(one(out2, 'living.thick', 'LM.B').says, 'fine');
+});
+
+test('record.stems before its day and short is unknown, saying how far it has to go and in how many seasons', () => {
+  const found = recordStemFound({
+    lines: [{ on: '2020-05-01', about: 'LM.A', at_m: 2, diameter_mm: 40, by: 'tape', n: 1 }], counts: { diameter_mm: 80, by: 'y10' }, phase: { id: 'y10', year: 10 },
+    cal: calendarOf('2015-03-01'), today: '2021-01-01', nearM: 0.3, footM: living.FOOT_M, grownFoot: null, observed: null,
+  });
+  assert.equal(found.says, 'unknown');
+  assert.match(found.text, /40 mm to go to 80 mm in 5 seasons, by 2025-03-01/);
+});
+
+test('record.bonds: parted is no, behind a step whose day has passed is no, up to every step due is fine', async () => {
+  const cases = [
+    [[{ on: '2016-04-01', about: 'BD.1', state: 'parted', by: 'seen' }], 'no', /parted/],
+    [[{ on: '2018-04-01', about: 'BD.1', state: 'held', by: 'seen' }], 'no', /grown over by 2020-03-01 \(y5\)|tested by 2025-03-01 \(y10\)/],
+    [[{ on: '2019-04-01', about: 'BD.1', state: 'grown_over', by: 'seen' }], 'fine', /Next: tested by 2025-03-01/],
+  ];
+  for (const [lines, word, words] of cases) {
+    const f = withRecord(lines);
+    const out2 = await speak(f, null, { today: lines[0].state === 'grown_over' ? '2021-01-01' : TODAY });
+    const n = one(out2, 'record.bonds', 'BD.1');
+    assert.equal(n.says, word, n.text);
+    assert.match(n.text, words);
+    assert.ok(n.more.some((x) => /Judged as of/.test(x)));
+  }
+});
+
+test('with a record and no planting date, one unknown note says a day cannot be set against a year, with the move', async () => {
+  const f = withRecord([{ on: '2025-04-02', about: 'LM.A', at_m: 0, diameter_mm: 85, by: 'tape' }, { on: '2018-04-01', about: 'BD.1', state: 'held', by: 'seen' }], null);
+  const out2 = await speak(f, null, { today: TODAY });
+  const notes = out2.notes.filter((n) => n.check.startsWith('record.'));
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0].says, 'unknown');
+  assert.ok(notes[0].moves.some((mv) => /python -m bower\.table planted .* <YYYY-MM-DD>/.test(mv.words)));
+  assert.notEqual(one(out2, 'living.thick', 'LM.A').says, 'fine', 'a measurement with no date for its phase decides nothing');
+});
+
+test('with no record, neither record check appears', () => {
+  assert.ok(!willowsOut.checks.some((c) => c.id.startsWith('record.')));
+  assert.ok(!willowsOut.notes.some((n) => n.check.startsWith('record.')));
+});
+
+// --- growing a working copy -------------------------------------------------------------------------------------
+
+test('grow.mjs calls npm run bonds\'s own script on the folder, without the drawing unless asked, and knows where it writes', () => {
+  const c = grow.bondsCommand(willows, ['--seed=8']);
+  assert.match(c.args[0].replaceAll('\\', '/'), /drawings-in-code\/pipeline\/bonds\.mjs$/);
+  assert.equal(c.args[1], resolve(willows));
+  assert.deepEqual(c.args.slice(2), ['--seed=8', '--no-drawing']);
+  assert.ok(!grow.bondsCommand(willows, ['--drawing']).args.includes('--no-drawing'));
+  const pkg = json(resolve(here, '../package.json'));
+  assert.equal(pkg.scripts.bonds, 'node pipeline/bonds.mjs', 'the same script npm run bonds runs');
+  assert.equal(grow.bondsOut(willows).replaceAll('\\', '/').split('/').slice(-3).join('/'), `scenes/${json(join(willows, 'structure.json')).name}/bonds`);
+});
+
+test('grow.mjs says in plain sentences what the table now shows, and when it will not use the run', async () => {
+  const f = copyOfRelease();
+  made.push(f);
+  const stamped = grow.growSummary(await speak(f, null, { grown: grownBeside(f, stateOfFolder(f)) }), { seconds: 12 });
+  assert.match(stamped, /^Grown from the folder as it stood \(state [0-9a-f]{12}\) in 12 s\./);
+  assert.match(stamped, /LM\.A no by y10 \(75 mm at the foot, 41 mm at BD\.1 against 80 mm\)/);
+  assert.match(stamped, /guesses/);
+  assert.ok(stamped.split(/(?<=\.)\s+(?=[A-Z])/).length <= 3);
+  const stale = grow.growSummary(await speak(f, null, { grown: grownBeside(f, '0'.repeat(64)) }));
+  assert.match(stale, /does not use the run/);
+});
+
+// --- green wood, for the building side's standing check ---------------------------------------------------------
+
+const { greenWoodOf } = await import(pathToFileURL(voice).href);
+
+test('green_wood carries what the library says of each kind\'s green wood, a relative\'s figures in more only', () => {
+  const w = willowsOut.green_wood['salix-alba'];
+  const a = living.whatGreenWood({ taxonId: 'salix-alba' }, observationsOf('salix-alba'));
+  assert.deepEqual(Object.keys(willowsOut.green_wood), ['salix-alba']);
+  assert.equal(w.stiffness_mpa.low, a.value.stiffness.low.value);
+  assert.equal(w.stiffness_mpa.from, a.value.stiffness.low.from);
+  assert.equal(w.weight_kg_m3, null);
+  assert.equal(w.bending_strength_mpa, null, 'the black willow\'s bending strength is a relative\'s, never this kind\'s');
+  assert.ok(w.more.some((x) => /Salix nigra/.test(x)));
+  assert.equal(typeof w.why, 'string');
+  const n = one(willowsOut, 'living.wood', 'LM.A');
+  assert.equal(n.says, 'unknown');
+  assert.match(n.text, /weight of the living wood/);
+  assert.match(n.text, /branches/);
+  assert.ok(n.about.includes('LM.B'));
+});
+
+test('living.wood: fine only where stiffness and weight are measured on this kind\'s stems; a kind with nothing is null and says so', () => {
+  const base = { quantity: 'green_wood_stiffness', value: 6000, unit: 'MPa', statistic: 'mean', n: 10, says: 'made for this test', subject: { name: 'Testia', relation: 'this_taxon', part: 'stem' }, age: null, at: { from: 'not_said' }, grown: { rootedIn: 'not_said', support: 'not_said', cut: 'not_said', joined: 'not_said' }, status: 'peer_reviewed', source: 'https://example.org/test', read: true };
+  const stem = [{ ...base, id: 'testia.a.stiffness' }, { ...base, id: 'testia.a.weight', quantity: 'green_wood_density', value: 900, unit: 'kg/m3' }];
+  const ok = greenWoodOf(living, 'testia', 'Testia', stem);
+  assert.equal(ok.found.says, 'fine');
+  assert.deepEqual(ok.entry.stiffness_mpa, { low: 6000, high: 6000, from: 'testia.a.stiffness' });
+  assert.deepEqual(ok.entry.weight_kg_m3, { low: 900, high: 900, from: 'testia.a.weight' });
+  assert.equal(ok.entry.standing, 'book');
+  const branch = greenWoodOf(living, 'testia', 'Testia', stem.map((o) => ({ ...o, subject: { ...o.subject, part: 'branch' } })));
+  assert.equal(branch.found.says, 'unknown');
+  assert.match(branch.found.text, /branches, not this kind's stems/);
+  const relative = greenWoodOf(living, 'testia', 'Testia', stem.map((o) => ({ ...o, subject: { ...o.subject, relation: 'relative', name: 'Otheria' } })));
+  assert.equal(relative.entry.stiffness_mpa, null, 'a relative\'s figure is never this kind\'s');
+  assert.ok(relative.entry.more.some((x) => /Otheria/.test(x)));
+  const none = greenWoodOf(living, 'testia', 'Testia', []);
+  assert.deepEqual([none.entry.stiffness_mpa, none.entry.bending_strength_mpa, none.entry.weight_kg_m3, none.entry.standing], [null, null, null, null]);
+  assert.match(none.entry.why, /Nothing of Testia's own green wood has been measured/);
+  assert.equal(none.found.says, 'unknown');
+  assert.match(none.found.text, /its stiffness and the weight of the living wood/);
+});
+
+test('a record later than today is judged as of its last day: nothing can be recorded later than now', async () => {
+  // planted 2027-03-12, held recorded 2030-06-12, the clock earlier than both: y0's held is due and met, y5's not yet
+  const f = withRecord([{ on: '2030-06-12', about: 'BD.1', state: 'held', by: 'seen' }], '2027-03-12');
+  const out2 = await speak(f, null, { today: '2026-12-09' });
+  const n = one(out2, 'record.bonds', 'BD.1');
+  assert.equal(n.says, 'fine');
+  assert.match(n.text, /every step due by 2030-06-12 \(held by y0\)/);
+  assert.ok(n.more.some((x) => /Judged as of 2030-06-12, the last day in the record, which is later than the day given \(2026-12-09\)/.test(x)), n.more.join(' | '));
+  assert.match(out2.checks.find((c) => c.id === 'record.bonds').book, /as of 2030-06-12, the last day in the record/);
+  // and once a later step's day has passed by the record's last day, it is judged against it
+  const g = withRecord([{ on: '2032-06-12', about: 'BD.1', state: 'held', by: 'seen' }], '2027-03-12');
+  assert.equal(one(await speak(g, null, { today: '2026-12-09' }), 'record.bonds', 'BD.1').says, 'no');
 });
