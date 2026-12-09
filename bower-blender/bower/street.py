@@ -5,6 +5,7 @@ the buildings round a park, each from a short spec with a "type":
 
     basket    a tower of flats inside one woven shell, a ring at every floor (bower/basket.py)
     clt_block a calm CLT block of flats wearing a Bower facade of bent timber, with plants (bower/clt_block.py)
+    banyan    flats over shops carried by one timber tree, trunks below and hanging roots from a crown (bower/banyan.py)
 
 Each generator returns (members, joints, report): the same Member and Joint objects the rooms
 use, so the same checks (laps, bends, clearances) and the same Blender builder apply.
@@ -27,6 +28,7 @@ from .topology import DesignError
 GENERATORS = {
     "basket": ("bower.basket", "build_basket"),
     "clt_block": ("bower.clt_block", "build_clt_block"),
+    "banyan": ("bower.banyan", "build_banyan"),
 }
 
 
