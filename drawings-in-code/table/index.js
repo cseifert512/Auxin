@@ -2,3 +2,4 @@
 // It is the folder's tests, and nothing else.
 import './plants.test.mjs';
 import './sun.test.mjs';
+import './gives.test.mjs';

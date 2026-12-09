@@ -422,6 +422,30 @@ says no about light, so neither does this.
   growth run; a test holds the copy to the original, and the copy goes when the library gives the rule by itself.
 - Light only: nothing here is about warmth, wind or shelter. About half a second on 24 lines.
 
+### What the planting gives back
+
+```bash
+node table/gives.mjs <working folder>      # one JSON object on stdout: the planting's calendar, and what is not known
+```
+
+A third voice, for a structure with plants, on what a Bower gives back. It measures and does not judge: a note that
+states what is there is marked `"measure": true`, and its text never praises or warns. It says only what the plant
+library can carry today, which is little:
+
+- **What is in leaf and in flower, month by month** (`gives.calendar`): one note for the whole planting, with the
+  twelve months as two rows a person can read in a terminal, and each kind below. Months in flower are the RHS's,
+  published. Months in leaf are the library's provisional assumptions of when leaves open and fall, and the
+  sentence says they are guesses. A plant with no flowering months in the library is named as not known, never
+  counted as not flowering.
+- **Who else can live on it** (`gives.wildlife`): unknown. The library's taxon files have no field for value to
+  wildlife, and the note says which.
+- **How much carbon the trained stems hold, by year** (`gives.carbon`): unknown for every kind today. The library
+  holds wood density for seven kinds and the carbon share of dry wood for none. A relative's density is named as
+  what the library has and is not used as the plant's own. Where a kind has its own density, the dry mass of its
+  trained stems is given as a measure for the years a thickness is known, and no further.
+
+It is not in the table's registry yet: it joins when the table prints a measure apart from a verdict.
+
 ## The design's bonds
 
 ```bash
