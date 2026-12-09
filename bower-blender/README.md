@@ -700,6 +700,19 @@ with P.3 gone: timber alone falls as a mechanism; with the trees at their most i
 and moves 0.17 mm. Nothing says the trees will carry that." Whether a year may lean on
 living wood at all is the designer's and an engineer's to decide; nothing here decides it.
 
+**The model an engineer is handed.** `python -m bower.engineer <folder> [--phase=<id>]
+[--bound=timber|hoped] [--out=<file.json>]` writes the very model the sieve solves, for one
+year and one bound, so that an engineer can load it into a solver of their own and
+disagree: nodes (and the line and distance each came from), members with their section
+properties, materials with where each figure is from and whether it was read, supports,
+joins (each marked as stated by the structure or assumed by the sieve), the loads as
+applied, and the sieve's own answer for the same case to set theirs against. Under
+`assumed` is every choice an engineer may reject, one line each: timbers as chains of
+straight pieces at most 0.2 m long, no curved-beam stiffness or stress, every join rigid,
+feet that do not give, no wind, snow or people, no creep or moisture, no buckling. The test
+rebuilds the file into a stiffness matrix with a small assembler of its own and gets the
+sieve's movement. No engineer has seen it.
+
 **What each sensor would read** (`standing.sensors`): for a sensor that reads movement, the
 first natural frequency in each bound, year by year, and how much of the first mode's
 movement its place sees; for one that reads strain, the same for bending. A place that sees

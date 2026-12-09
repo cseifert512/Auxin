@@ -1,0 +1,257 @@
+"""The model the standing sieve solves, written out for an engineer to load into a solver of their own.
+
+    python -m bower.engineer <folder> [--phase=<id>] [--bound=timber|hoped] [--out=<file.json>]
+
+The sieve (bower/standing.py) has had no engineer look at it, and the first thing an engineer
+asks for is the model, not the answer. This writes the very stick model the sieve solves, for
+one year and one bound (by default the first year, timber alone): its nodes, members, materials,
+supports, joins and loads, every choice the sieve made that an engineer may reject (`assumed`),
+and the sieve's own answer for the same case (`ours`), so that theirs can be set against it.
+
+The case written is the kindest the sieve tries: every join rigid and every foot held in all six
+freedoms. Each join and foot says what the sieve also tries it as (a pin). Units are newtons,
+metres, kilograms and seconds. Nothing here is a check: it judges nothing.
+"""
+from __future__ import annotations
+
+import math
+import sys
+from pathlib import Path
+
+if __name__ == "__main__" and not __package__:  # run as a file: be the bower package's module
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    import bower  # noqa: F401
+
+    __package__ = "bower"
+
+import numpy as np
+
+from . import notes as N
+from .book import BookError
+from . import standing as S
+from . import structure
+
+SCHEMA = "bower.engineer/1"
+BOUNDS = ("timber", "hoped")  # timber alone (living wood carrying nothing), or everything hoped for (the trees at their most)
+FREEDOMS = ["ux", "uy", "uz", "rx", "ry", "rz"]
+
+
+def _r(x, places: int = 6):
+    return round(float(x), places) + 0.0
+
+
+def _vec(v, places: int = 6) -> list:
+    return [_r(c, places) for c in v]
+
+
+def _join_source(label: str) -> tuple[str, str]:
+    """What kind of join a pair belongs to, from the words the sieve gave it, and whether the structure states it or the sieve assumed it."""
+    if label.startswith("the bond "):
+        return "bond between stems (or a stem and a timber)", "stated"
+    if "'s end at " in label:
+        return "drawn: line ends that name the same node", "stated"
+    for what in S.STATED:
+        if label.startswith(f"the {what} joint "):
+            return f"stated {what}", "stated"
+    if label.startswith("where "):
+        return "found where two timbers pass through, touch or run together", "assumed"
+    return "joined by the sieve", "assumed"
+
+
+def _phase(s, phase_id):
+    phases = sorted((p for p in s.phases if isinstance(p, dict) and isinstance(p.get("year"), int)), key=lambda p: p["year"])
+    if phase_id is None:
+        return phases[0] if phases else None
+    found = next((p for p in phases if p.get("id") == phase_id), None)
+    if found is None:
+        raise SystemExit(f"{s.name} has no phase {phase_id!r}: its phases are {', '.join(p['id'] for p in phases) or 'none'}")
+    return found
+
+
+def model(folder, phase_id: str | None = None, bound: str = "timber", plants=None) -> dict:
+    """The model of one year and one bound, as a dict ready to be written as JSON. `plants` is the plants' voice's answer where it has been asked already."""
+    from . import meetings as M
+
+    if bound not in BOUNDS:
+        raise SystemExit(f"--bound is one of {', '.join(BOUNDS)}, not {bound!r}")
+    folder = Path(folder)
+    s = structure.read(folder, sound=False)
+    book = S.read_book(S.BOOK_PATH)
+    mat = S.material(book)
+    phase = _phase(s, phase_id)
+    pid, year = (phase["id"], phase["year"]) if phase else (None, 0)
+    found = M.find(s)
+    here, found_here = s, found
+    spans = S.stretches(s)
+    if spans is not None and pid is not None:
+        ids = next(i for pids, i in spans if pid in pids)
+        here, found_here = S.in_phase(s, ids), S._meetings_in(found, ids)
+    if plants is None:
+        plants = S.plants_answer(folder) if s.living_members and s.phases else {}
+    plants_said = isinstance(plants, dict)
+    plants = plants if plants_said else {}
+    push = book.value(S.PUSH_FIGURE) if S.PUSH_FIGURE in book else None
+    ratio = S._shear_ratio_figure(book)
+    cases, built, solved_by, n_stems, n_bonds, frame = S._bound(here, found_here, mat, plants, pid, year, bound == "hoped", ratio.value, s, push=push)
+
+    X = np.asarray(frame.points, dtype=float)
+    taxa = {p.get("id"): p.get("taxon") for p in s.plants if isinstance(p, dict)}
+    plant_of = {m.get("id"): m.get("plant") for m in s.living_members if isinstance(m, dict)}
+
+    nodes = [{"id": f"N{i + 1}", "x": _r(p[0]), "y": _r(p[1]), "z": _r(p[2]), "from": {"line": frame.node_line[i], "at_m": _r(frame.node_at[i], 4)}} for i, p in enumerate(X)]
+
+    # materials: the timber's from the book, each stem kind's from the plants' voice
+    def cite(key):
+        f = book.get(key)
+        return {"source": f.source, "status": f.status, "read": bool(f.read)}
+
+    cls = book.get("timber.class")
+    timber_name = cls.unit.split(": ")[-1] if ": " in cls.unit else "timber"
+    materials = {timber_name: {
+        "E_n_per_m2": mat["E"], "E_from": cite("timber.E_mean_n_per_m2"),
+        "G_n_per_m2": mat["G"], "G_from": cite("timber.G_mean_n_per_m2"),
+        "density_kg_per_m3": mat["rho"], "density_from": cite("timber.density_kg_per_m3"),
+        "class": {"value": timber_name, "status": cls.status, "source": cls.source},
+    }}
+    stem_material = {}
+    for b, (d, e, g, rho) in frame.round_beams.items():
+        taxon = taxa.get(plant_of.get(frame.beams[b][5])) or "an unknown kind"
+        name = f"green wood of {taxon}"
+        if name not in materials:
+            fig = S.green_figures(plants, taxon)
+            materials[name] = {
+                "E_n_per_m2": e, "E_from": {"source": f"the plants' voice: {fig['source']}", "status": fig["status"], "read": not fig["unread"], "note": "the low end of the kind's stiffness"},
+                "G_n_per_m2": g, "G_from": {"source": ratio.source, "status": ratio.status, "read": False},
+                "density_kg_per_m3": rho, "density_from": {"source": "the plants' voice" if fig["rho"] else "not known: the stem is taken as massless", "status": fig["status"] if fig["rho"] else "guess", "read": not fig["unread"]},
+            }
+        stem_material[b] = name
+
+    # members: one straight piece between two stations, its section square to it
+    chord = X[[b[1] for b in frame.beams]] - X[[b[0] for b in frame.beams]]
+    members, q_rows = [], []
+    for b, beam in enumerate(frame.beams):
+        i, j, hint, width, depth, line, arc = beam
+        L = float(np.linalg.norm(chord[b]))
+        ex = chord[b] / L
+        ey = np.asarray(hint, float) - np.dot(hint, ex) * ex
+        ey /= np.linalg.norm(ey)
+        flat = np.cross((0.0, 0.0, 1.0), ex)
+        flat = flat / np.linalg.norm(flat) if np.linalg.norm(flat) > 1e-9 else np.array([0.0, 1.0, 0.0])
+        roll = math.degrees(math.atan2(float(np.dot(np.cross(flat, ey), ex)), float(np.dot(flat, ey))))
+        if b in frame.round_beams:
+            d = frame.round_beams[b][0]
+            section = {"shape": "round", "diameter_m": _r(d)}
+            A, Iy, Iz, J, shape = math.pi * d**2 / 4, math.pi * d**4 / 64, math.pi * d**4 / 64, math.pi * d**4 / 32, S.ROUND_SHEAR_SHAPE
+            material = stem_material[b]
+            rho = frame.round_beams[b][3]
+        else:
+            section = {"shape": "rectangle", "width_m": _r(width), "depth_m": _r(depth)}
+            A, Iy, Iz, J, shape = width * depth, width * depth**3 / 12, depth * width**3 / 12, S.torsion_constant(width, depth), S.SHEAR_SHAPE
+            material = timber_name
+            rho = mat["rho"]
+        members.append({"id": f"M{b + 1}", "nodes": [f"N{i + 1}", f"N{j + 1}"], "is": line, "length_m": _r(L), "arc_m": _r(arc if arc is not None else L), "section": section,
+                        "area_m2": A, "I_about_width_axis_m4": Iy, "I_about_depth_axis_m4": Iz, "torsion_constant_m4": J, "shear_shape": _r(shape),
+                        "width_axis": _vec(ey), "roll_deg": _r(roll, 3), "material": material})
+        q = np.array([0.0, 0.0, -rho * mat["g"] * A]) + np.asarray(frame.per_m.get(b, (0.0, 0.0, 0.0)))
+        q_rows.append(q * ((arc if arc is not None else L) / L))
+
+    held = S.held_feet(frame, "fixed")
+    supports = []
+    for i in sorted(held):
+        foot = i in frame.feet
+        supports.append({"node": f"N{i + 1}", "held": [FREEDOMS[k] for k, h in enumerate(held[i]) if h],
+                         "why": "a foot of the structure" if foot else "the root of a stem whose timber is gone, taken as a pin (a guess)",
+                         "also_tried_as": "a pin: the three shifts held, the three turns free" if foot else None})
+
+    joins = []
+    for (a, b), label in zip(frame.joints, frame.joint_labels):
+        kind, states = _join_source(label)
+        joins.append({"nodes": [f"N{a + 1}", f"N{b + 1}"], "kind": kind, "words": label, "states": states, "apart_m": _r(np.linalg.norm(X[b] - X[a]), 4),
+                      "stiffness": {f: "rigid" for f in FREEDOMS}, "also_tried_as": "a pin: rigid in the three shifts, free in the three turns"})
+    for line_point, stem_point in frame.ties:
+        joins.append({"nodes": [f"N{line_point + 1}", f"N{stem_point + 1}"], "kind": "tie of a stem to its timber", "words": "a tie", "states": "stated",
+                      "apart_m": _r(np.linalg.norm(X[stem_point] - X[line_point]), 4), "stiffness": {f: ("rigid" if f.startswith("u") else "free") for f in FREEDOMS}, "also_tried_as": None})
+
+    loads = {"own weight": {"per_m_of_chord": [{"member": f"M{b + 1}", "n_per_m": _vec(q, 4)} for b, q in enumerate(q_rows)],
+                            "at_nodes": [{"node": f"N{i + 1}", "n": _vec(f, 4)} for i, f in frame.forces.items()]}}
+    if push:
+        for way, word in zip(S.PUSH_WAYS, S.PUSH_WORDS):
+            w = np.asarray(way, float)
+            loads[f"own weight, pushed {word}"] = {
+                "per_m_of_chord": [{"member": f"M{b + 1}", "n_per_m": _vec(q + push * max(-q[2], 0.0) * w, 4)} for b, q in enumerate(q_rows)],
+                "at_nodes": [{"node": f"N{i + 1}", "n": _vec(np.asarray(f) + push * max(-f[2], 0.0) * w, 4)} for i, f in frame.forces.items()],
+                "sideways": {"share_of_weight": push, "direction": _vec(w), "from": cite(S.PUSH_FIGURE)}}
+
+    # the sieve's own answer for this case
+    kind = solved_by["stiff", "fixed"]
+    ours = {"words": "the standing sieve's answer: a rough sieve, not an engineer's check", "case": S.CASE_WORDS["stiff", "fixed"], "stands": kind.stands}
+    if kind.stands:
+        move = np.linalg.norm(kind.shifts[:, :3], axis=1)
+        k = int(np.argmax(move))
+        ours.update(greatest_movement_m=_r(move[k], 9), at_node=f"N{k + 1}", on=frame.node_line[k], at_m=_r(frame.node_at[k], 3), first_frequency_hz=S.first_frequency(kind, built))
+    ours["other_cases"] = [{"case": c["words"], "stands": c["stands"], **({} if c["stands"] else {"mechanism": c["how"], "moving_lines": c["falls_lines"]})} for c in cases if (c["joints"], c["feet"]) != ("stiff", "fixed")]
+
+    assumed_count = sum(1 for j in joins if j["states"] == "assumed")
+    rect = len(frame.beams) - len(frame.round_beams)
+    assumed = [
+        f"Each timber is a chain of straight pieces between stations at most {S.STEP_M:g} m apart, with a station at every joint, foot and fixing: {rect} pieces of timber{f' and {len(frame.round_beams)} of stem' if frame.round_beams else ''}.",
+        "A curved timber is not treated as a curved beam: no curved-beam stiffness or stress, and no weakening of curved glulam.",
+        f"Shear deformation is included: Timoshenko beams, with shear taken by {S.SHEAR_SHAPE:.3g} of a rectangle's area and {S.ROUND_SHEAR_SHAPE:g} of a circle's.",
+        "Each piece's own weight is spread evenly along its chord, scaled up by its arc over its chord.",
+        "The material is linear and elastic, the same E and G all along a piece: no creep, no moisture, no duration of load, no knots or grain.",
+        "Every join is rigid: its two nodes move as one body across any distance between them, and the sieve also tries every join as a pin. No join's own stiffness, slip or strength is modelled.",
+        "Every foot is held in all six freedoms, and the sieve also tries every foot as a pin. The ground does not give.",
+    ]
+    if assumed_count:
+        assumed.append(f"{assumed_count} join{'s are' if assumed_count != 1 else ' is'} assumed where two timbers pass through, touch or run together and nothing states a joint there.")
+    if frame.round_beams:
+        assumed.append("A stem counts at the thickness it must reach and at the low end of its kind's stiffness from the plants' voice; its shear stiffness is the timber's share of E, a guess.")
+        assumed.append("A stem is tied to its timber at every tie by a link that carries force and no moment; a bond is rigid like a timber join.")
+    if frame.roots:
+        assumed.append("A stem whose timber is gone stands on its root, taken as a pin; its ties went with the timber.")
+    if s.living_members and bound == "timber":
+        assumed.append("Living wood carries nothing: the stems are left out but for their weight on the timber, where the plants' voice gives it.")
+    if not plants_said and s.living_members:
+        assumed.append("The plants' voice could not be asked, so nothing of the green wood is in this model.")
+    assumed += [
+        "No wind, snow, people or anything hung on it. The only sideways load is a share of its own weight pushed each of four ways in turn: an allowance for a frame not built plumb." if push else "No wind, snow, people or anything hung on it, and no sideways load at all.",
+        "No buckling or other instability: the analysis is linear and first order.",
+        "The natural frequency is from masses lumped at the nodes, half of each piece's mass at each end.",
+    ]
+    return {
+        "schema": SCHEMA, "units": {"length": "m", "force": "N", "mass": "kg", "time": "s", "stress": "N/m2"},
+        "axes": {"x": "east", "y": "north (the drawing's)", "z": "up", "member": "x along the member from its first node to its second; y its width axis (given); z its depth axis, x cross y"},
+        "structure": s.name, "of": N.state(folder), "phase": pid, "year": year, "bound": bound,
+        "bound_words": "timber alone: living wood carrying nothing" if bound == "timber" else "everything hoped for: the trees at their most",
+        "counts": {"nodes": len(nodes), "members": len(members), "joins_stated": sum(1 for j in joins if j["states"] == "stated"), "joins_assumed": assumed_count, "supports": len(supports)},
+        "nodes": nodes, "members": members, "materials": materials, "supports": supports, "joins": joins, "loads": loads, "assumed": assumed, "ours": ours,
+    }
+
+
+def main(argv) -> int:
+    import json
+    import time
+
+    args = [a for a in argv if not a.startswith("--")]
+    opts = dict(a[2:].split("=", 1) for a in argv if a.startswith("--") and "=" in a)
+    if len(args) != 1 or set(opts) - {"phase", "bound", "out"}:
+        print("python -m bower.engineer <folder> [--phase=<id>] [--bound=timber|hoped] [--out=<file.json>]", file=sys.stderr)
+        return 2
+    began = time.perf_counter()
+    try:
+        out = model(args[0], opts.get("phase"), opts.get("bound", "timber"))
+    except (BookError, structure.StructureError, ValueError) as e:  # no book of figures, a folder that is not a structure, a year or bound that is not there
+        print(f"No model was written: {str(e).rstrip('.')}.", file=sys.stderr)
+        return 1
+    text = json.dumps(out, indent=1) + "\n"
+    if "out" in opts:
+        Path(opts["out"]).write_text(text, encoding="utf-8")
+        c = out["counts"]
+        print(f"{out['structure']}, {out['phase'] or 'as drawn'}, {out['bound']}: {c['nodes']} nodes, {c['members']} members, {c['joins_stated']} joins stated, {c['joins_assumed']} assumed, {c['supports']} supports; {time.perf_counter() - began:.1f} s -> {opts['out']}")
+    else:
+        sys.stdout.write(text)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
