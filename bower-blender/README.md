@@ -907,8 +907,25 @@ as bought). With a line picked the sidebar offers to train a stem along it; with
 picked, to bond them; with a stem or bond picked, to take it away. A stem or bond moved or
 deleted by hand is put back from the folder, and a new line in the record is noticed.
 Checked by `scripts/table.py --check` on a copy of the crossed willows, windowless and in
-a window (9 December 2026: every stage about stems, bonds and years passes; the pictures it
-takes do not yet show the stems clearly, see below).
+a window (9 December 2026: 37 steps windowless and 14 stages in a window hold).
+
+Also in the sidebar, from use: **Paint by** (what needs you, the default: only no and
+unknown; everything; nothing; or one question by its words), so one question's colour is
+not buried under another's; a **Take n** button beside every numbered move the checks
+offer, refused in words when the folder has moved on; **Look at it** on a note that has a
+place, which rings the place in the view; faces offered in words ("towards the middle of A
+(depth+)") when training or stringing; a line that is not there in the chosen year drawn as
+a wire ghost and said so ("taken away at year 10"); a sensor as a small named mark
+(`SN_<id>`). A curve drawn by hand becomes a line with "Make this curve a line like
+<line>", and a line is removed from the panel, not by deleting its curve (a deleted curve
+is put back). Stems keep their bark colour, with the painted answer as a line laid over
+them.
+
+**A picture from Blender with no window:**
+`blender --background --factory-startup --python scripts/table_picture.py -- <working folder>
+--out=<png> [--view=<id>] [--phase=<id>] [--about=<id>] [--paint=needs|all|none|<check id>]
+[--marks] [--note=<n>]`, four to nine seconds with Blender's start. The scale figure is
+left out of these.
 
 Not there yet: a stem's gap is one figure for its whole run, so a stem cannot be bowed over
 another only where they cross; a grown run (`npm run bonds`) answers only for the very

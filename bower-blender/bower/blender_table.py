@@ -41,10 +41,22 @@ Blender is only what shows the working copy and one of the hands on it. The stru
 folder, the checks never see Blender, and everything here can be thrown away for another way
 of showing a structure without the folder, the checks or the moves changing.
 
-Only curves that this table drew are followed. A curve drawn fresh by hand is not yet a line
-(it has no name, section or family), and a line cannot yet be removed here: a curve that is
-deleted is put back. A cable, plant, stem or bond drawn here is not moved by hand either: one
-that is moved or deleted is put back from the folder at the next look.
+Only curves that this table drew are followed. A curve drawn fresh or copied by hand is not a
+line until it is made one from the panel ("Make this curve a line like <the line last
+picked>", `table.draw`), and a line is removed from the panel ("Remove this line",
+`table.remove`; where things hang on it the panel names them and offers to remove it with
+everything on it): a line's curve that is deleted is put back. A cable, plant, stem or bond
+drawn here is not moved by hand either: one that is moved or deleted is put back from the
+folder at the next look. A stem keeps its bark colour; what is said of it is the line laid
+over it, as a cable's is.
+
+What is painted is chosen in the panel ("Paint by", `paint_by`): what needs you (the default:
+only no and unknown, so that costs on every blade do not turn a structure gold), everything,
+nothing, or one question at a time (notes.json `paint_by_check`). Each move a note offers with
+a number has a button that takes it (`table.take`); a refusal is said in words. A note or move
+that says where it is (`at`, `from_to`) is marked with the table's one mark (TABLE_here) when
+its note is chosen, when the pointer rests on its button, or with "Look at it". A line not
+there in the year shown is drawn as a ghost, in wire; a sensor is a small named mark (SN_<id>).
 """
 from __future__ import annotations
 
@@ -57,7 +69,7 @@ import bpy
 import gpu
 import numpy as np
 from gpu_extras.batch import batch_for_shader
-from bpy.props import EnumProperty, FloatProperty, IntProperty, StringProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, StringProperty
 from bpy.types import Operator, Panel
 from mathutils import Matrix, Vector
 
@@ -66,7 +78,7 @@ from . import notes as N
 from . import structure
 from . import table
 from . import voices
-from .blender_structure import BOND_BAND, SAMPLING, STEM_UNSIZED_MM,_living, _stem_at, bond_places, cable_radius_m, draw, draw_bond, draw_cable, draw_plant, draw_stem, line_tags, plant_places, stem_run
+from .blender_structure import draw_sensors, BOND_BAND, SAMPLING, STEM_UNSIZED_MM,_living, _stem_at, bond_places, cable_radius_m, draw, draw_bond, draw_cable, draw_plant, draw_stem, line_tags, plant_places, stem_run
 from .centreline import Anchor
 from .structure import STRUCTURE_FILE, TIMBER_FILE, StructureError
 
@@ -79,8 +91,9 @@ FINE_LINE = (0.18, 0.86, 0.36, 1.0)  # fine, on a cable's line: a clear green th
 QUIET_LINE = (0.70, 0.72, 0.75, 0.85)  # a cable nothing is said of yet: a quiet grey
 LINE_SHADERS = ("POLYLINE_SMOOTH_COLOR", "POLYLINE_FLAT_COLOR")  # the first of these this Blender has draws the lines
 SAID = {"costs": (0.95, 0.60, 0.08, 1.0), "no": (0.84, 0.15, 0.13, 1.0), "unknown": (0.52, 0.45, 0.82, 1.0)}
-SLOT = {"f": 0, "c": 1, "n": 2, "u": 3}
+SLOT = {"f": 0, "c": 1, "n": 2, "u": 3, ".": 0}  # "." where something is said that the paint chosen does not show: its own colour
 ICON = {"no": "CANCEL", "costs": "ERROR", "unknown": "QUESTION", "fine": "CHECKMARK"}
+STEMS_PAINTED = False  # a stem painted the colour of what is said of it vanished into its rib, painted the same (seen in the window, 9 December 2026): it keeps its bark, and what is said of it is the line laid over it, as a cable's is
 
 _STATE = {
     "folder": None, "scene": "", "s": None, "state": "", "stamp": None, "shape": {}, "pending": {}, "painted": {}, "notes": None, "log": [], "said": "", "busy": False, "took": [],
@@ -101,6 +114,8 @@ _STATE = {
     "changed_at": None,  # when the last change was taken (time.perf_counter)
     "longest_s": 0.0,  # the longest any one look took
     "look_again": None,  # why the last look could not be written, where it is to be made again
+    "last_line": "",  # the line whose curve was last picked: a curve drawn by hand is made a line like it
+    "refused_remove": None,  # the line last refused removal and the words that named what hangs on it, until something else is done
 }
 _OVERLAY = {"handle": None, "shader": None, "shader_name": "", "batch": None, "segments": 0}  # the lines laid over the cables in every 3D view
 
@@ -251,6 +266,79 @@ def year_paint(found: dict | None, year: str | None = None) -> dict:
     return table.merged_paint(found.get("paint", {}), more) if more else found.get("paint", {})
 
 
+PAINT_WORDS = {"needs": "What needs you", "all": "Everything", "none": "Nothing"}  # what the timbers can be painted by, besides one question at a time
+MAKING_WORDS = "Can our line make each rib: its lamellae, its twist, its length?"  # the making checks paint as one (notes.json paint_by_check "making")
+
+
+def paint_mode(scene=None) -> str:
+    """What the timbers are painted by: needs (only no and unknown: what needs the designer), all, none, or one check's id."""
+    return getattr(scene or _scene(), "bower_table_paint", "") or "needs"
+
+
+def shown_paint(found: dict | None, year: str | None = None, mode: str | None = None) -> dict:
+    """What is painted, by what the paint is chosen to show (`paint_mode`).
+
+    all     the notes' paint for the year shown (`year_paint`)
+    needs   the same with only no and unknown kept: fine and costs are its own colour ("."), so a
+            structure where laminating costs on every blade is not gold from end to end
+    none    nothing
+    <check> that check's own paint (notes.json `paint_by_check`); years are not kept apart by check
+    """
+    found = found or {}
+    mode = paint_mode() if mode is None else mode
+    if mode == "none":
+        return {}
+    if mode in ("all", "needs"):
+        paint = year_paint(found, year)
+        if mode == "all":
+            return paint
+        by_check = found.get("paint_by_check") if isinstance(found.get("paint_by_check"), dict) else None
+        if by_check:  # from each question's own paint: the merged paint keeps costs over unknown, and would hide an unknown under a cost
+            year = _STATE["year"] if year is None else year
+            by_phase = found.get("paint_by_phase") if isinstance(found.get("paint_by_phase"), dict) else {}
+            sources = list(by_check.values()) + ([by_phase[year]] if year and isinstance(by_phase.get(year), dict) else [])
+            paint = {}
+            for source in sources:
+                paint = table.merged_paint(paint, {thing: {**entry, "says": "".join(letter if letter in "nu" else "f" for letter in entry.get("says", ""))} for thing, entry in source.items() if isinstance(entry, dict)})
+        out = {}
+        for thing, entry in paint.items():
+            says = "".join(letter if letter in "nu" else "." for letter in entry.get("says", ""))
+            if says.strip("."):
+                out[thing] = {**entry, "says": says}
+        return out
+    by_check = found.get("paint_by_check") if isinstance(found.get("paint_by_check"), dict) else {}
+    return by_check.get(mode, {})
+
+
+def paint_choices(found: dict | None) -> list:
+    """The questions the timbers can be painted by one at a time, each (its key in paint_by_check, its words)."""
+    found = found or {}
+    asks = {c.get("id"): c.get("asks", "") for c in found.get("checks", [])}
+    out = []
+    for key in (found.get("paint_by_check") or {}):
+        if key == "making":
+            words = MAKING_WORDS
+        elif key in asks:
+            words = asks[key]
+        elif key.startswith("voice."):
+            words = f"What the {key[len('voice.'):]} voice says"
+        else:
+            words = key
+        out.append((key, words))
+    return out
+
+
+def paint_by(scene, mode: str) -> int:
+    """Paint by something else (`shown_paint`), without asking any check again. Gives back how many things were painted afresh."""
+    scene.bower_table_paint = mode
+    _STATE["painted"] = {thing: None for thing in _STATE["painted"]}  # each painted afresh, those now said nothing of back to their own colour
+    done = _paint(_STATE["notes"]) if _STATE["notes"] is not None else 0
+    _build_overlay()
+    if not bpy.app.background:
+        _redraw()
+    return done
+
+
 def _stems_and_bonds(s) -> tuple[dict, dict, dict, list, str]:
     """What each living member and bond that holds together is drawn as for the year shown; the thickness each stem is drawn at; the stems whose thickness that year is not known; and the year."""
     year = chosen_year(s)
@@ -368,10 +456,100 @@ def show_year(scene, phase_id: str) -> dict:
     stems, bonds = _sync_stems_and_bonds(scene, _STATE["s"])
     if _STATE["notes"] is not None:
         _paint(_STATE["notes"])
+    _ghosts(_STATE["s"])
     _build_overlay()
     if not bpy.app.background:
         _redraw()
     return {"stems": stems, "bonds": bonds, "year": _STATE["year"]}
+
+
+def line_when(s, line_id: str) -> str:
+    """When a line is there, in words (`s.line_phases`): "" where it is there always."""
+    stay = (getattr(s, "line_phases", None) or {}).get(line_id) if s is not None else None
+    if not stay:
+        return ""
+    years = structure.phase_years(s)
+    start, until = stay.get("from"), stay.get("until")
+    said = []
+    if start is not None:
+        said.append(f"put up at year {years.get(start, start)}")
+    if until is not None:
+        said.append(f"taken away at year {years.get(until, until)}")
+    return " and ".join(said)
+
+
+def absent(s, line_id: str, year: str | None = None) -> bool:
+    """Whether a line is not there in the year shown (structure.present)."""
+    year = _STATE["year"] if year is None else year
+    if s is None or not year:
+        return False
+    try:
+        return not structure.present(s, line_id, year)
+    except (KeyError, TypeError):
+        return False
+
+
+def _ghosts(s) -> list:
+    """Draw each line that is not there in the year shown as a faint ghost (its timber in wire), and every other as itself. Gives back the lines drawn as ghosts."""
+    ghosts = []
+    for line in (s.lines if s is not None else []):
+        obj = bpy.data.objects.get(f"TM_{line.id}")
+        if obj is None:
+            continue
+        ghost = absent(s, line.id)
+        obj.display_type = "WIRE" if ghost else "TEXTURED"
+        if ghost:
+            ghosts.append(line.id)
+    return ghosts
+
+
+MARK = "TABLE_here"  # the one mark the table owns: a small ring where a note or an offered move is, while it is looked at
+MARK_SIZE_M = 0.12
+
+
+def note_place(thing: dict | None):
+    """Where a note or an offered move is, as one point: its `at`, or the middle of its `from_to`; None where it says no place."""
+    if not isinstance(thing, dict):
+        return None
+    at = thing.get("at")
+    if isinstance(at, (list, tuple)) and len(at) == 3:
+        return tuple(float(c) for c in at)
+    span = thing.get("from_to")
+    if isinstance(span, (list, tuple)) and len(span) == 2:
+        return tuple((float(a) + float(b)) / 2.0 for a, b in zip(*span))
+    return None
+
+
+def mark_at(point, words: str = ""):
+    """Put the table's mark at a point (a small ring seen from any side, drawn in front), or take it away where the point is None. Gives back the mark."""
+    obj = bpy.data.objects.get(MARK)
+    if point is None:
+        if obj is not None:
+            obj.hide_viewport = True
+        return obj
+    if obj is None:
+        obj = bs._place(MARK, None, bs._collection(_scene(), "59_MARKS"), {"bower_kind": "table_mark"})
+        obj.empty_display_type, obj.empty_display_size = "SPHERE", MARK_SIZE_M
+        obj.show_in_front = obj.show_name = True
+        obj.hide_select = True
+    obj.hide_viewport = False
+    obj.location = point
+    obj["bower_words"] = words
+    if not bpy.app.background:
+        _redraw()
+    return obj
+
+
+def _point_text(point) -> str:
+    return "" if point is None else ",".join(f"{c:.4f}" for c in point)
+
+
+def _text_point(text: str):
+    try:
+        point = tuple(float(c) for c in text.split(","))
+    except ValueError:
+        return None
+    return point if len(point) == 3 else None
 
 
 def _move_feet(s) -> None:
@@ -431,7 +609,7 @@ def _along_points(flat):
 
 def _paint(found: dict) -> int:
     """Colour each timber, cable, stem and bond along its length with what is said of it there, for the year shown. Gives back how many were painted afresh."""
-    done, paint = 0, year_paint(found)
+    done, paint = 0, shown_paint(found)
     things = [(line.id, f"TM_{line.id}", _along_line(line)) for line in _STATE["s"].lines]
     things += [(cable_id, f"CB_{cable_id}", _along_points(run[0])) for cable_id, run in _STATE["cables"].items()]
     things += [(member_id, f"LM_{member_id}", _along_points(run[0])) for member_id, run in _STATE["stems"].items()]
@@ -441,7 +619,7 @@ def _paint(found: dict) -> int:
         said = entry["says"] if entry else ""
         if obj is None or _STATE["painted"].get(thing_id, None if said else "") == said:
             continue
-        _paint_along(obj, said, along)
+        _paint_along(obj, "" if name.startswith("LM_") and not STEMS_PAINTED else said, along)  # a stem keeps its bark: what is said of it is the line laid over it
         _STATE["painted"][thing_id] = said
         done += 1
     return done
@@ -468,40 +646,54 @@ def _look_and_paint() -> dict:
 
 
 def _line_colour(letter: str | None) -> tuple:
-    if letter is None:
+    if letter is None or letter == ".":
         return QUIET_LINE
     return FINE_LINE if letter == "f" else SAID[N.WORD[letter]]
+
+
+def said_runs() -> list:
+    """The lines laid over the cables, stems and bonds for the year shown, each (kind, id, its points as an n x 3 array, the colour of each of its n - 1 stretches).
+
+    Every cable has one, quiet grey where nothing is said of it; a stem only where something is
+    said of it (it is thick enough to be seen, and keeps its bark); a bond something is said of,
+    a ring of its colour round where it is. The window draws them as lines of constant width on
+    the screen (`_build_overlay`); a still picture as thin tubes (scripts/table_picture.py).
+    """
+    if _STATE["s"] is None:
+        return []
+    paint, out = shown_paint(_STATE["notes"]), []
+    runs = [("cable", cable_id, flat, True) for cable_id, (flat, _) in _STATE["cables"].items()]
+    runs += [("stem", member_id, run[0], False) for member_id, run in _STATE["stems"].items()]
+    for kind, thing_id, flat, always in runs:
+        points = np.asarray(flat, dtype=np.float64).reshape(-1, 3)
+        said = (paint.get(thing_id) or {}).get("says", "")
+        if (not said and not always) or len(points) < 2:
+            continue
+        count = len(points) - 1
+        out.append((kind, thing_id, points, [_line_colour(said[round((k + 0.5) / count * (len(said) - 1))] if said else None) for k in range(count)]))
+    for bond_id, (centre, axis, _, outer, _) in _STATE["bonds"].items():
+        said = (paint.get(bond_id) or {}).get("says", "")
+        if not said:
+            continue
+        shown = [N.WORD[letter] for letter in said if letter in N.WORD]
+        if not shown:
+            continue
+        colour = _line_colour(N.LETTER[N.worst(shown)])
+        a = Vector(axis).orthogonal().normalized()
+        b = Vector(axis).cross(a).normalized()
+        ring = np.asarray([tuple(Vector(centre) + (outer * 1.3) * (a * np.cos(2 * np.pi * k / 24) + b * np.sin(2 * np.pi * k / 24))) for k in range(25)])
+        out.append(("bond", bond_id, ring, [colour] * 24))
+    return out
 
 
 def _build_overlay() -> None:
     """Lay a line along each cable, each stretch coloured with what is said of the cable there, ready to draw. Built when the drawing or the notes change, never at each frame."""
     if _OVERLAY["handle"] is None or _STATE["s"] is None:
         return
-    paint = year_paint(_STATE["notes"])
     positions, colours = [], []
-    runs = [(cable_id, flat, True) for cable_id, (flat, _) in _STATE["cables"].items()]
-    runs += [(member_id, run[0], False) for member_id, run in _STATE["stems"].items()]  # a stem is thick enough to be seen: its line is laid over it only where something is said of it
-    for thing_id, flat, always in runs:
-        points = np.asarray(flat, dtype=np.float32).reshape(-1, 3)
-        said = (paint.get(thing_id) or {}).get("says", "")
-        if not said and not always:
-            continue
-        count = len(points) - 1
-        for k in range(count):
-            letter = said[round((k + 0.5) / count * (len(said) - 1))] if said else None
-            colour = _line_colour(letter)
-            positions += [tuple(points[k]), tuple(points[k + 1])]
-            colours += [colour, colour]
-    for bond_id, (centre, axis, _, outer, _) in _STATE["bonds"].items():  # a bond something is said of: a ring of its colour round where it is
-        said = (paint.get(bond_id) or {}).get("says", "")
-        if not said:
-            continue
-        colour = _line_colour(N.LETTER[N.worst(N.WORD[letter] for letter in said)])
-        a = Vector(axis).orthogonal().normalized()
-        b = Vector(axis).cross(a).normalized()
-        ring = [Vector(centre) + (outer * 1.3) * (a * np.cos(2 * np.pi * k / 24) + b * np.sin(2 * np.pi * k / 24)) for k in range(25)]
-        for p, q in zip(ring, ring[1:]):
-            positions += [tuple(p), tuple(q)]
+    for _, _, points, stretch in said_runs():
+        for k, colour in enumerate(stretch):
+            positions += [tuple(float(c) for c in points[k]), tuple(float(c) for c in points[k + 1])]
             colours += [colour, colour]
     _OVERLAY["segments"] = len(positions) // 2
     _OVERLAY["batch"] = batch_for_shader(_OVERLAY["shader"], "LINES", {"pos": positions, "color": colours}) if positions else None
@@ -634,6 +826,8 @@ def _sync(scene, hand: str | None = None) -> dict:
         changed = {"lines": lines, "cables": cables, "plants": plants, "stems": stems, "bonds": bonds}
     _STATE["state"], _STATE["stamp"] = state, stamp
     _STATE["record_stamp"], _STATE["record_of"] = _record_stamp(_STATE["folder"]), N.record_state(_STATE["folder"])  # the look that follows a sync gathers what the record says as it now stands
+    draw_sensors(scene, s)
+    _ghosts(s)
     _build_overlay()
     return changed
 
@@ -696,7 +890,7 @@ def _follow(scene, now: float) -> dict:
         obj = bpy.data.objects.get(f"CL_{line.id}")
         if obj is None:
             _draw_line(scene, _STATE["s"], line, curve=True)
-            said.append(f"{line.id} was put back: a line cannot yet be removed at the table")
+            said.append(f"{line.id} was put back: a line is removed with Remove this line in the panel, not by deleting its curve")
             continue
         anchors = _anchors(obj)
         if anchors is None:
@@ -733,12 +927,31 @@ def _follow(scene, now: float) -> dict:
     return {"took": "hand", **changed, "refused": said, "in_s": round(time.perf_counter() - began, 3)}
 
 
+def _note_the_pick() -> None:
+    """Keep the line whose curve is picked as the last line picked; and make a copy of a line's curve made by hand (Shift D) a plain curve of the hand's, which the table does not follow until it is made a line."""
+    layer = getattr(bpy.context, "view_layer", None)
+    obj = layer.objects.active if layer is not None else None
+    if obj is None or _STATE["s"] is None or obj.get("bower_kind") != "centreline" or obj.get("bower_structure") != _STATE["s"].name:
+        return
+    if object_of(obj.get("bower_id", "")) is obj:
+        _STATE["last_line"] = obj["bower_id"]
+    elif obj.type == "CURVE":
+        for key in [k for k in obj.keys() if k.startswith("bower_")]:
+            del obj[key]
+
+
+def hand_curve(obj) -> bool:
+    """Whether an object is a curve drawn by hand that the table does not know: one Bezier spline of two points or more, not drawn by this table."""
+    return obj is not None and _spline(obj) is not None and not (obj.get("bower_generated") and object_of(obj.get("bower_id", "")) is obj)
+
+
 def follow(scene, now: float | None = None) -> dict:
     """One look at the folder, at the hand and at the voices. Gives back what was taken, if anything was. Never waits for a voice."""
     if _STATE["folder"] is None:
         return {}
     began = time.perf_counter()
     try:
+        _note_the_pick()
         out = _follow(scene, time.monotonic() if now is None else now)
         heard = _hear()
         if heard:
@@ -785,14 +998,19 @@ def _stop_voices() -> None:
     _STATE["running"] = {}
 
 
-def open_table(scene, folder) -> dict:
-    """Draw a working copy and begin following it. Gives back what the checks here say of it; the voices are asked and answer later."""
+def open_table(scene, folder, ask: bool = True) -> dict:
+    """Draw a working copy and begin following it. Gives back what the checks here say of it; the voices are asked and answer later.
+
+    With `ask` false the voices are not asked: what they last said of the folder as it stands
+    is painted, and they are said not to have answered where they have not (a still picture).
+    """
     _stop_voices()
-    _STATE.update(folder=Path(folder).resolve(), scene=scene.name, s=None, state="", stamp=None, notes=None, log=[], said="", took=[], cables={}, plants={}, stems={}, bonds={}, year="", diameters={}, unsized=[], sources={}, note_shown="", record_stamp=None, record_of=None, asked_of="", heard_of="", changed_at=time.perf_counter(), longest_s=0.0, look_again=None)
+    _STATE.update(folder=Path(folder).resolve(), scene=scene.name, s=None, state="", stamp=None, notes=None, log=[], said="", took=[], cables={}, plants={}, stems={}, bonds={}, year="", diameters={}, unsized=[], sources={}, note_shown="", record_stamp=None, record_of=None, asked_of="", heard_of="", changed_at=time.perf_counter(), longest_s=0.0, look_again=None, last_line="", refused_remove=None)
     _add_overlay()
     _sync(scene)
     found = _look_and_paint()
-    _ask_voices()
+    if ask:
+        _ask_voices()
     if not bpy.app.background and not bpy.app.timers.is_registered(tick):
         bpy.app.timers.register(tick, first_interval=EVERY_S, persistent=True)
     return found
@@ -859,14 +1077,33 @@ def set_up_views() -> None:
             space.shading.type, space.shading.light, space.shading.color_type = "SOLID", "STUDIO", "MATERIAL"
             space.show_object_viewport_camera = False  # in this view only: the cameras are still there for rendering the structure's views
             space.show_region_ui = True
+    show_table_tab()
+    if _STATE["s"] is not None and _STATE["s"].lines:
+        look_at(_STATE["s"].lines)
+
+
+def show_table_tab() -> list:
+    """Open the sidebar of every 3D view on its Table tab, and give back the tab each sidebar is on.
+
+    A sidebar only just opened has not drawn its tabs yet and keeps the first one: call this
+    again a moment later (a timer tick) to be sure, before anything is pictured.
+    """
+    on = []
+    for window in bpy.context.window_manager.windows:
+        for area in window.screen.areas:
+            if area.type != "VIEW_3D":
+                continue
+            area.spaces.active.show_region_ui = True
             for region in area.regions:
                 if region.type == "UI":
                     try:
                         region.active_panel_category = "Table"
-                    except (AttributeError, TypeError):  # a Blender that does not let a script choose the tab
+                    except (AttributeError, TypeError, ValueError):  # a Blender that does not let a script choose the tab, or a sidebar not drawn yet
                         pass
-    if _STATE["s"] is not None and _STATE["s"].lines:
-        look_at(_STATE["s"].lines)
+                    on.append(getattr(region, "active_panel_category", ""))
+                    region.tag_redraw()
+            area.tag_redraw()
+    return on
 
 
 # --- the panel ------------------------------------------------------------------------------
@@ -927,6 +1164,8 @@ def _picked(context, *kinds):
         return None
     if obj.get("bower_structure") != _STATE["s"].name or not isinstance(obj.get("bower_id"), str):
         return None
+    if obj.get("bower_kind") in ("centreline", "cable", "plant", "stem", "bond") and object_of(obj["bower_id"]) is not obj:
+        return None  # a copy made by hand of something the table drew: not it
     return obj.get("bower_id")
 
 
@@ -938,7 +1177,7 @@ def _made_here(op, context, move) -> set:
         op.report({"WARNING"}, str(error))
         _STATE["said"] = f"Refused: {error}"
         return {"CANCELLED"}
-    _STATE["said"] = ""
+    _STATE["said"], _STATE["refused_remove"] = "", None
     _sync(context.scene)
     _changed()
     _redraw()
@@ -955,6 +1194,9 @@ class BOWER_OT_table_show(Operator):
 
     def execute(self, context):
         _STATE["note_shown"] = self.note
+        chosen = next((n for n in (_STATE["notes"] or {}).get("notes", []) if note_key(n) == self.note), None) if self.note else None
+        place = note_place(chosen)
+        mark_at(place, (chosen or {}).get("text", ""))
         if context.object is not None and context.object.mode != "OBJECT":
             bpy.ops.object.mode_set(mode="OBJECT")
         for obj in context.view_layer.objects:
@@ -970,6 +1212,9 @@ class BOWER_OT_table_show(Operator):
             obj.select_set(True)
         if picked:
             context.view_layer.objects.active = picked[0]
+        if place is not None:
+            look_at_points([place], distance=2.0)  # the place the note is about, rather than the whole of what it is about
+        elif picked:
             look_at_points(points)
         return {"FINISHED"}
 
@@ -1000,11 +1245,100 @@ class BOWER_OT_table_look(Operator):
         return {"FINISHED"}
 
 
+def _took_words(result) -> list:
+    return [str(x) for x in (result if isinstance(result, (list, tuple)) else [result])]
+
+
+def _mark_later(point, words: str = "") -> None:
+    """Put the mark at a point at the next moment Blender lets a script change the scene (not while a tooltip is being drawn)."""
+    def put():
+        mark_at(point, words)
+        return None
+    if not bpy.app.timers.is_registered(put):
+        bpy.app.timers.register(put, first_interval=0.0)
+
+
+class BOWER_OT_table_take(Operator):
+    """Make the move this note offers, as it offers it. Refused, in words, where the folder has moved on since the look"""
+
+    bl_idname, bl_label = "bower.table_take", "Take this move"
+    n: IntProperty(name="Move", description="The number the notes give the move (notes.json offers)")
+    at: StringProperty(name="At", description="Where the move is, x,y,z, to mark it while the pointer is over the button")
+    words: StringProperty()
+
+    @classmethod
+    def description(cls, context, properties):
+        point = _text_point(properties.at)
+        if point is not None:
+            _mark_later(point, f"move {properties.n}")
+        return f"Take move {properties.n}: {properties.words}" if properties.words else f"Take move {properties.n}"
+
+    @classmethod
+    def poll(cls, context):
+        return _STATE["folder"] is not None
+
+    def execute(self, context):
+        return _made_here(self, context, lambda: _took_words(table.take(_STATE["folder"], self.n, by="hand")))
+
+
+class BOWER_OT_table_look_there(Operator):
+    """Mark the place and turn the view to it"""
+
+    bl_idname, bl_label = "bower.table_look_there", "Look at it"
+    at: StringProperty()
+    words: StringProperty()
+
+    def execute(self, context):
+        point = _text_point(self.at)
+        if point is None:
+            return {"CANCELLED"}
+        mark_at(point, self.words)
+        look_at_points([point], distance=2.0)
+        return {"FINISHED"}
+
+
+class BOWER_OT_table_paint_by(Operator):
+    """Paint the timbers, cables and stems by this: what needs you (no and unknown only), everything, nothing, or one question"""
+
+    bl_idname, bl_label = "bower.table_paint_by", "Paint by"
+    mode: StringProperty()
+
+    def execute(self, context):
+        paint_by(context.scene, self.mode or "needs")
+        return {"FINISHED"}
+
+
+_FACE_ITEMS: list = []  # kept here: Blender does not keep the words of a list of choices made as it is drawn
+FACE_KEYS = (("towards", "towards the middle"), ("away", "away from the middle"), ("up", "up"), ("down", "down"))  # the words a face is offered by, each with the word structure.faces names it by
+
+
+def face_choices(s, line_id: str | None) -> list:
+    """The faces of a line offered by word, each (the word the moves take, what the panel says, the face it names); then the four faces by name."""
+    out = []
+    if s is not None and line_id in {m.id for m in s.lines}:
+        try:
+            told = structure.faces(s, line_id)
+        except (StructureError, KeyError, ValueError, ZeroDivisionError):
+            told = {}
+        module = structure.home(s).get(line_id, {}).get("id")
+        for key, word in FACE_KEYS:
+            face = told.get(word)
+            if face:
+                out.append((key, (f"towards the middle of {module}" if key == "towards" and module else word) + f" ({face})", face))
+    return out + [(face, face, face) for face in structure.SIDES]
+
+
+def _face_items(self, context):
+    line_id = _picked(context, "centreline") if context is not None else None
+    _FACE_ITEMS[:] = [(key, words, f"The face that looks {words}" if key != face else f"The {face} face") for key, words, face in face_choices(_STATE["s"], line_id)]
+    return _FACE_ITEMS
+
+
 class BOWER_OT_table_string(Operator):
     """String a cable along the picked line, and the same cable along each of its copies"""
 
     bl_idname, bl_label = "bower.table_string", "String a cable along this line"
-    side: EnumProperty(name="Side", description="Which face of the line's section the cable stands off", items=[(side, side, f"Off the {side} face") for side in structure.SIDES], default=table.CABLE_DEFAULTS["side"])
+    side: EnumProperty(name="Face", description="Which face of the line's section the cable stands off, by the way it looks, with its name beside it", items=_face_items)
     off_m: FloatProperty(name="Off (m)", description="How far the cable's centre stands off that face", default=table.CABLE_DEFAULTS["off_m"], min=0.0, soft_max=0.5, precision=3, step=0.5)
     diameter_mm: FloatProperty(name="Diameter (mm)", description="How thick the cable is", default=table.CABLE_DEFAULTS["diameter_mm"], min=0.0, soft_max=30.0, precision=1)
 
@@ -1017,7 +1351,7 @@ class BOWER_OT_table_string(Operator):
 
     def execute(self, context):
         line_id = _picked(context, "centreline")
-        given = {"side": self.side, "off_m": round(self.off_m, 6), "diameter_mm": round(self.diameter_mm, 4)}
+        given = {"side": self.side or table.CABLE_DEFAULTS["side"], "off_m": round(self.off_m, 6), "diameter_mm": round(self.diameter_mm, 4)}
         fields = {key: value for key, value in given.items() if value != table.CABLE_DEFAULTS[key]}  # what was left as the table's default stays a guess in the cable's standing
         return _made_here(self, context, lambda: table.string(_STATE["folder"], line_id, by="hand", **fields))
 
@@ -1097,6 +1431,95 @@ class BOWER_OT_table_unplant(Operator):
         return _made_here(self, context, lambda: table.unplant(_STATE["folder"], plant_id, by="hand"))
 
 
+# --- lines drawn and removed by hand --------------------------------------------------------
+
+
+def curve_anchors(obj) -> list:
+    """A curve drawn by hand, as the anchors `table.draw` takes: each [point, left handle, right handle] in metres where the structure stands, to a hundredth of a millimetre."""
+    return [[list(a.co), list(a.handle_left), list(a.handle_right)] for a in _anchors(obj)]
+
+
+def new_line_id(s, like: str) -> str:
+    """A name for a line drawn by hand like another: <that line>.h<n>, the first free."""
+    known = structure.things(s)
+    return next(f"{like}.h{n}" for n in range(1, 10_000) if f"{like}.h{n}" not in known)
+
+
+def make_line(folder, obj, like: str, line_id: str | None = None, copies: bool = True, by: str = "hand") -> list:
+    """Make a curve drawn by hand a line like `like` (`table.draw`): its section, word and role, and its section faced as that line's. Where `like` is in a module and `copies` holds, it is drawn in that module and copied into every module of the same type. Gives back what was made; the curve is the hand's and is left for the caller to take away."""
+    s = table.read(folder)
+    lines = {m.id: m for m in s.lines}
+    if like not in lines:
+        raise table.TableError(f"pick a line's curve first: a curve drawn by hand is made a line like the line last picked, and {like or 'none'} is not a line of {s.name}")
+    module = lines[like].parent if copies else None
+    return table.draw(folder, line_id or new_line_id(s, like), like, curve_anchors(obj), module=module, by=by)
+
+
+class BOWER_OT_table_make_line(Operator):
+    """Make the picked curve, drawn or copied by hand, a line of the structure like the line last picked: its section, word and role, and its section faced as that line's"""
+
+    bl_idname, bl_label = "bower.table_make_line", "Make this curve a line"
+    like: StringProperty(name="Like", description="The line it is made like: the line last picked where empty")
+    line_id: StringProperty(name="Name", description="The new line's name: <like>.h<n> where empty")
+    copies: bpy.props.BoolProperty(name="Copy it into the other modules", description="Where the line it is like is in a module, draw it in that module and copy it into every module of the same type, so copies stay copies", default=True)
+
+    @classmethod
+    def poll(cls, context):
+        obj = context.view_layer.objects.active if context.view_layer else None
+        return _STATE["folder"] is not None and _STATE["s"] is not None and hand_curve(obj)
+
+    def execute(self, context):
+        obj = context.view_layer.objects.active
+        like = self.like.strip() or _STATE["last_line"]
+        if obj.mode != "OBJECT":
+            _leave_edit(obj)
+        result = _made_here(self, context, lambda: make_line(_STATE["folder"], obj, like, self.line_id.strip() or None, self.copies))
+        if result == {"FINISHED"}:
+            data = obj.data
+            bpy.data.objects.remove(obj, do_unlink=True)  # the hand's curve is now the line's own curve, drawn by the table
+            if data is not None and data.users == 0:
+                bpy.data.curves.remove(data)
+            made = next((e.get("line") for e in reversed(table.journal(_STATE["folder"])) if e.get("did") == "draw"), None)
+            curve = object_of(made) if made else None
+            if curve is not None:
+                for other in context.view_layer.objects:
+                    other.select_set(False)
+                curve.select_set(True)
+                context.view_layer.objects.active = curve
+        return result
+
+
+class BOWER_OT_table_remove_line(Operator):
+    """Take the picked line away. Refused, naming them, while anything hangs on it, unless taken with everything on it"""
+
+    bl_idname, bl_label = "bower.table_remove_line", "Remove this line"
+    take_with: bpy.props.BoolProperty(name="With everything on it", description="Take with it the cables, stems, bonds and stated joints on it and its copies in other modules; plants that climbed only it go too", default=False)
+
+    @classmethod
+    def poll(cls, context):
+        return _picked(context, "centreline") is not None
+
+    def execute(self, context):
+        line_id = _picked(context, "centreline")
+        obj = object_of(line_id)
+        if obj is not None and obj.mode != "OBJECT":
+            _leave_edit(obj)
+        try:
+            changed = table.remove(_STATE["folder"], line_id, take_with=self.take_with, by="hand")
+        except (table.TableError, ValueError) as error:
+            self.report({"WARNING"}, str(error))
+            _STATE["refused_remove"] = {"line": line_id, "words": str(error)}
+            return {"CANCELLED"}
+        _STATE["said"], _STATE["refused_remove"] = "", None
+        if _STATE["last_line"] == line_id:
+            _STATE["last_line"] = ""
+        _sync(context.scene)
+        _changed()
+        _redraw()
+        self.report({"INFO"}, "removed: " + ", ".join(changed))
+        return {"FINISHED"}
+
+
 # --- trees trained along the timber ---------------------------------------------------------
 
 
@@ -1155,7 +1578,7 @@ class BOWER_OT_table_train(Operator):
     bl_idname, bl_label = "bower.table_train", "Train a tree along this line"
     taxon: StringProperty(name="Taxon", description="The plant library's id for it, such as salix-alba. Nothing here checks it")
     bed: StringProperty(name="Bed", description="The bed it is planted in: filled in with the bed of the line's module, or the nearest")
-    side: EnumProperty(name="Face", description="Which face of the timber the stem lies on", items=[(side, side, f"On the {side} face") for side in structure.SIDES], default="depth+")
+    side: EnumProperty(name="Face", description="Which face of the timber the stem lies on, by the way it looks, with its name beside it", items=_face_items)
     gap_m: FloatProperty(name="Gap (m)", description="The clear gap between the face and the bark the day it goes in. As the stem thickens its bark stays there and its centre moves out", default=0.0, min=0.0, soft_max=0.2, precision=3, step=0.5)
     stock_diameter_mm: FloatProperty(name="Stock thickness (mm)", description="How thick the stem is when it goes in: a buying decision. Nought for not said", default=0.0, min=0.0, soft_max=150.0, precision=1)
     stock_length_m: FloatProperty(name="Stock length (m)", description="How long the stock is when it goes in. Nought for not said", default=0.0, min=0.0, soft_max=8.0, precision=2)
@@ -1308,6 +1731,7 @@ class BOWER_PT_table(Panel):
             for line in _lines(_STATE["said"], _fits(context, 34)):
                 box.label(text=line, icon="ERROR")
         self.draw_years(context, layout)
+        self.draw_paint_by(context, layout)
         self.draw_moves(context, layout.box())
         column = layout.column(align=True)
         for check in found["checks"]:
@@ -1329,7 +1753,7 @@ class BOWER_PT_table(Panel):
             box = layout.box()
             about = note["about"]
             row = box.row()
-            row.label(text=", ".join(about[:2]) + (f" and {len(about) - 2} more" if len(about) > 2 else ""), icon=ICON[note["says"]])
+            row.label(text=", ".join(about[:2]) + (f" and {len(about) - 2} more" if len(about) > 2 else "") + (": measured" if note.get("measure") else ""), icon="INFO" if note.get("measure") else ICON[note["says"]])  # a measure states and does not judge: never shown as fine
             if about or note.get("more"):
                 chosen = row.operator(BOWER_OT_table_show.bl_idname, text="", icon="RESTRICT_SELECT_OFF")
                 chosen.about, chosen.note = ",".join(about), note_key(note)
@@ -1342,11 +1766,29 @@ class BOWER_PT_table(Panel):
                 for sentence in more:
                     for n, line in enumerate(_lines(sentence, _fits(context, 34))):
                         inner.label(text=line, icon="RIGHTARROW_THIN" if n == 0 else "BLANK1")
+            rows = note.get("rows")
+            if isinstance(rows, list) and rows:
+                width = max(len(str(r)) for r in rows)
+                grid = box.grid_flow(row_major=True, columns=width, even_columns=True, even_rows=True, align=True)  # a fixed-width table (a calendar): one cell a letter
+                for r in rows:
+                    for ch in str(r).ljust(width):
+                        grid.label(text=ch if ch.strip() else " ")
             if note.get("guess"):
                 column.label(text="rests on a guess", icon="QUESTION")
+            place = note_place(note)
+            if place is not None:
+                there = column.operator(BOWER_OT_table_look_there.bl_idname, text="Look at it", icon="HIDE_OFF")
+                there.at, there.words = _point_text(place), note.get("text", "")[:120]
             for move in note["moves"]:
-                for n, line in enumerate(_lines(move["words"], _fits(context, 34))):
-                    column.label(text=line, icon="FORWARD" if n == 0 else "BLANK1")
+                lines = _lines(move["words"], _fits(context, 60 if move.get("n") else 34))
+                for n, line in enumerate(lines):
+                    if n == 0 and isinstance(move.get("n"), int):
+                        row = column.row(align=True)
+                        row.label(text=line, icon="FORWARD")
+                        took = row.operator(BOWER_OT_table_take.bl_idname, text=f"Take {move['n']}", icon="CHECKMARK")
+                        took.n, took.at, took.words = move["n"], _point_text(note_place(move) or place), move["words"][:200]
+                    else:
+                        column.label(text=line, icon="FORWARD" if n == 0 else "BLANK1")
         if _STATE["log"]:
             column = layout.column(align=True)
             column.label(text="Last changes")
@@ -1375,9 +1817,11 @@ class BOWER_PT_table(Panel):
             flow.operator(BOWER_OT_table_year.bl_idname, text=f"{p.get('name', p['id'])} ({p.get('year')})", depress=p["id"] == _STATE["year"]).phase = p["id"]
         if _STATE["sources"]:
             column = box.column(align=True)
+            members = _living(_STATE["s"])
             for member_id, words in _STATE["sources"].items():
                 d = _STATE["diameters"].get(member_id)
-                for n, line in enumerate(_lines(f"{member_id}" + (f", {d:g} mm" if d is not None else "") + f": {words}", _fits(context, 34))):
+                d = d if d is not None else (structure.stock_diameter_mm(_STATE["s"], members[member_id]) if member_id in members else None)  # drawn at its stock's where nothing says: the panel still says how thick it is drawn
+                for n, line in enumerate(_lines(f"{member_id}" + (f" drawn {d:g} mm" if d is not None else " drawn as a mark") + f": {words}", _fits(context, 34))):
                     column.label(text=line, icon=("QUESTION" if words == NOT_KNOWN_WORDS else "MOD_SKIN") if n == 0 else "BLANK1")
         if _STATE["unsized"]:
             members = _living(_STATE["s"])
@@ -1391,18 +1835,57 @@ class BOWER_PT_table(Panel):
                 column.label(text=line, icon="QUESTION" if n == 0 else "BLANK1")
 
     @staticmethod
+    def draw_paint_by(context, layout) -> None:
+        """What the timbers are painted by: what needs you (the default), everything, nothing, or one question at a time, by its words."""
+        mode = paint_mode(context.scene)
+        box = layout.box()
+        box.label(text="Paint by", icon="BRUSH_DATA")
+        row = box.row(align=True)
+        for key in ("needs", "all", "none"):
+            row.operator(BOWER_OT_table_paint_by.bl_idname, text=PAINT_WORDS[key], depress=mode == key).mode = key
+        column = box.column(align=True)
+        for key, words in paint_choices(_STATE["notes"]):
+            text = _lines(words, _fits(context, 30))
+            column.operator(BOWER_OT_table_paint_by.bl_idname, text=text[0] + (" ..." if len(text) > 1 else ""), depress=mode == key).mode = key
+
+    @staticmethod
     def draw_moves(context, box) -> None:
         """The hand's moves for what is picked."""
         column = box.column(align=True)
         stems = _picked_stems(context)
+        active = context.view_layer.objects.active if context.view_layer else None
+        refused = _STATE["refused_remove"]
+        if refused and refused["line"] in {m.id for m in _STATE["s"].lines}:
+            inner = box.column(align=True)
+            for n, line in enumerate(_lines(f"{refused['line']} was not removed: {refused['words'].split(': ', 1)[-1]}", _fits(context, 34))):
+                inner.label(text=line, icon="ERROR" if n == 0 else "BLANK1")
+            inner.operator(BOWER_OT_table_remove_line.bl_idname, text="Remove it with everything on it", icon="TRASH").take_with = True
+        if hand_curve(active):
+            like = _STATE["last_line"]
+            column.label(text=f"A curve drawn by hand: {active.name}", icon="CURVE_BEZCURVE")
+            if like:
+                column.operator(BOWER_OT_table_make_line.bl_idname, text=f"Make this curve a line like {like}", icon="ADD")
+            else:
+                for line in _lines("Pick a line's curve first: a curve drawn by hand is made a line like the line last picked.", _fits(context, 12)):
+                    column.label(text=line)
+            return
         if len(stems) == 2:
             column.label(text=f"Stems {stems[0]} and {stems[1]}", icon="MOD_SKIN")
             column.operator(BOWER_OT_table_bond.bl_idname, text="Bond them where they come closest", icon="LINKED")
         elif _picked(context, "centreline") is not None:
-            column.label(text=f"Line {_picked(context, 'centreline')}", icon="CURVE_BEZCURVE")
+            line_id = _picked(context, 'centreline')
+            column.label(text=f"Line {line_id}", icon="CURVE_BEZCURVE")
+            when = line_when(_STATE["s"], line_id)
+            if when:
+                year = next((p.get("name", p["id"]) for p in _phases(_STATE["s"]) if p["id"] == _STATE["year"]), _STATE["year"])
+                for n, line in enumerate(_lines(f"{line_id} is {when}" + (f": not there in {year}, drawn as a ghost" if absent(_STATE["s"], line_id) else ""), _fits(context, 34))):
+                    column.label(text=line, icon="GHOST_ENABLED" if n == 0 else "BLANK1")
             column.operator(BOWER_OT_table_string.bl_idname, text="String a cable along it", icon="ADD")
             column.operator(BOWER_OT_table_plant.bl_idname, text="Plant something to climb it", icon="OUTLINER_OB_POINTCLOUD")
             column.operator(BOWER_OT_table_train.bl_idname, text="Train a tree along it", icon="MOD_SKIN")
+            column.operator(BOWER_OT_table_remove_line.bl_idname, text="Remove this line", icon="X").take_with = False
+            for line in _lines("Draw or copy (Shift D) a curve by hand and pick it to make it a line like this one.", _fits(context, 12)):
+                column.label(text=line)
         elif _picked(context, "stem") is not None:
             member_id = _picked(context, "stem")
             d = _STATE["diameters"].get(member_id)
@@ -1427,7 +1910,7 @@ class BOWER_PT_table(Panel):
                 column.label(text=line)
 
 
-_CLASSES = (BOWER_OT_table_show, BOWER_OT_table_back, BOWER_OT_table_look, BOWER_OT_table_string, BOWER_OT_table_unstring, BOWER_OT_table_plant, BOWER_OT_table_unplant, BOWER_OT_table_train, BOWER_OT_table_untrain, BOWER_OT_table_bond, BOWER_OT_table_unbond, BOWER_OT_table_year, BOWER_OT_table_add_year, BOWER_PT_table)
+_CLASSES = (BOWER_OT_table_show, BOWER_OT_table_back, BOWER_OT_table_look, BOWER_OT_table_take, BOWER_OT_table_look_there, BOWER_OT_table_paint_by, BOWER_OT_table_string, BOWER_OT_table_unstring, BOWER_OT_table_plant, BOWER_OT_table_unplant, BOWER_OT_table_make_line, BOWER_OT_table_remove_line, BOWER_OT_table_train, BOWER_OT_table_untrain, BOWER_OT_table_bond, BOWER_OT_table_unbond, BOWER_OT_table_year, BOWER_OT_table_add_year, BOWER_PT_table)
 
 
 def unregister() -> None:
@@ -1436,8 +1919,9 @@ def unregister() -> None:
     for cls in reversed(_CLASSES):
         if hasattr(bpy.types, cls.__name__):
             bpy.utils.unregister_class(cls)
-    if hasattr(bpy.types.Scene, "bower_table_year"):
-        del bpy.types.Scene.bower_table_year
+    for name in ("bower_table_year", "bower_table_paint"):
+        if hasattr(bpy.types.Scene, name):
+            delattr(bpy.types.Scene, name)
     _stop_voices()
     _remove_overlay()
     _STATE["folder"] = None
@@ -1446,5 +1930,6 @@ def unregister() -> None:
 def register() -> None:
     unregister()
     bpy.types.Scene.bower_table_year = StringProperty(name="Year shown", description="The phase the table shows the stems at: empty for the first")
+    bpy.types.Scene.bower_table_paint = StringProperty(name="Paint by", description="What the timbers are painted by: needs, all, none, or one check's id", default="needs")
     for cls in _CLASSES:
         bpy.utils.register_class(cls)

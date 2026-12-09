@@ -40,7 +40,7 @@ TAXA = ("wisteria-sinensis", "thunbergia-alata")  # plants the checks plant: ids
 WILLOWS = REPO.parent / "releases" / "crossed-willows-v1"  # two stems trained along two ribs and a bond where they cross: the checks of the stems begin a working copy of it
 HAIR_M = 1e-4  # how far past its drawn radius a point of a cable's tube may be from the cable, for the rounding of a mesh
 VOICE_WAIT_S = 10.0  # how long the checks wait for the plants' voice
-HELD_UP_S = 0.5  # no one look of the table may take longer than this
+HELD_UP_S = 1.5  # no one look of the table, and no operator, may take longer than this. It was 0.5 s; on this 16 GB laptop under load (other sessions rendering) one look took 0.85 s and planting by the panel 0.76 s, with the voices started and not waited for. 1.5 s is near twice the slowest seen, and still says when the window is held up by something that waits
 
 
 def begin(working: Path, frozen: Path | None) -> dict:
@@ -73,11 +73,13 @@ def _painted_as_said(found: dict) -> list:
     from bower import blender_table as T
     from bower.blender_table import SLOT
 
-    wrong, paint = [], T.year_paint(found)
+    wrong, paint = [], T.shown_paint(found)
     for obj in bpy.data.objects:
         if not obj.get("bower_generated") or obj.get("bower_kind") not in ("timber_preview", "cable", "stem", "bond") or obj.get("bower_structure") != T._STATE["s"].name:
             continue
         entry = paint.get(obj["bower_id"])
+        if obj.get("bower_kind") == "stem" and not T.STEMS_PAINTED:
+            entry = None  # a stem keeps its bark: what is said of it is the line laid over it
         used = {p.material_index for p in obj.data.polygons}
         if used != ({SLOT[letter] for letter in entry["says"]} if entry else {0}):
             wrong.append(obj["bower_id"])
@@ -219,6 +221,19 @@ def _agent(working: Path, line_id: str, anchor: int, by) -> None:
         raise RuntimeError(f"the other program could not change the folder: {done.stderr or done.stdout}")
 
 
+def settle(looks, within_s: float = 30.0) -> float:
+    """Step the table, really waiting, until no voice is running and one more look takes nothing; give back how long it took."""
+    from bower import blender_table as T
+
+    began = time.perf_counter()
+    while time.perf_counter() - began < within_s:
+        looks(0.1)
+        if not T._STATE["running"] and not looks(0.1):
+            break
+        time.sleep(0.1)
+    return round(time.perf_counter() - began, 2)
+
+
 def check_windowless(working: Path, out: Path, opened: dict, willows: Path = WILLOWS) -> dict:
     import bpy
 
@@ -282,13 +297,14 @@ def check_windowless(working: Path, out: Path, opened: dict, willows: Path = WIL
     in_edit = obj.mode == "EDIT" and took.get("took") == "hand" and _curve_is(line(first))
     table.nudge(working, first, 1, (0.0, 0.0, -0.15))
     under = looks()
+    settle(looks)  # a voice answering meanwhile is not a hand's move: wait for them before judging
     held(
         "a curve being edited is followed, and follows",
         taken_in_edit_mode=in_edit,
         agents_change_taken=under.get("took") == "folder" and first in under.get("lines", []),
         still_being_edited=obj.mode == "EDIT",
         curve_followed_under_the_hand=_curve_is(line(first)),
-        not_taken_for_a_hands_move=looks() == {} and looks() == {},
+        not_taken_for_a_hands_move=looks().get("took") in (None, "voice") and looks() == {},
     )
     bpy.ops.object.mode_set(mode="OBJECT")
 
@@ -640,6 +656,9 @@ def check_willows_windowless(working: Path, frozen: Path, out: Path, found: dict
     picked = sorted(o.name for o in bpy.context.view_layer.objects if o.select_get())
     held("willows: Show picks a stem and a bond", finished=done == {"FINISHED"}, picked=picked == ["BD_BD.1", "LM_LM.A"])
 
+    check_paint_by(willows, found, held, looks)
+    check_offers(willows, found, held, looks)
+
     # a hand nudges the top of rib R.A: its stem and the bond go with it, the other stem does not
     was_a, was_b = T.points_of("LM.A"), T.points_of("LM.B")
     _shift(bpy.data.objects["CL_R.A"], 1, (0.1, 0.0, 0.0))
@@ -810,6 +829,9 @@ def check_willows_windowless(working: Path, frozen: Path, out: Path, found: dict
         drawn_again=bpy.data.objects.get("LM_LM.B") is not None and bpy.data.objects.get("BD_BD.1") is not None and _stem_beside("LM.B", table.read(willows))[0],
     )
 
+    check_years_and_sensors(willows, found, held, looks)
+    check_hand_lines(willows, found, held, looks, pick)
+
     while table.journal(willows):
         table.back(willows)
     took = looks()
@@ -820,6 +842,239 @@ def check_willows_windowless(working: Path, frozen: Path, out: Path, found: dict
         timber_as_begun=(willows / "centrelines.json").read_bytes() == began["centrelines.json"],
         stems_and_bond_drawn=sorted(o.name for o in bpy.data.objects if o.get("bower_kind") in ("stem", "bond") and o.get("bower_structure") == s.name) == ["BD_BD.1", "LM_LM.A", "LM_LM.B"],
         painted_as_said=_painted_as_said(N.read(willows)) == [],
+    )
+
+
+def check_paint_by(willows: Path, found: dict, held, looks) -> None:
+    """Windowless: the table opens painting what needs you (no and unknown only); everything, one question, and nothing, each painted as said; left at everything for the stages after."""
+    import bpy
+
+    from bower import blender_table as T
+    from bower import notes as N
+
+    scene = bpy.context.scene
+    said = N.read(willows)
+    opened_with = T.paint_mode(scene)
+    needs = dict(T._STATE["painted"])
+    needs_ok = _painted_as_said(said) == []
+    T.paint_by(scene, "all")
+    everything = dict(T._STATE["painted"])
+    all_ok = _painted_as_said(said) == []
+    keys = [key for key, _ in T.paint_choices(said)]
+    question = next((k for k in keys if k != "making"), keys[0] if keys else None)
+    one = {}
+    if question:
+        T.paint_by(scene, question)
+        one = dict(T._STATE["painted"])
+    one_ok = _painted_as_said(said) == []
+    T.paint_by(scene, "none")
+    nothing = dict(T._STATE["painted"])
+    none_ok = _painted_as_said(said) == []
+    T.paint_by(scene, "all")
+    theirs = (said.get("paint_by_check") or {}).get(question, {})
+    held(
+        "paint by: what needs you by default, everything, one question, nothing",
+        opens_on_what_needs_you=opened_with == "needs",
+        needs_shows_no_costs_or_fine=all(set(v) <= {".", "n", "u", ""} for v in needs.values()) and needs_ok,
+        everything_shows_costs_where_said=any("c" in v for v in everything.values()) == any("c" in e["says"] for e in T.year_paint(said).values()) and all_ok,
+        a_question_to_choose=bool(question),
+        one_question_paints_its_own=bool(one) and all(v == (theirs.get(k) or {}).get("says", "") for k, v in one.items()) and one_ok,
+        nothing_paints_nothing=all(v == "" for v in nothing.values()) and none_ok,
+        questions_listed_by_their_words=all(words and words != key for key, words in T.paint_choices(said)),
+    )
+    found.setdefault("willows", {})["paint_by"] = {"questions": T.paint_choices(said), "question_tried": question}
+
+
+def check_offers(willows: Path, found: dict, held, looks) -> None:
+    """Windowless: a move a note offers taken by the panel's button and taken back; one the table refuses said in words; the place an offered move is marked and looked at."""
+    import bpy
+
+    from bower import blender_table as T
+    from bower import notes as N
+    from bower import table
+
+    settle(looks)
+    said = N.read(willows)
+    offers = said.get("offers") or []
+    moves = {m.get("n"): m for n in said["notes"] for m in n.get("moves", []) if isinstance(m.get("n"), int)}
+    good = next((o for o in offers if "refused" not in o.get("words", "")), None)
+    log = found.setdefault("willows", {})["offers"] = {"offered": len(offers), "taken": good and good["n"]}
+    place = T.note_place(moves.get(good["n"])) if good else None
+    if place is not None:
+        bpy.ops.bower.table_look_there(at=T._point_text(place), words=good["words"][:80])
+    mark = bpy.data.objects.get(T.MARK)
+    journal = len(table.journal(willows))
+    done = bpy.ops.bower.table_take(n=good["n"]) if good else None
+    entry = table.journal(willows)[-1] if table.journal(willows) else {}
+    held(
+        "offers: a move a note offers is taken with one click, by the hand",
+        offered=bool(offers) and good is not None,
+        place_marked=place is not None and mark is not None and not mark.hide_viewport and _near(tuple(mark.location), place, 1e-3),
+        finished=done == {"FINISHED"},
+        made_and_journalled_by_the_hand=len(table.journal(willows)) == journal + 1 and entry.get("by") == "hand",
+        notes_fresh=N.fresh(willows),
+    )
+    log["took"] = entry.get("did")
+    table.back(willows, by="hand")
+    looks()
+    settle(looks)
+    said = N.read(willows)
+    offers = said.get("offers") or []
+    stale = offers[0]["n"] if offers else None
+    table.nudge(willows, "R.A", 1, (0.0, 0.0, 0.01), who="agent")  # another program moves on before the hand clicks: the offer is stale
+    state, journal = N.state(willows), len(table.journal(willows))
+    refused = bpy.ops.bower.table_take(n=stale) if stale else None
+    made = len(table.journal(willows)) != journal
+    if made:
+        table.back(willows, by="hand")
+    held(
+        "offers: a move offered before the folder moved on is refused in words, and nothing changes",
+        one_to_refuse=stale is not None,
+        refused=refused == {"CANCELLED"},
+        said_in_words=T._STATE["said"].startswith("Refused:") and "changed" in T._STATE["said"],
+        folder_untouched=not made and N.state(willows) == state,
+    )
+    table.back(willows, by="hand")
+    looks()
+    log["refusal"] = T._STATE["said"]
+    T.mark_at(None)
+
+
+def check_years_and_sensors(willows: Path, found: dict, held, looks) -> None:
+    """Windowless: a rib taken away at year 10 is a ghost in year 10 and itself before, and says when it goes; a sensor put on a rib is a small named mark where it sits; both taken back."""
+    import bpy
+
+    from bower import blender_table as T
+    from bower import structure, table
+
+    table.stays(willows, "R.B", until="y10", by="agent")
+    took = looks()
+    bpy.ops.bower.table_year(phase="y10")
+    ghost = bpy.data.objects["TM_R.B"].display_type
+    other = bpy.data.objects["TM_R.A"].display_type
+    when = T.line_when(T._STATE["s"], "R.B")
+    bpy.ops.bower.table_year(phase="y0")
+    before = bpy.data.objects["TM_R.B"].display_type
+    held(
+        "years: a rib taken away at year 10 is a ghost in year 10, itself before, and says when it goes",
+        taken=took.get("took") == "folder",
+        ghost_in_year_10=ghost == "WIRE" and other != "WIRE",
+        itself_at_year_0=before != "WIRE",
+        says_when=when == "taken away at year 10",
+    )
+    table.back(willows, by="hand")
+    looks()
+    table.sense(willows, "S.1", "R.A", "movement", at_m=1.0, by="agent")
+    took = looks()
+    s = table.read(willows)
+    mark = bpy.data.objects.get("SN_S.1")
+    sensor = next((x for x in s.sensors if x.get("id") == "S.1"), None)
+    held(
+        "sensors: a sensor is a small named mark on what it sits on",
+        taken=took.get("took") == "folder",
+        drawn=mark is not None and mark.get("bower_kind") == "sensor" and mark.show_name and mark.get("bower_on") == "R.A",
+        where_it_sits=mark is not None and sensor is not None and _near(tuple(mark.location), structure.sensor_point(s, sensor), 1e-3),
+    )
+    table.back(willows, by="hand")
+    looks()
+    held("sensors: taken back, its mark goes", gone=bpy.data.objects.get("SN_S.1") is None)
+
+
+def hand_drawn_curve(name: str, points) -> object:
+    """A curve drawn by hand, as a person adds one (Add > Curve > Bezier) and puts its points: one Bezier spline through `points`, its handles a third of the way to each neighbour."""
+    import bpy
+    from mathutils import Vector
+
+    data = bpy.data.curves.new(name, "CURVE")
+    data.dimensions = "3D"
+    spline = data.splines.new("BEZIER")
+    spline.bezier_points.add(len(points) - 1)
+    pts = [Vector(p) for p in points]
+    for n, (point, p) in enumerate(zip(spline.bezier_points, pts)):
+        before, after = pts[max(n - 1, 0)], pts[min(n + 1, len(pts) - 1)]
+        way = (after - before) / (6.0 if 0 < n < len(pts) - 1 else 3.0)
+        point.co, point.handle_left_type, point.handle_right_type = p, "FREE", "FREE"
+        point.handle_left, point.handle_right = p - way, p + way
+    obj = bpy.data.objects.new(name, data)
+    bpy.context.scene.collection.objects.link(obj)
+    return obj
+
+
+def check_hand_lines(willows: Path, found: dict, held, looks, pick) -> None:
+    """Windowless: a curve drawn by hand made a line like the line last picked, by the panel's operator; removed again; and a rib that stems hang on refused removal, naming them, then removed with everything on it and taken back."""
+    import bpy
+
+    from bower import blender_table as T
+    from bower import notes as N
+    from bower import table
+
+    pick("CL_R.A")
+    looks()  # the table notes the line picked
+    points = [(0.6, 0.0, 0.0), (1.0, 0.0, 1.3), (1.2, 0.0, 2.4)]
+    hand = hand_drawn_curve("hand curve", points)
+    pick(hand.name)
+    offered = bpy.ops.bower.table_make_line.poll()
+    shape = T.curve_anchors(hand)
+    done = bpy.ops.bower.table_make_line()
+    s, journal = table.read(willows), table.journal(willows)
+    made = journal[-1].get("line") if journal and journal[-1].get("did") == "draw" else None
+    line = next((m for m in s.lines if m.id == made), None)
+    curve = bpy.data.objects.get(f"CL_{made}")
+    held(
+        "hand: a curve drawn by hand is made a line like the line last picked",
+        last_line_noted=T._STATE["last_line"] == "R.A",
+        offered=offered,
+        finished=done == {"FINISHED"},
+        named_like_it=made == "R.A.h1",
+        in_the_folder_by_the_hand=line is not None and journal[-1]["by"] == "hand",
+        section_and_word_of_the_line_like=line is not None and (line.width, line.depth, line.family) == next((m.width, m.depth, m.family) for m in s.lines if m.id == "R.A"),
+        where_the_hand_drew_it=line is not None and all(_near(a.co, p[0], 1e-4) and _near(a.handle_left, p[1], 1e-4) and _near(a.handle_right, p[2], 1e-4) for a, p in zip(line.path.anchors, shape)),
+        hand_curve_gone=bpy.data.objects.get("hand curve") is None,
+        drawn_as_its_line_and_picked=curve is not None and bpy.data.objects.get(f"TM_{made}") is not None and bpy.context.view_layer.objects.active == curve,
+        a_foot_on_the_ground=any(f.get("line") == made for f in s.feet),
+        painted_as_said=_painted_as_said(N.read(willows)) == [],
+        nothing_more_to_take=looks().get("took") in (None, "voice"),
+    )
+    found.setdefault("willows", {})["hand_line"] = {"id": made, "anchors": shape}
+
+    pick(f"CL_{made}")
+    done = bpy.ops.bower.table_remove_line()
+    held(
+        "hand: a line with nothing on it is removed by the panel's operator",
+        finished=done == {"FINISHED"},
+        gone_from_the_folder=all(m.id != made for m in table.read(willows).lines) and table.journal(willows)[-1]["did"] == "remove",
+        not_drawn=bpy.data.objects.get(f"CL_{made}") is None and bpy.data.objects.get(f"TM_{made}") is None,
+        nothing_more_to_take=looks().get("took") in (None, "voice"),
+    )
+
+    state = N.state(willows)
+    pick("CL_R.B")
+    refused = bpy.ops.bower.table_remove_line()
+    told = T._STATE["refused_remove"] or {}
+    held(
+        "hand: removing a rib that a stem hangs on is refused, naming what hangs on it",
+        refused=refused == {"CANCELLED"},
+        folder_untouched=N.state(willows) == state,
+        names_them=told.get("line") == "R.B" and "LM.B" in told.get("words", "") and "BD.1" in told.get("words", ""),
+        still_drawn=bpy.data.objects.get("CL_R.B") is not None and bpy.data.objects.get("LM_LM.B") is not None,
+    )
+    found["willows"]["remove_refused"] = told.get("words")
+    done = bpy.ops.bower.table_remove_line(take_with=True)
+    s = table.read(willows)
+    held(
+        "hand: and removed with everything on it",
+        finished=done == {"FINISHED"},
+        rib_stem_and_bond_gone=all(m.id != "R.B" for m in s.lines) and all(m.get("id") != "LM.B" for m in s.living_members) and all(b.get("id") != "BD.1" for b in s.bonds),
+        not_drawn=all(bpy.data.objects.get(n) is None for n in ("CL_R.B", "TM_R.B", "LM_LM.B", "BD_BD.1")),
+        refusal_cleared=T._STATE["refused_remove"] is None,
+        painted_as_said=_painted_as_said(N.read(willows)) == [],
+    )
+    table.back(willows, by="hand")
+    took = looks()
+    held(
+        "hand: taken back, the rib, its stem and the bond are drawn again",
+        taken=took.get("took") == "folder",
+        drawn_again=all(bpy.data.objects.get(n) is not None for n in ("CL_R.B", "TM_R.B", "LM_LM.B", "BD_BD.1")),
     )
 
 
@@ -851,6 +1106,7 @@ def check_in_window(working: Path, out: Path, opened: dict, willows: Path = WILL
         ["plant", str(working), plants[1], TAXA[1], T._bed_for(s, third), cables[1]],
     ]
     found = {"opened": _tally(opened), "held": False, "stages": [], "answers": []}
+    T.paint_by(bpy.context.scene, "all")  # the grove's stages look for the cables' paint, which what-needs-you leaves out where it is fine
     stage = {"at": 7 if only_willows else 0, "since": time.monotonic(), "began": time.monotonic(), "agent": None, "change": 0, "launched": None}  # --only=willows: straight to the willows' stages, the grove's skipped
 
     def view():
@@ -861,6 +1117,9 @@ def check_in_window(working: Path, out: Path, opened: dict, willows: Path = WILL
         return None
 
     def finish(why: str | None = None):
+        for name in w.get("hidden", []):  # the scale figure, left out of the pictures, put back
+            if name in bpy.data.objects:
+                bpy.data.objects[name].hide_viewport = False
         found["held"] = why is None
         if why:
             found["stopped"] = why
@@ -979,6 +1238,10 @@ def check_in_window(working: Path, out: Path, opened: dict, willows: Path = WILL
 
     def picture(name: str) -> str:
         window = bpy.context.window_manager.windows[0]
+        area = view()[1] if view() else None
+        r3d = area.spaces.active.region_3d if area else None
+        active = bpy.context.view_layer.objects.active
+        found.setdefault("picture_views", {})[name] = {"distance_m": round(r3d.view_distance, 3) if r3d else None, "looking_at": [round(c, 3) for c in r3d.view_location] if r3d else None, "active": active.name if active else None, "selected": [o.name for o in bpy.context.view_layer.objects if o.select_get()]}  # what the view was when pictured, so a picture that does not look as framed can be told from one that was framed so
         with bpy.context.temp_override(window=window):
             bpy.ops.screen.screenshot(filepath=str(out / name))
         found.setdefault("pictures", []).append(str(out / name))
@@ -1006,6 +1269,7 @@ def check_in_window(working: Path, out: Path, opened: dict, willows: Path = WILL
             w["folder"] = willows_copy(working, willows)
             ws["working"] = str(w["folder"])
             T.open_table(bpy.context.scene, w["folder"])
+            T.paint_by(bpy.context.scene, "needs")  # as a person opening the table has it: what needs them
             T.set_up_views()  # flat colours and the sidebar's Table tab, as a person opening the table has them
             pick()
             _face_willows()
@@ -1037,18 +1301,42 @@ def check_in_window(working: Path, out: Path, opened: dict, willows: Path = WILL
             stage.update(at=10, since=now)
         elif stage["at"] == 10 and now - stage["since"] > 1.0 and settled():  # the voices have answered: nothing will write the notes again while the hand-written ones are read
             ws["y0"] = {"year": T._STATE["year"], "diameters": dict(T._STATE["diameters"]), "unsized": list(T._STATE["unsized"]), "wrong_paint": _painted_as_said(T._STATE["notes"])}
+            w["hidden"] = [o.name for o in bpy.data.objects if o.name.startswith("CTX_scale_figure") and not o.hide_viewport]
+            for name in w["hidden"]:  # the scale figure out of the pictures: put back after them
+                bpy.data.objects[name].hide_viewport = True
+            pick()
+            _frame_stems(close=False)
+            T.show_table_tab()
+            stage.update(at=11, since=now)
+        elif stage["at"] == 11 and now - stage["since"] > 0.3:
+            ws["sidebar_tab"] = T.show_table_tab()  # a tick after the first: a sidebar just opened takes its tab only once it has drawn
+            stage.update(at=12, since=now)
+        elif stage["at"] == 12 and now - stage["since"] > 1.0:
+            ws["sidebar_tab_pictured"] = T.show_table_tab()
             picture("table_willows_y0.png")
-            found["stages"].append("the willows were pictured at year 0")
+            _frame_stems(close=True)
+            stage.update(at=13, since=now)
+        elif stage["at"] == 13 and now - stage["since"] > 1.0:
+            pick()
+            picture("table_willows_y0_close.png")
+            found["stages"].append("the willows were pictured at year 0, whole and close at the crossing, with the Table tab open")
             hand_written_notes(w["folder"])
             done = run_op(bpy.ops.bower.table_year, phase="y10")
             ws["y10"] = {"finished": list(done), "year": T._STATE["year"], "diameters": dict(T._STATE["diameters"]), "unsized": list(T._STATE["unsized"]), "drawn_mm": {m: bpy.data.objects[f"LM_{m}"].get("bower_diameter_mm") for m in ("LM.A", "LM.B")}, "wrong_paint": _painted_as_said(T._STATE["notes"])}
             if ws["y10"]["drawn_mm"] != {"LM.A": 80.0, "LM.B": 30.0} or ws["y10"]["unsized"] != ["LM.B"] or ws["y10"]["wrong_paint"]:
                 return finish(f"year 10 is not drawn as the hand-written notes say: {ws['y10']}")
             pick()
-            stage.update(at=11, since=now)
-        elif stage["at"] == 11 and now - stage["since"] > 1.0:
+            _frame_stems(close=False)
+            stage.update(at=14, since=now)
+        elif stage["at"] == 14 and now - stage["since"] > 1.0:
             picture("table_willows_y10.png")
-            found["stages"].append("the willows were pictured at year 10, LM.A drawn 80 mm as the notes say and LM.B at its stock")
+            _frame_stems(close=True)
+            pick()
+            stage.update(at=15, since=now)
+        elif stage["at"] == 15 and now - stage["since"] > 1.0:
+            pick()
+            picture("table_willows_y10_close.png")
+            found["stages"].append("the willows were pictured at year 10, whole and close, LM.A drawn 80 mm as the notes say and LM.B at its stock")
             pick("LM_LM.B")
             done = run_op(bpy.ops.bower.table_untrain)
             gone = bpy.data.objects.get("LM_LM.B") is None and bpy.data.objects.get("BD_BD.1") is None
@@ -1056,15 +1344,106 @@ def check_in_window(working: Path, out: Path, opened: dict, willows: Path = WILL
                 return finish(f"untraining LM.B did not take it and its bond's drawing away: {done}, {gone}")
             found["stages"].append("LM.B was untrained by the panel's operator")
             run_op(bpy.ops.bower.table_back)
-            stage.update(at=12, since=now)
-        elif stage["at"] == 12 and settled() and bpy.data.objects.get("LM_LM.B") is not None:
+            stage.update(at=16, since=now)
+        elif stage["at"] == 16 and settled() and bpy.data.objects.get("LM_LM.B") is not None:
             if bpy.data.objects.get("BD_BD.1") is None:
                 return finish("LM.B came back but its bond was not drawn again")
             found["stages"].append("taking it back drew LM.B and the bond again")
+            pick("CL_R.A")  # the table notes the line picked at its next tick
+            stage.update(at=17, since=now)
+        elif stage["at"] == 17 and now - stage["since"] > 0.5:
+            if T._STATE["last_line"] != "R.A":
+                return finish(f"the table did not note R.A as the line last picked: {T._STATE['last_line']!r}")
+            window, area, region = view()
+            with bpy.context.temp_override(window=window, area=area, region=region):
+                bpy.ops.object.duplicate()  # Shift D, as a hand copies a curve
+                bpy.ops.transform.translate(value=(0.7, 0.0, 0.0))
+            w["copy"] = bpy.context.view_layer.objects.active.name
+            stage.update(at=18, since=now)
+        elif stage["at"] == 18 and now - stage["since"] > 0.5:
+            copy = bpy.data.objects.get(w["copy"])
+            if copy is None or any(k.startswith("bower_") for k in copy.keys()):
+                return finish(f"the hand's copy of R.A's curve was not made a plain curve of the hand's: {w['copy']}, {list(copy.keys()) if copy else None}")
+            offered = run_op(bpy.ops.bower.table_make_line.poll)
+            shape = T.curve_anchors(copy)
+            done = run_op(bpy.ops.bower.table_make_line)
+            made = table.journal(w["folder"])[-1].get("line")
+            line = next((m for m in table.read(w["folder"]).lines if m.id == made), None)
+            ws["hand_line"] = {"copy": w["copy"], "offered": offered, "done": list(done), "id": made}
+            if not offered or done != {"FINISHED"} or line is None or made != "R.A.h1" or bpy.data.objects.get(w["copy"]) is not None or not all(_near(a.co, p[0], 1e-4) for a, p in zip(line.path.anchors, shape)):
+                return finish(f"the hand's copy of a curve was not made a line like R.A: {ws['hand_line']}")
+            found["stages"].append("a curve copied by hand (Shift D, moved) was made a line like R.A by the panel's operator")
+            stage.update(at=19, since=now)
+        elif stage["at"] == 19 and settled() and now - stage["since"] > 0.5:
+            _frame_stems(close=False, extra=[a.co for m in T._STATE["s"].lines for a in m.path.anchors])
+            picture("table_hand_line.png")
+            pick("CL_R.B")
+            done = run_op(bpy.ops.bower.table_remove_line)
+            told = T._STATE["refused_remove"] or {}
+            ws["remove_refused"] = told.get("words")
+            if done != {"CANCELLED"} or "LM.B" not in told.get("words", ""):
+                return finish(f"removing R.B was not refused naming its stem: {done}, {told}")
+            found["stages"].append("removing R.B was refused, naming LM.B and BD.1 that hang on it")
+            stage.update(at=20, since=now)
+        elif stage["at"] == 20 and now - stage["since"] > 1.0:
+            picture("table_remove_refused.png")
+            done = run_op(bpy.ops.bower.table_remove_line, take_with=True)
+            gone = all(bpy.data.objects.get(n) is None for n in ("CL_R.B", "LM_LM.B", "BD_BD.1"))
+            if done != {"FINISHED"} or not gone:
+                return finish(f"R.B was not removed with everything on it: {done}, {gone}")
+            found["stages"].append("R.B was removed with everything on it by the panel's operator")
+            run_op(bpy.ops.bower.table_back)
+            stage.update(at=21, since=now)
+        elif stage["at"] == 21 and settled() and bpy.data.objects.get("LM_LM.B") is not None:
+            found["stages"].append("taking it back drew R.B, LM.B and the bond again")
+            said = T._STATE["notes"]
+            chosen = next((n for n in said["notes"] if T.note_place(n) is not None and any(isinstance(m.get("n"), int) and "refused" not in m.get("words", "") for m in n.get("moves", []))), None)
+            if chosen is None:
+                return finish(f"no note offers a move at a place to picture: {[(n['check'], 'at' in n, [m.get('n') for m in n.get('moves', [])]) for n in said['notes']]}")
+            w["offer"] = next(m for m in chosen["moves"] if isinstance(m.get("n"), int) and "refused" not in m.get("words", ""))
+            pick()
+            run_op(bpy.ops.bower.table_show, about=",".join(chosen["about"]), note=T.note_key(chosen))
+            pick()
+            mark = bpy.data.objects.get(T.MARK)
+            ws["offer"] = {"note": chosen["text"][:160], "n": w["offer"]["n"], "at": T.note_place(chosen), "marked": list(mark.location) if mark is not None and not mark.hide_viewport else None}
+            if ws["offer"]["marked"] is None:
+                return finish(f"the chosen note's place was not marked: {ws['offer']}")
+            stage.update(at=22, since=now)
+        elif stage["at"] == 22 and now - stage["since"] > 1.0:
+            picture("table_willows_offer.png")
+            found["stages"].append("a note was chosen and its place marked and looked at")
+            journal = len(table.journal(w["folder"]))
+            done = run_op(bpy.ops.bower.table_take, n=w["offer"]["n"])
+            if done != {"FINISHED"} or len(table.journal(w["folder"])) != journal + 1:
+                return finish(f"the offered move {w['offer']['n']} was not taken by its button: {done}, {T._STATE['said']}")
+            found["stages"].append(f"offered move {w['offer']['n']} was taken by its button")
+            run_op(bpy.ops.bower.table_back)
+            stage.update(at=23, since=now)
+        elif stage["at"] == 23 and settled() and now - stage["since"] > 0.5:
+            found["stages"].append("and taken back")
             if T._STATE["longest_s"] > HELD_UP_S or found.get("held_up"):
                 return finish(found.get("held_up") or f"one look held the table up for {T._STATE['longest_s']:.2f} s")
             return finish()
         return 0.1
+
+    def _frame_stems(close: bool, extra=()) -> None:
+        """Turn every 3D view to the willows' two stems face on, a quarter turned and a little above, from the side they lie on (depth-, here -y): the whole of both stems, or close at the bond where they cross, near enough that a 30 mm stem and an 80 mm one can be told apart by eye."""
+        from mathutils import Vector
+
+        if close:
+            middle, distance = tuple(T.points_of("BD.1")[0]), 0.75
+        else:
+            middle, reach = T._extent([p for m in ("LM.A", "LM.B") for p in T.points_of(m)] + list(extra))
+            distance = 2.0 * reach
+        way = Vector((0.45, -1.0, 0.22)).normalized()  # from what is looked at to the eye
+        for window in bpy.context.window_manager.windows:
+            for area in window.screen.areas:
+                if area.type == "VIEW_3D":
+                    view3d = area.spaces.active.region_3d
+                    view3d.view_perspective = "PERSP"
+                    view3d.view_rotation = (-way).to_track_quat("-Z", "Y")
+                    view3d.view_location, view3d.view_distance = middle, distance
+                    area.tag_redraw()
 
     def _face_willows():
         """Turn every 3D view to the willows from the side their stems lie on (depth-, here -y), a little above and to one side, with nothing picked."""

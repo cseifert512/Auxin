@@ -4,7 +4,7 @@ Everything drawn comes from the structure: its lines as timbers, each with the c
 swept along, its cables as thin tubes where the timber holds them, its plants as named
 markers at their beds, the stems trained along its timber as tubes lying on their faces
 (LM_<id>, as thick as the caller says for the year shown, the stock's thickness where it says
-nothing), each bond as a band round where its two stems meet (BD_<id>), its places and beds as plain blocks, its feet as markers, the ground
+nothing), each bond as a band round where its two stems meet (BD_<id>), each sensor as a small named mark (SN_<id>), its places and beds as plain blocks, its feet as markers, the ground
 and the figure it is dressed with, and one camera for each view. Nothing about any one form is known
 here, so a form drawn by hand, by an agent or by a generator is drawn the same way.
 
@@ -24,8 +24,9 @@ from . import structure
 from .structure import COLOURED, Structure, StructureError, cable_points, home, stem_points, stock_diameter_mm
 
 SAMPLING = {"curve_resolution_u": 16, "mesh_station_spacing_m": 0.04, "export_station_spacing_m": 0.1}
-PLAIN = {"place": (0.60, 0.43, 0.25), "bed": (0.22, 0.17, 0.13), "cable": (0.44, 0.46, 0.49), "stem": (0.40, 0.36, 0.20), "bond": (0.93, 0.90, 0.80)}  # where the structure's dressing gives no colour: the cable a steel grey, a stem an olive bark, a bond a pale tie
-PLACES, BEDS, FEET, CABLES, PLANTS, STEMS, BONDS = "55_PLACES", "50_BEDS", "56_FEET", "57_CABLES", "58_PLANTS", "59_STEMS", "59_BONDS"
+PLAIN = {"place": (0.60, 0.43, 0.25), "bed": (0.22, 0.17, 0.13), "cable": (0.44, 0.46, 0.49), "stem": (0.24, 0.27, 0.16), "bond": (0.93, 0.90, 0.80)}  # where the structure's dressing gives no colour: the cable a steel grey, a stem a dark grey-green bark (darker than the tan timber and than every colour the checks paint, so a stem reads against its rib), a bond a pale tie
+PLACES, BEDS, FEET, CABLES, PLANTS, STEMS, BONDS, SENSORS = "55_PLACES", "50_BEDS", "56_FEET", "57_CABLES", "58_PLANTS", "59_STEMS", "59_BONDS", "59_SENSORS"
+SENSOR_MARK = {"radius_m": 0.035, "colour": (0.10, 0.45, 0.80)}  # a sensor is a small blue stone on what it sits on, named: a mark, not its size
 CABLE_SIDES = 8  # a cable's tube is this many sided
 STEM_SIDES = 16  # a stem's tube is this many sided: it is thick enough to be seen round
 STEM_UNSIZED_MM = 4.0  # a stem nothing says the thickness of (no stock diameter, no note for the year) is drawn this thin along the line its bark is tied on, and says so (`bower_drawn_diameter_mm`): a mark, not a thickness
@@ -123,6 +124,7 @@ def draw(scene, s: Structure, sampling: dict = SAMPLING, checks: bool = True, ca
     built = {draw_plant(scene, s, plant_id, at, homes).name for plant_id, at in plant_places(s).items()}
     bs._remove_stale(built, bower_kind="plant", bower_structure=s.name)
     draw_stems_and_bonds(scene, s, stems, homes, sampling["mesh_station_spacing_m"])
+    draw_sensors(scene, s, homes)
 
     if s.dressing:
         bs.build_context(scene, {"context": s.dressing})
@@ -355,6 +357,34 @@ def draw_stems_and_bonds(scene, s: Structure, diameters: dict | None = None, hom
     bonds = {b["id"]: b for b in s.bonds if isinstance(b, dict) and isinstance(b.get("id"), str)}
     built = {draw_bond(scene, s, bonds[bond_id], place, homes).name for bond_id, place in bond_places(s, diameters).items()}
     bs._remove_stale(built, bower_kind="bond", bower_structure=s.name)
+
+
+def draw_sensors(scene, s: Structure, homes: dict | None = None) -> list:
+    """Draw each sensor (SN_<id>) as a small named mark where it sits (`structure.sensor_point`), take away those an earlier drawing left, and give back the names drawn. A sensor that does not hold together is not drawn."""
+    homes = home(s) if homes is None else homes
+    built = []
+    for sensor in getattr(s, "sensors", []) or []:
+        if not isinstance(sensor, dict) or not isinstance(sensor.get("id"), str):
+            continue
+        try:
+            point = structure.sensor_point(s, sensor)
+        except (StructureError, KeyError, TypeError, ValueError, StopIteration):
+            continue
+        mesh = bpy.data.meshes.new(f"{sensor['id']}.sensor")
+        bm = bmesh.new()
+        bmesh.ops.create_icosphere(bm, subdivisions=1, radius=SENSOR_MARK["radius_m"])
+        bm.to_mesh(mesh)
+        bm.free()
+        material = bs._material("sensor")
+        material.diffuse_color = (*SENSOR_MARK["colour"], 1.0)
+        mesh.materials.append(material)
+        tags = {"bower_kind": "sensor", "bower_id": sensor["id"], "bower_structure": s.name, "bower_module": homes[sensor["id"]]["id"] if sensor["id"] in homes else "", "bower_on": str(sensor.get("on", "")), "bower_reads": str(sensor.get("reads", ""))}
+        obj = bs._place(f"SN_{sensor['id']}", mesh, bs._collection(scene, SENSORS), tags)
+        obj.location = point
+        obj.show_name, obj.show_in_front = True, True
+        built.append(obj.name)
+    bs._remove_stale(set(built), bower_kind="sensor", bower_structure=s.name)
+    return built
 
 
 def colour(s: Structure) -> None:
