@@ -576,6 +576,16 @@ Two kinds of check answer. The checks here ask:
   join, tip and foot of a trained stem, by its height above the ground, against the heights
   a person tends from the ground, from steps and from a tower or lift. It offers the `train`
   and `bond` commands that would bring a place lower. The heights are stand-in guesses.
+- **Can each module travel to site on a lorry** (`bower/travel.py`, run by itself with
+  `python -m bower.travel <folder>`; not yet joined into `look`): the smallest box each
+  piece lies in, turned any way it could be laid, and its weight, against a lorry bed, the
+  widths and lengths at which a load must be notified, and a lift. A piece is only what the
+  structure says is held together: timbers that meet with nothing stated between them are
+  not taken to be held, so the answer is unknown, with the figure for the module assembled
+  whole and for its largest loose timber both given. It never says fine. Its book
+  (`book/travel.json`) has two figures read from National Highways' page on abnormal loads
+  and one from the Construction and Use regulations; the rest are labelled guesses, and no
+  height limit was found in what was read.
 
 Their figures are in `book/` (`making.json`, `care.json`, and `standing.json` for the
 standing sieve below), each with where it comes from and whether that source was read; a

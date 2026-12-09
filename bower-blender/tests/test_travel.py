@@ -1,0 +1,144 @@
+"""Can each module travel (bower/travel.py)? No Blender needed: python tests/test_travel.py
+
+The book figures here are made up for the tests (book/ is not in git). The last test reads
+../releases/trial-grove-stop1, which is ignored by git and passed over where it is absent.
+"""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO))
+
+from bower import book as books  # noqa: E402
+from bower import travel  # noqa: E402
+from bower.centreline import Anchor, BezierPath  # noqa: E402
+from bower.member import Member  # noqa: E402
+from bower.structure import Structure  # noqa: E402
+
+MADE_UP = "made up for a test"
+FIGURES = {
+    "lorry.bed_length_m": 13.6, "lorry.bed_width_m": 2.45, "lorry.load_height_m": 2.6, "lorry.payload_kg": 24000,
+    "load.notice_width_m": 2.9, "load.notice_length_m": 18.65, "load.escort_width_m": 3.5,
+    "load.largest_width_m": 5.0, "load.largest_length_m": 27.4, "road.bridge_clearance_m": 4.6, "lowloader.deck_height_m": 0.6,
+    "timber.density_kg_m3": 500,
+    "crane.lorry_lift_kg": 1000, "crane.lorry_reach_m": 8, "crane.site_lift_kg": 1500, "crane.site_reach_m": 15,
+}
+SIDE = 0.1
+
+
+def a_book(**changed):
+    figures = {f: {"value": v, "unit": "a test's", "status": "guess", "source": MADE_UP, "read": False} for f, v in {**FIGURES, **changed}.items()}
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "travel.json"
+        path.write_text(json.dumps({"schema": books.SCHEMA, "name": "a test's travel", "figures": figures}), encoding="utf-8")
+        return travel.book(path)
+
+
+def straight(name, a, b, depth_axis=(0.0, 0.0, 1.0)):
+    third = tuple((q - p) / 3.0 for p, q in zip(a, b))
+    anchors = (Anchor(tuple(a), tuple(p - t for p, t in zip(a, third)), tuple(p + t for p, t in zip(a, third)), depth_axis),
+               Anchor(tuple(b), tuple(p - t for p, t in zip(b, third)), tuple(p + t for p, t in zip(b, third)), depth_axis))
+    return Member(name, "primary", SIDE, SIDE, BezierPath(anchors))
+
+
+def frame(size: float, prefix: str = "F", at=(0.0, 0.0)) -> list:
+    """A flat square frame of four timbers lying on the ground, each running a section past the corner so that they meet."""
+    x, y, e = at[0], at[1], SIDE / 2.0
+    corners = [(x - e, y, 0.05), (x + size + e, y, 0.05)], [(x + size, y - e, 0.05), (x + size, y + size + e, 0.05)], [(x + size + e, y + size, 0.05), (x - e, y + size, 0.05)], [(x, y + size + e, 0.05), (x, y - e, 0.05)]
+    return [straight(f"{prefix}{k}", a, b, (0.0, 0.0, 1.0) if k % 2 == 0 else (0.0, 0.0, 1.0)) for k, (a, b) in enumerate(corners)]
+
+
+def held(lines: list, what: str) -> list:
+    """Meetings stated at a frame's four corners, each `what`."""
+    return [{"id": f"MT.{k}", "joins": [{"line": lines[k].id, "at_m": lines[k].path.length - SIDE / 2.0}, {"line": lines[(k + 1) % 4].id, "at_m": SIDE / 2.0}], "what": what} for k in range(4)]
+
+
+def stated(lines: list, what: str = "lap", **more) -> Structure:
+    s = Structure("frame", lines, **more)
+    s.meetings = held(lines, what) if len(lines) == 4 else [m for k in range(0, len(lines), 4) for m in held(lines[k:k + 4], what)]
+    return s
+
+
+def test_with_no_book_it_says_the_box_and_unknown():
+    s = Structure("post", [straight("P", (0.0, 0.0, 0.0), (0.0, 0.0, 6.0), (1.0, 0.0, 0.0))])
+    checks, notes, paint = travel.check(s, None)
+    (note,) = notes
+    assert note["says"] == "unknown" and paint == {} and checks[0]["book"] is None
+    assert "no modules" in note["text"] and "without the book" in note["text"]
+    assert abs(note["figures"]["whole"]["box_m"][0] - 6.0) < 1e-3
+
+
+def test_a_tall_post_travels_lying_down_on_one_lorry():
+    s = Structure("post", [straight("P", (0.0, 0.0, 0.0), (0.0, 0.0, 6.0), (1.0, 0.0, 0.0))])
+    (note,) = travel.check(s, a_book())[1]
+    assert note["says"] == "costs" and "lying on its side" in note["text"] and "one standard lorry" in note["text"] and "one piece" in note["text"]
+    l, w, h = note["figures"]["whole"]["box_m"]
+    assert abs(l - 6.0) < 1e-3 and abs(w - SIDE) < 1e-3 and abs(h - SIDE) < 1e-3
+    assert abs(note["figures"]["whole"]["kg"] - 6.0 * SIDE * SIDE * 500) < 0.1 and note["figures"]["whole"]["to_a_load"] == 2 * 24
+
+
+def test_a_frame_wider_than_the_bed_goes_as_a_wide_or_high_load():
+    (note,) = travel.check(stated(frame(3.2)), a_book())[1]
+    assert note["says"] == "costs" and "wide, long or high load" in note["text"]
+
+
+def test_a_frame_too_big_for_any_lorry_says_no_and_what_is_over():
+    (note,) = travel.check(stated(frame(7.0)), a_book())[1]  # glued at its corners: one piece
+    assert note["says"] == "no" and "fits no lorry in the book" in note["text"] and "over the" in note["text"]
+
+
+def test_timbers_that_meet_with_nothing_stated_are_not_taken_to_be_one_piece():
+    (note,) = travel.check(Structure("frame", frame(7.0)), a_book())[1]
+    assert note["says"] == "unknown" and "nothing says how its 4 timbers are held" in note["text"]
+    assert "Assembled whole in the workshop" in note["text"] and "Loose, its largest timber" in note["text"] and len(note["figures"]["unsaid"]) == 4
+
+
+def test_opening_stated_bolted_meetings_says_whether_the_pieces_fit():
+    (note,) = travel.check(stated(frame(7.0), "bolted"), a_book())[1]
+    assert note["says"] == "costs" and "opened for the road, it travels as 4 pieces" in note["text"], note["text"]
+    (note,) = travel.check(stated(frame(7.0), "lap"), a_book())[1]  # glued laps stay together
+    assert note["says"] == "no" and "opened" not in note["text"]
+
+
+def test_modules_of_one_type_are_told_once():
+    lines = frame(1.0, "A") + frame(1.0, "B", at=(3.0, 0.0))
+    modules = [{"id": m, "type": "square", "origin_m": [x, 0.0, 0.0], "members": [f"{m}{k}" for k in range(4)]} for m, x in (("A", 0.0), ("B", 3.0))]
+    checks, notes, _ = travel.check(stated(lines, modules=modules), a_book())
+    (note,) = notes
+    assert note["about"] == ["A", "B"] and note["text"].startswith("A and B travel alike") and checks[0]["modules"]["costs"] == 2
+
+
+def test_it_never_says_fine():
+    for s in (Structure("post", [straight("P", (0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0))]), Structure("frame", frame(1.0)), stated(frame(1.0))):
+        assert all(n["says"] != "fine" for n in travel.check(s, a_book())[1])
+
+
+def test_the_grove_is_measured_quickly():
+    """Guards against the search becoming ten times slower, not against a busy machine: the best of three, against a generous limit."""
+    from bower import structure
+
+    folder = REPO.parent / "releases" / "trial-grove-stop1"
+    if not folder.exists():
+        print(f"    passed over: no {folder.name} on this machine")
+        return
+    s = structure.read(folder)
+    took = []
+    for _ in range(3):
+        began = time.perf_counter()
+        _, notes, _ = travel.check(s, a_book())
+        took.append(time.perf_counter() - began)
+    print(f"    {len(notes)} note(s) in {min(took):.3f} s at best of three")
+    assert min(took) < 3.0 and [(n["about"], n["says"]) for n in notes] == [(["A", "B"], "unknown")]  # nothing says how a module's blades are held
+
+
+if __name__ == "__main__":
+    tests = [fn for name, fn in sorted(globals().items()) if name.startswith("test_")]
+    for fn in tests:
+        fn()
+        print(f"ok  {fn.__name__}")
+    print(f"{len(tests)} passed")

@@ -1,0 +1,517 @@
+"""Can each module travel? Made in a workshop, taken to site on a lorry: what that takes, module by module.
+
+The unit of travel is a module: all its lines' solids, each line its rectangular section swept
+along its curve and turned as its facing says (the solids bower/meetings.py measures). Where a
+structure has no modules the whole of it is one unit, and the note says so; lines in no module
+of a structure that has modules travel together as one more unit.
+
+For each unit:
+
+    box      the smallest box found that it fits in, turned any way it could be laid on a lorry
+             (a module standing six metres tall travels lying down). The search turns it through
+             many ways up, and for each finds the box flat against an edge of its outline seen
+             from above; it is a search, not a proof that nothing smaller exists. Each line is
+             sampled every SAMPLE_M along its length, so a bend bulging between two samples is
+             missed by a few millimetres at most
+    way up   which way it travels: as it stands, on its side (and which side up), or tilted;
+             and which lines it rests on
+    weight   its timber's volume (each line's section times its length, laps not taken off)
+             times the density in the book
+
+What travels as one piece is only what the structure says is held together: lines joined by a
+stated meeting (bower/structure.py `meetings`: a lap or splice stays shut on the road; a bolted or
+bound one holds too, unless opened for travel). Timbers found to touch, cross or run together, or
+drawn to one node at their ends, with nothing stated between them are not taken to be held, and
+then the answer is unknown: the whole module is given only as a figure for someone who means to
+assemble it in the workshop, and the largest timber loose beside it (curved timbers nest: how
+many go to a load is not worked out). Otherwise each module is told as the pieces its stated
+meetings make, shut; then, where one of those fits no lorry, with the bolted and bound ones
+opened. `no` is kept for a single piece that fits nothing in the book.
+
+`check(s, book)` sets each piece against book/travel.json:
+
+    fits a standard lorry bed                       costs: one standard lorry, laid as said,
+                                                    and how many to a load
+    over the bed, within the largest load the book
+    allows                                          costs: a wide, long or high load, and the
+                                                    notice, escort or low-loader it needs
+    over the largest load, or heavier than a lorry
+    carries                                         no: which dimension is over and by how much,
+                                                    and, where the structure states its meetings,
+                                                    whether opening the bolted and bound ones
+                                                    splits it into pieces that each fit
+    no book, or a figure missing                    unknown
+
+Never fine: travel on a real road with a real haulier is not this check's to promise. One note
+for each type of module, naming the modules of that type that travel alike. Nothing is painted.
+
+Pure Python (no bpy).
+
+    python -m bower.travel <structure folder>     says how each module would travel
+"""
+from __future__ import annotations
+
+import math
+import sys
+from pathlib import Path
+
+from . import notes as N
+from . import structure
+from .book import Book, BookError, read as read_book
+from .structure import Structure, StructureError
+
+CHECK = "make.travel"
+ASKS = "Can each module travel to site on a lorry, and what does it take?"
+BOOK_FILE = Path(__file__).resolve().parents[1] / "book" / "travel.json"
+FIGURES = (
+    "lorry.bed_length_m", "lorry.bed_width_m", "lorry.load_height_m", "lorry.payload_kg",
+    "load.notice_width_m", "load.notice_length_m", "load.escort_width_m",
+    "load.largest_width_m", "load.largest_length_m", "road.bridge_clearance_m", "lowloader.deck_height_m",
+    "timber.density_kg_m3",
+    "crane.lorry_lift_kg", "crane.lorry_reach_m", "crane.site_lift_kg", "crane.site_reach_m",
+)
+SAMPLE_M = 0.2  # how far apart each line's section is sampled for the box. A choice of this tool, not a measurement
+UPS = 90  # how many ways up are tried before the best few are refined. A choice of this tool
+ON_BED_M = 0.01  # a line this close to the bottom of the box is said to rest on the bed. A choice of this tool
+ALIKE_M = 0.001  # two modules of one type whose boxes and timber agree to within this travel alike. A choice of this tool
+OPENED = ("bolted", "bound")  # stated meetings that can be undone for travel; a lap is glued and a splice made for good, so they stay together
+
+
+def book(path=None) -> Book | None:
+    """The book of travel figures (book/travel.json, or the one at `path`), or None where there is none. One that is there and faulty is refused, in words."""
+    path = BOOK_FILE if path is None else Path(path)
+    return read_book(path) if path.exists() else None
+
+
+# --- the solids ---------------------------------------------------------------------------
+
+
+def _sub(a, b):
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+
+def _dot(a, b):
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def _cross(a, b):
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def _unit(a):
+    n = math.sqrt(_dot(a, a))
+    return (a[0] / n, a[1] / n, a[2] / n)
+
+
+def _corners(line) -> list:
+    """The corners of a line's section every SAMPLE_M along it, ends included."""
+    hw, hd = line.width / 2.0, line.depth / 2.0
+    out = []
+    for st in line.path.stations(SAMPLE_M):
+        for sw, sd in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
+            out.append(tuple(p + sw * hw * w + sd * hd * d for p, w, d in zip(st.point, st.width_axis, st.depth_axis)))
+    return out
+
+
+def _sphere_ways(n: int, half: bool) -> list:
+    """`n` ways spread evenly over the sphere (or the upper half of it)."""
+    out, golden = [], math.pi * (3.0 - math.sqrt(5.0))
+    for k in range(n):
+        z = 1.0 - (k + 0.5) / n if half else 1.0 - 2.0 * (k + 0.5) / n
+        r = math.sqrt(max(0.0, 1.0 - z * z))
+        out.append((r * math.cos(golden * k), r * math.sin(golden * k), z))
+    return out
+
+
+_EXTREME_WAYS = _sphere_ways(120, False) + [(1.0, 0, 0), (-1.0, 0, 0), (0, 1.0, 0), (0, -1.0, 0), (0, 0, 1.0), (0, 0, -1.0)]
+
+
+def _outermost(points: list) -> list:
+    """The points that are furthest out in any of many ways: all that a box round them can rest on, very nearly."""
+    keep = set()
+    for u in _EXTREME_WAYS:
+        keep.add(max(range(len(points)), key=lambda k: _dot(points[k], u)))
+    return [points[k] for k in sorted(keep)]
+
+
+def _hull2(pts: list) -> list:
+    """The outline round points in a plane (convex hull), anticlockwise."""
+    pts = sorted(set(pts))
+    if len(pts) <= 2:
+        return pts
+
+    def turn(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    lower, upper = [], []
+    for p in pts:
+        while len(lower) >= 2 and turn(lower[-2], lower[-1], p) <= 0:
+            lower.pop()
+        lower.append(p)
+    for p in reversed(pts):
+        while len(upper) >= 2 and turn(upper[-2], upper[-1], p) <= 0:
+            upper.pop()
+        upper.append(p)
+    return lower[:-1] + upper[:-1]
+
+
+def _boxes_up(points: list, up) -> list:
+    """For one way up: each box flat against an edge of the outline seen from above, as (length, width, height, length axis, width axis)."""
+    up = _unit(up)
+    e1 = _unit(_cross(up, (1.0, 0.0, 0.0) if abs(up[0]) < 0.9 else (0.0, 1.0, 0.0)))
+    e2 = _cross(up, e1)
+    heights = [_dot(p, up) for p in points]
+    height = max(heights) - min(heights)
+    hull = _hull2([(_dot(p, e1), _dot(p, e2)) for p in points])
+    out = []
+    edges = list(zip(hull, hull[1:] + hull[:1])) or [((0.0, 0.0), (1.0, 0.0))]
+    for a, b in edges:
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        n = math.hypot(dx, dy)
+        if n < 1e-12:
+            continue
+        cx, cy = dx / n, dy / n
+        along = [x * cx + y * cy for x, y in hull]
+        across = [-x * cy + y * cx for x, y in hull]
+        la, lb = max(along) - min(along), max(across) - min(across)
+        ax_a = tuple(cx * p + cy * q for p, q in zip(e1, e2))
+        ax_b = tuple(-cy * p + cx * q for p, q in zip(e1, e2))
+        out.append((la, lb, height, ax_a, ax_b) if la >= lb else (lb, la, height, ax_b, ax_a))
+    return out
+
+
+def _key(box, fig) -> tuple:
+    """How good a way of laying it is: within a standard bed first (lowest, then least floor taken), then within the largest load (narrowest, shortest, lowest), then least over."""
+    l, w, h = box[:3]
+    if fig is None:
+        return (0, l * w * h, h)
+    if l <= fig["lorry.bed_length_m"] and w <= fig["lorry.bed_width_m"] and h <= fig["lorry.load_height_m"]:
+        return (0, h, l * w)  # laid as low as it will go, as a haulier lays a load, then on the least floor
+    if l <= fig["load.largest_length_m"] and w <= fig["load.largest_width_m"] and h <= fig["highest_load_m"]:
+        return (1, w, l, h)
+    return (2, max(l / fig["load.largest_length_m"], w / fig["load.largest_width_m"], h / fig["highest_load_m"]), w, l)
+
+
+def best_box(points: list, fig=None) -> dict:
+    """The best box found for a set of points, as the book would have it laid: {length_m, width_m, height_m, up, along, across}."""
+    pts = _outermost(points)
+    tried = []
+    for up in _sphere_ways(UPS, True) + [(0.0, 0.0, 1.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)]:
+        for box in _boxes_up(pts, up):
+            tried.append((_key(box, fig), box, up))
+    tried.sort(key=lambda t: t[0])
+    best = tried[0]
+    for _, _, start in tried[:3]:  # the best few ways up, turned a little at a time while that does better
+        up, step = start, math.radians(6.0)
+        while step > math.radians(0.2):
+            better = None
+            for k in range(8):
+                turn = 2 * math.pi * k / 8
+                e1 = _unit(_cross(up, (1.0, 0.0, 0.0) if abs(up[0]) < 0.9 else (0.0, 1.0, 0.0)))
+                e2 = _cross(up, e1)
+                way = _unit(tuple(u * math.cos(step) + (a * math.cos(turn) + b * math.sin(turn)) * math.sin(step) for u, a, b in zip(up, e1, e2)))
+                for box in _boxes_up(pts, way):
+                    if better is None or _key(box, fig) < better[0]:
+                        better = (_key(box, fig), box, way)
+            if better[0] < best[0]:
+                best, up = better, better[2]
+            else:
+                step /= 2.0
+    _, (l, w, h, along, across), up = best
+    up = _unit(up)
+    return {"length_m": l, "width_m": w, "height_m": h, "up": up, "along": along, "across": across}
+
+
+def _way_up(up) -> str:
+    """Which way up it travels, in words, from the way that is up on the lorry (in the structure's own axes: x east, y north, z up)."""
+    tilt = math.degrees(math.acos(max(-1.0, min(1.0, up[2]))))
+    if tilt <= 15.0:
+        return "standing as it is built"
+    if tilt >= 165.0:
+        return "upside down"
+    if 75.0 <= tilt <= 105.0:
+        bearing = math.degrees(math.atan2(up[0], up[1])) % 360.0
+        names = ("north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west")
+        return f"lying on its side, its {names[int((bearing + 22.5) // 45) % 8]} side up"
+    return f"tilted {tilt:.0f} degrees from standing"
+
+
+# --- the units --------------------------------------------------------------------------------
+
+
+def units(s: Structure) -> tuple[list, str]:
+    """What travels as one: each module's lines, or the whole structure where it has no modules; and a sentence where it has none."""
+    lines = {m.id for m in s.lines}
+    out, placed = [], set()
+    for module in s.modules:
+        if not isinstance(module, dict) or not isinstance(module.get("members"), list):
+            continue
+        own = [x for x in module["members"] if x in lines and x not in placed]
+        if own:
+            out.append({"id": str(module.get("id")), "type": module.get("type"), "lines": own})
+            placed.update(own)
+    left = [m.id for m in s.lines if m.id not in placed]
+    if not out:
+        return [{"id": s.name, "type": None, "lines": left}], "The structure has no modules, so the whole of it is taken as one load."
+    if left:
+        out.append({"id": "lines in no module", "type": None, "lines": left})
+    return out, ""
+
+
+def _measure(s: Structure, unit: dict, fig) -> dict:
+    lines = {m.id: structure.as_filed(m) for m in s.lines if m.id in set(unit["lines"])}
+    points, whose = [], []
+    for lid, line in lines.items():
+        corners = _corners(line)
+        points += corners
+        whose += [lid] * len(corners)
+    box = best_box(points, fig)
+    heights = [_dot(p, box["up"]) for p in points]
+    low = min(heights)
+    rests = sorted({lid for lid, h in zip(whose, heights) if h - low <= ON_BED_M})
+    volume = sum(line.width * line.depth * line.path.length for line in lines.values())
+    return {**unit, "box": box, "rests_on": rests, "volume_m3": volume}
+
+
+def _groups(lines: list, joins) -> list:
+    """Lines in connected groups, each joined pair (a, b) holding two together; in the order the lines are given."""
+    group = {lid: {lid} for lid in lines}
+    for a, b in joins:
+        if a in group and b in group and group[a] is not group[b]:
+            both = group[a] | group[b]
+            for lid in both:
+                group[lid] = both
+    out, seen = [], set()
+    for lid in lines:
+        if lid not in seen:
+            out.append([x for x in lines if x in group[lid]])
+            seen.update(out[-1])
+    return out
+
+
+def held(s: Structure, unit: dict, found: list) -> dict:
+    """What the structure says holds a unit's timbers together, and where it says nothing.
+
+        shut      the pieces its stated meetings make, every one kept shut
+        opened    the pieces once the stated bolted and bound meetings are opened for the road
+        unsaid    pairs of its lines found to touch, cross or run together, or drawn to one node at their ends, with no meeting stated between them there
+    """
+    from . import meetings as M
+
+    own = list(unit["lines"])
+    inside = set(own)
+    stated = [m for m in (getattr(s, "meetings", None) or []) if isinstance(m, dict) and (ends := M._ends_of(m)) and all(line in inside for line, _ in ends)]
+    pair = lambda m: tuple(line for line, _ in M._ends_of(m))  # noqa: E731
+    shut = _groups(own, [pair(m) for m in stated])
+    opened = _groups(own, [pair(m) for m in stated if m.get("what") not in OPENED])
+    unsaid = set()
+    for m in found:
+        a, b = (e["line"] for e in m["between"])
+        if a in inside and b in inside and a != b and m["word"] != "near" and not any(M._at_place(M._ends_of(st), m) for st in stated):
+            unsaid.add(tuple(sorted((a, b))))
+    lines = {x.id: x for x in s.lines}
+    stated_pairs = {tuple(sorted(pair(m))) for m in stated}
+    for i, a in enumerate(own):
+        for b in own[i + 1:]:
+            ends_a, ends_b = lines[a].nodes[:1] + lines[a].nodes[-1:], lines[b].nodes[:1] + lines[b].nodes[-1:]
+            if set(ends_a) & set(ends_b) and tuple(sorted((a, b))) not in stated_pairs:
+                unsaid.add(tuple(sorted((a, b))))
+    beyond = set()  # its timbers found meeting timbers outside it, with nothing stated there
+    every = [m for m in (getattr(s, "meetings", None) or []) if isinstance(m, dict) and M._ends_of(m)]
+    for m in found:
+        a, b = (e["line"] for e in m["between"])
+        if m["word"] != "near" and (a in inside) != (b in inside) and not any(M._at_place(M._ends_of(st), m) for st in every):
+            beyond.add(a if a in inside else b)
+    return {"shut": shut, "opened": opened, "unsaid": sorted(unsaid), "beyond": sorted(beyond)}
+
+
+# --- the check --------------------------------------------------------------------------------
+
+
+def _figures(bk: Book | None) -> tuple[dict | None, list, str]:
+    if bk is None:
+        return None, [], "There is no book of travel figures (bower-blender/book/travel.json), so nothing can say what lorry, load or crane a module would need, nor what it weighs."
+    missing = [f for f in FIGURES if f not in bk]
+    if missing:
+        return None, [], f"The book of travel figures has no {', no '.join(missing)}, so nothing can say what travelling takes."
+    fig = {f: bk.value(f) for f in FIGURES}
+    # no height is set in law for a load (the abnormal-loads rules read set none): the highest a load stands is taken as what passes under a bridge on a low-loader
+    fig["highest_load_m"] = fig["road.bridge_clearance_m"] - fig["lowloader.deck_height_m"]
+    return fig, [bk.get(f) for f in FIGURES], ""
+
+
+def _m(x: float) -> str:
+    return f"{x:.2f} m"
+
+
+def _over(box: dict, limits: tuple) -> list:
+    return [f"{name} {_m(v)}, {_m(v - lim)} over the {_m(lim)}" for name, v, lim in zip(("length", "width", "height"), (box["length_m"], box["width_m"], box["height_m"]), limits) if v > lim + 1e-9]
+
+
+def _verdict(u: dict, fig) -> tuple[str, str, dict]:
+    """What travelling takes for one measured unit: the word, the words, the figures."""
+    box = u["box"]
+    l, w, h = box["length_m"], box["width_m"], box["height_m"]
+    size = f"fits in a box {_m(l)} long, {_m(w)} wide and {_m(h)} high, laid {_way_up(box['up'])}, resting on {', '.join(u['rests_on'])}"
+    figures = {"box_m": [round(l, 3), round(w, 3), round(h, 3)], "up": [round(c, 4) for c in box["up"]], "rests_on": u["rests_on"], "volume_m3": round(u["volume_m3"], 4)}
+    if fig is None:
+        return "unknown", f"{size}; its timber is {u['volume_m3']:.3f} m3. What lorry, load or crane it needs, and what it weighs, cannot be said without the book of travel figures.", figures
+    kg = u["volume_m3"] * fig["timber.density_kg_m3"]
+    figures["kg"] = round(kg, 1)
+    weight = f"about {kg:.0f} kg ({u['volume_m3']:.3f} m3 of timber at the book's density, laps not taken off)"
+    if kg <= fig["crane.lorry_lift_kg"]:
+        lift = f"A lorry's own crane lifts it at up to {fig['crane.lorry_reach_m']:g} m."
+    elif kg <= fig["crane.site_lift_kg"]:
+        lift = f"It is heavier than a lorry's own crane lifts at {fig['crane.lorry_reach_m']:g} m: it needs the small site crane, which lifts it at up to {fig['crane.site_reach_m']:g} m."
+    else:
+        lift = f"It is heavier than either crane in the book lifts at its reach: a bigger crane is needed."
+    if kg > fig["lorry.payload_kg"]:
+        return "no", f"{size}; it weighs {weight}, more than the {fig['lorry.payload_kg']:g} kg a lorry carries.", figures
+    bed = (fig["lorry.bed_length_m"], fig["lorry.bed_width_m"], fig["lorry.load_height_m"])
+    largest = (fig["load.largest_length_m"], fig["load.largest_width_m"], fig["highest_load_m"])
+    if l <= bed[0] and w <= bed[1] and h <= bed[2]:
+        side = int(bed[0] // l) * int(bed[1] // w)
+        many = max(1, min(side, int(fig["lorry.payload_kg"] // kg) if kg > 0 else side))
+        figures["to_a_load"] = many
+        return "costs", (f"{size}, and weighs {weight}. It goes on one standard lorry; {many} to a load, side by side on the bed and not stacked "
+                         f"({'the bed' if many == side else 'the weight a lorry carries'} is what limits it). {lift}"), figures
+    if l <= largest[0] and w <= largest[1] and h <= largest[2]:
+        takes = []
+        if w > fig["load.escort_width_m"]:
+            takes.append(f"an escort, being wider than {_m(fig['load.escort_width_m'])}")
+        elif w > fig["load.notice_width_m"]:
+            takes.append(f"notice given before it travels, being wider than {_m(fig['load.notice_width_m'])}")
+        if l > fig["load.notice_length_m"]:
+            takes.append(f"notice for a long load, being longer than {_m(fig['load.notice_length_m'])}")
+        if h > bed[2]:
+            takes.append(f"a low-loader, being higher than the {_m(bed[2])} a standard bed takes")
+        if w > bed[1] and w <= fig["load.notice_width_m"]:
+            takes.append(f"a load wider than the {_m(bed[1])} bed, overhanging it")
+        if l > bed[0] and l <= fig["load.notice_length_m"]:
+            takes.append(f"an extending trailer, being longer than the {_m(bed[0])} bed")
+        figures["over_bed"] = _over(box, bed)
+        return "costs", f"{size}, and weighs {weight}. It is over a standard lorry bed ({'; '.join(_over(box, bed))}), so it goes as a wide, long or high load: it takes {'; '.join(takes)}. {lift}", figures
+    figures["over_largest"] = _over(box, largest)
+    return "no", (f"{size}, and weighs {weight}. It fits no lorry in the book: {'; '.join(_over(box, largest))} of the largest load the book allows "
+                  f"(its height a bridge clearance less a low-loader's deck: no height limit is set in what was read)."), figures
+
+
+def _largest(measured: list) -> dict:
+    return max(measured, key=lambda u: (u["box"]["length_m"], u["volume_m3"]))
+
+
+def _module(s: Structure, unit: dict, fig, found: list) -> tuple[str, str, dict]:
+    """What can honestly be said of how one module travels: the word, the words, the figures."""
+    whole = _measure(s, unit, fig)
+    hold = held(s, unit, found)
+    measure = lambda lines: _measure(s, {"id": "piece", "type": None, "lines": lines}, fig)  # noqa: E731
+    count = len(unit["lines"])
+    lines = {x.id: x for x in s.lines}
+    loose = measure([max(unit["lines"], key=lambda lid: (lines[lid].path.length, lines[lid].width * lines[lid].depth))])  # the longest timber, measured alone
+    loose_word, _, loose_fig = _verdict(loose, fig)
+    lb = loose["box"]
+    weighs = f", and weighs about {loose_fig['kg']:.0f} kg" if "kg" in loose_fig else ""
+    loose_words = (f"Loose, its largest timber, {loose['lines'][0]}, fits in a box {_m(lb['length_m'])} by {_m(lb['width_m'])} by {_m(lb['height_m'])}{weighs}; "
+                   f"curved timbers nest, so how many go to a load is not worked out.")
+    whole_word, whole_text, whole_fig = _verdict(whole, fig)
+    assembled = f"Assembled whole in the workshop, it {whole_text[0].lower() + whole_text[1:]}" if count > 1 else ""
+    figures = {"timbers": count, "whole": {**whole_fig, "says": whole_word}, "largest_timber": {**loose_fig, "line": loose["lines"][0], "says": loose_word}}
+    if hold["beyond"]:
+        figures["meets_outside"] = hold["beyond"]
+    outside = (f" Its timbers {_names(hold['beyond'])} also meet timbers of another module with nothing stated there; travelling apart, those meetings are made on site."
+               if hold["beyond"] else "")
+    if hold["unsaid"]:
+        figures["unsaid"] = [list(p) for p in hold["unsaid"]]
+        joined = sorted({lid for p in hold["unsaid"] for lid in p})
+        stated = len(hold["shut"]) < count
+        alone = [lid for lid in unit["lines"] if lid not in joined and any(piece == [lid] for piece in hold["shut"])]
+        apart = f" {len(alone)} of its timbers meet no other timber of it at all, and would travel loose." if alone else ""
+        n_pairs = len(hold["unsaid"])
+        text = (f"nothing says how {'some of ' if stated else ''}its {count} timbers are held to each other: {n_pairs} pair{'s' if n_pairs != 1 else ''} of them "
+                f"({_names(joined)}) {'meet' if n_pairs != 1 else 'meets'}, or {'are' if n_pairs != 1 else 'is'} drawn to one node, with no meeting stated there, so what travels as one piece is not known.{apart}{outside} {assembled} {loose_words}")
+        return "unknown", " ".join(text.split()), figures
+    shut = [measure(piece) for piece in hold["shut"]]
+    said = [(_verdict(p, fig), p) for p in shut]
+    figures["pieces"] = [{"lines": p["lines"], "says": v[0], "box_m": v[2].get("box_m")} for v, p in said]
+    if all(v[0] != "no" for v, _ in said):
+        (word, text, _), piece = max(said, key=lambda vp: (vp[1]["box"]["length_m"], vp[1]["volume_m3"]))
+        many = f"As stated, it travels as {len(shut)} piece{'s' if len(shut) != 1 else ''}; the largest ({_names(piece['lines'])}) {text[0].lower() + text[1:]}"
+        if len(shut) == 1:
+            return word, f"As stated, it travels as one piece, held together by its stated meetings: it {text[0].lower() + text[1:]}", figures
+        return word, f"{many} {assembled}", figures
+    opened = [measure(piece) for piece in hold["opened"]]
+    said_open = [(_verdict(p, fig), p) for p in opened]
+    figures["opened"] = [{"lines": p["lines"], "says": v[0], "box_m": v[2].get("box_m")} for v, p in said_open]
+    over = [p for v, p in said if v[0] == "no"]
+    first = f"As stated, with every meeting kept shut, {len(over)} of its {len(shut)} piece{'s' if len(shut) != 1 else ''} fit{'s' if len(over) == 1 and len(shut) != 1 else ''} no lorry in the book ({_verdict(over[0], fig)[1]})."
+    if len(opened) > len(shut) and all(v[0] != "no" for v, _ in said_open):
+        (word, text, _), piece = max(said_open, key=lambda vp: (vp[1]["box"]["length_m"], vp[1]["volume_m3"]))
+        return word, f"{first} With its stated bolted and bound meetings opened for the road, it travels as {len(opened)} pieces; the largest ({_names(piece['lines'])}) {text[0].lower() + text[1:]}", figures
+    tail = " Opening its stated bolted and bound meetings does not part it enough." if any(m.get("what") in OPENED for m in (getattr(s, "meetings", None) or []) if isinstance(m, dict)) else ""
+    return "no", f"{first}{tail}", figures
+
+
+def _names(lines: list) -> str:
+    return ", ".join(lines) if len(lines) <= 4 else f"{', '.join(lines[:3])} and {len(lines) - 3} more"
+
+
+def check(s: Structure, bk: Book | None, found: list | None = None) -> tuple[list, list, dict]:
+    """How each module would travel: the check run, its notes, and nothing painted.
+
+    A piece is only what the structure says is held together. `found` is what bower/meetings.py's
+    `find` gave for this structure, where it has already been searched (at the table it has)."""
+    if not s.lines:
+        return [], [], {}
+    fig, rests, why = _figures(bk)
+    unit_list, none_said = units(s)
+    if found is None:
+        from . import meetings as M
+        found = M.find(s)
+    told = []
+    for unit in unit_list:
+        try:
+            told.append((unit, *_module(s, unit, fig, found)))
+        except (ValueError, StructureError) as error:
+            told.append((unit, "unknown", f"cannot be measured: its lines do not hold together ({error}).", {}))
+    # one note for each type of module: modules of one type whose answers agree travel alike
+    groups = []
+    for unit, says, text, figures in told:
+        def alike(g):
+            other = g[0]
+            return (unit.get("type") is not None and other[0].get("type") == unit.get("type") and other[1] == says and "whole" in figures and "whole" in other[3]
+                    and all(abs(a - b) <= ALIKE_M for a, b in zip(figures["whole"]["box_m"], other[3]["whole"]["box_m"])) and abs(figures["whole"]["volume_m3"] - other[3]["whole"]["volume_m3"]) <= ALIKE_M)
+        home = next((g for g in groups if alike(g)), None)
+        if home is None:
+            groups.append([(unit, says, text, figures)])
+        else:
+            home.append((unit, says, text, figures))
+    notes, counts = [], {word: 0 for word in N.SAYS}
+    for group in groups:
+        unit, says, text, figures = group[0]
+        ids = [g[0]["id"] for g in group]
+        who = f"{' and '.join(ids)} travel alike. For each," if len(ids) > 1 else (f"Module {unit['id']}:" if unit["id"] != s.name else "The whole structure:")
+        text = f"{who} {text}"
+        if none_said:
+            text = f"{none_said} {text}"
+        notes.append(N.note(CHECK, ids, says, text, figures, rests_on=rests))
+        counts[says] += len(ids)
+    more = ["Travel on a real road with a real haulier is not this check's to promise, so it never says fine: at best it says what a lorry load takes.",
+            "A piece is only what the structure says is held together: timbers that meet with nothing stated between them are not taken to be held.",
+            "Loads are counted side by side on the bed, never stacked, and without the packing, straps or frames a load needs."] + ([why] if why else [])
+    return [{"id": CHECK, "asks": ASKS, "book": bk.name if fig is not None else None, "modules": counts, "more": more}], notes, {}
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit("python -m bower.travel <structure folder>")
+    try:
+        s = structure.read(sys.argv[1], sound=False)
+        bk = book()
+    except (StructureError, BookError) as error:
+        sys.exit(str(error))
+    checks, found, _ = check(s, bk)
+    print(checks[0]["asks"] if checks else "It has no timber.")
+    for n in found:
+        print(f"  {n['says']:8s} {', '.join(n['about'])}: {n['text']}")
+    for line in checks[0]["more"] if checks else []:
+        print(f"  ({line})")
