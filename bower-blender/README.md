@@ -604,6 +604,21 @@ for the voices (`--wait=<seconds>`; `0` never waits, `all` waits for each). A vo
 working is named in one line and left running in a process of its own; its answer is there
 at the next `said` or `look`. The standing sieve takes about five seconds on a full grove.
 
+**What a curve takes, and how to keep it.** Every curved rib takes thinner lamellae than a
+straight one, so at garden scale the making check says "costs" of nearly every rib, and its
+only offer used to be to ease the bend: two designers straightened their curves until the
+designs read as sticks. The look is the person's to hold, so the check now says what the
+curve takes as something to weigh (glue lines as drawn and as a straight rib of the same
+section would have, the thinnest lamella, whether it bends one way or two) and offers, in
+this order: turning the section about its centre line so the same curve bends one way
+("Turned 77 degrees ... the same curve would take 19 lamellae of 7 mm in its depth and the
+line's own 2 layers of 30 mm in its width"), laying the curve in one plane, a slimmer
+section (in words), and only then "Or ease the bend, straightening the curve". Each offer
+is tried against the check itself before it is given. `making.count` is a measure for the
+whole structure: "The 8 ribs take 1027 glue lines where straight ribs of the same sections
+would take 122; 6 of them bend two ways; the thinnest lamella is 6 mm (W.1)." No price and
+no time: the book has neither.
+
 **One piece at a time, for whoever makes it.** `python -m bower.pieces <folder>
 [--piece=<line id>] [--json]` says what each piece of timber is in its own coordinates,
 worked out from the structure every time and never stored: its section and length; its

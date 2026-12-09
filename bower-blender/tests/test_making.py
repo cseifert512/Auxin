@@ -1,0 +1,210 @@
+"""The making check: what a curve takes, what would take less and keep it, and the measure of it all.
+
+    python tests/test_making.py
+
+Needs no Blender. The figures in the book used here are made up for these tests.
+"""
+from __future__ import annotations
+
+import json
+import math
+import re
+import sys
+import tempfile
+from dataclasses import replace
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO))
+
+from bower import book as books  # noqa: E402
+from bower import making  # noqa: E402
+from bower.centreline import Anchor, BezierPath, arc_path, cross, dot  # noqa: E402
+from bower.member import Member  # noqa: E402
+from bower.structure import Structure, path_of  # noqa: E402
+
+MADE_UP = "made up for a test"
+FIGURES = {"bend.fine_ratio": 200, "bend.least_ratio": 125, "bend.full_strength_ratio": 240, "lamella.standard_mm": 25, "lamella.thinnest_mm": 6, "layer.standard_mm": 50, "bed.length_m": 22}
+
+
+def a_book(**changed):
+    figures = {f: {"value": v, "unit": "a test's", "status": "guess", "source": MADE_UP, "read": False} for f, v in {**FIGURES, **changed}.items()}
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "making.json"
+        path.write_text(json.dumps({"schema": books.SCHEMA, "name": "a test's making", "figures": figures}), encoding="utf-8")
+        return books.read(path)
+
+
+def _arc(radius: float = 2.4, length: float = 3.0, turned: bool = False, name: str = "a") -> Member:
+    """A 60 by 140 timber on an arc in the plane y = 0, its depth in that plane (drawn right), or square to it where `turned` (drawn 90 degrees wrong)."""
+    path = arc_path((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0), radius, length)
+    if turned:
+        path = BezierPath(Anchor(a.co, a.handle_left, a.handle_right, (0.0, 1.0, 0.0)) for a in path.anchors)
+    return Member(name, "primary", 0.06, 0.14, path, family="rib")
+
+
+def _off_its_plane(by_m: float = 0.08, name: str = "o") -> Member:
+    """The arc drawn right, its middle anchor (with its handles) moved square out of the arc's plane."""
+    anchors = list(_arc(name=name).path.anchors)
+    assert len(anchors) == 3
+    m = anchors[1]
+    shift = lambda p: (p[0], p[1] + by_m, p[2])  # noqa: E731
+    anchors[1] = Anchor(shift(m.co), shift(m.handle_left), shift(m.handle_right), m.depth_axis)
+    return replace(_arc(name=name), path=path_of(anchors))
+
+
+def _alone(*lines) -> Structure:
+    return Structure(name="alone", lines=list(lines))
+
+
+def _laminate_note(found: list, line_id: str) -> dict:
+    (note,) = [n for n in found if n["check"] == making.LAMINATE and line_id in n["about"]]
+    return note
+
+
+def _applied(line: Member, move: dict) -> Member:
+    """A reshape move made on a line, as the table's reshape makes it: the section turned the same all along, or the curve and its facings given anchor by anchor."""
+    if "anchors" in move:
+        return replace(line, path=path_of(Anchor(*(tuple(p) for p in a)) for a in move["anchors"]))
+    return making.turned(line, move["turn_deg"])
+
+
+def test_a_section_drawn_turned_wrong_is_offered_the_turn_and_the_turn_does_what_it_says():
+    book = a_book()
+    wrong = _arc(turned=True)
+    _, found, _ = making.check(_alone(wrong), book, folder="work/a")
+    note = _laminate_note(found, "a")
+    assert note["says"] == "costs" and "In its width (60 mm)" in note["text"]
+    turns = [m for m in note["moves"] if m["do"] == "reshape" and "depth_towards" in m]
+    assert len(turns) == 1, note["moves"]
+    (turn,) = turns
+    assert abs(abs(turn["turn_deg"]) - 90.0) < 1e-9
+    assert note["moves"][0] is turn  # what keeps the curve comes before the easing
+    assert turn["command"].startswith("python -m bower.table reshape work/a a --depth-towards=") and "--anchors" not in turn["command"]
+    # facing the depth that way puts it in the arc's plane, square to the curve: as the arc drawn right faces
+    right = _arc()
+    assert abs(abs(dot(turn["depth_towards"], right.path.station_at(0.0).depth_axis)) - 1.0) < 1e-3
+    assert "13 lamellae of 11 mm in its depth" in turn["words"] and "this check would say costs" in turn["words"]
+    # made, the check says what the offer said it would
+    for after in (_applied(wrong, turn), right):
+        then = making.laminate(after, book)
+        w = making.weigh(then)
+        assert (then["says"], w["glue_lines"], w["thinnest_mm"]) == (turn["then"]["says"], turn["then"]["glue_lines"], turn["then"]["thinnest_mm"])
+        assert then["deep"]["count"] == 13 and then["wide"]["says"] == "fine"
+        text = _laminate_note(making.check(_alone(after), book)[1], "a")["text"]
+        assert "13 of them" in text and "In its width" not in text
+    ease = [m for m in note["moves"] if m["do"] == "ease"]
+    assert ease and all(m["words"].startswith("Or ease the bend") for m in ease)
+    assert note["text"].index("All told") < note["text"].index("Turned 90 degrees") < note["text"].index("Or the bend can be eased")
+
+
+def test_a_section_drawn_right_is_offered_no_turn():
+    _, found, _ = making.check(_alone(_arc()), a_book())
+    note = _laminate_note(found, "a")
+    assert not [m for m in note["moves"] if m["do"] == "reshape"], note["moves"]
+    assert "Turned" not in note["text"] and "leaves its own plane" not in note["text"]
+    assert [m["do"] for m in note["moves"]] == ["ease"] and note["moves"][0]["words"].startswith("Ease the bend")
+
+
+def test_a_rib_that_leaves_its_plane_says_by_how_much():
+    book = a_book()
+    line = _off_its_plane(0.08)
+    out_mm, _, _ = making.off_plane(line)
+    assert 10.0 < out_mm < 40.0, out_mm
+    note = _laminate_note(making.check(_alone(line), book, folder="w")[1], "o")
+    assert f"leaves its own plane by up to {out_mm:.0f} mm, and a rib in one plane bends one way only" in note["text"]
+    assert note["figures"]["ways_bent"] == 2
+    laid = [m for m in note["moves"] if m["do"] == "reshape" and "anchors" in m]
+    assert len(laid) == 1 and laid[0]["command"].startswith("python -m bower.table reshape w o --anchors='")
+    after = _applied(line, laid[0])
+    assert making.off_plane(after)[0] < 0.5  # it now lies in one plane
+    assert math.dist(after.path.anchors[0].co, line.path.anchors[0].co) < 2e-5 and math.dist(after.path.anchors[-1].co, line.path.anchors[-1].co) < 2e-5  # its ends kept, to the hundredth of a millimetre a command gives
+    then = making.laminate(after, book)
+    assert then["wide"]["says"] == "fine" and making.weigh(then)["glue_lines"] == laid[0]["then"]["glue_lines"]
+    # a rib in its plane says nothing of it
+    assert making.off_plane(_arc())[0] < 0.01
+
+
+def test_the_whole_structure_is_measured_in_glue_lines():
+    book = a_book()
+    lines = [_arc(name="a"), _arc(turned=True, name="b"), _off_its_plane(name="o"), _arc(radius=30.0, name="straight-ish")]
+    checks, found, paint = making.check(_alone(*lines), book)
+    (measure,) = [n for n in found if n["check"] == making.COUNT]
+    assert measure["measure"] is True and measure["says"] == "fine" and measure["about"] == []
+    assert [c for c in checks if c["id"] == making.COUNT][0]["asks"] == making.ASKS_COUNT
+    weighed = {m.id: making.weigh(making.laminate(m, book)) for m in lines}
+    glue = sum(w["glue_lines"] for w in weighed.values())
+    straight = sum(w["glue_lines_straight"] for w in weighed.values())
+    assert straight == 4 * (6 * 1 + 2 * 5) and glue > straight  # a straight 60 by 140 is 6 lamellae of 23 mm by 2 layers of 30
+    assert (measure["figures"]["glue_lines"], measure["figures"]["glue_lines_straight"]) == (glue, straight)
+    assert measure["figures"]["bend_two_ways"] == ["o"]
+    assert measure["text"].startswith(f"The 4 ribs take {glue} glue lines where straight ribs of the same sections would take {straight}; 1 of them bends two ways; the thinnest ")
+    assert not re.search(r"faults?", " ".join([n["text"] for n in found] + [m["words"] for n in found for m in n["moves"]]), re.I)
+    assert "making.count" not in paint
+    # each rib's own note carries its measure
+    note = _laminate_note(found, "a")
+    assert note["figures"]["glue_lines"] == weighed["a"]["glue_lines"] and note["figures"]["glue_lines_straight"] == 16 and note["figures"]["ways_bent"] == 1
+    assert f"All told it takes {weighed['a']['glue_lines']} glue lines, where a straight rib of its section would take 16" in note["text"]
+    # one line alone is measured in its own note, and the structure has no measure apart
+    assert not [n for n in making.check(_alone(_arc()), book)[1] if n["check"] == making.COUNT]
+
+
+def test_a_bend_no_rule_allows_is_still_no_and_hard_work_is_still_said():
+    book = a_book()
+    found = making.check(_alone(_arc(radius=0.7, length=1.5)), book)[1]
+    note = _laminate_note(found, "a")
+    assert note["says"] == "no" and "No rule in the book allows that" in note["text"] and "cannot be counted" in note["text"]
+    found = making.check(_alone(_arc(radius=1.0)), book)[1]
+    assert "Only the loosest rule in the book allows that" in _laminate_note(found, "a")["text"] and "hard work" in _laminate_note(found, "a")["text"]
+
+
+def test_a_slimmer_section_is_told_in_words_only():
+    book = a_book()
+    # 45 by 60 on a radius of 3.6 m: its own lamellae are 3 of 20 mm, which want 4 m; as two of 30 mm each is 2 of 15 mm, which want 3 m
+    slender = replace(_arc(radius=3.6), width=0.045, depth=0.06)
+    note = _laminate_note(making.check(_alone(slender), book)[1], "a")
+    (slim,) = [m for m in note["moves"] if m["do"] == "slimmer"]
+    assert "command" not in slim and "two ribs of 30 mm in its depth" in slim["words"] and "2 lamellae of 15 mm" in slim["words"]
+    assert slim["words"] in note["text"] and note["moves"][-1]["do"] == "ease"
+    # 140 deep is no better as two of 70: the line's own lamellae are 23 mm either way
+    note = _laminate_note(making.check(_alone(_arc(radius=3.6)), book)[1], "a")
+    assert not [m for m in note["moves"] if m["do"] == "slimmer"]
+
+
+def test_no_offer_is_given_that_the_check_would_not_then_be_better_for():
+    book = a_book()
+    twisted = _arc(name="t")
+    twisted = replace(twisted, path=path_of(Anchor(a.co, a.handle_left, a.handle_right, tuple(math.cos(k * 0.5) * d + math.sin(k * 0.5) * w for d, w in zip(a.depth_axis, cross(a.depth_axis, _tangent(twisted, k)))))
+                                             for k, a in enumerate(twisted.path.anchors)))
+    lines = [_arc(name="a"), _arc(turned=True, name="b"), _off_its_plane(name="o"), _off_its_plane(0.12, name="p"), twisted, _arc(radius=1.6, turned=True, name="c"), _arc(radius=3.6, name="d")]
+    offered = 0
+    for line in lines:
+        before = making.laminate(line, book)
+        for note in making.check(_alone(line), book)[1]:
+            for move in note["moves"]:
+                assert not re.search(r"faults?", move["words"], re.I)
+                if move["do"] != "reshape":
+                    continue
+                offered += 1
+                then = making.laminate(_applied(line, move), book)
+                assert making._key(making.weigh(then)) < making._key(making.weigh(before)), (line.id, move["words"])
+                assert then["says"] == move["then"]["says"] and making.weigh(then)["glue_lines"] == move["then"]["glue_lines"], (line.id, move["words"])
+                assert f"this check would say {then['says']}" in move["words"]
+    assert offered >= 4
+
+
+def _tangent(line: Member, k: int):
+    path = line.path
+    return path.station_at(path._lengths[k * BezierPath.TABLE_STEPS]).tangent
+
+
+def main() -> None:
+    tests = [(name, f) for name, f in sorted(globals().items()) if name.startswith("test_") and callable(f)]
+    for name, f in tests:
+        f()
+        print(f"  {name}")
+    print(f"{len(tests)} passed")
+
+
+if __name__ == "__main__":
+    main()
