@@ -1,0 +1,678 @@
+"""Open a working copy of a structure in Blender as a table: move a line and the checks answer on the model.
+
+    blender.exe --python scripts/table.py -- <working folder> [--from=<frozen structure folder>]
+
+The working folder is begun from the frozen structure where it is not there yet (the frozen
+one is only read). Then, in the window that opens:
+
+    click a timber and its centre line is picked; G moves it, Tab goes into its points
+    a moment after it comes to rest, the folder has the line as you left it, its copies in
+    other modules have followed, so have the cables on it, and the timbers and cables are
+    painted with what the checks say
+    the sidebar (N), under Table, lists what they say, most pressing first, and with a
+    line, a cable or a plant picked, offers to string a cable, plant something to climb it,
+    or take a cable or a plant away
+
+An agent, or anything else, changes the same folder while the window is open
+(`python -m bower.table nudge <working folder> <line> <anchor> <dx> <dy> <dz>`) and the window
+follows it. What is drawn, how a hand is read and how the answers are painted are in
+bower/blender_table.py. The moves and the checks are in bower/table.py and know nothing of
+Blender.
+
+    ... -- <working folder> --from=<frozen> --check=<folder>
+
+runs the table through its paces by itself and writes what it found to <folder>/table_check.json:
+windowless (with --background) by stepping it, and in a window by letting it run while a
+hand's move is made in it and another program changes the folder, strings cables and plants
+on them. Both plant from ../Horti-code-ture/species and need Node for the plants' voice, and
+say so and do not pass where either is missing. Use a working folder made for the purpose:
+the check changes it, and takes its changes back where it can.
+"""
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+SPECIES = REPO.parent / "Horti-code-ture" / "species"  # the plant library the plants' voice reads
+TAXA = ("wisteria-sinensis", "thunbergia-alata")  # plants the checks plant: ids in that library
+HAIR_M = 1e-4  # how far past its drawn radius a point of a cable's tube may be from the cable, for the rounding of a mesh
+VOICE_WAIT_S = 10.0  # how long the checks wait for the plants' voice
+HELD_UP_S = 0.5  # no one look of the table may take longer than this
+
+
+def begin(working: Path, frozen: Path | None) -> dict:
+    import bpy
+
+    sys.path.insert(0, str(REPO))
+    from bower import blender_structure, blender_table, table
+
+    if not (working / "structure.json").exists():
+        if frozen is None:
+            raise SystemExit(f"{working} is not a working copy yet: say what to begin it from with --from=<frozen structure folder>")
+        table.start(frozen, working)
+    if not bpy.data.filepath:  # a new, unsaved scene: the cube it opens with is nobody's
+        blender_structure.clear_factory_scene()
+    blender_table.register()
+    return blender_table.open_table(bpy.context.scene, working)
+
+
+# --- the check --------------------------------------------------------------------------------
+
+
+def _tally(found: dict) -> dict:
+    return {c["id"]: c.get("lines", {"faults": c.get("faults")}) for c in found["checks"]}
+
+
+def _painted_as_said(found: dict) -> list:
+    """Timbers and cables not coloured with just what is said along them: a cable nothing is said of keeps its own colour."""
+    import bpy
+
+    from bower.blender_table import SLOT
+
+    wrong = []
+    for obj in bpy.data.objects:
+        if not obj.get("bower_generated") or obj.get("bower_kind") not in ("timber_preview", "cable"):
+            continue
+        entry = found["paint"].get(obj["bower_id"])
+        used = {p.material_index for p in obj.data.polygons}
+        if used != ({SLOT[letter] for letter in entry["says"]} if entry else {0}):
+            wrong.append(obj["bower_id"])
+    return wrong
+
+
+def _beside(cable_id: str, s) -> tuple[bool, float]:
+    """Whether every point of a cable's tube is within its drawn radius, and a hair, of the cable's points as the folder has them; and the furthest any is past that radius."""
+    import bpy
+    import numpy as np
+
+    from bower import structure
+    from bower.blender_structure import SAMPLING
+
+    obj = bpy.data.objects.get(f"CB_{cable_id}")
+    cable = next((c for c in s.cables if c.get("id") == cable_id), None)
+    if obj is None or cable is None:
+        return False, float("inf")
+    radius = obj.get("bower_drawn_diameter_mm", cable["diameter_mm"]) / 2000.0
+    points = np.asarray(structure.cable_points(s, cable, SAMPLING["mesh_station_spacing_m"]))
+    verts = np.empty(len(obj.data.vertices) * 3)
+    obj.data.vertices.foreach_get("co", verts)
+    world = np.asarray(obj.matrix_basis)
+    verts = verts.reshape(-1, 3) @ world[:3, :3].T + world[:3, 3]
+    nearest = np.sqrt(((verts[:, None, :] - points[None, :, :]) ** 2).sum(axis=2).min(axis=1))
+    past = float((nearest - radius).max())
+    return past <= HAIR_M, round(past, 7)
+
+
+def _picture_cable(out: Path, s, cable: dict) -> str:
+    """Render the middle of a cable as painted, close enough that a cable drawn 6 mm thick shows, and take the check's camera away again.
+
+    The camera looks across the line the cable is strung on, along the section's width axis
+    and from the side away from the middle of its module, so that the cable is seen beside its
+    timber and not behind it. The whole of a cable several metres long would be a hair across
+    a picture of this size, so only about a metre of it is in view.
+    """
+    import bpy
+    from mathutils import Vector
+
+    from bower import blender_scene as bs
+    from bower import blender_table as T
+    from bower import structure
+
+    points = [Vector(p) for p in T.points_of(cable["id"])]
+    middle = points[len(points) // 2]
+    line = next(m for m in s.lines if m.id == cable["line"])
+    near = min((line.path.station_at(line.path.length * j / 199) for j in range(200)), key=lambda st: (Vector(st.point) - middle).length)
+    across = Vector(near.width_axis).normalized()
+    origin = Vector(structure.home(s).get(cable["id"], {}).get("origin_m", (0.0, 0.0, 0.0)))
+    if (middle + across - origin).length < (middle - across - origin).length:
+        across = -across
+    camera = bpy.data.cameras.new("table_check")
+    camera.lens, camera.clip_end = 35.0, 200.0
+    obj = bs._place("CAM_table_check", camera, bs._collection(bpy.context.scene, bs.CAMERAS), {"bower_kind": "check_camera"})
+    obj.location = middle + across * 1.4
+    obj.rotation_euler = (-across).to_track_quat("-Z", "Y").to_euler()  # the camera upright
+    try:
+        return bs.render_views(bpy.context.scene, {"views": [{"id": "table_check", "projection": "persp"}], "display": {"envelope": False}}, out, prefix="", size=(1600, 1000))[0]
+    finally:
+        bs._remove_stale(set(), bower_kind="check_camera")
+
+
+def _click_near(cable_id: str, view) -> dict:
+    """Click, as a hand would, on a cable and a few pixels off it, at the distance the view is at, and say what each click picked."""
+    import bpy
+    from bpy_extras import view3d_utils
+
+    from bower import blender_table as T
+
+    window, area, region = view
+    points = T.points_of(cable_id)
+    at = view3d_utils.location_3d_to_region_2d(region, area.spaces.active.region_3d, points[len(points) // 2])
+    out = {}
+    for off in (0, -2, 2, 4):
+        with bpy.context.temp_override(window=window, area=area, region=region):
+            bpy.ops.object.select_all(action="DESELECT")
+            bpy.ops.view3d.select(location=(int(round(at.x)) + off, int(round(at.y))))
+        active = bpy.context.view_layer.objects.active
+        out[f"{off}_px_off"] = active.name if active is not None and active.select_get() else None
+    out["picked_the_cable"] = all(name == f"CB_{cable_id}" for name in out.values())
+    return out
+
+
+def _face_module(module_id: str, s, plants: list) -> None:
+    """Turn every 3D view to the whole of one module, from a little above and to the south, with nothing picked."""
+    import bpy
+    from mathutils import Vector
+
+    from bower import blender_table as T
+    from bower import structure
+
+    homes = structure.home(s)
+    points = [a.co for m in T._STATE["s"].lines if homes.get(m.id, {}).get("id") == module_id for a in m.path.anchors] + [T.points_of(p)[0] for p in plants]
+    middle, reach = T._extent(points)
+    way = Vector((-0.35, -1.0, 0.45)).normalized()  # from the view to the module, reversed
+    for window in bpy.context.window_manager.windows:
+        for area in window.screen.areas:
+            if area.type == "VIEW_3D":
+                view = area.spaces.active.region_3d
+                view.view_perspective = "PERSP"
+                view.view_rotation = (-way).to_track_quat("-Z", "Y")
+                view.view_location, view.view_distance = middle, 2.4 * reach
+                area.tag_redraw()
+    bpy.context.view_layer.objects.active = None  # nothing picked, so the panel offers no moves and nothing is outlined
+
+
+def _plants_missing() -> list:
+    """Why the plants' voice cannot be run here, in words, or nothing where it can."""
+    import shutil
+
+    out = [] if shutil.which("node") else ["node is not on the PATH, so the plants' voice cannot run"]
+    out += [f"{SPECIES / taxon} is not there, so the plants' voice has no {taxon} to read" for taxon in TAXA if not (SPECIES / taxon).is_dir()]
+    return out
+
+
+def _curve_is(line) -> bool:
+    """Whether the curve drawn for a line is the line as the folder has it."""
+    import bpy
+
+    from bower.blender_table import _anchors, _differs, _shape
+
+    return not _differs(_shape(_anchors(bpy.data.objects[f"CL_{line.id}"])), _shape(line.path.anchors))
+
+
+def _shift(obj, index: int, by) -> None:
+    from mathutils import Vector
+
+    point = obj.data.splines[0].bezier_points[index]
+    for name in ("co", "handle_left", "handle_right"):
+        setattr(point, name, getattr(point, name) + Vector(by))
+    obj.data.update_tag()
+
+
+def _agent(working: Path, line_id: str, anchor: int, by) -> None:
+    """Another program changes the folder: a separate process, as an agent's change would be."""
+    done = subprocess.run([sys.executable, "-m", "bower.table", "nudge", str(working), line_id, str(anchor), *(str(v) for v in by)], cwd=REPO, capture_output=True, text=True)
+    if done.returncode != 0:
+        raise RuntimeError(f"the other program could not change the folder: {done.stderr or done.stdout}")
+
+
+def check_windowless(working: Path, out: Path, opened: dict) -> dict:
+    import bpy
+
+    from bower import blender_scene as bs
+    from bower import blender_table as T
+    from bower import notes as N
+    from bower import table
+
+    scene, clock = bpy.context.scene, [1000.0]
+    found = {"opened": _tally(opened), "steps": []}
+
+    def held(name: str, **what) -> None:
+        failed = [key for key, value in what.items() if value is not True]
+        found["steps"].append({"step": name, "held": not failed, **({"failed": failed, "saw": {k: repr(what[k]) for k in failed}} if failed else {})})
+
+    def looks(wait: float = 0.5) -> dict:
+        clock[0] += wait
+        return T.follow(scene, now=clock[0])
+
+    def line(line_id: str):
+        return next(m for m in table.read(working).lines if m.id == line_id)
+
+    began = {name: (working / name).read_bytes() for name in ("structure.json", "centrelines.json")}
+    s = table.read(working)
+    first, pairs = s.lines[0].id, s.made["table"]["copies"]
+    twin = pairs[first][0][0] if pairs.get(first) else None
+    other = next(m.id for m in s.lines if m.id not in (first, twin))
+    held("opened and painted", every_timber_painted_as_said=_painted_as_said(opened) == [], nothing_to_take=looks() == {})
+
+    # a hand moves a point of a line, as G does to an object's data
+    obj = bpy.data.objects[f"CL_{first}"]
+    before = line(first).path.anchors[2].co
+    _shift(obj, 2, (0.2, 0.0, 0.1))
+    on_the_move = looks(0.0)
+    _shift(obj, 2, (0.05, 0.0, 0.0))  # and goes on moving it
+    still_moving, too_soon = looks(0.2), looks(0.2)
+    took = looks(0.2)
+    now = line(first).path.anchors[2].co
+    foot = next((f for f in table.read(working).feet if f["line"] == first), None)
+    held(
+        "a hand's move is taken once the curve is at rest",
+        not_while_moving=on_the_move == {} and still_moving == {} and too_soon == {},
+        taken=took.get("took") == "hand" and first in took.get("lines", []),
+        folder_has_it=all(abs(a - b - d) < 2e-5 for a, b, d in zip(now, before, (0.25, 0.0, 0.1))),
+        copy_followed=twin is None or (twin in took.get("lines", []) and _curve_is(line(twin))),
+        notes_are_of_this_state=N.fresh(working),
+        painted_as_said=_painted_as_said(N.read(working)) == [],
+        journal_names_the_hand=table.journal(working)[-1]["by"] == "hand",
+        foot_stayed_on_its_end=foot is None or tuple(round(v, 5) for v in bpy.data.objects[f"FT_{foot['id']}"].location) == tuple(foot["at_m"]),
+        nothing_more_to_take=looks() == {},
+    )
+    found["after_hand"] = {"took": took, "says": _tally(N.read(working))}
+
+    # the same in edit mode, where a hand works on a curve's points, and an agent's change to the line being edited
+    bpy.context.view_layer.objects.active = obj
+    obj.select_set(True)
+    bpy.ops.object.mode_set(mode="EDIT")
+    _shift(obj, 1, (0.0, 0.0, 0.15))
+    looks(0.0)
+    took = looks()
+    in_edit = obj.mode == "EDIT" and took.get("took") == "hand" and _curve_is(line(first))
+    table.nudge(working, first, 1, (0.0, 0.0, -0.15))
+    under = looks()
+    held(
+        "a curve being edited is followed, and follows",
+        taken_in_edit_mode=in_edit,
+        agents_change_taken=under.get("took") == "folder" and first in under.get("lines", []),
+        still_being_edited=obj.mode == "EDIT",
+        curve_followed_under_the_hand=_curve_is(line(first)),
+        not_taken_for_a_hands_move=looks() == {} and looks() == {},
+    )
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    # another program changes another line
+    _agent(working, other, 1, (0.1, 0.0, 0.05))
+    took = looks()
+    mate = pairs[other][0][0] if pairs.get(other) else None
+    held(
+        "another program's change is drawn",
+        taken=took.get("took") == "folder" and other in took.get("lines", []),
+        curve_is_the_folders=_curve_is(line(other)) and (mate is None or _curve_is(line(mate))),
+        painted_as_said=_painted_as_said(N.read(working)) == [],
+        not_taken_for_a_hands_move=looks() == {} and looks() == {},
+    )
+    found["after_agent"] = {"took": took, "says": _tally(N.read(working))}
+
+    # a curve no line can take, and a curve deleted
+    state = N.state(working)
+    for point in obj.data.splines[0].bezier_points:
+        point.co = point.handle_left = point.handle_right = (1.0, 1.0, 1.0)
+    looks(0.0)
+    refused = looks()
+    bpy.data.objects.remove(bpy.data.objects[f"CL_{other}"], do_unlink=True)
+    gone = looks()
+    held(
+        "what cannot be taken is said and put back",
+        refused_in_words=bool(refused.get("refused")) and first in refused["refused"][0],
+        deleted_curve_put_back=bool(gone.get("refused")) and f"CL_{other}" in bpy.data.objects,
+        folder_untouched=N.state(working) == state,
+        curves_are_the_folders=_curve_is(line(first)) and _curve_is(line(other)),
+        nothing_more_to_take=looks() == {},
+    )
+    found["refused"] = refused.get("refused", []) + gone.get("refused", [])
+
+    check_cables_and_plants(working, out, found, held, looks, first, twin, s)
+
+    # everything taken back
+    while table.journal(working):
+        table.back(working)
+    took = looks()
+    left = [obj.name for obj in bpy.data.objects if obj.get("bower_kind") in ("cable", "plant")]
+    held(
+        "taking every change back gives the lines that were begun with",
+        taken=took.get("took") == "folder",
+        timber_as_begun=(working / "centrelines.json").read_bytes() == began["centrelines.json"],
+        structure_as_begun=(working / "structure.json").read_bytes() == began["structure.json"],
+        no_cable_or_plant_left_drawn=left == [],
+        curves_are_the_folders=all(_curve_is(m) for m in table.read(working).lines),
+        painted_as_said=_painted_as_said(N.read(working)) == [],
+        says_what_it_said=_tally(N.read(working)) == found["opened"],
+    )
+    found["longest_follow_s"] = round(T._STATE["longest_s"], 3)
+    found["held"] = all(step["held"] for step in found["steps"])
+    return found
+
+
+def check_cables_and_plants(working: Path, out: Path, found: dict, held, looks, line_id: str, twin: str | None, s) -> None:
+    """Windowless: a cable strung and a plant planted by the hand's own operators, the plants' voice answering while the table keeps going, the cable following its line, put back when moved, and taken away under its plant."""
+    import bpy
+
+    from bower import blender_scene as bs
+    from bower import blender_table as T
+    from bower import notes as N
+    from bower import table
+
+    missing = _plants_missing()
+    if missing:
+        held("the plants' voice can be run here", runs=" ".join(missing))
+        return
+
+    def pick(name: str) -> None:
+        for obj in bpy.context.view_layer.objects:
+            if obj is not None:
+                obj.select_set(False)
+        obj = bpy.data.objects[name]
+        obj.select_set(True)
+        bpy.context.view_layer.objects.active = obj
+
+    def wait_for_plants(log: dict) -> dict:
+        """Step the table by its own looks, really waiting between them, until the plants' answer for the folder as it stands is painted."""
+        began, slowest, looked = time.perf_counter(), 0.0, 0
+        while time.perf_counter() - began < VOICE_WAIT_S:
+            at = time.perf_counter()
+            looks(0.1)
+            slowest, looked = max(slowest, time.perf_counter() - at), looked + 1
+            said = N.read(working)
+            if N.fresh(working, said) and said.get("voices", {}).get("plants", {}).get("answered"):
+                break
+            time.sleep(0.05)
+        log.update(waited_s=round(time.perf_counter() - began, 3), looks=looked, slowest_look_s=round(slowest, 3))
+        return N.read(working)
+
+    # a cable strung along a line by the hand's operator, with the panel's defaults
+    pick(f"CL_{line_id}")
+    done = bpy.ops.bower.table_string(side=table.CABLE_DEFAULTS["side"], off_m=table.CABLE_DEFAULTS["off_m"], diameter_mm=table.CABLE_DEFAULTS["diameter_mm"])
+    now = table.read(working)
+    cable_id = table.journal(working)[-1].get("cable")
+    cable = next((c for c in now.cables if c.get("id") == cable_id), {})
+    copies = [other for other, _ in now.made["table"]["copies"].get(cable_id, [])]
+    copy = next((c for c in now.cables if c.get("id") in copies), {})
+    beside = {c: _beside(c, now) for c in [cable_id] + copies}
+    obj = bpy.data.objects.get(f"CB_{cable_id}")
+    held(
+        "a cable strung by the hand's operator is in the folder and drawn beside its line",
+        finished=done == {"FINISHED"},
+        in_the_folder=cable.get("line") == line_id and table.journal(working)[-1]["by"] == "hand",
+        its_copy_on_the_copy_line=twin is None or copy.get("line") == twin,
+        standing_says_the_defaults_are_a_guess=cable.get("standing", {}).get("status") == "guess",
+        drawn_with_its_copies=all(bpy.data.objects.get(f"CB_{c}") is not None for c in [cable_id] + copies),
+        tagged=obj is not None and obj.get("bower_kind") == "cable" and obj.get("bower_line") == line_id and obj.get("bower_module") != "",
+        drawn_as_thick_as_the_table_draws_it=obj is not None and (obj.get("bower_drawn_diameter_mm") == round(T.LEAST_RADIUS_M * 2000.0, 3) if T.LEAST_RADIUS_M * 2000.0 > cable.get("diameter_mm", 0) else "bower_drawn_diameter_mm" not in obj),
+        lies_beside_its_line=all(ok for ok, _ in beside.values()),
+        pickable=obj is not None and not obj.hide_select,
+        painted_as_said=_painted_as_said(N.read(working)) == [],
+    )
+    found["cable"] = {"id": cable_id, "copies": copies, "furthest_past_its_radius_m": {c: past for c, (_, past) in beside.items()}}
+
+    # a plant planted to climb it, by the hand's operator: the plants' voice answers later, and the table does not wait
+    pick(f"CB_{cable_id}")
+    began = time.perf_counter()
+    done = bpy.ops.bower.table_plant(taxon=TAXA[0])
+    in_s = time.perf_counter() - began
+    plant = table.read(working).plants[-1] if table.read(working).plants else {}
+    before = N.read(working)
+    asking = dict(T._STATE["running"])
+    waiting = {}
+    after = wait_for_plants(waiting)
+    answer = [t for t in T._STATE["took"] if t.get("took") == "answer"]
+    paint = after["paint"].get(cable_id, {}).get("says", "")
+    held(
+        "a plant planted by the hand's operator is answered by the plants' voice without the table waiting",
+        finished=done == {"FINISHED"},
+        planted_in_the_bed_of_the_module=plant.get("taxon") == TAXA[0] and plant.get("climbs") == [cable_id] and plant.get("bed") in {b["id"] for b in table.read(working).beds} and plant.get("id", "").startswith(obj.get("bower_module", "?") + ".p"),
+        drawn=bpy.data.objects.get(f"PLT_{plant.get('id')}") is not None and bpy.data.objects[f"PLT_{plant.get('id')}"].get("bower_taxon") == TAXA[0],
+        notes_said_not_answered_at_first=before.get("voices", {}).get("plants", {}).get("answered") is False and any(n["check"] == "voice.plants" and n["says"] == "unknown" for n in before["notes"]),
+        voice_was_asked=bool(asking),
+        operator_did_not_wait=in_s < HELD_UP_S,
+        answered=after.get("voices", {}).get("plants", {}).get("answered") is True and N.fresh(working, after),
+        no_look_held_the_table_up=waiting["slowest_look_s"] < HELD_UP_S,
+        answer_recorded=bool(answer) and answer[-1]["after_change_s"] is not None,
+        cable_painted=bool(paint),
+        painted_as_said=_painted_as_said(after) == [],
+    )
+    found["plant"] = {"id": plant.get("id"), "operator_s": round(in_s, 3), **waiting, "answer": answer[-1] if answer else None, "cable_says": paint, "notes": [n["text"] for n in after["notes"] if n["check"].startswith("plants.")]}
+    found["pictures"] = [Path(_picture_cable(out, table.read(working), cable)).name]
+
+    # the line the cable is strung on moved by the hand: the cable goes with it
+    line_obj = bpy.data.objects[f"CL_{line_id}"]
+    was = [tuple(p) for p in T.points_of(cable_id)]
+    _shift(line_obj, 2, (0.0, 0.0, 0.2))
+    looks(0.0)
+    took = looks()
+    now = table.read(working)
+    beside = {c: _beside(c, now) for c in [cable_id] + copies}
+    held(
+        "a cable goes with its line",
+        taken=took.get("took") == "hand" and cable_id in took.get("cables", []) and all(c in took.get("cables", []) for c in copies),
+        not_redrawn_where_nothing_changed=set(took.get("cables", [])) == {cable_id, *copies},
+        moved=bool(max(abs(a - b) for p, q in zip(was, T.points_of(cable_id)) for a, b in zip(p, q)) > 0.05),
+        lies_beside_its_line=all(ok for ok, _ in beside.values()),
+    )
+    found["after_line_moved"] = {"took": took, "waiting": {}}
+    wait_for_plants(found["after_line_moved"]["waiting"])
+
+    # a cable moved in Blender, and a plant deleted, are put back from the folder
+    state = N.state(working)
+    bpy.data.objects[f"CB_{cable_id}"].location = (0.3, 0.0, 0.0)
+    bpy.data.objects.remove(bpy.data.objects[f"PLT_{plant['id']}"], do_unlink=True)
+    took = looks()
+    held(
+        "a cable moved and a plant deleted in Blender are put back",
+        said=any(cable_id in r for r in took.get("refused", [])) and any(plant["id"] in r for r in took.get("refused", [])),
+        cable_back_beside_its_line=_beside(cable_id, table.read(working))[0],
+        plant_back=bpy.data.objects.get(f"PLT_{plant['id']}") is not None,
+        folder_untouched=N.state(working) == state,
+        painted_as_said=_painted_as_said(N.read(working)) == [],
+    )
+
+    # the cable taken away by the hand's operator with the plant still on it: not refused, told as a fault
+    pick(f"CB_{cable_id}")
+    done = bpy.ops.bower.table_unstring()
+    now, said = table.read(working), N.read(working)
+    held(
+        "a cable taken away under its plant is not refused, and the notes say what is wrong",
+        finished=done == {"FINISHED"},
+        gone_with_its_copies=not any(c.get("id") in [cable_id] + copies for c in now.cables),
+        not_drawn=all(bpy.data.objects.get(f"CB_{c}") is None for c in [cable_id] + copies),
+        plant_left=any(p.get("id") == plant["id"] for p in now.plants),
+        a_fault_note_about_the_plant=any(n["check"] == "file.sound" and n["says"] == "no" and plant["id"] in n["about"] for n in said["notes"]),
+    )
+    found["unstrung"] = [n["text"] for n in said["notes"] if n["check"] == "file.sound"]
+    wait_for_plants({})
+
+
+def check_in_window(working: Path, out: Path, opened: dict) -> None:
+    """Let the table run by its own heartbeat while a hand's move is made, another program changes the folder, then strings two cables and plants on them; picture the window once the plants' answer is painted; say what happened and close."""
+    import bpy
+
+    from bower import blender_table as T
+    from bower import notes as N
+    from bower import structure, table
+
+    s = table.read(working)
+    first = s.lines[0].id
+    pairs = s.made["table"]["copies"]
+    homes = structure.home(s)
+
+    def kin(line_id: str) -> set:
+        return {line_id} | {other for other, _ in pairs.get(line_id, [])}
+
+    other = next(m.id for m in s.lines if m.id not in kin(first))
+    third = next(m.id for m in s.lines if m.id not in kin(first) | kin(other) and homes.get(m.id, {}).get("id") == homes.get(other, {}).get("id"))
+    cables = [f"{other}.c1", f"{third}.c1"]
+    modules = [homes[cables_line]["id"] for cables_line in (other, third)]
+    plants = [f"{modules[0]}.p1", f"{modules[1]}.p1" if modules[1] != modules[0] else f"{modules[1]}.p2"]
+    changes = [
+        ["string", str(working), other, f"--id={cables[0]}"],
+        ["plant", str(working), plants[0], TAXA[0], T._bed_for(s, other), cables[0]],
+        ["string", str(working), third, f"--id={cables[1]}"],
+        ["plant", str(working), plants[1], TAXA[1], T._bed_for(s, third), cables[1]],
+    ]
+    found = {"opened": _tally(opened), "held": False, "stages": [], "answers": []}
+    stage = {"at": 0, "since": time.monotonic(), "began": time.monotonic(), "agent": None, "change": 0, "launched": None}
+
+    def view():
+        for window in bpy.context.window_manager.windows:
+            for area in window.screen.areas:
+                if area.type == "VIEW_3D":
+                    return window, area, next(r for r in area.regions if r.type == "WINDOW")
+        return None
+
+    def finish(why: str | None = None):
+        found["held"] = why is None
+        if why:
+            found["stopped"] = why
+        found["took"], found["said"] = T._STATE["took"], T._STATE["said"]
+        found["longest_follow_s"] = round(T._STATE["longest_s"], 3)
+        (out / "table_check.json").write_text(json.dumps(found, indent=1, default=str), encoding="utf-8")
+        print("TABLE " + json.dumps({"held": found["held"], "stages": found["stages"], "stopped": found.get("stopped"), "answers": found["answers"], "longest_follow_s": found["longest_follow_s"]}))
+        bpy.ops.wm.quit_blender()
+
+    def launch(args: list) -> None:
+        said = open(out / f"other_program_{stage['change'] + 1}.txt", "w", encoding="utf-8")  # what it prints goes to a file: a pipe nobody reads would stop it once full
+        stage.update(agent=subprocess.Popen([sys.executable, "-m", "bower.table", *args], cwd=REPO, stdout=said, stderr=subprocess.STDOUT, text=True), launched=time.perf_counter(), said=said)
+
+    def step():
+        now = time.monotonic()
+        taken = [t["took"] for t in T._STATE["took"]]
+        if now - stage["began"] > 150:
+            return finish(f"timed out at stage {stage['at']}")
+        if stage["at"] == 0 and now - stage["since"] > 1.5:
+            missing = _plants_missing()
+            if missing:
+                return finish(" ".join(missing))
+            window, area, region = view()
+            obj = bpy.data.objects[f"CL_{first}"]
+            with bpy.context.temp_override(window=window, area=area, region=region):
+                bpy.context.view_layer.objects.active = obj
+                obj.select_set(True)
+                bpy.ops.object.mode_set(mode="EDIT")
+                bpy.ops.curve.select_all(action="DESELECT")
+                point = obj.data.splines[0].bezier_points[2]
+                point.select_control_point = point.select_left_handle = point.select_right_handle = True
+                bpy.ops.transform.translate(value=(0.25, 0.0, 0.1))  # the operator G runs
+            found["stages"].append("a point moved in edit mode with Blender's own move")
+            stage.update(at=1, since=now)
+        elif stage["at"] == 1 and "hand" in taken:
+            found["hand_taken_after_s"] = round(now - stage["since"], 2)
+            found["hand_look_s"] = next(t for t in T._STATE["took"] if t["took"] == "hand").get("in_s")
+            found["stages"].append("the hand's move was taken")
+            stage.update(at=2, since=now, agent=subprocess.Popen([sys.executable, "-m", "bower.table", "nudge", str(working), other, "1", "0.1", "0.0", "0.05"], cwd=REPO, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        elif stage["at"] == 2 and "folder" in taken:
+            found["agent_drawn_after_s"] = round(now - stage["since"], 2)
+            found["stages"].append("another program's change was drawn")
+            window, area, region = view()
+            with bpy.context.temp_override(window=window, area=area, region=region):
+                bpy.ops.object.mode_set(mode="OBJECT")
+                bpy.ops.object.select_all(action="DESELECT")
+            stage.update(at=3, since=now)
+        elif stage["at"] == 3 and stage["launched"] is None and now - stage["since"] > 0.5:
+            launch(changes[stage["change"]])
+        elif stage["at"] == 3 and stage["launched"] is not None and stage["agent"].poll() is not None:
+            done = stage["agent"]
+            stage["said"].close()
+            if done.returncode != 0:
+                return finish(f"the other program refused {changes[stage['change']][0]}: {Path(stage['said'].name).read_text(encoding='utf-8')[-2000:]}")
+            state = N.state(working)
+            planted = bool(table.read(working).plants)
+            if T._STATE["state"] != state or (planted and T._STATE["heard_of"] != state):
+                return 0.05  # the table has not yet drawn it, or the plants' answer for it is not painted yet
+            change = changes[stage["change"]]
+            answer = next((t for t in reversed(T._STATE["took"]) if t["took"] == "answer" and t["painted_at_s"] >= stage["launched"]), None)
+            found["answers"].append({
+                "change": " ".join([change[0], *change[2:]]),
+                "drawn": True,
+                "plants_to_answer": planted,
+                "plants_answer_painted_after_launch_s": round(answer["painted_at_s"] - stage["launched"], 3) if answer else None,
+                "after_the_table_saw_it_s": answer["after_change_s"] if answer else None,
+                "voice_took_s": answer["voice_took_s"] if answer else None,
+            })
+            found["stages"].append(f"the other program's {change[0]} was drawn" + (" and the plants' answer painted" if planted else ""))
+            stage["change"] += 1
+            stage["launched"] = None
+            stage["since"] = now
+            if stage["change"] == len(changes):
+                stage.update(at=4, since=now)
+        elif stage["at"] == 4 and now - stage["since"] > 0.5:
+            T.set_up_views()
+            window, area, region = view()
+            with bpy.context.temp_override(window=window, area=area, region=region):
+                bpy.ops.object.select_all(action="DESELECT")
+            T.look_at_points(T.points_of(cables[0]), distance=1.1)  # a usual distance for working on one rib
+            stage.update(at=5, since=now)
+        elif stage["at"] == 5 and now - stage["since"] > 0.5:
+            found["picking"] = _click_near(cables[0], view())
+            window, area, region = view()
+            with bpy.context.temp_override(window=window, area=area, region=region):
+                bpy.ops.object.select_all(action="DESELECT")
+            _face_module(homes[other]["id"], s, plants)
+            found["painted"] = {cable_id: T._STATE["painted"].get(cable_id) for cable_id in cables}
+            found["wrong_paint"] = _painted_as_said(N.read(working))
+            found["overlay"] = {"shader": T._OVERLAY["shader_name"], "line_px": T.LINE_PX, "segments": T._OVERLAY["segments"], "drawing": T._OVERLAY["handle"] is not None}
+            stage.update(at=6, since=now)
+        elif stage["at"] == 6 and now - stage["since"] > 1.0:
+            window = bpy.context.window_manager.windows[0]
+            with bpy.context.temp_override(window=window):
+                bpy.ops.screen.screenshot(filepath=str(out / "table_window.png"))
+            found["stages"].append("the window was pictured")
+            if found["wrong_paint"] or not all(found["painted"].values()):
+                return finish(f"the cables are not painted as the notes say: {found['wrong_paint']}, {found['painted']}")
+            if not found["overlay"]["drawing"] or not found["overlay"]["segments"]:
+                return finish(f"no line is laid over the cables: {found['overlay']}")
+            if T._STATE["longest_s"] > HELD_UP_S:
+                return finish(f"one look held the table up for {T._STATE['longest_s']:.2f} s")
+            return finish()
+        return 0.2
+
+    def guarded():
+        try:
+            return step()
+        except Exception as error:  # noqa: BLE001
+            import traceback
+
+            traceback.print_exc()
+            return finish(repr(error))
+
+    bpy.context.preferences.view.show_splash = False
+    bpy.app.timers.register(guarded, first_interval=0.5)
+
+
+if __name__ == "__main__":
+    import bpy
+
+    args = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
+    named = dict(a[2:].split("=", 1) for a in args if a.startswith("--") and "=" in a)
+    plain = [a for a in args if not a.startswith("--")]
+    if len(plain) != 1:
+        print("TABLE_FAILED give the working folder")
+        sys.exit(1)
+    working, frozen, out = Path(plain[0]).resolve(), (Path(named["from"]).resolve() if "from" in named else None), (Path(named["check"]).resolve() if "check" in named else None)
+    try:
+        opened = begin(working, frozen)
+        if out is None:
+            from bower import blender_table, table
+
+            print(table.in_words(opened))
+            if not bpy.app.background:
+                bpy.app.timers.register(blender_table.set_up_views, first_interval=0.5)
+        else:
+            out.mkdir(parents=True, exist_ok=True)
+            if bpy.app.background:
+                found = check_windowless(working, out, opened)
+                (out / "table_check.json").write_text(json.dumps(found, indent=1), encoding="utf-8")
+                print("TABLE " + json.dumps({"held": found["held"], "steps": found["steps"], "longest_follow_s": found.get("longest_follow_s")}))
+                sys.exit(0 if found["held"] else 1)
+            else:
+                from bower import blender_table
+
+                bpy.app.timers.register(blender_table.set_up_views, first_interval=0.5)
+                check_in_window(working, out, opened)
+    except SystemExit:
+        raise
+    except Exception as error:  # a windowless Blender would otherwise end with a clean exit code
+        import traceback
+
+        traceback.print_exc()
+        print("TABLE_FAILED " + repr(error))
+        if bpy.app.background:
+            sys.exit(1)

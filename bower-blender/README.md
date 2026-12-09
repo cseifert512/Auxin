@@ -473,6 +473,87 @@ ends bind as well, whichever way is taken, and are not worked out. `--solids` ch
 finished timbers and needs Blender's Python module: pulled back along its best line, none of the 78 comes off,
 and each first cuts into a neighbour at 0.9 of the distance the sums give, at the median.
 
+## The table
+
+A working copy of a structure, open in Blender, that answers while it is shaped. Move a
+line, by hand or from another program, and about half a second later the timbers are
+painted with what the checks say of the structure as it now stands. Cables can be strung
+on the lines and plants planted to climb them, and the plants' own check answers a moment
+after the checks here, without the window waiting for it. This is a first version: lines
+can be moved but not yet drawn or removed.
+
+```
+blender --python scripts/table.py -- work/grove --from=../releases/trial-grove-stop1
+```
+
+`--from` is read once, to begin the working copy (here from the grove, a trial structure
+that is not in git). After that the working folder is the structure, and the frozen one
+is never changed. In the window:
+
+- Click a timber and the curve it is swept along is picked (`CL_<line>`). `G` moves it, `Tab` goes into its points.
+- A quarter of a second after the curve comes to rest, the folder has the line as it was left. Its copies in other modules of the same type have followed it, its feet have gone with its ends, its section faces as it did, turned no more than the new curve asks, and the cables strung on it have gone with it.
+- Each cable is a thin tube at its true size (`CB_<id>`, in `57_CABLES`) where the timber holds it. A 4 mm cable cannot be seen from across a structure, so at the table a line of constant width on screen is laid over each one, and that line carries what is said of it. Clicking a cable that thin does not pick it reliably: pick it in the outliner, or with the arrow beside a note about it. Each plant is a named marker at its bed (`PLT_<id>`, in `58_PLANTS`), several in one bed spread a little round its middle.
+- Each timber is painted along its length: its own colour where every check says fine, amber where it can be made at a cost, red where it cannot, violet where nothing is known. The line laid over each cable is coloured the same way along its length, with green for fine, and is a quiet grey where nothing is said of the cable (no plant climbs it, or the plants have not answered yet).
+- The sidebar (`N`), under Table, lists what the checks say, most pressing first, with what would change each answer, marks an answer that rests on a guess, says which outside checks have not answered yet, and takes the last change back. The arrow beside a note picks what it is about and turns the view to it.
+- With a line's curve picked the sidebar offers to string a cable along it (which face, how far off, how thick, filled in with the table's defaults) or to plant something to climb it; with a cable picked, to plant something to climb it or take it away; with a plant picked, to take it away. A plant is given as the plant library's id for it, typed (`wisteria-sinensis`): nothing here holds a list of plants. It goes in the bed of the module of what it climbs, or the nearest bed where that module has none, named `<module>.p<n>`. A move the table refuses is said as a warning.
+- A cable or plant moved or deleted by hand in Blender is put back from the folder: they are changed by the moves above.
+
+Anything else changes the same folder, while the window is open or not, and the window
+follows it:
+
+```
+python -m bower.table look work/grove                       # ask the checks, the plants' too, and print what they say
+python -m bower.table nudge work/grove A.E.1 2 0.2 0 0.1    # move one anchor of a line, in metres
+python -m bower.table string work/grove A.E.1 --off=0.08    # a cable along a line and its copies (--side= --off= --diameter= --from= --to= --id=)
+python -m bower.table plant work/grove A.p1 wisteria-sinensis A.bed A.E.1.c1
+python -m bower.table unplant work/grove A.p1
+python -m bower.table unstring work/grove A.E.1.c1
+python -m bower.table back work/grove                       # take the last change back, whoever made it
+python -m bower.table freeze work/grove ../releases/trial-grove-stop2
+```
+
+A working copy holds `structure.json` and `centrelines.json` as a frozen structure does,
+`notes.json` (what the checks said, and of exactly which state of the two files),
+`voice.<id>.json` (the last answer of each check that lives outside this code) and
+`journal.jsonl` (each change, who made it, what was there before and after). It may be
+unsound for a while, and says so as a note: take a cable away that a plant climbs and the
+plant is left, with a note that it climbs something that is not there. Freezing it is
+refused until it holds together.
+
+Two kinds of check answer. The checks here (`bower/making.py`) ask whether our own line can
+make each rib: what lamellae its bend takes in its depth, what layers in its width, how far
+its section twists, whether it fits the bed. Their figures are in `book/making.json`, each
+with where it comes from and whether that source was read; a figure with no source is
+refused. There is no figure yet for how much twist the line can give a rib, so the answer
+there is unknown, and unknown is never rounded up to fine.
+
+The other kind is a voice: a check that lives outside this code and answers by command
+(`bower/voices.py`). The one there is now is the plants'
+(`node ../drawings-in-code/table/plants.mjs <folder>`, about a quarter of a second), asked
+whenever the structure has plants. It reads each plant from the plant library in
+`../Horti-code-ture` with that library's own readers, and says whether the plant can hold
+on to what it is given to climb, and whether and how soon it gets to the end of it. Most of
+the library's figures are provisional assumptions, labelled as guesses, and a cable strung
+with the table's defaults is a guess in the structure too, so most of what it says now
+rests on a guess and is marked so. The window never waits for it: after a change the
+checks here are painted at once and the voice is started, and its answer is painted when
+it comes, about half a second later. Until then the notes say it has not answered, never
+that all is fine. If the folder changes while it is running, it is asked again when it
+finishes. The command line's `look` and the moves do wait for it.
+
+Every answer is fine, costs, no or unknown, and names the figures it rests on.
+
+Blender is only what shows the working copy and one of the hands on it
+(`bower/blender_table.py`). The moves and the checks (`bower/table.py`) do not know it is
+there.
+
+Not there yet: a line cannot be drawn fresh or removed at the table; a cable cannot be
+changed (`restring`) or a span put between two lines from the sidebar, only from Python
+(`bower.table.restring`, `bower.table.span`); a cable's tube edited in edit mode is not
+watched; two changes made in the same instant can lose one of them, since nothing locks the
+folder; Blender's own undo has not been tried against it; what a note offers is words and
+numbers, not drawn.
+
 ## Regenerate the scene
 
 In Blender (5.1 or later), from the Python console, the Text Editor or the MCP connector:
@@ -525,8 +606,49 @@ python tests/test_controls.py
 python tests/test_lines.py
 python tests/test_ground.py
 python tests/test_slope.py
+python tests/test_structure.py
+python tests/test_table.py
+python tests/test_cables.py
 python tests/survey_envelope_validity.py     # slower: random walks of edits
 ```
+
+`test_structure.py` is for the structure folder (`bower/structure.py`): one
+folder that says what a structure is, of any form, for drawing and checking
+to read. It also reads the lines of `../releases/six-bay-radial-v3`.
+
+`test_table.py` is for the table without Blender: the book of figures, the
+check on making, the moves and the notes. `test_cables.py` is for cables,
+plants and voices: where a cable's points fall, stringing one along a line and
+its copies, planting, taking either away and back, and how a voice that
+answers, fails, hangs or cannot be started is told. The Blender side is checked by
+running it, windowless and then in a window, on a working folder made for the
+purpose (the check changes it). Both need Node and `../Horti-code-ture/species`
+for the plants' voice, and say so and do not pass without them:
+
+```
+blender --background --factory-startup --python scripts/table.py -- <working folder> --from=../releases/trial-grove-stop1 --check=<folder>
+blender --factory-startup --python scripts/table.py -- <another working folder> --from=../releases/trial-grove-stop1 --check=<folder>
+```
+
+The first steps the table through a hand's move, a move in edit mode, another
+program's change, a curve no line can take and a deleted curve. Then, by the
+sidebar's own moves, it strings a cable along a line (it is in the folder with
+its copy, drawn, and every point of its tube is within its drawn radius of
+where the folder has it), plants a `wisteria-sinensis` on it and waits, really,
+for the plants' voice (the notes say it has not answered until it does, and no
+one look of the table takes longer than half a second), moves the line and sees
+the cable go with it, moves the cable's tube and deletes the plant's marker and
+sees both put back, and takes the cable away from under the plant (not
+refused, told as a fault). Last it takes everything back and the two files are
+as begun. It renders the painted cable close up (`table_check.png`).
+
+The second lets it run by its own clock in a window while a point is moved
+with Blender's own move and another program changes the folder; then the other
+program strings a cable and plants a `wisteria-sinensis` on it, and a
+`thunbergia-alata` on a second cable, and each time the check waits until the
+plants' answer is painted. It pictures the window with the cables in view
+(`table_window.png`) and closes. Each writes `table_check.json`, with how long
+each answer took to appear.
 
 The room and timber tests name particular piers and bays, so they run on the
 frozen design in `../releases/six-bay-v1`: they also show that an old snapshot
@@ -548,6 +670,15 @@ bower/ground.py                 the ground at a pier: root zones, footings, feed
 bower/blender_lines.py          writes the lines into Blender and measures them against the timber there
 bower/blender_ground.py         writes root zones, footings and hand-overs into Blender
 bower/snapshot.py               what a snapshot carries: centrelines, schedules, manifest
+bower/structure.py              a structure folder of any form: lines, places, feet, beds, plants, modules, views. Reads, writes, checks
+bower/book.py                   the figures a check rests on, each with its source and whether it was read
+bower/notes.py                  how a check speaks: fine, costs, no or unknown, about which lines, resting on which figures
+bower/making.py                 the check on whether our own line can make each rib: its bends, its twist, its length
+bower/table.py                  a working copy of a structure: moves that keep copies, feet and facing, the checks, a journal (no Blender)
+bower/blender_structure.py      draws a structure folder into Blender
+bower/blender_table.py          the table in Blender: follows a hand on the curves and changes to the folder, paints the answers
+book/making.json                the figures on making (not in git)
+work/                           working copies of structures (not in git)
 ../releases/                    named snapshots of the model, at the top of the repository
 bower/centreline.py             Bezier paths, sampling, frames
 bower/member.py                 member data and section sweep
@@ -558,6 +689,8 @@ scripts/                        entry points run inside Blender
 scripts/tour_states.py          every state between a list of forms, and a trial building at each (no Blender)
 scripts/costing_set.py          a costing set for a fabricator from a snapshot: drawings, schedule, DXF, 3dm (no Blender)
 scripts/lattice_entry.py        what it would take for a snapshot's lapped lattice to go together, way by way (no Blender)
+scripts/draw_structure.py       draws a structure folder in a windowless Blender and renders the views it pins
+scripts/table.py                opens a working copy of a structure in Blender as a table
 costing/                        what that script is made of: measuring, hidden-line drawing, sheets, exports
 tests/                          geometry, topology and timber tests
 output/bower_v1.blend           the scene as last saved

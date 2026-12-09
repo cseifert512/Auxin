@@ -272,6 +272,33 @@ pictures), `data.mjs` (what it is drawn from, worked out from the model and the 
 page). It opens from its folder in `exports/deck/`; `.claude/launch.json` serves that folder as `pieces` on
 port 5313.
 
+## The plants at the table
+
+```bash
+node table/plants.mjs <working folder>     # one JSON object on stdout: what the plants say of the structure
+node --test table/                         # its tests, on a copy of bower-blender/work/grove
+```
+
+The table is a working copy of a structure in a folder, which a hand in Blender and agents change together while
+checks answer (`bower-blender`, `bower/table.py`). `table/plants.mjs` is the plants' voice there. It reads the
+folder's `structure.json` and `centrelines.json` and asks two things of every plant in it, in the form of
+`bower/notes.py` (`bower.voice/1`, with the plants counted in `checks`, not lines):
+
+- `plants.hold`: can it hold on to each cable or line it is given? The plant library's own rule says
+  (`assessAttachment`), for a cable by its diameter and for timber by the round bar of the same perimeter, with
+  the grasp limit the simulator's engine uses. Holds by itself is fine, a gardener ties it in is costs. Where the
+  structure does not say a finish, the rule is asked both ways, and if the two answers differ the answer is unknown.
+- `plants.reach`: can it get to the end of what it is given, and how soon? The route is measured from its bed
+  along the points of each thing in turn. It is no only where the library publishes a length of stem shorter than
+  the route. How soon is the earliest growing season the library's own figures for a year's growth allow, at the
+  slow and the fast end of what is given for them. Shade and the turns a stem makes round its support are not
+  taken off, so it is a lower bound and not a date.
+
+Every figure an answer rests on is named with its standing, and a guess is called a guess in the words. Where the
+library has no rule or no figure, the answer is unknown and says what is missing. It takes under a tenth of a
+second and needs no `npm install`: without `Horti-code-ture/node_modules` the taxon files are read as plain
+JSON, and with it the library's own readers check them.
+
 ## What is where
 
 - `pipeline/convert.mjs` writes the simulator's input from a snapshot, and adds what the building model does not

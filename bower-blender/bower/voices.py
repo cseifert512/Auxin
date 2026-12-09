@@ -1,0 +1,193 @@
+"""Voices: checks that live outside this code and answer at the table by command.
+
+A check written here (bower/making.py) runs in the table's own process. A check written
+anywhere else, in any language (the plant side is written in Node), is a voice: a command that
+is given the working folder, reads it, and prints its answer. The table asks every voice that
+has something to say of the structure as it stands, and gathers their answers with its own
+(bower/table.py, `look`), so that whatever shows a structure shows every answer the same way.
+
+    <command...> <working folder>
+
+prints exactly one JSON object on stdout and exits 0:
+
+    schema    "bower.voice/1"
+    voice     its own id, as the registry names it
+    of        the state of the folder it read (bower/notes.py, `state`)
+    took_s    how long it took
+    checks    as in notes.json
+    notes     as bower.notes.note gives them
+    paint     for each line or cable, what is said at each step along it, as in notes.json
+
+Anything else is a failure: a command that exits with anything but 0, prints no JSON, or
+prints an answer of another schema or another voice. Whatever a voice said on stderr is the
+reason given. Each answer, or each failure, is written whole to `voice.<id>.json` in the
+working folder. A voice that has not answered for the structure as it now stands is never
+taken to have nothing to say: the table says it has not answered.
+
+Pure Python (no bpy).
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+from . import notes as N
+from . import structure
+
+SCHEMA = "bower.voice/1"
+REPO_ROOT = Path(__file__).resolve().parents[2]
+TIMEOUT_S = 20.0  # how long the table waits for a voice before it stops it and says it did not answer
+REASON_CHARS = 2000  # how much of what a voice said on stderr is kept as the reason it failed
+
+VOICES = {
+    "plants": {
+        "asks": "What do the plants say of it?",
+        "run": ["node", str(REPO_ROOT / "drawings-in-code" / "table" / "plants.mjs")],
+        "when": lambda s: bool(s.plants),
+    },
+}
+
+
+def file_of(folder, voice_id: str) -> Path:
+    """Where a voice's last answer about a working folder is kept."""
+    return Path(folder) / f"voice.{voice_id}.json"
+
+
+def answer_of(folder, voice_id: str) -> dict | None:
+    """A voice's last answer, or its last failure, or nothing where it has never answered. A file that cannot be read is told as a failure."""
+    path = file_of(folder, voice_id)
+    if not path.exists():
+        return None
+    try:
+        out = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        return {"schema": SCHEMA, "voice": voice_id, "of": None, "failed": f"its answer in {path.name} cannot be read: {error}"}
+    return out if isinstance(out, dict) else {"schema": SCHEMA, "voice": voice_id, "of": None, "failed": f"{path.name} does not hold an answer"}
+
+
+def due(s, registry: dict | None = None) -> dict:
+    """The voices that have something to say of this structure: those whose `when` holds."""
+    registry = VOICES if registry is None else registry
+    return {voice_id: voice for voice_id, voice in registry.items() if voice["when"](s)}
+
+
+def _quiet() -> dict:
+    """How to start a process so that no console window flashes up on Windows."""
+    if os.name != "nt":
+        return {}
+    info = subprocess.STARTUPINFO()
+    info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    info.wShowWindow = 0  # hidden
+    return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000), "startupinfo": info}
+
+
+def start(folder, registry: dict | None = None, s=None) -> dict:
+    """Ask every voice that has something to say of the folder as it stands, without waiting for any.
+
+    Gives back what is running, for `collect`. Each voice's output is read as it comes, so a
+    voice with a long answer is never stopped by a full pipe.
+    """
+    folder = Path(folder)
+    s = structure.read(folder, sound=False) if s is None else s
+    of = N.state(folder)
+    running = {}
+    for voice_id, voice in due(s, registry).items():
+        job = {"of": of, "began": time.perf_counter(), "out": None, "process": None, "failed": None}
+        try:
+            job["process"] = subprocess.Popen([*voice["run"], str(folder)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **_quiet())
+        except OSError as error:
+            job["failed"] = f"could not be started ({' '.join(voice['run'])}): {error}"
+        else:
+            job["reader"] = threading.Thread(target=_read, args=(job,), daemon=True)
+            job["reader"].start()
+        running[voice_id] = job
+    return running
+
+
+def _read(job: dict) -> None:
+    out, err = job["process"].communicate()
+    job["out"] = (out, err)
+
+
+def _answer(voice_id: str, job: dict) -> dict:
+    """What a finished voice said, as it is to be written: its answer, or why it failed."""
+    took = round(time.perf_counter() - job["began"], 3)
+
+    def failed(reason: str) -> dict:
+        return {"schema": SCHEMA, "voice": voice_id, "of": job["of"], "took_s": took, "failed": reason}
+
+    if job["failed"]:
+        return failed(job["failed"])
+    out, err = job["out"]
+    said = err.decode("utf-8", "replace").strip()[-REASON_CHARS:]
+    tail = f": {said}" if said else ""
+    if job["process"].returncode != 0:
+        return failed(f"stopped with exit code {job['process'].returncode}{tail}")
+    try:
+        answer = json.loads(out.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as error:
+        return failed(f"did not print one JSON object ({error}){tail}")
+    wrong = _out_of_shape(voice_id, answer)
+    return failed(f"{wrong}{tail}") if wrong else answer
+
+
+def _out_of_shape(voice_id: str, answer) -> str:
+    """Why an answer cannot be gathered, or nothing where it can."""
+    if not isinstance(answer, dict) or answer.get("schema") != SCHEMA:
+        return f"did not answer in {SCHEMA}"
+    if answer.get("voice") != voice_id:
+        return f"answered as {answer.get('voice')!r}, not as {voice_id!r}"
+    if not isinstance(answer.get("of"), str) or not isinstance(answer.get("checks"), list) or not isinstance(answer.get("notes"), list) or not isinstance(answer.get("paint", {}), dict):
+        return "an answer says the state it read (of), its checks, its notes and its paint"
+    if not all(isinstance(c, dict) and isinstance(c.get("id"), str) and isinstance(c.get("asks"), str) for c in answer["checks"]):
+        return "each check has an id and the question it asks"
+    for n in answer["notes"]:
+        if not (isinstance(n, dict) and isinstance(n.get("check"), str) and n.get("says") in N.SAYS and isinstance(n.get("text"), str) and isinstance(n.get("about"), list) and all(isinstance(a, str) for a in n["about"]) and isinstance(n.get("rests_on", []), list) and isinstance(n.get("moves", []), list)):
+            return "a note is not as bower.notes.note gives it: check, about (a list of ids), says (one of fine, costs, no, unknown) and text"
+    for thing_id, entry in answer.get("paint", {}).items():
+        if not (isinstance(entry, dict) and isinstance(entry.get("step_m"), (int, float)) and isinstance(entry.get("says"), str) and set(entry["says"]) <= set(N.WORD)):
+            return f"its paint for {thing_id} is not a step_m and a string of the letters f, c, n and u"
+    return ""
+
+
+def _keep(folder, voice_id: str, answer: dict) -> None:
+    """Write an answer whole: beside itself first, then put in place."""
+    path = file_of(folder, voice_id)
+    part = path.with_name(path.name + ".part")
+    part.write_bytes((json.dumps(answer, indent=1) + "\n").encode("utf-8"))
+    structure._put_in_place(part, path)
+
+
+def collect(folder, running: dict, wait: bool = False, timeout_s: float = TIMEOUT_S) -> list:
+    """Write down every voice that has finished, and give back their ids.
+
+    With `wait`, waits for each until it has been running `timeout_s`. A voice still running
+    past that, waited for or not, is stopped and written down as having failed. What is
+    written down leaves `running`; what is still running stays there for the next call.
+    """
+    done = []
+    for voice_id, job in list(running.items()):
+        reader = job.get("reader")
+        if reader is not None and reader.is_alive():
+            left = timeout_s - (time.perf_counter() - job["began"])
+            if wait and left > 0:
+                reader.join(left)
+            if reader.is_alive():
+                if time.perf_counter() - job["began"] < timeout_s:
+                    continue  # still within its time: asked again later
+                job["process"].kill()
+                reader.join(5.0)
+                job["failed"] = f"did not answer within {timeout_s:g} s, and was stopped"
+        _keep(folder, voice_id, _answer(voice_id, job))
+        del running[voice_id]
+        done.append(voice_id)
+    return done
+
+
+def ask(folder, registry: dict | None = None, s=None, timeout_s: float = TIMEOUT_S) -> list:
+    """Ask every voice that has something to say, wait for them (no longer than `timeout_s` each), and write their answers down."""
+    return collect(folder, start(folder, registry, s), wait=True, timeout_s=timeout_s)
