@@ -1434,7 +1434,7 @@ def _commands(folder, what: list) -> list:
 
 @contextlib.contextmanager
 def tried(folder, what: list, wait_s: float | None = 2.0):
-    """The structure as some moves would leave it, in a scratch copy that is thrown away after: yields (the scratch folder, what the moves did in their own words, those refused, the notes there).
+    """The structure as some moves would leave it, in a scratch copy that is thrown away after: yields (the scratch folder, the journal entries of the moves made, those refused, the notes there).
     Through the table's `trying` where it has one; else the folder's two files copied as `table.try_moves` copies them. Nothing in the folder changes."""
     from . import table as T
 
@@ -1447,7 +1447,7 @@ def tried(folder, what: list, wait_s: float | None = 2.0):
     if hasattr(T, "trying"):
         with T.trying(folder, commands) as scratch:
             scratch = Path(scratch)
-            did = [T.did_words(e) for e in T.journal(scratch)][-len(commands):]
+            did = T.journal(scratch)[-len(commands):]
             found = N.read(scratch)
             if found is None or not N.fresh(scratch, found):
                 found = T.look(scratch, wait_s=wait_s, numbered=False)
@@ -1466,11 +1466,31 @@ def tried(folder, what: list, wait_s: float | None = 2.0):
                 T._move([args[0], str(scratch)] + list(args[2:]))
             except (T.TableError, StructureError) as error:
                 refused.append(f"move {n} was refused, so the rest were tried without it: {error}")
-        did = [T.did_words(e) for e in T.journal(scratch)]
+        did = T.journal(scratch)
         found = T.look(scratch, wait_s=wait_s, numbered=False)
         yield scratch, did, refused, found
     finally:
         shutil.rmtree(scratch.parent, ignore_errors=True)
+
+
+DONE = {"reshape": "reshaped", "move": "moved", "nudge": "moved", "train": "trained", "retrain": "retrained", "bond": "bonded", "join": "joined", "draw": "drawn",
+        "remove": "taken away", "stays": "given its years", "phase": "phases added", "place": "placed", "want": "wanted", "string": "strung", "plant": "planted"}
+
+
+def tried_words(entries: list) -> str:
+    """What was tried, in one line, from each move's verb and thing: "tried: 7 moves (E.1, E.2, ...: sections turned)", or each thing with its own verb where they differ."""
+    said = []
+    for e in entries:
+        thing = e.get("thing") or e.get("line") or e.get("plant") or "?"
+        verb = "sections turned" if "section turned" in str(e.get("facing", "")) else DONE.get(e.get("did"), str(e.get("did", "moved")).replace("_", " "))
+        said.append((str(thing), verb))
+    if not said:
+        return "tried: no move was made"
+    head = f"tried: {len(said)} move{'s' if len(said) != 1 else ''}"
+    verbs = list(dict.fromkeys(v for _, v in said))
+    if len(verbs) == 1:
+        return f"{head} ({', '.join(x for x, _ in said)}: {verbs[0]})"
+    return f"{head} ({'; '.join(f'{x}: {v}' for x, v in said)})"
 
 
 def most_moved(before: dict | None, after: dict | None, n: int = 3) -> list:
@@ -1517,7 +1537,7 @@ def try_pictures(folder, what: list, size=(1400, 900), view: str | None = None, 
     with tried(folder, what, wait_s) as (scratch, did, refused, after_found):
         after_s, _ = _read(scratch)
         moved = moved_by(before_s, after_s)
-        told = "; tried: " + "; ".join("; ".join(d.split("; ")[:2]).rstrip(".;") for d in did) + "".join(f" ({r})" for r in refused)  # each move's own words, to what it did: not every face it now shows
+        told = "; " + tried_words(did) + (f" ({len(refused)} refused: the try's own report says why)" if refused else "")  # one line: the full words are the try's report's
         key = ("; how it is now: the faint ghost" if not side_by_side else "") + ("" if choices.get("plain") else "; what the moves change drawn full, the rest quiet")
         weighed = most_moved(before_found, after_found)
         foot = (["Moved most, before -> after (the try's weighed figures):"] + ["  " + w for w in weighed]) if weighed else ["None of the figures a try weighs moved (or a voice had not answered when the try ended)."]

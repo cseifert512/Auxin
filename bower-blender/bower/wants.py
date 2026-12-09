@@ -58,9 +58,9 @@ WHAT = {
     "cover": {"check": "plants.cover", "voice": "plants", "of": "cable or line", "unit": "m", "by": True,
               "reads": "how far along it the plants' routes reach by a year, slow and fast growth (by_phase slow_m, fast_m, laid on route)"},
     "sun": {"check": "sun.place", "voice": "sun", "of": "place", "unit": "h",
-            "reads": "hours of direct sun at its middle on a clear midsummer day (midsummer_h)"},
+            "reads": "hours of direct sun at its middle on a clear midsummer day (hours_midsummer, that year's in by_phase)"},
     "shade": {"check": "sun.place", "voice": "sun", "of": "place", "unit": "share",
-              "reads": "the share of a midsummer afternoon the timber shades at its middle (afternoon_shaded_share)"},
+              "reads": "the share of a midsummer afternoon shaded at its middle, by neighbours and timber (afternoon_shaded_share, that year's in by_phase)"},
     "glue-lines": {"check": "making.count", "voice": None, "of": "structure", "unit": "glue lines",
                    "reads": "glue lines in all its ribs (glue_lines)"},
     "moves": {"check": "standing.living", "voice": "standing", "of": "bound", "unit": "mm", "by": True,
@@ -327,22 +327,35 @@ def _sun(s, want, mine, shade: bool):
     note = next((n for n in mine if (n.get("about") or [None])[0] == thing), None)
     if note is None:
         return f"sun.place said nothing of {thing}"
-    f = note.get("figures") or {}
-    gone = _gone_by(s, by)
-    if gone:
-        return f"sun.place counts every line drawn, and {', '.join(gone)} {'is' if len(gone) == 1 else 'are'} not there{_year(s, by)}, so its figure is not of that year"
-    at = (list(f["at"][:2]) + [f.get("sit_m") or 0.0]) if isinstance(f.get("at"), list) and len(f["at"]) >= 2 else note.get("at")
+    top = note.get("figures") or {}
+    f = top
+    years = (top.get("by_phase") or {}) if isinstance(top.get("by_phase"), dict) else {}
+    if by is not None and isinstance(years.get(by), dict):
+        f = years[by]  # that year's, with the timber there that year
+    else:
+        gone = _gone_by(s, by)
+        if gone:
+            return f"sun.place gives no figure for that year, and counts every line drawn, while {', '.join(gone)} {'is' if len(gone) == 1 else 'are'} not there{_year(s, by)}; wait for the sun voice to answer for the years"
+    at = (list(top["at"][:2]) + [top.get("sit_m") or 0.0]) if isinstance(top.get("at"), list) and len(top["at"]) >= 2 else note.get("at")
+    neighbours = top.get("blocks_counted") or []
+    off = ((f"the neighbour {neighbours[0]} is counted" if len(neighbours) == 1 else f"the neighbours {', '.join(map(str, neighbours))} are counted") + " and nothing else off the structure is"
+           if neighbours else "nothing off the structure is counted")
     if shade:
         v = f.get("afternoon_shaded_share")
         if not _num(v):
             return f"sun.place could not read how much of a midsummer afternoon is shaded at {thing}: {_first(note.get('text'))}"
-        return {"lo": float(v), "hi": 1.0, "words": f"the timber alone shades {_fmt(v, 'share')} of a midsummer afternoon (noon to six by the sun) at {thing}",
-                "caveat": "what leaves add is not known, and nothing off the structure is counted, so this is a floor", "at": at, "floor": True}
-    v = f.get("midsummer_h")
+        by_blocks, by_timber = f.get("afternoon_shaded_by_blocks"), f.get("afternoon_shaded_by_timber")
+        if neighbours and _num(by_blocks) and by_blocks > 0:
+            words = (f"the neighbours and the timber shade {_fmt(v, 'share')} of a midsummer afternoon (noon to six by the sun) at {thing}: "
+                     f"the neighbours {_fmt(by_blocks, 'share')}, the timber {_fmt(by_timber, 'share') if _num(by_timber) else 'the rest'} more")
+        else:
+            words = f"the timber alone shades {_fmt(v, 'share')} of a midsummer afternoon (noon to six by the sun) at {thing}"
+        return {"lo": float(v), "hi": 1.0, "words": words, "caveat": f"what leaves add is not known, and {off}, so this is a floor", "at": at, "floor": True}
+    v = f.get("hours_midsummer", f.get("midsummer_h"))
     if not _num(v):
         return f"sun.place gives no hours of sun at {thing}: {_first(note.get('text'))}"
-    return {"lo": 0.0, "hi": float(v), "words": f"{thing} gets {_fmt(v, 'h')} of direct sun on a clear midsummer day, with the timber alone in the way",
-            "caveat": "leaves are not counted and nothing off the structure is known, so this is the most it gets", "at": at, "ceiling": True}
+    return {"lo": 0.0, "hi": float(v), "words": f"{thing} gets {_fmt(v, 'h')} of direct sun on a clear midsummer day, with {'the neighbours and ' if neighbours else ''}the timber in the way",
+            "caveat": f"leaves are not counted and {off}, so this is the most it gets", "at": at, "ceiling": True}
 
 
 def _glue(s, want, mine):
@@ -478,13 +491,24 @@ def _calendar(s, want, mine):
         return "gives.calendar speaks of more than one planting, and the want is of the structure"
     note = mine[0]
     f = note.get("figures") or {}
-    if f.get("not_known"):
+    unknown = f.get("months_flower_not_known")
+    if unknown:
+        return f"gives.calendar does not know whether anything is in flower in {_month_names(unknown)}"
+    if f.get("not_known"):  # an older answer: plants whose flowering is not known
         return f"gives.calendar does not know when {', '.join(map(str, f['not_known']))} flowers"
     months = f.get("months_nothing_in_flower")
     if not isinstance(months, list):
         return f"gives.calendar gives no months: {_first(note.get('text'))}"
     v = float(len(months))
-    return {"lo": v, "hi": v, "words": f"nothing is in flower in {_fmt(v, 'months')} of the year", "caveat": "the flowering months as the plant library gives them", "at": None}
+    return {"lo": v, "hi": v, "words": f"nothing is in flower in {_fmt(v, 'months')} of the year" + (f" ({_month_names(months)})" if months else ""), "caveat": "the flowering months as the plant library gives them", "at": None}
+
+
+MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
+
+
+def _month_names(months: list) -> str:
+    names = [MONTHS[m - 1] for m in months if isinstance(m, int) and 1 <= m <= 12]
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1] if names else "some months"
 
 
 READ = {"cover": _cover, "sun": lambda s, w, m: _sun(s, w, m, False), "shade": lambda s, w, m: _sun(s, w, m, True), "glue-lines": _glue,

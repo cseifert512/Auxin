@@ -80,6 +80,25 @@ def test_shade_is_a_floor_and_sun_a_ceiling():
     assert got["sunny"]["says"] == "no" and got["not-baked"]["says"] == "fine"
 
 
+def test_shade_by_a_year_reads_that_years_figures_and_says_how_much_is_a_neighbours():
+    phase = lambda share, blocks, timber, h: {"hours_midsummer": h, "hours_march": 8.0, "hours_september": 9.0, "afternoon_shaded_share": share, "afternoon_shaded_by_blocks": blocks, "afternoon_shaded_by_timber": timber}  # noqa: E731
+    note = {"check": "sun.place", "about": ["PL.1"], "says": "fine", "measure": True, "text": "Words.", "rests_on": [],
+            "figures": {"at": [0.0, 0.0], "sit_m": 1.2, **phase(0.40, 0.10, 0.30, 9.0), "blocks_counted": ["WALL"], "by_phase": {"y2": phase(0.40, 0.10, 0.30, 9.0), "y10": phase(0.28, 0.0, 0.28, 11.0)}}}
+    s = frame(want("late", "shade", "PL.1", "y10", least=0.5), want("early", "shade", "PL.1", "y2", most=0.2), want("lit", "sun", "PL.1", "y10", most=10.0))
+    got = one(s, [note])
+    assert got["late"]["says"] == "unknown" and "not ruled out" in got["late"]["text"] and "The timber alone shades 28%" in got["late"]["text"] and "what leaves add is not known" in got["late"]["text"], got["late"]["text"]
+    assert got["early"]["says"] == "no" and "the neighbours 10%, the timber 30% more" in got["early"]["text"], got["early"]["text"]
+    assert got["lit"]["says"] == "unknown"  # 11 h is the most it gets: at most 10 is not ruled out
+
+
+def test_flowerless_months_count_and_wait_on_months_not_known():
+    cal = lambda unknown: {"check": "gives.calendar", "about": ["P.1"], "says": "fine", "measure": True, "text": "Words.", "figures": {"months_in_flower": [6, 7, 8], "months_nothing_in_flower": [1, 2, 3, 4, 5, 9, 10, 11, 12], "months_flower_not_known": unknown, "months_nothing_in_leaf": [], "months_leaf_not_known": []}}  # noqa: E731
+    s = frame(want("bloom", "flowerless-months", "structure", most=6))
+    assert one(s, [cal([])])["bloom"]["says"] == "no" and "9 months of the year (January" in one(s, [cal([])])["bloom"]["text"]
+    got = one(s, [cal([9, 10])])["bloom"]
+    assert got["says"] == "unknown" and "September and October" in got["text"]
+
+
 def test_a_frequency_band_straddling_the_want_says_both_ends_and_a_floor_of_movement_says_no_above_it():
     s = frame(want("lively", "hums", "structure", "y10", least=2.0), want("stiff", "moves", "timber-alone", "y10", most=10.0),
               want("easy", "moves", "timber-alone", "y10", most=20.0), want("trees", "hums", "trees-at-most", "y10", least=3.0),
