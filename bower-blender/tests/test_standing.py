@@ -55,10 +55,29 @@ os.environ[standing.BOOK_DIR_VARIABLE] = _BOOK_DIR
 BOOK = read_book(standing.BOOK_PATH)
 
 
-# Each limit as a multiple of its yardstick: the best of three seen on 9 December 2026 (timber 1.5, joins 2.0, voice from process start 1.8 times, against a fresh solve done 100 times), with 40% room
-TIMBER_TIMES = 2.1
-JOINS_TIMES = 2.8
-VOICE_TIMES = 2.5
+# What each clock test is held to: the sieve's own count of its work on the grove (standing.WORK), counted on 9 December 2026, with about a seventh more as room.
+# The room lets a small honest change through (a whisker more, one more join tried); a doubling, which is what makes the table wait, fails at once.
+# "largest" is the most unknowns in any one factorisation: fixed by the grove's size, so it has no room; a larger one means the sieve began solving a bigger system than the model.
+TIMBER_WORK = {"assembled": 1,      # one stiffness matrix for the grove, shared by every case and every loss
+               "factorised": 45,    # 39 today: the four cases, each with its whiskers, then one per line or joint lost (the fixed count the model's size allows)
+               "solved": 135,       # 116 today: each factorisation solved for gravity and the four pushes, fewer where it falls at once
+               "modes": 0,          # the timber check finds no modes
+               "largest": 4239}     # the grove's unknowns once the joints are tied
+JOINS_WORK = {"assembled": 1,       # the same stiffness matrix
+              "factorised": 10,     # 8 today: the timber factorised once per case asked; each offered join is tried by a low-rank update, not a new factorisation
+              "solved": 2500,       # 2171 today: one back-substitution per column of each update, the bulk of the time
+              "modes": 0,           # the hum an offered join would change is found by Rayleigh's method from the shape already solved: no modes
+              "largest": 5391}      # the grove's unknowns with the joins left loose
+IS_WORK = {"assembled": 3,          # 3 today: timber alone, and the two living bounds
+           "factorised": 95,        # 82 today: the timber check above, the living bounds' cases, the feet and forces
+           "solved": 320,           # 278 today
+           "modes": 4,              # 4 today: one hum each for the timber and the living bounds, and the tightest
+           "largest": 7335}         # the grove with a stem on every blade
+WOULD_WORK = {"assembled": 8,       # 7 today: the living bounds, the spare timber's lower and upper, and each tried bond
+              "factorised": 75,     # 63 today: the timbers tried as spare (a fixed count) and the bonds tried (a fixed count)
+              "solved": 2700,       # 2353 today: the joins' updates above, and the sensors' shapes
+              "modes": 5,           # 4 today: the living bounds' hums, which the spare timbers' hums are measured against
+              "largest": 7335}      # the grove with a stem on every blade
 
 
 YARD_SOLVE = chr(10).join([
@@ -79,28 +98,24 @@ def _yard_warm() -> float:
     return time.perf_counter() - began
 
 
-def _yard_fresh() -> float:
-    """The yardstick for a voice timed from process start: a fresh Python that imports numpy and scipy and does the fixed solve, timed from outside."""
-    import subprocess
+def _in_work(run, bounds: dict, what: str, seconds: float):
+    """`run()` gives (seconds, work, anything), `work` the sieve's own count of what it did (standing.WORK). The count is held to `bounds`: it is the same on any laptop at any load,
+    so a real slowing fails on a quiet laptop and a busy one alike, and a busy laptop fails nothing. The time, and the yardstick beside it, are printed for the reader and assert nothing."""
+    before = _yard_warm()
+    took, work, got = run()
+    after = _yard_warm()
+    print(f"    {what}: {took:.2f} s ({seconds:g} s on a quiet laptop; the yardstick {before:.2f} s before, {after:.2f} s after); work {work}")
+    over = {k: (work.get(k), most) for k, most in bounds.items() if work.get(k, 0) > most}
+    assert not over, f"{what}: does more work than it is held to (done, held to): {over}"
+    return took, got
+
+
+def _counted(fn):
+    """Run `fn` in this process with the sieve's work counted from nothing: (seconds, work, what it gives)."""
+    standing._counted_work_reset()
     began = time.perf_counter()
-    subprocess.run([sys.executable, "-c", YARD_SOLVE.replace("range(20)", "range(100)")], check=True, capture_output=True)  # the solve five times over, so that, like the voice, it is mostly work and partly the start
-    return time.perf_counter() - began
-
-
-def _in_time(run, multiple: float, yard, what: str, seconds: float):
-    """`run()` gives (seconds, anything). The best of three runs is held to `multiple` times the yardstick (`yard`, the same kind of work), measured just before and just after,
-    so a busy laptop slows both alike: `multiple` is today's best of three on a quiet moment with 40% room. `seconds` is printed for the reader, not held to. Gives the best run's (seconds, anything)."""
-    before = yard()
-    best = None
-    for _ in range(3):
-        got = run()
-        if best is None or got[0] < best[0]:
-            best = got
-    after = yard()
-    stick = (before + after) / 2
-    print(f"    {what}: best of three {best[0]:.2f} s ({seconds:g} s on a quiet laptop), {best[0] / stick:.1f} times the yardstick ({before:.2f} s before, {after:.2f} s after), held to {multiple:g} times")
-    assert best[0] <= multiple * stick, f"{what}: best of three {best[0]:.2f} s is {best[0] / stick:.1f} times the yardstick ({before:.2f} s before, {after:.2f} s after), over the {multiple:g} times it is held to"
-    return best
+    got = fn()
+    return time.perf_counter() - began, dict(standing.WORK), got
 MAT = standing.material(BOOK)
 E, G = MAT["E"], MAT["G"]
 KAPPA = standing.SHEAR_SHAPE
@@ -472,12 +487,7 @@ def test_time_on_twenty_four_lines():
     except Exception:  # the meetings finder is another builder's, and may not be there
         joined, where = _stand_in_meetings(s), "a stand-in for timing"
     standing.check(s, joined)  # once to warm
-    def run():
-        began = time.perf_counter()
-        got = standing.check(s, joined)
-        return time.perf_counter() - began, got
-
-    took, (checks, found, _) = _in_time(run, TIMBER_TIMES, _yard_warm, "the timber check on trial-grove-stop1", 3.0)
+    took, (checks, found, _) = _in_work(lambda: _counted(lambda: standing.check(s, joined)), TIMBER_WORK, "the timber check on trial-grove-stop1", 3.0)
     frame = found[0]["figures"]
     print(f"    trial-grove-stop1: 24 lines, {frame['beams']} beams, {frame['points']} points, {len(joined)} meetings ({where}): {took:.2f} s for all four cases; it says {found[0]['says']}")
 
@@ -609,13 +619,12 @@ def test_one_piece_lost():
     lost2 = next(n for n in notes if n["check"] == standing.LOST)
     assert lost2["says"] == "unknown" and all(not r["falls"] for r in lost2["figures"]["lines"].values())  # its feet held, a lost leg leaves the seat on the other, stiffly joined
     print(f"    two-legged stool: {lost2['text']}")
-    # a seat on one leg: losing the leg brings it down, so the sieve says no and paints the leg whole
+    # a seat on one leg: the seat bears only on the leg, so it goes with it, as a branch goes with its stem: one loss, not a no
     table = structure.Structure("table-1", [bar("L1", (0, 0, 0), (0, 0, 0.7), ("L1.foot", "L1.top")), bar("T", (0, 0, 0.7), (0.8, 0, 0.7), ("L1.top", "T.tip"))], feet=[foot("L1", 0.0)])
     _, notes, paint = standing.check(table, [])
     lost1 = next(n for n in notes if n["check"] == standing.LOST)
-    assert lost1["says"] == "no" and lost1["about"] == ["L1"] and "Losing L1 brings T down." in lost1["text"], lost1["text"]
-    assert set(paint) == {"L1"} and set(paint["L1"]["says"]) == {"n"}
-    assert lost1["figures"]["joints"]["T's end at L1.top"]["falls"] == ["T"]  # and losing the joint drops the seat too
+    assert lost1["says"] == "unknown" and "Losing L1 takes all of it: everything bears on L1." in lost1["text"] and paint == {}, lost1["text"]
+    assert lost1["figures"]["goes_with"]["T's end at L1.top"] == ["T"]  # and so with the joint it hangs from
 
 
 # --- the trees, year by year ---------------------------------------------------------------
@@ -812,6 +821,12 @@ def test_what_each_sensor_would_read():
     assert mv["command"] == f"python -m bower.table sense tripod {mv['sensor']} LM.1 --at={mv['at_m']:.3f} --reads=movement" and mv["sensor"] not in {x["id"] for x in s.sensors} and "unsense" in mv["words"]  # near its root it sees little of the first mode; further up, much
     assert by["SN.sap"]["says"] == "unknown" and "nothing to say" in by["SN.sap"]["text"]
     assert by["SN.bend"]["says"] in ("fine", "costs") and "bending" in by["SN.bend"]["text"]
+    with tempfile.TemporaryDirectory() as tmp:  # a sensor already where there is most to read: nothing offered
+        there = _tripod(Path(tmp) / "c", sensors=[{"id": "SN.foot", "on": "LM.1", "at_m": 0.1, "reads": "movement"}, {"id": "SN.there", "on": "LM.1", "at_m": round(mv["at_m"] + 0.05, 3), "reads": "movement"}])
+    keep2 = {}
+    standing.living(there, [], GREEN, BOOK, keep2)
+    again = {n["about"][0]: n for n in standing.sensors(there, [], GREEN, BOOK, keep2)[1]}["SN.foot"]
+    assert not again["moves"] and "SN.there is already where there is most to read" in again["text"], again["text"]
     for n in notes:
         print(f"    {n['says']}: {n['text']}")
     # with no sensor that reads movement or strain, one note says nothing would show the trees taking part, and where one would go
@@ -858,6 +873,8 @@ def test_which_join_would_do_most():
     alone = note["figures"]["base"]["move_m"]
     assert abs(joined / held["lines"][held["worst_move"]]["move_m"] - 1) < 0.02 and alone > 20 * joined, (joined, held["lines"][held["worst_move"]]["move_m"], alone)
     print(f"    two posts 20 mm apart: {note['text']}")
+    would = move["would"]  # what it would do, as figures: much less movement, a higher first frequency
+    assert abs(would["moves"] - (joined - alone) * 1000) < 1e-3 and would["moves"] < 0 and would["hums"] > 0, would
     # nothing open: one line
     _, closed = standing.joins(stated, M.find(stated), BOOK, "work/pass")
     assert "already stated" in closed[0]["text"] and not closed[0]["moves"]
@@ -871,12 +888,7 @@ def test_which_joins_would_do_most_on_the_grove():
 
     s = structure.read(GROVE)
     found = M.find(s)
-    def run():
-        began = time.perf_counter()
-        got = standing.joins(s, found, BOOK, "work/grove")
-        return time.perf_counter() - began, got
-
-    took, (checks, notes) = _in_time(run, JOINS_TIMES, _yard_warm, "which joins would do most, on the grove", 2.5)
+    took, (checks, notes) = _in_work(lambda: _counted(lambda: standing.joins(s, found, BOOK, "work/grove")), JOINS_WORK, "which joins would do most, on the grove", 2.5)
     note = notes[0]
     offered = {mv["meeting"]: mv["command"] for n in M.check(s, found, "work/grove")[1] for mv in n.get("moves") or [] if mv.get("do") == "join"}
     assert len(note["moves"]) == 3 and all(offered[mv["meeting"]] == mv["command"] for mv in note["moves"])  # the very command the meetings check offers, so the table numbers it for take
@@ -1021,14 +1033,18 @@ def test_the_living_voice_on_the_grove_in_time():
     work.mkdir(parents=True)
     try:
         _grove_with_a_stem_on_every_blade(work)
-        def once():
-            began = time.perf_counter()
-            got = subprocess.run([sys.executable, str(REPO / "bower" / "standing.py"), str(work)], capture_output=True, text=True)
-            return time.perf_counter() - began, got
+        def part(which):  # the two parts, as the table asks them
+            def once():
+                began = time.perf_counter()
+                got = subprocess.run([sys.executable, str(REPO / "bower" / "standing.py"), str(work), f"--part={which}"], capture_output=True, text=True)
+                took = time.perf_counter() - began
+                assert got.returncode == 0, got.stderr
+                said = json.loads(got.stdout)
+                return took, said["work"], said
+            return once
 
-        took, run = _in_time(once, VOICE_TIMES, _yard_fresh, "the living voice on the grove, from process start", 10.0)
-        assert run.returncode == 0, run.stderr
-        out = json.loads(run.stdout)
+        took, out = _in_work(part("is"), IS_WORK, "what the grove is (--part=is), from process start", 5.0)
+        _in_work(part("would"), WOULD_WORK, "what would change the grove (--part=would), from process start", 5.0)
         living = [n for n in out["notes"] if n["check"] == standing.LIVING]
         assert living and all(n["says"] == "unknown" for n in living), [n["text"] for n in out["notes"]]
         print(f"    grove, a stem on every blade: {took:.1f} s from process start ({out['took_s']:.1f} s in the voice)")
@@ -1254,6 +1270,41 @@ def test_the_two_parts_give_the_whole():
     assert {c["id"] for c in is_["checks"]} == {standing.CHECK, standing.LOST, standing.LIVING, standing.FEET, standing.FORCES}
     assert {c["id"] for c in would["checks"]} <= {standing.JOINS, standing.SENSORS, standing.SPARE, standing.BONDS} and standing.SPARE in {c["id"] for c in would["checks"]}
     assert would["paint"] == {} and is_["paint"] == whole["paint"]
+
+
+def test_a_branch_goes_with_its_stem():
+    s = structure.Structure("branch", [bar("P", (0, 0, 0), (0, 0, 3.0)), bar("B", (0, 0, 2.0), (1.0, 0, 2.5)), bar("Q", (3.0, 0, 0), (3.0, 0, 3.0))], feet=[foot("P", 0.0), foot("Q", 3.0)],
+                            meetings=[{"id": "MT.1", "what": "bolted", "joins": [{"line": "P", "at_m": 2.0}, {"line": "B", "at_m": 0.0}]}])
+    _, notes, _ = standing.check(s, [])
+    lost = next(n for n in notes if n["check"] == standing.LOST)
+    print(f"    {lost['text']}")
+    assert "B bears only on P, through the bolted joint MT.1, so it goes with either." in lost["text"] and lost["text"].count("bears only") == 1 and lost["says"] != "no" and lost["figures"]["goes_with"]["P"] == ["B"], lost["text"]
+    s2 = structure.Structure("leaners", [bar("A", (0, 0, 0), (1.0, 0, 3)), bar("B", (2.0, 0, 0), (1.0, 0, 3)), bar("C", (1.0, 0, 3), (1.0, 0, 4))],
+                             feet=[foot("A", 0.0), foot("B", 2.0)],
+                             meetings=[{"id": "MT.1", "what": "bolted", "joins": [{"line": "A", "at_m": 3.1623}, {"line": "B", "at_m": 3.1623}]},
+                                       {"id": "MT.2", "what": "bolted", "joins": [{"line": "A", "at_m": 3.1623}, {"line": "C", "at_m": 0.0}]}])
+    _, notes2, _ = standing.check(s2, [])
+    lost2 = next(n for n in notes2 if n["check"] == standing.LOST)
+    print(f"    {lost2['text']}")
+    if lost2["says"] == "no":  # a no leads with what fails
+        assert lost2["text"].startswith("Losing ") and "brings" in lost2["text"].split(".")[0], lost2["text"]
+
+
+def test_what_each_offer_would_do_and_the_blank_bond():
+    with tempfile.TemporaryDirectory() as tmp:
+        s = _tripod(Path(tmp), gone=False)
+    _, said = standing.spare(s, [], GREEN, BOOK, folder="tripod")
+    move = next(n for n in said if n["moves"])["moves"][0]
+    assert move["would"]["moves"] is not None and move["would"]["hums"] is not None, move["would"]
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "first").mkdir()
+        s = _crossing_willows(Path(tmp))
+    _, notes = standing.bonds(s, [], GREEN, BOOK, folder="tripod")
+    offered = [n for n in notes if n["moves"] and n["figures"].get("bond") and n["figures"].get("source")]
+    assert offered and all(set(n["moves"][0]["would"]) == {"moves", "hums"} for n in offered)
+    blank = {n["about"][0]: n for n in notes if n["about"] and n["about"][0].startswith("LM.") and "joined to nothing" in n["text"]}
+    print(f"    {blank['LM.2']['text']}")
+    assert set(blank) == {"LM.1", "LM.2", "LM.3"} and all(n["moves"] and n["moves"][0]["command"].startswith("python -m bower.table bond tripod BD.") for n in blank.values())
 
 
 if __name__ == "__main__":
