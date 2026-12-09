@@ -144,6 +144,8 @@ def test_with_no_line_phases_the_answer_is_as_it_was():
         real = travel.book()
     except Exception:  # the book of loads is not on this machine
         return
+    if real is None:  # the same, said without an error: book/ is not in git, so a fresh clone has none
+        return
     for name, was in WAS.items():
         folder = REPO.parent / "releases" / name
         if folder.exists():
