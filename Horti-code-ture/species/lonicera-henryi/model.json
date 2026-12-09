@@ -243,6 +243,13 @@
       "status": "provisional_design_assumption",
       "basis": "Copied from the Wisteria sinensis model for want of anything better. Not a measurement or a description of this plant."
     },
+    "mechanics.searcherReachM": {
+      "value": 0.4,
+      "unit": "m",
+      "status": "provisional_design_assumption",
+      "source": "https://doi.org/10.3389/ffgc.2022.836247",
+      "basis": "Not measured for this plant. Hattermann and others 2022 give stem twiners the widest range of searcher reach, from 10 cm to 225 cm before a shoot falls over. This species' profile (SPECIES_PROFILE.md, Free shoots) reads Info Flora's factsheet (https://www.infoflora.ch/assets/content/documents/neophyten/inva_loni_hen_d.pdf) as saying a long shoot that finds no hold arches over within a few decimetres, then hangs, winds round its neighbours or trails; that reading has not been checked against the factsheet here. 0.4 m is taken, a few decimetres and half the 0.8 m taken for its relative L. periclymenum 'Graham Thomas'. A choice inside the published range."
+    },
     "attachment.maxGraspDiameterMm": {
       "value": 55,
       "unit": "mm",
