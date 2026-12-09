@@ -11,7 +11,7 @@
 //
 // A heavy job: minutes, on a 16 GB laptop. Run one at a time, and not while Blender is rendering.
 
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -33,6 +33,17 @@ export function bondsOut(folder, options = []) {
   if (out) return resolve(root, out.slice('--out='.length));
   const name = JSON.parse(readFileSync(join(folder, 'structure.json'), 'utf8')).name ?? basename(resolve(folder));
   return join(root, 'scenes', basename(String(name)), 'bonds');
+}
+
+/**
+ * Why npm run bonds stopped, in one sentence, from what it wrote on stderr: the simulator's own reason (the last
+ * "Error: " line), or the last line it wrote that is not a stack frame. Null when it wrote nothing.
+ */
+export function whyStopped(stderr) {
+  const lines = String(stderr ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const error = lines.filter((l) => /^\w*Error:\s/.test(l)).at(-1);
+  const said = error ? error.replace(/^\w*Error:\s*/, '') : lines.filter((l) => !/^at\s|^Node\.js v|^\^+$|^grow:/.test(l)).at(-1);
+  return said ? `It stopped because ${said.charAt(0).toLowerCase()}${said.slice(1)}${/[.!?]$/.test(said) ? '' : '.'}` : null;
 }
 
 const words = { fine: 'fine', costs: 'costs', no: 'no', unknown: 'unknown' };
@@ -74,11 +85,22 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   }
   const { command, args, cwd } = bondsCommand(folder, options);
   const began = performance.now();
-  // bonds.mjs says what it grew on stdout and how it is going on stderr: both go to stderr here, so stdout is ours
-  const r = spawnSync(command, args, { cwd, stdio: ['ignore', process.stderr, process.stderr] });
+  // bonds.mjs says what it grew on stdout and how it is going on stderr: both go to stderr here, so stdout is ours.
+  // Its stderr is kept as well as passed on, so that a stop can be said in words.
+  const r = await new Promise((done) => {
+    const child = spawn(command, args, { cwd, stdio: ['ignore', process.stderr, 'pipe'] });
+    let kept = '';
+    child.stderr.on('data', (chunk) => {
+      process.stderr.write(chunk);
+      kept = (kept + chunk).slice(-64 * 1024); // the end is where the reason is
+    });
+    child.on('close', (status, signal) => done({ status, signal, stderr: kept }));
+  });
   const seconds = (performance.now() - began) / 1000;
   if (r.status !== 0) {
     process.stderr.write(`grow: npm run bonds stopped (exit ${r.status ?? r.signal}); nothing new for the table\n`);
+    // the reason, on stdout, where what grow says is read
+    process.stdout.write(`Not grown: nothing new for the table. ${whyStopped(r.stderr) ?? 'It wrote no reason.'}\n`);
     process.exit(1);
   }
   const voice = await speak(folder);

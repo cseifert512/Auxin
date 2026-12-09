@@ -611,6 +611,23 @@ test('grow.mjs says in plain sentences what the table now shows, and when it wil
   assert.match(stale, /does not use the run/);
 });
 
+test('grow.mjs says why npm run bonds stopped, in the simulator\'s own words, not as a stack', () => {
+  // what bonds.mjs wrote when the grove's 24 stems would not be led from their beds (9 December 2026)
+  const stderr = [
+    'file:///C:/dev/BOWER/Auxin/Horti-code-ture/packages/core/src/sim/planting.ts:316',
+    '  if (!leads) throw new Error(`${where}: ...`);',
+    '                    ^',
+    '',
+    'Error: planting plan "the plants of grove-trees-1, planted in 2027 (assumed)", plant "A.E1": its station "A.bed" leads on to j15, which is on none of A.E.1, A.E.2, A.NE: a stem is led along them from where it is rooted',
+    '    at checkAlong (file:///C:/dev/BOWER/Auxin/Horti-code-ture/packages/core/src/sim/planting.ts:316:21)',
+    '',
+    'Node.js v24.13.1',
+  ].join('\n');
+  assert.equal(grow.whyStopped(stderr), 'It stopped because planting plan "the plants of grove-trees-1, planted in 2027 (assumed)", plant "A.E1": its station "A.bed" leads on to j15, which is on none of A.E.1, A.E.2, A.NE: a stem is led along them from where it is rooted.');
+  assert.equal(grow.whyStopped('  12 s  join run: as modelled\nout of memory\n'), 'It stopped because out of memory.');
+  assert.equal(grow.whyStopped(''), null);
+});
+
 // --- green wood, for the building side's standing check ---------------------------------------------------------
 
 const { greenWoodOf } = await import(pathToFileURL(voice).href);
