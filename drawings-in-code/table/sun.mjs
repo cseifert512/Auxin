@@ -38,10 +38,20 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { STANDING, openLibrary, state } from './plants.mjs';
+import { voiceLine } from './taxa.mjs';
 
 export const SCHEMA = 'bower.voice/1';
 export const LIGHT = 'sun.light';
 const ASKS = 'Does each plant get the light its kind needs, where it is put?';
+export const PLACE = 'sun.place';
+const PLACE_ASKS = 'How much sun reaches each place?';
+/**
+ * The height light is read at in a place, above the ground: a seated adult's head. A figure about people, not plants,
+ * and ours: a guess, said as one, until a place says its own (`sit_m`).
+ */
+export const SITTING_M = { value: 1.2, unit: 'm', status: 'guess', source: "about a seated adult's head; ours, made for the table" };
+// noon to six by the sun: the afternoon a place is asked about (solar hours, as the library's sun path counts them)
+const AFTERNOON = [12, 18];
 const PRESSING = ['no', 'costs', 'unknown', 'fine']; // the order notes are told in, as bower/notes.py
 const LETTER = { fine: 'f', costs: 'c', no: 'n', unknown: 'u' };
 const worst = (words) => PRESSING.find((w) => words.includes(w)) ?? 'fine';
@@ -87,10 +97,10 @@ export async function openLight(dir = process.env.HORTI_DIR ?? resolve(here, '..
     const exposure = await load('light/exposure.ts');
     const { LIGHT_MODEL } = await load('light/model.ts');
     const tolerance = await load('light/tolerance.ts');
-    const { MID_MONTH_DOY } = await load('light/sun.ts');
+    const { MID_MONTH_DOY, sunPath } = await load('light/sun.ts');
     const { Polyline } = await load('math/polyline.ts');
     const { SUN_CLASS } = await load('vocab.ts');
-    return { dir, ...exposure, LIGHT_MODEL, ...tolerance, MID_MONTH_DOY, Polyline, SUN_CLASS };
+    return { dir, ...exposure, LIGHT_MODEL, ...tolerance, MID_MONTH_DOY, sunPath, Polyline, SUN_CLASS };
   } catch (error) {
     // a package the library needs is not there: Horti-code-ture's npm install has not been run. Said in words, not as a stack
     const notInstalled = error.code === 'ERR_MODULE_NOT_FOUND' && /Cannot find package/.test(error.message);
@@ -236,6 +246,88 @@ function bowerFor(lib, timber, structure, things, beds) {
   return { bower: { members, supports, graph: { nodes, edges }, rootStations }, unsized };
 }
 
+// --- places people are in ------------------------------------------------------------------
+
+/** The places of a structure (a box people are in): a missing key is none; one without a middle is kept to be said so. */
+export function placesOf(structure) {
+  return (Array.isArray(structure.places) ? structure.places : []).filter((p) => p && typeof p.id === 'string');
+}
+
+/**
+ * The sun at the middle of each place, at sitting height, from the library's light geometry with every timber line
+ * and cable in the way and nothing else: the hours of direct sun on a clear day at midsummer and in the months of the
+ * equinoxes, and the share of a midsummer afternoon (noon to six by the sun) the timber shades. A measure for each.
+ * The afternoon reads the library's own sky map of the point (LightGeometry's mask, the one its hours are summed
+ * from) against its own sun path; sun.test.mjs fails if the whole day read so differs from the library's hours.
+ */
+export function sayPlaces({ places, structure, timber, light, latitude, bearingDeg, placeFigures, north }) {
+  const notes = [];
+  const counts = { fine: 0, costs: 0, no: 0, unknown: 0 };
+  const ground = isNum(structure.site?.ground?.level_m) ? structure.site.ground.level_m : 0;
+  const M = light.LIGHT_MODEL;
+  const ok = [];
+  for (const pl of places) {
+    if (!(Array.isArray(pl.at) && pl.at.length >= 2 && isNum(pl.at[0]) && isNum(pl.at[1]))) {
+      notes.push({ check: PLACE, about: [pl.id], says: 'unknown', text: `${pl.id}: it has no middle to read the sun at (its "at" is not [x, y]).`, figures: {}, rests_on: [], moves: [{ words: 'Give the place its middle, [x, y] in metres.' }] });
+      counts.unknown += 1;
+    } else ok.push(pl);
+  }
+  if (!ok.length) return { notes, counts };
+  const sitOf = (pl) => (isNum(pl.sit_m) ? { value: pl.sit_m, unit: 'm', status: 'given', source: `${pl.id}.sit_m` } : SITTING_M);
+  // a place's middle as a station: the library reads a station its own height above the point it is given
+  const stations = new Map(ok.map((pl) => [`place:${pl.id}`, { id: `place:${pl.id}`, at_m: [pl.at[0], pl.at[1], ground + sitOf(pl).value - M.stationHeightM.value] }]));
+  const { bower, unsized } = bowerFor(light, timber, structure, new Map(), stations);
+  const g = new light.LightGeometry(bower, { latitudeDeg: latitude, longitudeDeg: 0, bearingDeg, obstructions: [], name: 'the table', assumed: false, basis: 'structure.json' });
+  const summer = light.midsummerMonth(latitude);
+  const [march, september] = [MONTHS.indexOf('March'), MONTHS.indexOf('September')];
+  const path = light.sunPath(g.site, light.MID_MONTH_DOY[summer]); // the library's own steps, its default (exposure.ts reads each month so)
+  const more = [
+    `Direct sun on a clear day, as the library's light model gives it (light/exposure.ts), at ${list(ok.map((pl) => pl.id))}: the middle of each place, ${SITTING_M.value} m above the ground unless the place says its own height (sit_m). ${SITTING_M.value} m is ours, a guess at a seated adult's head.`,
+    `Midsummer is the middle of ${MONTHS[summer]}; the equinoxes are read in the middle of ${MONTHS[march]} and of ${MONTHS[september]}, the library's days nearest them, each a few days before.`,
+    `In the way: every timber line in centrelines.json and every cable, as the light model sees them (each a strip as wide as a round bar of its girth). Nothing in leaf is counted, at any time of year: the plant library gives no crown for a plant, so how much the leaves shade a place by year 5, or any year, is not known. Nothing off the structure is known to it: a wall, a neighbour, a tree beside it shade nothing here.`,
+    `The site at latitude ${latitude} degrees, the ground flat at ${ground} m.${north === null ? " The drawing's +Y is taken as true north." : ` True north lies ${north} degrees clockwise from the drawing's +Y.`}`,
+  ];
+  if (unsized.length) more.push(`${list(unsized)} ${unsized.length === 1 ? 'has' : 'have'} no section in the drawing and ${unsized.length === 1 ? 'is' : 'are'} not counted as in the way.`);
+  for (const pl of ok) {
+    const i = g.byStation.get(`place:${pl.id}`);
+    const l = g.light(i);
+    const mask = g.mask(i);
+    const cells = g.sunCell[summer];
+    const hrs = g.sunHours[summer];
+    // the afternoon from the library's sky map and sun path; read only where the whole day read the same way gives
+    // the library's own hours (no leaves are counted, so the two must agree), else not read
+    let afternoon = null;
+    if (mask && cells && cells.length === path.length) {
+      let all = 0;
+      let shaded = 0;
+      let day = 0;
+      path.forEach((sp, k) => {
+        day += (1 - mask[cells[k]] / 255) * hrs[k];
+        if (sp.hour < AFTERNOON[0] || sp.hour >= AFTERNOON[1]) return;
+        all += hrs[k];
+        shaded += (mask[cells[k]] / 255) * hrs[k];
+      });
+      if (all > 0 && Math.abs(day - l.hours[summer]) < 1e-3) afternoon = shaded / all;
+    }
+    const figures = {
+      at: pl.at,
+      sit_m: sitOf(pl).value,
+      midsummer_h: r1(l.hours[summer]),
+      midsummer_possible_h: r1(g.possibleHours[summer]),
+      equinox_h: { [MONTHS[march]]: r1(l.hours[march]), [MONTHS[september]]: r1(l.hours[september]) },
+      afternoon_shaded_share: afternoon === null ? null : r3(afternoon),
+      leaves_counted: false,
+      off_structure_counted: false,
+    };
+    const text = `${pl.id}: ${r1(l.hours[summer])} h of direct sun on a clear midsummer day (of ${r1(g.possibleHours[summer])} h from sunrise to sunset), ${r1(l.hours[march])} h in mid-${MONTHS[march]} and ${r1(l.hours[september])} h in mid-${MONTHS[september]}, with nothing in leaf; ${afternoon === null ? 'how much of a midsummer afternoon the timber shades could not be read' : `the timber alone shades ${pct(afternoon)} of a midsummer afternoon (noon to six by the sun)`}. Leaves are not counted, because the plant library gives no crown, so the shade by year 5 is not known; nothing off the structure (a wall, a neighbour) is known to it.`;
+    const sit = sitOf(pl);
+    const restsOn = [...placeFigures, { id: `${pl.id}.sit_m`, value: sit.value, unit: 'm', status: sit.status, read: false, source: sit.source }];
+    notes.push({ check: PLACE, about: [pl.id], says: 'fine', measure: true, text, more, figures, rests_on: restsOn, moves: [] });
+    counts.fine += 1;
+  }
+  return { notes, counts };
+}
+
 // --- the answer ----------------------------------------------------------------------------
 
 /** What the sun says of the structure in a folder: the whole voice, as one object. */
@@ -252,20 +344,35 @@ export async function speak(folder, { light = null, library = null, every = READ
   const site = structure.site && typeof structure.site === 'object' ? structure.site : {};
   const latitude = site.latitude_deg;
   const checkMore = []; // what every answer rests on, said once (the check's own `more`)
-  const done = (book, extra = {}) => ({
-    schema: SCHEMA,
-    voice: 'sun',
-    of,
-    took_s: Math.round(performance.now() - began) / 1000,
-    checks: [{ id: LIGHT, asks: ASKS, book, plants: counts, ...(checkMore.length ? { more: checkMore } : {}) }],
-    notes,
-    paint,
-    ...extra,
-  });
-  if (!plants.length) return done('the light model of the plant library (not opened: no plants)');
+  const places = placesOf(structure);
+  const placeCounts = { fine: 0, costs: 0, no: 0, unknown: 0 };
+  let placeBook = null;
+  const done = (book, extra = {}) => {
+    const order = Object.fromEntries(PRESSING.map((w, i) => [w, i]));
+    notes.sort((a, b) => order[a.says] - order[b.says] || (a.check < b.check ? -1 : a.check > b.check ? 1 : 0) || (a.about.join() < b.about.join() ? -1 : 1));
+    return {
+      schema: SCHEMA,
+      voice: 'sun',
+      of,
+      took_s: Math.round(performance.now() - began) / 1000,
+      checks: [{ id: LIGHT, asks: ASKS, book, plants: counts, ...(checkMore.length ? { more: checkMore } : {}) }, ...(places.length ? [{ id: PLACE, asks: PLACE_ASKS, book: placeBook ?? book, measure: true, places: placeCounts }] : [])],
+      notes,
+      paint,
+      ...extra,
+    };
+  };
+  /** Every place unknown, for one reason. */
+  const placesUnknown = (text, more, moves) => {
+    if (!places.length) return;
+    notes.push({ check: PLACE, about: places.map((p) => p.id), says: 'unknown', text, more, figures: {}, rests_on: [], moves });
+    placeCounts.unknown = places.length;
+  };
+  if (!plants.length && !places.length) return done('the light model of the plant library (not opened: no plants)');
 
   // nowhere on earth: one note, and nothing assumed
   if (!isNum(latitude)) {
+    placesUnknown('Nothing says where on earth it stands, so nothing says how much sun reaches a place.', ['The site has no latitude (site.latitude_deg), and none is assumed here.'], [{ do: 'site', command: `python -m bower.table site ${folder} --latitude=<degrees>`, words: 'Say where it stands: python -m bower.table site <folder> --latitude=<degrees> (north positive).' }]);
+    if (!plants.length) return done('the light model of the plant library (not asked: no latitude)');
     counts.unknown = plants.length;
     notes.push({
       check: LIGHT,
@@ -282,6 +389,8 @@ export async function speak(folder, { light = null, library = null, every = READ
 
   light ??= await openLight();
   if (light.missing) {
+    placesUnknown(light.notInstalled ? 'The plant library is not installed (run npm install in Horti-code-ture), so nothing is said about sun on a place.' : "The plant library's light model could not be opened, so nothing is said about sun on a place.", [light.missing], [{ words: 'Run npm install in Horti-code-ture.' }]);
+    if (!plants.length) return done(light.notInstalled ? 'the light model of the plant library (not installed: run npm install in Horti-code-ture)' : 'the light model of the plant library (could not be opened)');
     counts.unknown = plants.length;
     notes.push({ check: LIGHT, about: plants.map((p) => p.id), says: 'unknown', text: light.notInstalled ? 'The plant library is not installed (run npm install in Horti-code-ture), so nothing is said about light.' : 'The plant library\'s light model could not be opened, so nothing is said about light.', more: [light.missing], figures: {}, rests_on: [], moves: [{ words: 'Run npm install in Horti-code-ture.' }] });
     return done(light.notInstalled ? 'the light model of the plant library (not installed: run npm install in Horti-code-ture)' : 'the light model of the plant library (could not be opened)');
@@ -301,6 +410,14 @@ export async function speak(folder, { light = null, library = null, every = READ
     return { id: `site.${key}`, value, unit, status: ['measured', 'book', 'given', 'guess'].includes(st?.status) ? st.status : 'guess', read: false, ...(st?.source ? { source: st.source } : {}) };
   };
   const placeFigures = [siteFigure('latitude_deg', latitude, 'degrees north'), ...(north === null ? [] : [siteFigure('north_deg', north, 'degrees clockwise from +Y to true north')])];
+
+  if (places.length) {
+    placeBook = `the light model of the plant library at ${light.dir} (light/exposure.ts, light/sun.ts), the timber and cables alone in the way`;
+    const said = sayPlaces({ places, structure, timber, light, latitude, bearingDeg, placeFigures, north });
+    notes.push(...said.notes);
+    Object.assign(placeCounts, said.counts);
+  }
+  if (!plants.length) return done('the light model of the plant library (not opened: no plants)');
 
   // what each plant grows on
   const lines = new Map((timber.members ?? []).filter((l) => Array.isArray(l.points_m) && l.points_m.length > 1 && l.points_m.every(isPoint)).map((l) => [l.id, l]));
@@ -482,8 +599,6 @@ export async function speak(folder, { light = null, library = null, every = READ
     counts[says] += 1;
   }
 
-  const order = Object.fromEntries(PRESSING.map((w, i) => [w, i]));
-  notes.sort((a, b) => order[a.says] - order[b.says] || (a.about.join() < b.about.join() ? -1 : 1));
   return done(book);
 }
 
@@ -499,7 +614,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const began = performance.now();
     const out = await speak(resolve(folder));
     out.took_s = Math.round(performance.now() - began) / 1000;
-    process.stdout.write(`${JSON.stringify(out)}\n`);
+    process.stdout.write(voiceLine(out)); // every character past ASCII escaped: any reader decodes it
   } catch (error) {
     process.stderr.write(`sun: ${error.message}\n`);
     process.exit(1);

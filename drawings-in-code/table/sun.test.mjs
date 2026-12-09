@@ -252,7 +252,10 @@ test('sun.light: no number about plants is written in the voice; every numeric l
   const found = new Set(code.match(/(?<![\w.])\d+(?:\.\d+)?(?:e-?\d+)?(?![\w])/g) ?? []);
   // 0, 1, 2, 3: indices, halves and a point's three axes; 10, 100, 1000: rounding and mm to m; 0.1: how far apart light
   // is read (READ_EVERY_M); 1e-3: the short stretch at each reading; 1e-9: rounding slack; 360: degrees in a turn
-  const allowed = new Set(['0', '1', '2', '3', '10', '100', '360', '1000', '0.1', '1e-3', '1e-9']);
+  // sun.place: 12 and 18, the afternoon asked about (noon to six by the sun); 1.2, a seated adult's head (SITTING_M, a
+  // figure about people, cited as a guess); 255, the full scale of the library's sky map (a byte); 5, "year 5" in a
+  // sentence saying the leaves' shade is not known
+  const allowed = new Set(['0', '1', '2', '3', '5', '10', '100', '360', '1000', '0.1', '1e-3', '1e-9', '12', '18', '1.2', '255']);
   const stray = [...found].filter((x) => !allowed.has(x));
   assert.deepEqual(stray, [], `numeric literals in sun.mjs: ${[...found].join(', ')}`);
 });

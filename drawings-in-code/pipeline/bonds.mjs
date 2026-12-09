@@ -26,7 +26,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { PLANTING_YEAR_ASSUMED, entryLinesOf, phaseYears, simulatorInputs } from './structure.mjs';
+import { PLANTING_YEAR_ASSUMED, entryLinesOf, phaseYears, simulatorInputs, stemsOf } from './structure.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
@@ -245,30 +245,42 @@ export async function bondsReport(folder, { plantingYear = PLANTING_YEAR_ASSUMED
   });
 
   // each living member's thickness by phase: at its plant's foot, and at each bond it is an end of
-  const footAt = (run, plantId, year) => run?.joins.flatMap((j) => j.footByYear).find((y) => y.year === year)?.foot.find((f) => f.plantId === plantId)?.mm ?? null;
-  // which of a plant's stems a foot figure is: a plain run reads each lead's own stems (the engine's axis.led), the join
-  // runs give one figure for the plant (join-sensitivity.ts footOf: the thickest of its main stems)
-  const planOf = (plantId) => inputs.plan.plants.find((x) => x.plantId === plantId);
+  // a member's own stem, as the simulator numbers a plant's led stems (structure.mjs stemsOf: lead i, stem k, from 0), or null
+  const stemOf = (m) => stemsOf(structure, inputs.read.centrelines, m.plant).find((x) => x.members.includes(m.id)) ?? null;
   const stemsOfPlant = (plantId) => living.filter((x) => x.plant === plantId && !(x.after && living.find((y) => y.id === x.after)?.plant === plantId)).length;
-  const leadOfMember = (m) => {
-    const leads = planOf(m.plant)?.train?.leads;
-    if (!leads) return null;
-    const i = leads.findIndex((l) => l.along.includes(m.along));
-    return i < 0 ? null : { i, stems: leads[i].stems ?? 1 };
+  // a join run's foot for a plant at a year's end: { plantId, mm (the plant's thickest), stems?: [{ lead, stem, mm }] }
+  // (join-sensitivity.ts: `stems` only for a plant with led stems, each its own, null where cut away or dead at the foot)
+  const footEntry = (run, plantId, year) => run?.joins.flatMap((j) => j.footByYear).find((y) => y.year === year)?.foot.find((f) => f.plantId === plantId) ?? null;
+  /** A member's foot from a join run's entry: its own stem's where the run gives stems, else the plant's thickest. */
+  const memberFoot = (entry, st) => {
+    if (!entry) return { v: null, own: false, gone: false };
+    if (st && Array.isArray(entry.stems)) {
+      const e = entry.stems.find((x) => x.lead === st.lead && x.stem === st.stem);
+      if (e) return { v: e.mm ?? null, own: true, gone: e.mm === null };
+    }
+    return { v: entry.mm ?? null, own: false, gone: false };
   };
-  const footIsOf = (m) => {
-    const lead = leadOfMember(m);
-    if (plain && lead) return { footIs: lead.stems > 1 ? 'lead' : 'stem', footOf: lead.stems };
-    const n = stemsOfPlant(m.plant);
-    return { footIs: n > 1 ? 'plant' : 'stem', footOf: n };
+  /** A member's foot from a plain run at a year: its own stem's (the engine's axis.led), else the plant's thickest. */
+  const plainMemberFoot = (run, m, st, year) => {
+    const at = run.get(year)?.get(m.plant);
+    if (!at) return { v: null, own: !!st, gone: false };
+    if (st) {
+      const v = at.stems.get(`${st.lead}:${st.stem}`);
+      return { v: v ?? null, own: true, gone: at.plant !== null && v === undefined };
+    }
+    return { v: at.plant, own: false, gone: false };
   };
-  const plainFoot = (m, year) => {
-    const lead = leadOfMember(m);
-    const get = (run) => {
-      const at = run.get(year)?.get(m.plant);
-      return at ? (lead ? (at.leads.get(lead.i) ?? null) : at.plant) : null;
-    };
-    return { low: get(plain.low), as_modelled: get(plain.as_modelled), high: get(plain.high), joinRuns: null };
+  /** A member's foot band at a year, and whether it is its own stem's and whether that stem is cut away or dead at the foot. */
+  const footBand = (m, year) => {
+    const st = stemOf(m);
+    const get = (run) => (plain ? plainMemberFoot(run, m, st, year) : memberFoot(footEntry(run, m.plant, year), st));
+    if (plain) {
+      const mid = get(plain.as_modelled);
+      return { band: { low: get(plain.low).v, as_modelled: mid.v, high: get(plain.high).v, joinRuns: null }, own: mid.own, gone: mid.gone };
+    }
+    const mid = get(growth.as_modelled);
+    const joinsBand = joins.runs.map((r) => get(r).v).filter((x) => x !== null);
+    return { band: { low: get(growth.low).v, as_modelled: mid.v, high: get(growth.high).v, joinRuns: joinsBand.length ? [Math.min(...joinsBand), Math.max(...joinsBand)] : null }, own: mid.own, gone: mid.gone };
   };
   const girthAt = (run, joinId, end, year) => run?.joins.find((j) => j.joinId === joinId)?.girth.find((g) => g.year === year)?.mm[end] ?? null;
   const band = (get) => {
@@ -279,18 +291,26 @@ export async function bondsReport(folder, { plantingYear = PLANTING_YEAR_ASSUMED
   const memberRows = living.map((m) => {
     const plant = plants.get(m.plant);
     const ofBonds = bondRows.filter((b) => b.grown && b.ends.some((e) => e.living === m.id)).map((b) => ({ id: b.id, end: b.ends.findIndex((e) => e.living === m.id) }));
+    const seen = [];
     const phases = (structure.phases ?? []).map((p) => {
       if (p.year === 0) return { phase: p.id, year: 0, foot: null, bonds: [] };
       const year = plantingYear + p.year - 1;
-      return { phase: p.id, year: p.year, foot: plain ? plainFoot(m, year) : band((run) => footAt(run, m.plant, year)), bonds: ofBonds.map((o) => ({ id: o.id, ...band((run) => girthAt(run, o.id, o.end, year)) })) };
+      const f = footBand(m, year);
+      seen.push(f);
+      return { phase: p.id, year: p.year, foot: f.band, ...(f.gone ? { footGone: true } : {}), bonds: ofBonds.map((o) => ({ id: o.id, ...band((run) => girthAt(run, o.id, o.end, year)) })) };
     });
     const byYear = Array.from({ length: lastPhase }, (_, i) => i + 1).map((n) => {
       const year = plantingYear + n - 1;
-      return { year: n, foot: plain ? plainFoot(m, year) : band((run) => footAt(run, m.plant, year)), bonds: ofBonds.map((o) => ({ id: o.id, ...band((run) => girthAt(run, o.id, o.end, year)) })) };
+      const f = footBand(m, year);
+      seen.push(f);
+      return { year: n, foot: f.band, ...(f.gone ? { footGone: true } : {}), bonds: ofBonds.map((o) => ({ id: o.id, ...band((run) => girthAt(run, o.id, o.end, year)) })) };
     });
     const counts = m.counts ? { mm: m.counts.diameter_mm, by: m.counts.by, year: phaseOfId(m.counts.by), standing: m.counts.standing } : null;
     const handed = inputs.plan.plants.find((x) => x.plantId === m.plant)?.stock?.diameterMm ?? null;
-    return { id: m.id, plant: m.plant, taxon: plant?.taxon, along: m.along, ...footIsOf(m), stock: plant?.stock ?? null, stockTaken: handed !== null, counts, thickeningStanding: thickeningStanding(plant?.taxon), bonds: ofBonds, phases, byYear, madeMm: ofBonds.map((o) => bondRows.find((b) => b.id === o.id)?.madeMm?.[o.end] ?? null) };
+    // whose foot the figures are: this stem's own, where the run gives each led stem's; else the plant's thickest
+    const n = stemsOfPlant(m.plant);
+    const footIs = seen.some((f) => f.own) || n <= 1 ? { footIs: 'stem', footOf: 1 } : { footIs: 'plant', footOf: n };
+    return { id: m.id, plant: m.plant, taxon: plant?.taxon, along: m.along, ...footIs, stock: plant?.stock ?? null, stockTaken: handed !== null, counts, thickeningStanding: thickeningStanding(plant?.taxon), bonds: ofBonds, phases, byYear, madeMm: ofBonds.map((o) => bondRows.find((b) => b.id === o.id)?.madeMm?.[o.end] ?? null) };
   });
 
   const report = {
@@ -398,13 +418,13 @@ export function feetByYear(sim, plantingYear, until) {
     const at = new Map();
     for (const plant of sim.plants.values()) {
       if (plant.status !== 'alive') {
-        at.set(plant.id, { plant: null, leads: new Map() });
+        at.set(plant.id, { plant: null, stems: new Map() });
         continue;
       }
       const roots = plant.axisIds.map((id) => sim.axes.get(id)).filter((a) => a && a.parent === null && a.removedDay === null && a.alive > 0 && a.removedDayAt[0] === null);
-      const leads = new Map();
-      for (const a of roots.filter((x) => x.led)) leads.set(a.led.lead, Math.max(leads.get(a.led.lead) ?? 0, 2 * a.radiusMm[0]));
-      at.set(plant.id, { plant: roots.length ? Math.max(...roots.map((a) => 2 * a.radiusMm[0])) : null, leads });
+      const stems = new Map();
+      for (const a of roots.filter((x) => x.led)) stems.set(`${a.led.lead}:${a.led.stem}`, 2 * a.radiusMm[0]);
+      at.set(plant.id, { plant: roots.length ? Math.max(...roots.map((a) => 2 * a.radiusMm[0])) : null, stems });
     }
     out.set(year, at);
   }
@@ -489,7 +509,7 @@ export function formatBonds(r) {
     for (const p of m.phases.filter((x) => x.year > 0)) {
       const atBonds = p.bonds.map((o2) => `at ${o2.id} ${mmBand(o2, r.grown !== false)}`).join('; ');
       const mark = m.counts && p.year === m.counts.year ? `   <- counts on ${m.counts.mm} mm` : '';
-      o.push(`    year ${p.year}: at the foot ${mmBand(p.foot, r.grown !== false)}${atBonds ? `; ${atBonds}` : ''}.${mark}`);
+      o.push(`    year ${p.year}: ${p.footGone ? "cut away or dead at the foot" : `at the foot ${mmBand(p.foot, r.grown !== false)}`}${atBonds ? `; ${atBonds}` : ''}.${mark}`);
     }
   }
   o.push('');

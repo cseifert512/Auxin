@@ -131,3 +131,47 @@ test('npm run bonds says it grew nothing only for a planting with no trained ste
   assert.match(whyNothingGrown(0, [], false), /^Nothing was grown: npm run bonds grows trained stems, and this planting has no stem trained along the structure\. .*not grown, not dead\.$/);
   assert.doesNotMatch(whyNothingGrown(0, [], false), /simulator/);
 });
+
+/** A made-up join answer: every run gives the same foot for PL.A each year, `stems` as given (or none). */
+function madeUpJoins(stems) {
+  return (make, taxa, until, settings = S.joinSens.JOIN_SETTINGS) => {
+    const years = [];
+    for (let y = 2027; y <= Number(until.slice(0, 4)); y++) years.push({ year: y, foot: [{ plantId: 'PL.A', mm: 70, ...(stems ? { stems } : {}) }] });
+    return { runs: settings.map((s) => ({ id: s.id, label: s.id, joins: [{ joinId: 'made-up', footByYear: years, girth: [] }] })) };
+  };
+}
+
+test('after join runs, each stem of a stool is held to its own foot from the library\'s stems, by the conversion\'s numbering; a null is cut away or dead', needs, async () => {
+  const { bondsReport, formatBonds } = await import('./bonds.mjs');
+  const folder = stool();
+  const stems = [{ lead: 0, stem: 0, mm: 50 }, { lead: 1, stem: 0, mm: null }, { lead: 2, stem: 0, mm: 60 }];
+  const { report } = await bondsReport(folder, { sim: { ...S, joinSens: { ...S.joinSens, joinSensitivity: madeUpJoins(stems) } } });
+  const row = (id) => report.members.find((m) => m.id === id);
+  const y10 = (id) => row(id).phases.find((p) => p.phase === 'y10');
+  assert.equal(y10('LM.A').foot.as_modelled, 50);
+  assert.equal(y10('LM.D').foot.as_modelled, 60);
+  assert.equal(y10('LM.C').footGone, true);
+  assert.ok(['LM.A', 'LM.C', 'LM.D'].every((id) => row(id).footIs === 'stem'));
+  assert.match(formatBonds(report), /year 10: cut away or dead at the foot/);
+  // the plants' voice reads the same
+  const file = join(folder, 'made-up-bonds.json');
+  writeFileSync(file, JSON.stringify(report));
+  const out = await speak(folder, null, { grown: file });
+  const thick = (id) => out.notes.find((n) => n.check === 'living.thick' && n.about.includes(id));
+  assert.match(thick('LM.C').text, /cut away or dead at the foot/);
+  assert.match(thick('LM.D').text, /at the foot 60 mm/);
+  assert.doesNotMatch(thick('LM.D').text, /one figure for the plant/);
+});
+
+test('after join runs that give no stems, a stool\'s stems share the plant\'s thickest, said so, and no stem\'s own count is judged by it', needs, async () => {
+  const { bondsReport } = await import('./bonds.mjs');
+  const folder = stool();
+  const { report } = await bondsReport(folder, { sim: { ...S, joinSens: { ...S.joinSens, joinSensitivity: madeUpJoins(null) } } });
+  assert.ok(report.members.every((m) => m.footIs === 'plant' && m.footOf === 3));
+  const file = join(folder, 'made-up-bonds.json');
+  writeFileSync(file, JSON.stringify(report));
+  const out = await speak(folder, null, { grown: file });
+  const n = out.notes.find((x) => x.check === 'living.thick' && x.about.includes('LM.D'));
+  assert.match(n.text, /one figure for the plant's 3 stems: the thickest/);
+  assert.equal(n.figures.grown.says, 'unknown');
+});

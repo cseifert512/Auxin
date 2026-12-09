@@ -8,6 +8,7 @@
 //
 //   plants.hold    can it hold on to what it is given to climb?
 //   plants.reach   can it get to the end of what it is given, and how soon?
+//   plants.cover   how far along its route has each plant got, year by year? (a measure)
 //
 // A plant that does not climb and is given nothing has nothing asked of it: both say unknown.
 // A plant with living members is a tree trained along the timber, and is asked none of that.
@@ -46,10 +47,12 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { stemLeadM } from '../pipeline/structure.mjs';
+import { heldTaxa, nearestTaxa, voiceLine } from './taxa.mjs';
 
 export const SCHEMA = 'bower.voice/1';
 export const HOLD = 'plants.hold';
 export const REACH = 'plants.reach';
+export const COVER = 'plants.cover';
 export const HELD = 'living.held';
 export const LREACH = 'living.reach';
 export const BEND = 'living.bend';
@@ -65,6 +68,7 @@ const ASKS = {
   [TAXON]: 'Does the plant library hold each plant?',
   [HOLD]: 'Can each plant hold on to what it is given to climb?',
   [REACH]: 'Can each plant get to the end of what it is given, and how soon?',
+  [COVER]: 'How far along its route has each plant got, year by year?',
   [HELD]: 'How is each trained stem held?',
   [LREACH]: 'Does each trained stem reach the end of its run, and by when?',
   [BEND]: 'Can each trained stem be bent to its rib?',
@@ -154,25 +158,11 @@ export async function openLibrary(dir = process.env.HORTI_DIR ?? resolve(here, '
   }
   const readWith = readers ? "the library's own readers (taxon.ts, sim/model.ts)" : 'plain JSON, the fields used checked here';
 
-  /** The names the library holds (its species folders with a taxon file), nearest first to a name it does not: by edit distance, at most three. */
+  /** The ids nearest a name the library does not hold, by its ids and every name it gives (common names too): taxa.mjs nearestTaxa. */
   let held = null;
   function nearest(name) {
-    held ??= existsSync(join(dir, 'species')) ? readdirSync(join(dir, 'species')).filter((n) => existsSync(join(dir, 'species', n, 'taxon.json'))) : [];
-    const far = (a, b) => {
-      const row = Array.from({ length: b.length + 1 }, (_, j) => j);
-      for (let i = 1; i <= a.length; i++) {
-        let diag = row[0];
-        row[0] = i;
-        for (let j = 1; j <= b.length; j++) {
-          const up = row[j];
-          row[j] = Math.min(row[j] + 1, row[j - 1] + 1, diag + (a[i - 1] === b[j - 1] ? 0 : 1));
-          diag = up;
-        }
-      }
-      return row[b.length];
-    };
-    // near enough to be a slip of the keys: within a third of the name's letters (a reading aid, not a figure about plants)
-    return held.map((n) => [n, far(name, n)]).filter(([, d]) => d <= Math.max(2, Math.ceil(name.length / 3))).sort((a, b) => a[1] - b[1] || (a[0] < b[0] ? -1 : 1)).slice(0, 3).map(([n]) => n);
+    held ??= heldTaxa(dir);
+    return nearestTaxa(name, held);
   }
 
   const isSourced = (s) => s !== null && typeof s === 'object' && 'value' in s && EVIDENCE_STATUS.includes(s.status);
@@ -449,6 +439,7 @@ function routeOf(plant, bed, things, step) {
       entry = first <= last ? 0 : s.points.length - 1;
       lead = Math.min(first, last);
       base = lead;
+      var firstAt = s.points[entry];
     }
     let exit;
     let gap = 0;
@@ -471,7 +462,7 @@ function routeOf(plant, bed, things, step) {
     }
     const stations = s.points.map((_, idx) => (Math.min(entry, exit) <= idx && idx <= Math.max(entry, exit) ? base + Math.abs(cum[idx] - cum[entry]) : null));
     const length = Math.abs(cum[exit] - cum[entry]);
-    legs.push({ id: s.id, from_m: r3(cum[entry]), to_m: r3(cum[exit]), length_m: r3(length), stations });
+    legs.push({ id: s.id, from_m: r3(cum[entry]), to_m: r3(cum[exit]), length_m: r3(length), stations, ...(i < given.length - 1 ? { gap_after_m: gap, gap_between: [s.points[exit], given[i + 1].points[nextEntry]] } : {}) });
     base += length;
     if (i < given.length - 1) {
       base += gap;
@@ -479,7 +470,7 @@ function routeOf(plant, bed, things, step) {
       entry = nextEntry;
     }
   }
-  return { lead_m: lead, along_m: legs.reduce((a, l) => a + l.length_m, 0), total_m: base, legs, gaps };
+  return { lead_m: lead, along_m: legs.reduce((a, l) => a + l.length_m, 0), total_m: base, legs, gaps, bed_at: bed.at_m, first_at: firstAt };
 }
 
 /**
@@ -502,17 +493,74 @@ function byStem(stem, d) {
  * or for a part season in the planting year, so this is the earliest the figures allow. Null where they never do.
  */
 function seasonsToCover(model, routeM) {
-  const leader = model.params['extension.leaderMPerSeason'].value;
-  const slow = model.params['extension.establishmentFactorByYear'].value ?? [];
-  let covered = model.params['architecture.nurseryCaneM'].value ?? 0;
-  if (!(leader > 0)) return covered >= routeM ? 0 : null;
-  let n = 0;
-  while (covered < routeM) {
-    covered += leader * (n < slow.length ? slow[n] : 1);
-    n += 1;
-    if (n > 10000) return null; // a guard against a figure that cannot be right, not a figure about plants
+  if (!(model.params['extension.leaderMPerSeason'].value > 0)) return lengthAfter(model, 0) >= routeM ? 0 : null;
+  for (let n = 0; n <= 10000; n++) if (lengthAfter(model, n) >= routeM) return n; // a guard against a figure that cannot be right, not a figure about plants
+  return null;
+}
+
+/**
+ * How far a leading stem has got after n growing seasons by the library's own figures, m: the nursery cane, then
+ * each season's extension, slowed in the first seasons as the model says (sim/engine.ts). The one sum behind both
+ * the reach check's "how soon" and the cover check's rows. Null where the library gives no year's extension.
+ */
+export function lengthAfter(model, n) {
+  const leader = model?.params?.['extension.leaderMPerSeason']?.value;
+  if (typeof leader !== 'number') return null;
+  const slow = model.params['extension.establishmentFactorByYear']?.value ?? [];
+  let covered = model.params['architecture.nurseryCaneM']?.value ?? 0;
+  for (let k = 0; k < n; k++) covered += leader * (k < slow.length ? slow[k] : 1);
+  return covered;
+}
+
+/**
+ * A route as stretches, in the order a stem climbs it: through the air from the bed to the first thing it climbs,
+ * along each thing (from_m and to_m along that thing's own points), and through the air from one to the next. An air
+ * stretch has "on": null, from_m 0 and to_m its length, and the two points it is between.
+ */
+export function stretchesOf(route) {
+  const out = [];
+  const air = (len, between) => ({ on: null, from_m: 0, to_m: r3(len), between });
+  if (route.lead_m > 0) out.push(air(route.lead_m, [route.bed_at, route.first_at]));
+  for (const leg of route.legs) {
+    out.push({ on: leg.id, from_m: leg.from_m, to_m: leg.to_m });
+    if (leg.gap_after_m > 0) out.push(air(leg.gap_after_m, leg.gap_between));
   }
-  return n;
+  return out;
+}
+
+/** How far along its route a climber has got by each phase, at the slow and fast ends of its year's extension: a measure. */
+function coverOne(lib, t, route, phases) {
+  const label = t.profile.names.label;
+  const R = route.total_m;
+  const stretches = stretchesOf(route);
+  const airs = stretches.filter((x) => x.on === null);
+  const figures = { route_m: r3(R), route: stretches, by_phase: {} };
+  const said = [`${label}: its route is ${m(R)}.`];
+  if (airs.length) said.push(`Of that, ${list(airs.map((a, k) => `${m(a.to_m)} ${k === 0 && route.lead_m > 0 ? 'from the bed to the first thing it climbs' : 'from one support to the next'}`))} is through the air, with nothing to climb.`);
+  const leader = t.model?.params?.['extension.leaderMPerSeason'];
+  if (!t.model || !leader || typeof leader.value !== 'number') {
+    for (const p of phases) figures.by_phase[p.id] = { slow_m: null, fast_m: null };
+    said.push(t.model ? 'The plant library gives no figure for a year\'s growth of it, so how far it gets is not known.' : 'The plant library has no growth model for it, so how far it gets is not known.');
+    return { says: 'unknown', text: said.join(' '), figures, rests_on: [], moves: [{ words: `A year's extension for ${label} in the plant library would answer this.` }] };
+  }
+  const slowModel = lib.atBandEnd(t.model, 'low');
+  const fastModel = lib.atBandEnd(t.model, 'high');
+  const got = (model, n) => r3(Math.min(R, lengthAfter(model, n)));
+  for (const p of phases) figures.by_phase[p.id] = { slow_m: got(slowModel, p.year), fast_m: got(fastModel, p.year) };
+  const rows = phases.map((p) => {
+    const b = figures.by_phase[p.id];
+    const words = (x) => (x >= r3(R) ? "the end" : m(x));
+    return `${p.id} (year ${p.year}): ${b.slow_m === b.fast_m ? words(b.slow_m) : `${words(b.slow_m)} to ${words(b.fast_m)}`}`;
+  });
+  if (rows.length) said.push(`By phase, slow end to fast end of a year's growth: ${rows.join('; ')}.`);
+  else said.push('The structure gives no phases to measure by.');
+  if (leader.range === undefined || leader.range === null) said.push('The library gives one figure for a year\'s growth and no range, so the slow and fast ends are the same.');
+  said.push('A stem is taken to grow along the route as fast as its leader extends, the air stretches too; nothing is taken off for shade, for the turns round its support, or for a stem that will not cross the air, so these are the furthest the figures allow.');
+  const stem = t.model.params['architecture.maxStemLengthM'];
+  if (stem && Array.isArray(stem.value) && stem.value[1] < R) said.push(`Its stems are given as at most ${stem.value[1]} m long, short of the route: they stop there whatever these rows say.`);
+  const { rest, guesses } = growthFigures(t);
+  if (guesses.length) said.push(`That rests on guesses: ${list(guesses)}.`);
+  return { says: 'fine', measure: true, text: said.join(' '), figures, rests_on: rest, moves: [] };
 }
 
 const seasonWords = (n) => (n === 0 ? 'on its nursery cane, the day it is planted' : `in its ${ordinal(n)} growing season`);
@@ -986,8 +1034,9 @@ function grownAt(run, memId, phaseId) {
   // a foot figure that is not this stem's own: the plant's thickest of several stems (the join runs), or the thickest
   // of several stems led one way (a plain run). Said, and kept out of the word for this stem's own count
   const shared = (mem.footIs === 'plant' || mem.footIs === 'lead') && mem.footOf > 1 ? { of: mem.footIs, stems: mem.footOf } : null;
-  const out = { foot: band(row.foot), bonds: (row.bonds ?? []).map((b) => ({ id: b.id, ...band(b) })).filter((b) => isNum(b.low)), shared };
-  return out.foot || out.bonds.length ? out : null;
+  // a stem the run gives as cut away or dead at its foot (npm run bonds footGone): said, and no figure
+  const out = { foot: row.footGone ? null : band(row.foot), bonds: (row.bonds ?? []).map((b) => ({ id: b.id, ...band(b) })).filter((b) => isNum(b.low)), shared, gone: !!row.footGone };
+  return out.foot || out.bonds.length || out.gone ? out : null;
 }
 
 /** Words for a foot figure that is not one stem's own (grownAt `shared`). */
@@ -1183,7 +1232,7 @@ export async function speak(folder, lib = null, { grown = null, today = null } =
   lib ??= plants.length || members.length ? await openLibrary() : null;
   const book = lib ? `the plant library at ${lib.dir}, read with ${lib.readWith}` : 'the plant library (not opened: no plants)';
 
-  const counts = { [HOLD]: Object.fromEntries(SAYS.map((w) => [w, 0])), [REACH]: Object.fromEntries(SAYS.map((w) => [w, 0])) };
+  const counts = { [HOLD]: Object.fromEntries(SAYS.map((w) => [w, 0])), [REACH]: Object.fromEntries(SAYS.map((w) => [w, 0])), [COVER]: Object.fromEntries(SAYS.map((w) => [w, 0])) };
   const grouped = new Map();
   const paint = new Map(); // support id -> letters' words, one a point
   const step = isNum(timber.sample_spacing_m) ? timber.sample_spacing_m : 0;
@@ -1202,7 +1251,7 @@ export async function speak(folder, lib = null, { grown = null, today = null } =
       for (const id of about) if (!note.about.includes(id)) note.about.push(id);
       for (const f of found.rests_on) if (!note.rests_on.some((g) => g.id === f.id)) note.rests_on.push(f);
     } else {
-      grouped.set(key, { check, about: [...about], says: found.says, text: found.text, ...(found.phase ? { phase: found.phase } : {}), ...(found.more?.length ? { more: [...found.more] } : {}), figures: found.figures, rests_on: [...found.rests_on], moves: found.moves });
+      grouped.set(key, { check, about: [...about], says: found.says, ...(found.measure ? { measure: true } : {}), text: found.text, ...(found.phase ? { phase: found.phase } : {}), ...(found.more?.length ? { more: [...found.more] } : {}), figures: found.figures, rests_on: [...found.rests_on], moves: found.moves });
     }
   };
   const mark = (s, words) => {
@@ -1283,6 +1332,13 @@ export async function speak(folder, lib = null, { grown = null, today = null } =
       }
       tell(REACH, [plant.id, ...climbs], found);
       counts[REACH][found.says] += 1;
+
+      // cover: how far along its route, by phase (a measure); only for a climber whose route can be measured
+      if (climbs_at_all && !route.missing) {
+        const c = coverOne(lib, t, route, phases);
+        tell(COVER, [plant.id, ...climbs], c);
+        counts[COVER][c.says] += 1;
+      }
     }
   }
 
@@ -1386,7 +1442,7 @@ export async function speak(folder, lib = null, { grown = null, today = null } =
         if (g) {
           // a foot figure shared by several stems says nothing of this stem's own count
           const word = grownWord(g.shared ? { ...g, foot: null } : g, counts_.diameter_mm);
-          const where = [...(g.foot ? [`at the foot ${bandMm(g.foot)}${g.shared ? ` (${sharedWords(g.shared)}, so not this stem's own)` : ''}`] : []), ...g.bonds.map((b) => `at ${b.id} ${bandMm(b)}`)];
+          const where = [...(g.gone ? ['cut away or dead at the foot'] : []), ...(g.foot ? [`at the foot ${bandMm(g.foot)}${g.shared ? ` (${sharedWords(g.shared)}, so not this stem's own)` : ''}`] : []), ...g.bonds.map((b) => `at ${b.id} ${bandMm(b)}`)];
           const source = `npm run bonds (drawings-in-code/pipeline/bonds.mjs), grown from this state of the folder; the simulator ${G.run.simulator ?? 'at a commit not said'}, seed ${G.run.seed ?? 'not said'}`;
           const cite = (id, b) => ({ id, value: [r1(b.low), r1(b.high)], unit: 'mm', status: 'guess', their_status: 'provisional_design_assumption', read: false, source });
           const decided = found.says === 'fine' || found.says === 'no' || !!recorded;
@@ -1545,6 +1601,7 @@ export async function speak(folder, lib = null, { grown = null, today = null } =
   Object.assign(painted, livingPaint, bondPaint);
   // The climber's two questions are listed where a plant was asked them, or where there are no plants at all.
   const checks = plants.length && !asked ? [] : [HOLD, REACH].map((id) => ({ id, asks: ASKS[id], book, plants: counts[id] }));
+  if (Object.values(counts[COVER]).some(Boolean)) checks.push({ id: COVER, asks: ASKS[COVER], book, measure: true, plants: counts[COVER] });
   if (taxonCounts.no) checks.unshift({ id: TAXON, asks: ASKS[TAXON], book, plants: taxonCounts });
   if (members.length) for (const id of LIVING) checks.push({ id, asks: ASKS[id], book, stems: livingCounts[id] });
   if (bonds.length) checks.push({ id: JOIN, asks: ASKS[JOIN], book, bonds: bondCounts });
@@ -1576,7 +1633,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const began = performance.now();
     const out = await speak(resolve(folder));
     out.took_s = Math.round(performance.now() - began) / 1000;
-    process.stdout.write(`${JSON.stringify(out)}\n`);
+    process.stdout.write(voiceLine(out)); // every character past ASCII escaped: any reader decodes it
   } catch (error) {
     process.stderr.write(`plants: ${error.message}\n`);
     process.exit(1);

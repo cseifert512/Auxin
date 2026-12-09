@@ -1,0 +1,161 @@
+// Tests for the plant list (taxa.mjs), a plant's cover by year (plants.cover) and sun on a place (sun.place), each on
+// a structure made here, so nothing depends on a working folder: node --test drawings-in-code/table/
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+import { COVER, REACH, lengthAfter, speak as plantsSpeak } from './plants.mjs';
+import { PLACE, SITTING_M, speak as sunSpeak } from './sun.mjs';
+import { LIBRARY, heldTaxa, nearestTaxa, taxaLines, voiceLine } from './taxa.mjs';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const core = join(LIBRARY, 'packages', 'core', 'src');
+const installed = await import(pathToFileURL(join(core, 'light/site.ts')).href).then(() => true, () => false);
+const needs = installed ? {} : { skip: 'skipped: the plant library is not installed (run npm install in Horti-code-ture)' };
+const json = (file) => JSON.parse(readFileSync(file, 'utf8'));
+
+function folderOf(structure, members = []) {
+  const f = mkdtempSync(join(tmpdir(), 'table-round-'));
+  writeFileSync(join(f, 'structure.json'), JSON.stringify({ schema: 'bower.structure/1', units: 'm', axes: { up: '+Z', north: '+Y' }, ...structure }));
+  writeFileSync(join(f, 'centrelines.json'), JSON.stringify({ sample_spacing_m: 0.1, members }));
+  return f;
+}
+
+// --- the plant list ----------------------------------------------------------------------------
+
+test('the plant list has one line per plant the library holds, sorted by how it holds on, the trees last', () => {
+  const lines = taxaLines();
+  assert.equal(lines.length, heldTaxa().length);
+  const kinds = lines.map((l) => (/twines its own stem/.test(l) ? 0 : /leaf stalks/.test(l) ? 1 : /tendrils/.test(l) ? 2 : /roots along/.test(l) ? 3 : /scrambles/.test(l) ? 4 : 5));
+  assert.deepEqual(kinds, [...kinds].sort((a, b) => a - b));
+});
+
+test('a word finds a plant by a common name: "honeysuckle" finds the Lonicera, and "ivy" the Hedera', () => {
+  const lines = taxaLines('honeysuckle');
+  assert.ok(lines.some((l) => l.startsWith('lonicera-periclymenum-graham-thomas ')));
+  assert.ok(lines.every((l) => l.startsWith('lonicera-')));
+  assert.ok(taxaLines('IVY').some((l) => l.startsWith('hedera-helix ')));
+  assert.ok(taxaLines('etoile').some((l) => l.startsWith('clematis-viticella-etoile-violette ')), 'accents ignored');
+});
+
+test('each line gives the grasp with its standing, the stem length band, and whether there is a growth model', () => {
+  const [lon] = taxaLines('graham thomas');
+  const m = json(join(LIBRARY, 'species', 'lonicera-periclymenum-graham-thomas', 'model.json')).params['attachment.maxGraspDiameterMm'];
+  assert.match(lon, new RegExp(`most ${m.value} mm \\(`));
+  assert.match(lon, /growth model: yes/);
+  const [plane] = taxaLines('london plane');
+  assert.match(plane, /^platanus-x-hispanica /);
+  assert.match(plane, /growth model: none, so the simulator cannot grow it/);
+  assert.match(plane, /a tree: stays in its bed/);
+  const [willow] = taxaLines('salix alba');
+  assert.match(willow, /a tree: can be led and tied along the structure/);
+});
+
+test('the command prints UTF-8: Étoile and × come through', () => {
+  const r = spawnSync(process.execPath, [join(here, 'taxa.mjs'), 'clematis'], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /Étoile Violette/);
+  assert.ok(!r.stdout.includes('�'));
+});
+
+test('a name the library does not hold is offered the nearest by its common names as well as its ids', () => {
+  const held = heldTaxa();
+  assert.ok(nearestTaxa('honeysuckle', held).includes('lonicera-periclymenum-graham-thomas'));
+  assert.ok(nearestTaxa('London plane', held).includes('platanus-x-hispanica'));
+  assert.ok(nearestTaxa('hedera-helx', held).includes('hedera-helix'), 'a slip of the keys still found');
+  assert.deepEqual(nearestTaxa('zzzzzzzz', held), []);
+});
+
+test('a voice line escapes every character past ASCII, so any reader decodes it', () => {
+  const line = voiceLine({ name: "Clematis 'Étoile Violette'", x: 'Platanus × hispanica' });
+  assert.match(line, /^[\x00-\x7f]*$/);
+  assert.equal(JSON.parse(line).x, 'Platanus × hispanica');
+});
+
+// --- cover by year ---------------------------------------------------------------------------
+
+const climbing = () => ({
+  phases: [{ id: 'y0', year: 0 }, { id: 'y2', year: 2 }, { id: 'y5', year: 5 }],
+  beds: [{ id: 'E', at_m: [0, 0, 0] }],
+  cables: [
+    { id: 'c1', diameter_mm: 4, surface: 'smooth', points_m: [[0, 0, 1], [0, 0, 2], [0, 0, 3]] },
+    { id: 'c2', diameter_mm: 4, surface: 'smooth', points_m: [[0, 0.5, 3], [0, 0.5, 4], [0, 0.5, 6]] },
+  ],
+  plants: [{ id: 'P', taxon: 'lonicera-periclymenum-graham-thomas', bed: 'E', climbs: ['c1', 'c2'] }],
+});
+
+test('cover: the route in stretches, the air from the bed and between cables each its own with on null, named in the note', async () => {
+  const out = await plantsSpeak(folderOf(climbing()));
+  const check = out.checks.find((c) => c.id === COVER);
+  assert.equal(check.measure, true);
+  const n = out.notes.find((x) => x.check === COVER);
+  assert.equal(n.says, 'fine');
+  assert.equal(n.measure, true);
+  assert.deepEqual(n.figures.route.map((s) => s.on), [null, 'c1', null, 'c2']);
+  assert.deepEqual(n.figures.route.map((s) => [s.from_m, s.to_m]), [[0, 1], [0, 2], [0, 0.5], [0, 3]]);
+  assert.equal(n.figures.route_m, 6.5);
+  assert.match(n.text, /1\.0 m from the bed to the first thing it climbs and 0\.5 m from one support to the next is through the air/);
+  assert.deepEqual(Object.keys(n.figures.by_phase), ['y0', 'y2', 'y5']);
+  for (const b of Object.values(n.figures.by_phase)) assert.ok(b.slow_m <= b.fast_m && b.fast_m <= n.figures.route_m);
+});
+
+test('cover and reach rest on one sum: the first phase whose fast end gets to the end is the season reach gives', async () => {
+  const s = climbing();
+  s.phases = Array.from({ length: 11 }, (_, y) => ({ id: `y${y}`, year: y }));
+  const out = await plantsSpeak(folderOf(s));
+  const cover = out.notes.find((x) => x.check === COVER).figures;
+  const reach = out.notes.find((x) => x.check === REACH).figures;
+  const first = (end) => s.phases.find((p) => cover.by_phase[p.id][end] >= cover.route_m)?.year ?? null;
+  assert.equal(first('fast_m'), reach.seasons.fast_end);
+  assert.equal(first('slow_m'), reach.seasons.slow_end);
+  const model = json(join(LIBRARY, 'species', 'lonicera-periclymenum-graham-thomas', 'model.json'));
+  assert.equal(cover.by_phase.y0.slow_m, Math.round(lengthAfter(model, 0) * 1000) / 1000, 'year 0 is the nursery cane');
+});
+
+test('cover is asked only of a climber: a plant that does not climb has no route to cover; the Clematis is measured, its name whole', async () => {
+  const s = climbing();
+  s.plants[0].taxon = 'sarcococca-confusa'; // does not climb: no cover asked
+  s.plants.push({ id: 'Q', taxon: 'clematis-viticella-etoile-violette', bed: 'E', climbs: ['c1'] });
+  const out = await plantsSpeak(folderOf(s));
+  assert.ok(!out.notes.some((x) => x.check === COVER && x.about.includes('P')), 'a plant that does not climb has no route to cover');
+  const q = out.notes.find((x) => x.check === COVER && x.about.includes('Q'));
+  assert.equal(q.says, 'fine');
+  assert.match(q.text, /Étoile/);
+});
+
+// --- sun on a place --------------------------------------------------------------------------
+
+// a 4 m beam, 0.3 m by 0.3 m, 2.5 m up and running east to west 0.6 m south of the seat's middle
+const beam = [{ id: 'B', width_m: 0.3, depth_m: 0.3, points_m: Array.from({ length: 41 }, (_, i) => [-2 + i * 0.1, -0.6, 2.5]) }];
+const sited = (places) => ({ site: { latitude_deg: 51.5, north_deg: 0, ground: { type: 'flat', level_m: 0 } }, places });
+
+test('sun.place: hours at the middle of each place, the open one getting every hour the day has, the timber alone in the way', needs, async () => {
+  const out = await sunSpeak(folderOf(sited([{ id: 'SEAT', at: [0, 0], size: [2, 1], turned: 0, headroom_m: 2.2, note: '' }, { id: 'OPEN', at: [30, 30], size: [1, 1], turned: 0, headroom_m: 2.2, note: '' }]), beam));
+  const check = out.checks.find((c) => c.id === PLACE);
+  assert.equal(check.measure, true);
+  assert.deepEqual(check.places, { fine: 2, costs: 0, no: 0, unknown: 0 });
+  const seat = out.notes.find((n) => n.check === PLACE && n.about[0] === 'SEAT');
+  const open = out.notes.find((n) => n.check === PLACE && n.about[0] === 'OPEN');
+  assert.equal(open.figures.midsummer_h, open.figures.midsummer_possible_h);
+  assert.equal(open.figures.afternoon_shaded_share, 0);
+  assert.ok(seat.figures.midsummer_h < open.figures.midsummer_h, 'the beam to the south takes sun from the seat');
+  assert.ok(seat.figures.afternoon_shaded_share > 0);
+  assert.ok(seat.figures.equinox_h.March <= open.figures.equinox_h.March);
+  assert.equal(seat.figures.sit_m, SITTING_M.value);
+  assert.ok(seat.rests_on.some((f) => f.id === 'SEAT.sit_m' && f.status === 'guess'));
+  assert.match(seat.text, /Leaves are not counted, because the plant library gives no crown, so the shade by year 5 is not known/);
+  assert.match(seat.text, /nothing off the structure \(a wall, a neighbour\) is known to it/);
+});
+
+test('sun.place: a structure with no places key has no place check; one with no latitude says unknown', needs, async () => {
+  const none = await sunSpeak(folderOf({ site: { latitude_deg: 51.5 } }, beam));
+  assert.ok(!none.checks.some((c) => c.id === PLACE));
+  const nowhere = await sunSpeak(folderOf({ places: [{ id: 'SEAT', at: [0, 0] }] }, beam));
+  const n = nowhere.notes.find((x) => x.check === PLACE);
+  assert.equal(n.says, 'unknown');
+  assert.equal(nowhere.checks.find((c) => c.id === PLACE).places.unknown, 1);
+});

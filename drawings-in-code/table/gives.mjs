@@ -33,6 +33,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { STANDING, openLibrary, speak as plantsSpeak, state } from './plants.mjs';
+import { voiceLine } from './taxa.mjs';
 
 export const SCHEMA = 'bower.voice/1';
 export const CALENDAR = 'gives.calendar';
@@ -351,7 +352,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   }
   try {
     const out = await speak(resolve(folder));
-    process.stdout.write(`${JSON.stringify(out)}\n`);
+    process.stdout.write(voiceLine(out)); // every character past ASCII escaped: any reader decodes it
   } catch (error) {
     process.stderr.write(`gives: ${error.message}\n`);
     process.exit(1);

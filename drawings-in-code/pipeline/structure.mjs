@@ -146,9 +146,23 @@ export function leadsOf(structure, centrelines, plantId) {
     if (same) {
       same.stems += 1;
       same.members.push(...chain.map((x) => x.id));
-    } else leads.push({ along, fromM, stems: 1, members: chain.map((x) => x.id), freeM });
+      same.chains.push(chain.map((x) => x.id));
+    } else leads.push({ along, fromM, stems: 1, members: chain.map((x) => x.id), chains: [chain.map((x) => x.id)], freeM });
   }
   return leads;
+}
+
+/**
+ * A plant's led stems, as the simulator numbers them: lead i in the order the conversion writes `train.leads`, stem k
+ * in the order its stems come in that lead, both from 0 (join-sensitivity.ts `foot[].stems`, engine `axis.led`), each
+ * with the living members of its chain. The one map both ways between a simulator's stem and our members:
+ * `.find((x) => x.members.includes(id))` for a member's stem, `.find((x) => x.lead === i && x.stem === k)` for a stem's
+ * members. Empty for a plant the conversion does not lead (one stem on its bed's line).
+ */
+export function stemsOf(structure, centrelines, plantId) {
+  const leads = leadsOf(structure, centrelines, plantId);
+  if (leads.length < 2) return [];
+  return leads.flatMap((l, i) => l.chains.map((members, k) => ({ lead: i, stem: k, members })));
 }
 
 /**
