@@ -4,7 +4,7 @@ Two things, drawn differently.
 
 The block is plain and honest: CLT wall panels on a module with their joints showing, slab edges
 at every floor, shopfronts on the ground storey and a top floor set back behind a roof terrace.
-Its finish (pale limewash, warm honey larch, natural CLT or a warm dark brown stain) and its window
+Its finish (pale limewash, warm honey larch, natural CLT or timber weathered silver-grey) and its window
 rhythm (upright punched windows, long low ones, or each flat its own irregular plan) come with its
 character. Windows are planned flat by flat, each flat's plan held up the stack, and then fitted
 round the timber: where a strip stands in front of the wall, that bay is solid CLT, and a window
@@ -34,8 +34,8 @@ corner, and no tree ends in a cap, a ring or a cluster of uprights. The plants m
 not the timber.
 
 How the trees grow is the block's character (CHARACTERS): "espalier", a few big trees on warm
-larch whose crowns knit where they meet; "quiet", one or two trees and some balconies on a dark
-brown wall, nothing crossing; "climbing_frame", smaller trees closer together on limewash whose
+larch whose crowns knit where they meet; "quiet", one or two trees and some balconies on a silver-grey
+weathered wall, nothing crossing; "climbing_frame", smaller trees closer together on limewash whose
 strips, above their forks, ease toward a swaying field in both hands and cross into a light
 lattice (strips of one hand never cross, strips of the two hands always cross well, 28 degrees or
 more).
@@ -160,7 +160,7 @@ CHARACTERS = {
     "climbing_frame": {"crown": "weave", "reach": [0.8, 1.0], "lean_top_deg": [17.0, 4.0], "density": {"low": 0.7, "high": 0.3},
                        "balconies": [0.9, 0.7], "wall": "limewash", "windows": "wide", "climbers": ["vine", "clematis", "hydrangea", "ivy"]},
     "quiet": {"crown": "fan", "reach": [0.45, 0.6], "lean_top_deg": [8.0, 2.0], "density": {"low": 0.75, "high": 0.15},
-              "balconies": [0.7, 0.4], "wall": "stained", "windows": "wide", "climbers": ["wisteria", "ivy", "hydrangea"]},
+              "balconies": [0.7, 0.4], "wall": "silvered", "windows": "wide", "climbers": ["wisteria", "ivy", "hydrangea"]},
 }
 
 GAP_M = 0.01  # between strips side by side in a bundle
@@ -1727,7 +1727,7 @@ WALLS = {
     "natural": [(232, 220, 197), (224, 210, 184), (150, 132, 108), (220, 206, 180), (200, 186, 160)],
     "limewash": [(238, 235, 228), (226, 222, 212), (172, 166, 156), (228, 224, 214), (208, 204, 194)],
     "larch": [(216, 188, 148), (206, 177, 136), (150, 120, 88), (230, 216, 192), (208, 190, 162)],  # natural larch cladding, warm honey
-    "stained": [(112, 80, 58), (100, 72, 52), (72, 52, 38), (196, 178, 152), (172, 154, 130)],  # a warm dark brown stain
+    "silvered": [(168, 162, 152), (156, 150, 140), (108, 102, 94), (214, 208, 196), (192, 186, 174)],  # timber left to weather silver-grey (a dark brown stain read as brick)
 }
 # The climbers, as drawn: leaf greens, leaf size (m), how thick they grow at the foot, the height
 # over which they thin (so most are thick low and thin high), how high they reach at most, and

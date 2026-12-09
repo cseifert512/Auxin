@@ -711,6 +711,34 @@ def test_bad_specs_are_refused():
         assert rejected(spec), f"not refused: {name}"
 
 
+def test_every_block_round_the_park_clears_the_road_the_park_the_street_and_its_neighbours():
+    """The city's boxes overlap each other, the roads and the park: fitted, no block or facade does, and a trimmed
+    block's corner tree still stands clear of its neighbours (scripts/street_site.py)."""
+    sys.path.insert(0, str(REPO / "scripts"))
+    import street_site as S
+    blds = {b["id"]: b for b in json.loads(S.PLOTS.read_text(encoding="utf-8"))["blds"]}
+    ids = S.DEFAULT_PLOTS.split(",")
+    fits, dropped = S.fit_to_site(blds, ids)
+    assert "C" in fits and len(fits) >= len(ids) - 1, (sorted(fits), dropped)
+    park = [tuple(p) for p in json.loads(S.PLOTS.read_text(encoding="utf-8"))["plot"]["edge"]]
+    roads = S._roads()
+    boxes = {}
+    c_faces = json.loads(S.C_SPEC.read_text(encoding="utf-8"))["facade_faces"]
+    for pid, (c, L, W) in fits.items():
+        angle = 0.0 if pid == "C" else blds[pid]["ang"]
+        boxes[pid] = S._Fit(pid, c, L, W, angle, c_faces if pid == "C" else S.facade_faces(c, angle))
+    for pid, b in boxes.items():
+        assert min(S._gap(b.poly(), t)[0] for t in roads) >= S.ROAD_CLEAR_M - 0.05, f"{pid} is too near the road"
+        assert S._gap(b.poly(), park)[0] >= S.PARK_CLEAR_M - 0.05, f"{pid} is too near the park"
+        assert S._gap(b.poly(), S.STREET_BAND)[0] >= 0, f"{pid} stands in the street"
+        for o in boxes.values():
+            if o is not b:
+                assert S._gap(b.poly(), o.poly())[0] >= -1e-6, f"{pid} overlaps {o.pid}"
+    for pid in ("G", "J"):  # two trimmed corner blocks still build: their trees stand clear of the corner they round
+        spec, _ = S.spec_for(blds[pid], 3, "climbing_frame", fitted=fits[pid])
+        build_clt_block(spec)
+
+
 if __name__ == "__main__":
     print(f"built {SID} in {BUILD_S:.1f} s: {len(MEMBERS)} members, {len(JOINTS)} joints")
     tests = [fn for name, fn in sorted(globals().items()) if name.startswith("test_")]
