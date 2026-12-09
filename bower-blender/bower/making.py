@@ -56,6 +56,7 @@ TURN_STEP_DEG = 1.0  # the turns of a section that are weighed: every whole degr
 TURN_LEAST_DEG = 1.0  # and a turn smaller than this is not offered
 ONE_WAY_SLACK = 1e-4  # turns whose share of bending in one way is within this of the most are as good as each other in that: about half a degree either side of the best. A choice of this tool
 ONE = {"lamellae": "lamella", "layers": "layer"}
+POINT_M = 0.1  # a stretch shorter than this is told as a point
 STEP_M = 0.1  # how far apart a line is looked at
 TWIST_WORTH_SAYING_DEG = 1.0  # a line that turns less than this along its whole length is not twisted
 TWISTING_DEG_PER_M = 0.5  # and a stretch is painted as twisting where it turns faster than this
@@ -288,7 +289,44 @@ def _takes(found: dict) -> str:
     return " and ".join(parts)
 
 
-def _keeping(line: Member, found: dict, book: Book, along: list, folder) -> tuple[list, list]:
+def _hanging(s: Structure | None, line_id: str) -> str:
+    """What is on a line that a turn of its section moves, by name, as one clause; empty where nothing is (or no structure is given).
+
+    The structure's own statements only: its stated meetings, the stems trained along it and the
+    face each is on, the cables on it, the bonds and sensors on it, and its feet.
+    """
+    if s is None:
+        return ""
+    names = lambda xs: xs[0] if len(xs) == 1 else ", ".join(xs[:-1]) + " and " + xs[-1]  # noqa: E731
+    parts = []
+    met = [m.get("id") for m in s.meetings if isinstance(m, dict) and any(isinstance(j, dict) and j.get("line") == line_id for j in m.get("joins") or [])]
+    if met:
+        parts.append(f"it is in {names(met)}")
+    for m in s.living_members:
+        if isinstance(m, dict) and m.get("along") == line_id:
+            parts.append(f"{m.get('id')} is trained on its {m.get('side')} face" if m.get("side") else f"{m.get('id')} is trained along it")
+    for c in s.cables:
+        if not isinstance(c, dict):
+            continue
+        if c.get("kind") == "along" and c.get("line") == line_id:
+            parts.append(f"cable {c.get('id')} runs on its {c.get('side')}" if c.get("side") else f"cable {c.get('id')} runs along it")
+        elif c.get("kind") == "span" and any(isinstance(e, dict) and e.get("line") == line_id for e in c.get("ends") or []):
+            parts.append(f"cable {c.get('id')} is fixed to it")
+    bonds = [b.get("id") for b in s.bonds if isinstance(b, dict) and any(isinstance(j, dict) and j.get("line") == line_id for j in b.get("joins") or [])]
+    if bonds:
+        parts.append(f"bond{'s' if len(bonds) > 1 else ''} {names(bonds)} join{'' if len(bonds) > 1 else 's'} it")
+    sensors = [x.get("id") for x in s.sensors if isinstance(x, dict) and x.get("on") == line_id]
+    if sensors:
+        parts.append(f"sensor{'s' if len(sensors) > 1 else ''} {names(sensors)} {'are' if len(sensors) > 1 else 'is'} on it")
+    feet = [f.get("id") for f in s.feet if isinstance(f, dict) and f.get("line") == line_id]
+    if feet:
+        parts.append(f"it stands on {names(feet)}")
+    if not parts:
+        return ""
+    return names(parts) + (": each would have to be looked at again" if len(parts) > 1 or met and len(met) > 1 else ": it would have to be looked at again")
+
+
+def _keeping(line: Member, found: dict, book: Book, along: list, folder, s: Structure | None = None) -> tuple[list, list]:
     """What would take less and keep the curve: sentences for the note, and moves, each tried against this check before it is offered."""
     now = weigh(found)
     said, moves, best = [], [], _key(now)
@@ -298,6 +336,7 @@ def _keeping(line: Member, found: dict, book: Book, along: list, folder) -> tupl
         glue = "" if w["glue_lines"] is None else f"; {w['glue_lines']} glue lines, where {glue_now}"
         return f"{curve} then takes {_takes(then)}, and this check would say {then['says']}{glue}"
 
+    hanging = _hanging(s, line.id)
     deg = best_turn(line, book, along)
     if abs(deg) >= TURN_LEAST_DEG:
         member = turned(line, deg)
@@ -308,7 +347,7 @@ def _keeping(line: Member, found: dict, book: Book, along: list, folder) -> tupl
             said.append(f"Turned {abs(deg):.0f} degrees about its centre line, the same curve would take {_takes(then)}.")
             moves.append({"do": "reshape", "line": line.id, "turn_deg": round(deg, 1), "then": {"says": then["says"], **{k: v for k, v in w.items() if k != "rank"}},
                           "command": f"python -m bower.table reshape {folder} {line.id} --turn={deg:.1f}",
-                          "words": f"Turn its section {abs(deg):.0f} degrees about its centre line: {then_words(then, w)}."})
+                          "words": f"Turn its section {abs(deg):.0f} degrees about its centre line: {then_words(then, w)}" + (f". Turning it moves what is on it: {hanging}." if hanging else ".")})
     from .pieces import FLAT_BED_MM  # one flat bed forms a centre line within this of its plane: bower/pieces.py's choice, not a figure of the making line
 
     out_mm, point, normal = off_plane(line)
@@ -349,7 +388,19 @@ def _keeping(line: Member, found: dict, book: Book, along: list, folder) -> tupl
     return said, moves
 
 
-def _in_words(line: Member, found: dict, book: Book, along: list | None = None, folder=None) -> tuple[str, list]:
+def _spans(stretches: list, length: float) -> str:
+    """Stretches along a line in words: a stretch shorter than POINT_M is a point ("at 1.8 m"), and one at an end is "at its start" or "at its end"."""
+    out, ranged = [], False
+    for a, b in stretches:
+        if b - a < POINT_M:
+            out.append("at its start" if a < POINT_M / 2.0 else "at its end" if b > length - POINT_M / 2.0 else f"at {(a + b) / 2.0:.1f} m")
+        else:
+            out.append(f"{a:.1f} to {b:.1f} m")
+            ranged = True
+    return " and ".join(out) + (" along it" if ranged else "")
+
+
+def _in_words(line: Member, found: dict, book: Book, along: list | None = None, folder=None, s: Structure | None = None) -> tuple[str, list]:
     """A line's laminating answer in plain words, and the moves that would change it.
 
     First what the curve takes, then what would take less and keep it, and last the easing,
@@ -371,13 +422,13 @@ def _in_words(line: Member, found: dict, book: Book, along: list | None = None, 
             least = book.value("bend.least_ratio") * book.value("lamella.thinnest_mm") / 1000.0 + size / 2000.0
             said.append(f"{opening} No rule in the book allows that with any {word}: with the thinnest, {book.value('lamella.thinnest_mm'):.0f} mm, the tightest is {least:.2f} m.")
             ease.append(({"do": "ease", "line": line.id, "way": way, "stretches_m": [[round(a, 2), round(b, 2)] for a, b in w["stretches"]], "radius_m": round(least, 3)}, f"ease the bend in its {side} to {least:.2f} m or more, straightening the curve, and it can be laminated at all."))
-        spans = " and ".join(f"{a:.1f} to {b:.1f} m" for a, b in w["stretches"])
-        ease.append(({"do": "ease", "line": line.id, "way": way, "stretches_m": [[round(a, 2), round(b, 2)] for a, b in w["stretches"]], "radius_m": round(w["fine_from_radius_m"], 3)}, f"ease the bend in its {side} to {w['fine_from_radius_m']:.2f} m or more ({spans} along it), straightening the curve, and the line's own {own:.0f} mm {word} do."))
+        spans = _spans(w["stretches"], line.path.length)
+        ease.append(({"do": "ease", "line": line.id, "way": way, "stretches_m": [[round(a, 2), round(b, 2)] for a, b in w["stretches"]], "radius_m": round(w["fine_from_radius_m"], 3)}, f"ease the bend in its {side} to {w['fine_from_radius_m']:.2f} m or more ({spans}), straightening the curve, and the line's own {own:.0f} mm {word} do."))
     w = weigh(found)
     glue = "its glue lines cannot be counted, since no rule in the book allows its bend" if w["glue_lines"] is None else f"it takes {w['glue_lines']} glue lines, where a straight rib of its section would take {w['glue_lines_straight']}"
     thin = "" if w["thinnest_mm"] is None else f"; its thinnest {w['thinnest']} is {w['thinnest_mm']:.0f} mm"
     said.append(f"All told {glue}{thin}; it bends {'two ways' if w['ways_bent'] == 2 else 'one way'}.")
-    keep_said, moves = _keeping(line, found, book, along, folder)
+    keep_said, moves = _keeping(line, found, book, along, folder, s)
     said += keep_said
     said.append("Or the bend can be eased, at the cost of the curve." if moves else "Easing the bend would do it, at the cost of the curve.")
     lead = "Or e" if moves else "E"
@@ -441,7 +492,7 @@ def check(s: Structure, book: Book, step: float = STEP_M, folder=None) -> tuple[
         paint[line.id] = {"step_m": round(line.path.length / max(1, len(along) - 1), 5), "says": "".join(N.LETTER[x] for x in said)}
 
         if found["says"] != "fine":
-            text, moves = _in_words(line, found, book, along, folder)
+            text, moves = _in_words(line, found, book, along, folder, s)
             figures = {"length_m": round(line.path.length, 3), **{way: {k: (round(v, 4) if isinstance(v, float) else v) for k, v in found[way].items() if k not in ("stretches", "word")} for way, *_ in WAYS},
                        **{k: v for k, v in weighed[line.id].items() if k != "rank"}}
             tell(LAMINATE, line, found["says"], text, figures, rules, moves)
@@ -587,6 +638,10 @@ def plan(line: Member, book: Book) -> dict:
         rule = book.get("twist.most_deg_per_m") if "twist.most_deg_per_m" in book else None
         how = f"the book says the line gives a rib {rule.value:g} degrees of twist a metre at most, and nothing of how such a form is made" if rule else "nothing in the book says how a form out of one plane is made"
         form["says"] = f"A flat bed cannot form it: {' and '.join(why)}. {how[0].upper() + how[1:]}."
+    d, w_ = stack["lamellae"]["count"], stack["layers"]["count"]
+    glue = {"lines": None, "area_m2": None} if not d or not w_ else {
+        "lines": d * (w_ - 1) + w_ * (d - 1),  # the joints between neighbouring boards on the end of the rib, as `weigh` counts them
+        "area_m2": round(((d - 1) * filed.width + (w_ - 1) * filed.depth) * path.length, 3)}  # the glued faces along it: each lamella joint across the width, each layer joint through the depth
     held = {key: [book.get(f).cited() for f in book.figures if f.startswith(key + ".")] for key in NOT_HERE_PLAN}
     for key, words in NOT_HERE_PLAN.items():
         if not held[key]:
@@ -594,7 +649,7 @@ def plan(line: Member, book: Book) -> dict:
     not_here.append("no machine's format")
     return {"schema": PLAN_SCHEMA, "line": line.id, "section_mm": [round(filed.width * 1000.0, 1), round(filed.depth * 1000.0, 1)], "length_m": round(path.length, 4),
             "frame": {"origin_m": [round(float(c), 6) + 0.0 for c in origin], "x": [round(float(c), 6) + 0.0 for c in rot[0]], "y": [round(float(c), 6) + 0.0 for c in rot[1]], "z": [round(float(c), 6) + 0.0 for c in rot[2]]},
-            "stack": stack, "trim": None if trim is None else trim.cited(), "tightest": tightest, "form": form,
+            "stack": stack, "glue": glue, "trim": None if trim is None else trim.cited(), "tightest": tightest, "form": form,
             "book": {key: v for key, v in held.items() if v}, "rests_on": [book.get(f).cited() for f in ("bend.fine_ratio", "bend.least_ratio", "lamella.thinnest_mm", "lamella.standard_mm", "layer.standard_mm")], "not_here": not_here}
 
 

@@ -679,6 +679,20 @@ with a plain line that a flat bed cannot form it. What the book has no figure fo
 listed, never guessed: end trim, springback, glue, open time, press pressure, a machine's
 format.
 
+**The whole set, for whoever prices and makes it.** `python -m bower.pieces <folder>
+--schedule [--json]` (schema `bower.schedule/1`) lists every distinct piece on one row (a
+module's copies are one row, made n times): section, length, the stack, glue lines,
+tightest radius, one flat bed or not, twisting or not, mass, and its features counted by
+kind; then totals: timber volume, metres of lamella by thickness (a buying list), glue
+lines and glued area, mass. Its first line is a verdict, the first of three that applies.
+"Not fit to send": any check says no of anything in the folder, or a meeting on a piece is
+found and not stated, with what stands in the way by name. "Fit to ask a price of, not to
+make from": nothing says no, but something a maker needs is unknown (a twist the book
+cannot judge, a lap with no depth of cut, a foot with no detail). "Fit to make from": none
+of those; no design at the table reaches it today. What the standing sieve does not know
+is listed last, for an engineer, and is never part of the verdict. No prices, no times, no
+stock sizes: each depth is divided evenly and the schedule says so.
+
 **The years on one sheet.** `python -m bower.sketch <folder> --years --sheet` draws one
 picture per phase from one camera and one framing, with the year under each and what the
 structure says changes in it ("T.1 is taken away; BD.1 is to be tested; three stems are

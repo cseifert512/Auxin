@@ -1,6 +1,7 @@
 """What one piece of timber is, in its own coordinates, for whoever forms and cuts it.
 
     python -m bower.pieces <folder> [--piece=<line id>] [--json]
+    python -m bower.pieces <folder> --schedule [--json]     the whole set, one row a piece, and totals (`schedule`)
 
 Worked out every time from the structure, never stored (`of`). For each line of each module
 type (a line and its copies in the other modules of its type are one piece, made as many
@@ -388,10 +389,148 @@ def words(pieces: list) -> str:
     return "\n\n".join(out)
 
 
+# --- the schedule: the whole set, for whoever prices and makes it ---------------------------
+
+SCHEDULE_SCHEMA = "bower.schedule/1"
+MAKER_CHECKS = ("making.", "timber.meet", "make.travel", "file.sound")  # the checks a maker depends on: what one of them cannot say, a maker needs before making
+ENGINEER_CHECKS = ("standing.",)  # the standing sieve: what it cannot say is an engineer's to answer, never a maker's
+VERDICTS = ("not fit to send", "fit to ask a price of, not to make from", "fit to make from")
+NOT_HERE_SCHEDULE = ["no prices", "no supplier", "no times", "no machine's format", "no tolerances", "no make of fixing"]
+
+
+def schedule(s: Structure, pieces: list, folder=None) -> dict:
+    """The whole set from `of`'s pieces: one row a distinct piece (a module's copies are one row made n times), totals, and a verdict, the first of VERDICTS that applies.
+
+    The owner's rule: a maker's work is right first time, so no set is called ready with a fault
+    in it, and nothing unmakeable goes out.
+
+        not fit to send     any check in the folder's notes says no of anything (the stems' room
+                            too: a stem with no room means a rib or a stem will move); a meeting on
+                            a piece is found and not stated; a piece has no stack; or the notes are
+                            stale for the folder's state, or there are none (said so, and then only
+                            what the structure itself shows is judged). Each by name, with the move
+                            its note offers to clear it
+        fit to ask a price of, not to make from
+                            nothing says no, but something a maker needs is unknown: a maker
+                            check's unknown, a lap whose depth of cut is not stated, a foot whose
+                            detail is not stated. By kind, with a count and the first names
+        fit to make from    none of the above
+    What the standing sieve cannot say is an engineer's, listed apart and never in the verdict.
+    Worked out each time, never stored.
+    """
+    from . import notes as N
+
+    rows, lamella_m, in_way = [], {}, []
+    for p in pieces:
+        n, mk = len(p["copies"]), p["making"]
+        plan = mk["plan"] if mk else None
+        counted = {}
+        for f in p["features"]:
+            key = f.get("what") if f["kind"] == "meeting" else f["kind"]
+            counted[key] = counted.get(key, 0) + 1
+        turns = [x for _, x in p["twist_deg"] if x is not None]
+        lam, lay = (plan["stack"]["lamellae"], plan["stack"]["layers"]) if plan else (None, None)
+        rows.append({"id": p["id"], "word": p["word"], "section_mm": p["section_mm"], "length_m": p["length_m"], "made": n, "copies": p["copies"],
+                     "stack": None if plan is None else {"lamellae": lam["count"], "lamella_mm": lam["thickness_mm"], "layers": lay["count"], "layer_mm": lay["thickness_mm"]},
+                     "glue_lines": None if plan is None else plan["glue"]["lines"], "glued_area_m2": None if plan is None else plan["glue"]["area_m2"],
+                     "tightest_radius_m": None if plan is None else plan["tightest"]["radius_m"], "one_flat_bed": p["one_flat_bed"], "twists": bool(turns) and max(turns) - min(turns) >= 1.0,
+                     "mass_kg": p["mass_kg"], "density_status": (p.get("density") or {}).get("status"), "features": counted, "open_meetings": [o["id"] for o in p["open"]]})
+        if plan is not None and lam["lengths_mm"]:
+            key = f"{lam['thickness_mm']:.1f}"
+            lamella_m[key] = round(lamella_m.get(key, 0.0) + n * sum(lam["lengths_mm"]) / 1000.0, 3)
+        elif plan is not None:
+            in_way.append(f"no rule in the book allows the bend of {p['id']}, so it has no stack")
+    if not any(p["making"] for p in pieces):
+        in_way.append("there is no book of making figures, so no piece has a stack")
+    opened = {}
+    for p in pieces:
+        for o in p["open"]:
+            opened.setdefault(o["id"], sorted({p["id"], *o["with"]}))
+    in_way += [f"the meeting {mid} of {' and '.join(between)} is not stated" for mid, between in sorted(opened.items())]
+    notes = N.read(folder) if folder is not None else None
+    state = "none" if notes is None else "fresh" if N.fresh(folder, notes) else "stale"
+    if state == "stale":
+        in_way.insert(0, "the notes are stale for this state of the folder (look again): only what the structure itself shows is judged")
+    elif state == "none":
+        in_way.insert(0, "there are no notes beside it (look first): only what the structure itself shows is judged")
+    unknown, engineer = {}, {}
+
+    def add(kind: dict, key: str, names) -> None:
+        kind.setdefault(key, [])
+        kind[key] += [x for x in names if x not in kind[key]] or ([] if kind[key] else ["the whole"])
+
+    if state == "fresh":
+        for x in notes["notes"]:
+            about = ", ".join(x["about"]) or "the whole"
+            if x["says"] == "no":
+                move = next((m for m in x.get("moves", []) if m.get("command")), None) or next((m for m in x.get("moves", []) if m.get("words")), None)
+                clear = "" if move is None else f" (could: {move.get('command') or move['words']})"
+                in_way.append(f"{x['check']} says no of {about}{clear}")
+            elif x["says"] == "unknown" and x["check"].startswith(ENGINEER_CHECKS):
+                add(engineer, x["check"], x["about"])
+            elif x["says"] == "unknown" and x["check"].startswith(MAKER_CHECKS):
+                add(unknown, f"{x['check']} unknown", x["about"])
+    for p in pieces:
+        for f in p["features"]:
+            if f["kind"] == "meeting" and f.get("what") == "lap" and f.get("depth_mm") is None:
+                add(unknown, "lap whose depth of cut is not stated", [f"{f['id']} on {p['id']}"])
+            elif f["kind"] == "foot" and f.get("detail") in (None, "not stated"):
+                add(unknown, "foot whose detail is not stated", [f["id"]])
+    made = [r["made"] for r in rows]
+    masses = [(r["mass_kg"], r["made"]) for r in rows]
+    totals = {"pieces": sum(made), "distinct_pieces": len(rows),
+              "timber_m3": round(sum(p["section_mm"][0] * p["section_mm"][1] / 1e6 * p["length_m"] * len(p["copies"]) for p in pieces), 4),
+              "lamella_m_by_mm": dict(sorted(lamella_m.items(), key=lambda kv: float(kv[0]))),
+              "glue_lines": None if any(r["glue_lines"] is None for r in rows) else sum(r["glue_lines"] * r["made"] for r in rows),
+              "glued_area_m2": None if any(r["glued_area_m2"] is None for r in rows) else round(sum(r["glued_area_m2"] * r["made"] for r in rows), 3),
+              "mass_kg": None if any(m is None for m, _ in masses) else round(sum(m * k for m, k in masses), 1)}
+    for kind in (unknown, engineer):
+        for key, names in kind.items():
+            if len(names) > 1 and "the whole" in names:
+                names.remove("the whole")
+    verdict = VERDICTS[0] if in_way else VERDICTS[1] if unknown else VERDICTS[2]
+    return {"schema": SCHEDULE_SCHEMA, "of": s.name, "verdict": verdict, "in_the_way": in_way, "unknown": unknown, "for_an_engineer": engineer, "notes": state, "rows": rows, "totals": totals, "not_here": list(NOT_HERE_SCHEDULE)}
+
+
+def schedule_words(sc: dict) -> str:
+    def some(names: list) -> str:
+        return ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+
+    if sc["verdict"] == VERDICTS[0]:
+        head = f"Not fit to send: {'; '.join(sc['in_the_way'])}."
+    elif sc["verdict"] == VERDICTS[1]:
+        many = {"lap whose depth of cut is not stated": "laps whose depth of cut is not stated", "foot whose detail is not stated": "feet whose detail is not stated"}
+        head = "Fit to ask a price of, not to make from: " + "; ".join(f"{len(v)} {many.get(k, k) if len(v) != 1 else k} ({some(v)})" for k, v in sc["unknown"].items()) + "."
+    else:
+        head = "Fit to make from."
+    lines = [head, ""]
+    for r in sc["rows"]:
+        st = r["stack"]
+        stack = "no stack" if not st or st["lamellae"] is None else f"{st['lamellae']} x {st['lamella_mm']:.1f} mm lamellae, {st['layers']} x {st['layer_mm']:.1f} mm layers, {r['glue_lines']} glue lines"
+        bend = "straight" if r["tightest_radius_m"] is None else f"tightest {r['tightest_radius_m']:.2f} m"
+        mass = "mass not given" if r["mass_kg"] is None else f"{r['mass_kg']:.0f} kg ({r['density_status']})"
+        feats = ", ".join(f"{k} {v}" for k, v in sorted(r["features"].items())) or "nothing on it"
+        lines.append(f"{r['id']} ({r['word']}) {r['section_mm'][0]:.0f} x {r['section_mm'][1]:.0f} mm, {r['length_m']:.3f} m, made {r['made']}: {stack}; {bend}; "
+                     f"{'one flat bed' if r['one_flat_bed'] else 'not one flat bed'}{', twists' if r['twists'] else ''}; {mass}; {feats}" + (f"; open: {', '.join(r['open_meetings'])}" if r["open_meetings"] else ""))
+    t = sc["totals"]
+    buy = ", ".join(f"{m:.1f} m of {mm} mm" for mm, m in t["lamella_m_by_mm"].items()) or "none"
+    glue = "glue lines not counted" if t["glue_lines"] is None else f"{t['glue_lines']} glue lines"
+    area = "glued area not counted" if t["glued_area_m2"] is None else f"{t['glued_area_m2']:.1f} m2 glued"
+    mass = "mass not given (the travel book has no density)" if t["mass_kg"] is None else f"{t['mass_kg']:.0f} kg"
+    lines += ["", f"{t['pieces']} pieces, {t['distinct_pieces']} distinct; {t['timber_m3']:.3f} m3 of timber; lamellae: {buy}; {glue}, {area}; {mass}."]
+    sizes = len(t["lamella_m_by_mm"])
+    if sizes > 1:
+        lines.append(f"{sizes} different lamella thicknesses: the book names no stock sizes, so each depth is divided evenly; a line that stocks a few sizes would re-cut these.")
+    lines.append("Not here: " + ", ".join(sc["not_here"]) + ".")
+    if sc["for_an_engineer"]:
+        lines.append("For an engineer, unknown: " + "; ".join(f"{k} of {some(v)}" for k, v in sc["for_an_engineer"].items()) + ".")
+    return "\n".join(lines)
+
+
 def main(argv) -> int:
     args = [a for a in argv if not a.startswith("--")]
     opts = dict((a[2:].split("=", 1) + [""])[:2] for a in argv if a.startswith("--"))
-    wrong = sorted(set(opts) - {"piece", "json"})
+    wrong = sorted(set(opts) - {"piece", "json", "schedule"})
     if len(args) != 1 or wrong:
         print(f"bower.pieces does not know {', '.join('--' + w for w in wrong)}." if wrong else __doc__.split("\n\n")[1])
         return 2
@@ -406,6 +545,10 @@ def main(argv) -> int:
         if not pieces:
             print(f"There is no line {opts['piece']!r} in {s.name}.")
             return 1
+    if "schedule" in opts:
+        sc = schedule(s, pieces, args[0])
+        print(json.dumps(sc, indent=1) if "json" in opts else schedule_words(sc))
+        return 0
     print(json.dumps(pieces, indent=1) if "json" in opts else words(pieces))
     return 0
 

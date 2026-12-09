@@ -16,9 +16,10 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from bower import book as books  # noqa: E402
-from bower import making  # noqa: E402
+from bower import making, pieces  # noqa: E402
 from bower.centreline import Anchor, BezierPath, arc_path, cross, dot  # noqa: E402
 from bower.member import Member  # noqa: E402
 from bower.structure import Structure, path_of  # noqa: E402
@@ -245,6 +246,113 @@ def test_a_twisting_piece_says_a_flat_bed_cannot_form_it():
     assert all(len(s["centre_mm"]) == 3 and s["turn_deg"] is not None for s in p["form"]["stations"])
     assert any(x.startswith("  A flat bed cannot form it") for x in making.plan_words(p))
 
+
+def test_a_turn_offer_names_what_is_on_the_rib_and_short_stretches_are_points():
+    book = a_book()
+    wrong = _arc(turned=True)
+    s = _alone(wrong)
+    s.meetings = [{"id": "MT.4", "what": "bolted", "joins": [{"line": "a", "at_m": 1.0}, {"line": "z", "at_m": 0.5}]}]
+    s.living_members = [{"id": "PN.1.S1", "along": "a", "side": "depth-"}]
+    s.cables = [{"id": "a.c1", "kind": "along", "line": "a", "side": "width+"}]
+    (turn,) = [m for m in _laminate_note(making.check(s, book)[1], "a")["moves"] if m["do"] == "reshape" and "anchors" not in m]
+    assert turn["words"].endswith("Turning it moves what is on it: it is in MT.4, PN.1.S1 is trained on its depth- face and cable a.c1 runs on its width+: each would have to be looked at again."), turn["words"]
+    (bare,) = [m for m in _laminate_note(making.check(_alone(wrong), book)[1], "a")["moves"] if m["do"] == "reshape" and "anchors" not in m]
+    assert "Turning it moves" not in bare["words"]  # only what is there
+    assert making._spans([(0.0, 0.0), (3.0, 3.2)], 5.66) == "at its start and 3.0 to 3.2 m along it"
+    assert making._spans([(1.8, 1.82), (5.6, 5.66)], 5.66) == "at 1.8 m and at its end"
+
+
+def _scheduled(s, book):
+    ps = pieces.of(s, making=book)
+    return ps, pieces.schedule(s, ps)
+
+
+def test_a_module_s_copies_are_one_row_made_twice_and_count_twice_in_the_totals():
+    from test_structure import small
+
+    book = a_book()
+    ps, sc = _scheduled(small(), book)
+    assert sc["schema"] == "bower.schedule/1" and [(r["id"], r["made"]) for r in sc["rows"]] == [("P.1", 2), ("P.2", 2)]
+    t = sc["totals"]
+    assert (t["pieces"], t["distinct_pieces"]) == (4, 2)
+    assert abs(t["timber_m3"] - 2 * sum(r["section_mm"][0] * r["section_mm"][1] / 1e6 * r["length_m"] for r in sc["rows"])) < 1e-3
+    assert t["glue_lines"] == 2 * sum(r["glue_lines"] for r in sc["rows"])
+    # lamella metres are the sum of the plans' lengths, each made as many times as the piece
+    plans = [p["making"]["plan"]["stack"]["lamellae"] for p in ps]
+    assert abs(sum(t["lamella_m_by_mm"].values()) - 2 * sum(sum(x["lengths_mm"]) for x in plans) / 1000.0) < 1e-6
+    for x in plans:
+        assert abs(t["lamella_m_by_mm"][f"{x['thickness_mm']:.1f}"] - sum(2 * sum(y["lengths_mm"]) for y in plans if y["thickness_mm"] == x["thickness_mm"]) / 1000.0) < 1e-6
+    assert "no prices" in sc["not_here"] and "no supplier" in sc["not_here"] and "no times" in sc["not_here"]
+
+
+def _with_notes(tmp, s, notes: list) -> Path:
+    """A folder holding the structure and fresh notes about it: made-up notes, as the table would write them."""
+    from bower import notes as N
+    from bower import structure
+
+    folder = Path(tmp) / s.name
+    structure.write(s, folder)
+    N.write(folder, [{"id": n["check"], "asks": "a test's"} for n in notes], [{"figures": {}, "rests_on": [], "moves": [], **n} for n in notes], {}, 0.0)
+    return folder
+
+
+def _verdict(s, folder, book):
+    sc = pieces.schedule(s, pieces.of(s, making=book), folder)
+    return sc, pieces.schedule_words(sc).splitlines()
+
+
+LAP = {"id": "MT.1", "what": "lap", "joins": [{"line": "X", "at_m": 2.3}, {"line": "Y", "at_m": 2.3}]}
+BOLT = {"id": "MT.1", "what": "bolted", "joins": [{"line": "X", "at_m": 2.3}, {"line": "Y", "at_m": 2.3}]}
+
+
+def test_an_unstated_meeting_or_any_no_or_stale_notes_make_the_set_not_fit_to_send():
+    from test_pieces import crossed
+
+    book = a_book()
+    sc, said = _verdict(crossed(), None, book)
+    assert sc["verdict"] == "not fit to send" and sc["notes"] == "none"
+    assert said[0].startswith("Not fit to send: there are no notes beside it") and "the meeting " in said[0] and "of X and Y is not stated" in said[0]
+    with tempfile.TemporaryDirectory() as tmp:
+        s = crossed(BOLT)
+        stem = {"check": "room.stems", "about": ["PN.1.S1"], "says": "no", "text": "no room", "moves": [{"do": "bond", "command": "python -m bower.table bond f BD.1", "words": "Bond them."}]}
+        folder = _with_notes(tmp, s, [stem])
+        sc, said = _verdict(s, folder, book)
+        assert sc["verdict"] == "not fit to send" and said[0] == "Not fit to send: room.stems says no of PN.1.S1 (could: python -m bower.table bond f BD.1)."  # any check's no, the stems' room too
+        filed = json.loads((folder / "notes.json").read_text(encoding="utf-8"))
+        (folder / "notes.json").write_text(json.dumps({**filed, "of": "another state"}), encoding="utf-8")  # notes about another state of the folder: stale
+        sc, said = _verdict(s, folder, book)
+        assert sc["notes"] == "stale" and said[0].startswith("Not fit to send: the notes are stale for this state of the folder") and "room.stems" not in said[0]
+
+
+def test_what_a_maker_needs_and_is_not_stated_makes_it_fit_to_ask_a_price_of_only():
+    from test_pieces import crossed
+
+    with tempfile.TemporaryDirectory() as tmp:
+        s = crossed(LAP)
+        folder = _with_notes(tmp, s, [{"check": "making.twist", "about": ["X"], "says": "unknown", "text": "no figure"}, {"check": "standing.timber", "about": ["Y"], "says": "unknown", "text": "no figure"}])
+        sc, said = _verdict(s, folder, a_book())
+        assert sc["verdict"] == "fit to ask a price of, not to make from"
+        assert said[0] == "Fit to ask a price of, not to make from: 1 making.twist unknown (X); 2 laps whose depth of cut is not stated (MT.1 on X, MT.1 on Y)."
+        assert "standing" not in said[0] and said[-1] == "For an engineer, unknown: standing.timber of Y."
+
+
+def test_a_made_up_set_with_nothing_unknown_to_a_maker_is_fit_to_make_from():
+    from test_pieces import crossed
+
+    with tempfile.TemporaryDirectory() as tmp:
+        s = crossed(BOLT)
+        folder = _with_notes(tmp, s, [{"check": "standing.joins", "about": [], "says": "unknown", "text": "no figure"}, {"check": "timber.meet", "about": ["X", "Y"], "says": "costs", "text": "a bolt"}])
+        sc, said = _verdict(s, folder, a_book())
+        assert sc["verdict"] == "fit to make from" and said[0] == "Fit to make from." and sc["rows"][0]["features"] == {"bolted": 1}
+        assert said[-1] == "For an engineer, unknown: standing.joins of the whole."  # never in the verdict
+        assert not any("different lamella thicknesses" in x for x in said)  # both pieces take the same lamellae
+
+
+def test_a_set_of_several_lamella_thicknesses_says_why():
+    from test_structure import small
+
+    _, said = _verdict(small(), None, a_book())
+    assert "2 different lamella thicknesses: the book names no stock sizes, so each depth is divided evenly; a line that stocks a few sizes would re-cut these." in said
 
 def _tangent(line: Member, k: int):
     path = line.path
