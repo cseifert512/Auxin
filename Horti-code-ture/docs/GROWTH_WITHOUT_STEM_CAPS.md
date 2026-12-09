@@ -25,6 +25,16 @@ A number is still drawn from the plant's random stream where the planned length 
 
 - `extent`: `{ to: 'top_of_support' }` (the default) or `{ to: 'height', heightM }`. Held below a height, no framework stem is led higher than that above the plant's foot: one that comes to it on a rising member is stopped there, none is started up a member from it, and the framework goes on filling what is below. A later `train_leader` can lift the hold, and the stopped stems go on from where they stand.
 - `stemsLedUp`: `'first'` (the default, and what the engine did before: the first main stem makes for the crown and the others run level as the lowest tier) or `'all'`.
+- `along` *(added 9 December 2026)*: the members and cables, by id (a cable as `cable.<id>`), that the main stems are led along, and no others, from the plant's station to the far end of that chain. The station must lead on to one of them: a bed leads on to its nearest joint only. With it, `faceToward` (`[x, y, z]`: the stems lie on the face that looks most nearly that way) and `offFaceM` (m: held that far off the face, as for a stem led over another where the two cross).
+- `leads` *(added 9 December 2026)*: stems of one stool led to several lines, as a gardener leads three rods of a willow stool up three blades round its bed. A list; each entry is `{ "along": [memberId, ...], "fromM": number, "stems": number }`, `stems` defaulting to 1. Each lead's stems grow from the plant's bed (its root station) free, as stem with no support and no route, straight to the place `fromM` m along the first member of `along`, measured along its centre line from its first point; there they are tied, and from there led along that chain to its far end as `along` leads a stem, with the plan's `faceToward` and `offFaceM`. `fromM`, and so the free stretch, is the design's (standing `given`), not a figure about the plant. Every stem goes in on planting day, each its own piece of stock (the plan's `stock.lengthM` and `stock.diameterMm` apply to each stem; nothing is shared), and they are the plant's main stems: the further trunk stems its growth model would start are not. They are separate stems of one plant, rooted in one bed, as any plant's several trunk stems are, each thickened by the pipe model from its own load. A bind can name the plant twice to join two of its stems, of one lead or of two, or join a stem of it to another plant's. Refused, in words: with `along`; along a member or cable the Bower does not have; a `fromM` past the end of its member; and a free stretch longer than the taxon's own `mechanics.searcherReachM` (the farthest a shoot of it stands out unsupported) where its library gives one. Where it gives none (the willows) nothing is refused on length, and the design report gives every stem's free length, where it is tied and when, under "STEMS LED FROM THE STOOL", to be judged:
+
+  ```json
+  { "plantId": "A.E1", "taxonId": "salix-alba", "stationId": "A.bed",
+    "train": { "leads": [
+      { "along": ["A.E.1"], "fromM": 0.3 },
+      { "along": ["A.E.2"], "fromM": 0.3 },
+      { "along": ["A.NE"], "fromM": 0.3, "stems": 2 } ] } }
+  ```
 
 Existing planting plans say nothing about training and read as before: to the top of the support, the first stem led up.
 

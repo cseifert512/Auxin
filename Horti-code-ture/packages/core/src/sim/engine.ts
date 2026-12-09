@@ -51,7 +51,7 @@ import { JoinBook, conductsFromDay, liesOnMember, nearestPoint, stateOn, visitAf
 import { type Conduit, pipeLoads, wayDown, withNoWayDown } from './network.ts';
 import { type GrowthModel, type OptionalParamKey, genericLeafKeys, genericShootKeys, genericSideShootKeys, known, leafParam, listAt, param, shootParam, sideShootParam } from './model.ts';
 import { Rng, placeRng } from './rng.ts';
-import { chooseFace, faceToward, liePath, pathAt, pathLength, twinePath } from './stem-path.ts';
+import { chooseFace, faceToward, freePath, liePath, pathAt, pathLength, twinePath } from './stem-path.ts';
 import { Timber } from './timber.ts';
 import { nextWindow, unrolled, windowFrom, windowTo } from './windows.ts';
 import { DEFAULT_TRAINING } from './types.ts';
@@ -138,6 +138,8 @@ export class Simulation {
   private readonly routeTotalM: number;
   /** Route length from every node to the top of the support, for each way of holding on: see `wayToTop`. */
   private readonly waysToTop = new Map<string, Map<string, number>>();
+  /** For each lead of a plant whose stems are led from the stool (`leadWay`), keyed plant|lead. */
+  private readonly leadWays = new Map<string, { edge: SupportEdge; at: Vec3; reverse: boolean; way: Map<string, number> }>();
   private serial = 0;
   /** The timber and cables as a shoot in the air meets them; made when the first such shoot grows. */
   private around: Surroundings | null = null;
@@ -245,7 +247,7 @@ export class Simulation {
       pendingLaterals: [],
       pendingWhips: [],
       pendingRegrowth: [],
-      training: { tieToTimber: p.tieToTimber ?? false, by: p.tieToTimber ? 'planting' : null, extent: p.train?.extent ?? DEFAULT_TRAINING.extent, stemsLedUp: p.train?.stemsLedUp ?? DEFAULT_TRAINING.stemsLedUp, ...(p.train?.along ? { along: p.train.along } : {}), ...(p.train?.offFaceM ? { offFaceM: p.train.offFaceM } : {}), ...(p.train?.faceToward ? { faceToward: p.train.faceToward } : {}) },
+      training: { tieToTimber: p.tieToTimber ?? false, by: p.tieToTimber ? 'planting' : null, extent: p.train?.extent ?? DEFAULT_TRAINING.extent, stemsLedUp: p.train?.stemsLedUp ?? DEFAULT_TRAINING.stemsLedUp, ...(p.train?.along ? { along: p.train.along } : {}), ...(p.train?.offFaceM ? { offFaceM: p.train.offFaceM } : {}), ...(p.train?.faceToward ? { faceToward: p.train.faceToward } : {}), ...(p.train?.leads ? { leads: p.train.leads } : {}) },
       summerPrunedYear: null,
       seasonStarted: null,
       budding: null,
@@ -266,6 +268,11 @@ export class Simulation {
     this.noteGenericShoot(plant);
     this.noteGenericSideShoot(plant);
     this.noteGenericLeaf(plant);
+    // stems led from the stool to several lines go in each as its own piece of stock (`setOutLeads`)
+    if (plant.training.leads) {
+      this.setOutLeads(plant, p.stockLengthM ?? param(model, 'architecture.nurseryCaneM'), p.stockDiameterMm);
+      return;
+    }
     // the plant arrives as a cane already some way up: the stock the planting names, or the cane its model assumes;
     // stock of a given girth goes in with it (`stockRadiusMm`)
     const cane = this.newTrunkStem(plant, 0);
@@ -341,6 +348,165 @@ export class Simulation {
     const start = this.footOf(node.position, station.position);
     this.appendPoint(plant, axis, start.p, start.away);
     return axis;
+  }
+
+  /**
+   * Set out the stems of a plant led from its stool (`TrainingPlan.leads`): every stem of every lead on the day it goes
+   * in, each its own piece of stock `lengthM` long, of `diameterMm` at its foot where the design gives one. They are
+   * separate main stems of the one plant, rooted in the one bed, as the trunk stems of any plant with more than one
+   * are; the pipe model thickens each from its own load, and the plant's roots and its account are theirs together.
+   */
+  private setOutLeads(plant: Plant, lengthM: number, diameterMm?: number): void {
+    plant.training.leads!.forEach((lead, i) => {
+      for (let k = 0; k < lead.stems; k++) {
+        const stem = this.newLeadStem(plant, i, k);
+        if (diameterMm) {
+          stem.stock = { radiusMm: diameterMm / 2, lengthM, fromM: 0 };
+          stem.radiusMm[0] = Math.max(stem.radiusMm[0]!, this.stockRadiusMm(plant, stem, 0));
+        }
+        this.advance(plant, stem, lengthM);
+      }
+    });
+  }
+
+  /** The `k`th stem of lead `i` of a plant led from its stool: it stands in the bed, and its free stretch lies ahead of it. */
+  private newLeadStem(plant: Plant, i: number, k: number): Axis {
+    const station = this.scenario.bower.rootStations.find((s) => s.id === plant.stationId)!;
+    const { model } = this.taxon(plant);
+    const axis = this.newAxis(plant, 'leader', 0, null, this.stemLimit(plant, model), param(model, 'extension.leaderMPerSeason'));
+    // every stem the plan leads goes to its line and up it: the plan has said where each one goes
+    axis.intent = 'riser';
+    axis.led = { lead: i, stem: k, freeM: 0, tieAt: station.position, tiedDay: null };
+    this.appendPoint(plant, axis, station.position, ZERO);
+    axis.tip = this.leadLeg(plant, axis, station.position);
+    axis.led.freeM = distance(station.position, axis.led.tieAt);
+    return axis;
+  }
+
+  /**
+   * For a lead of a plant led from its stool (`TrainingPlan.leads`): the stretch of route on the lead's first member
+   * or cable where its stems are tied, the place on that member's centre line (`fromM` along it), which way along the
+   * stretch they are led from there, and how much route lies between each node of the lead's chain and its far end.
+   * The far end is the node of the chain farthest from that place by the chain alone, as `wayAlong` has it from a bed.
+   */
+  private leadWay(plant: Plant, i: number): { edge: SupportEdge; at: Vec3; reverse: boolean; way: Map<string, number> } {
+    const key = `${plant.id}|${i}`;
+    const kept = this.leadWays.get(key);
+    if (kept) return kept;
+    const lead = plant.training.leads![i]!;
+    const { bower } = this.scenario;
+    const { graph } = bower;
+    const { model } = this.taxon(plant);
+    const mechanism = this.holdOf(plant)!;
+    const limit = model.params['attachment.maxGraspDiameterMm'];
+    const allow = (edge: SupportEdge) => lead.along.includes(edge.host.id) && assessAttachment(mechanism, edge, limit).outcome !== 'impossible';
+    const host = lead.along[0]!;
+    // `plantingOn` has checked that the member is there and the place is on it
+    const at = (bower.members.find((m) => m.id === host)?.curve ?? bower.supports.find((s) => s.id === host)!.curve).pointAt(lead.fromM);
+    let edge: SupportEdge | null = null;
+    let s = 0;
+    let best = Infinity;
+    for (const e of graph.edges.values()) {
+      if (e.host.id !== host) continue;
+      const n = nearestAlong(e.axis.points, e.axis.cumulative, at);
+      if (n.m < best - 1e-9) {
+        best = n.m;
+        edge = e;
+        s = n.s;
+      }
+    }
+    if (!edge) throw new Error(`plant "${plant.id}": ${host} carries no route to tie its lead ${i + 1} to`);
+    const on = edge;
+    const t = on.axis.length > 0 ? s / on.axis.length : 0;
+    const fromR = graph.reach([on.from], { allow });
+    const toR = graph.reach([on.to], { allow });
+    const viaFrom = (n: string) => (fromR.get(n)?.distance ?? Infinity) + t * on.curve.length;
+    const viaTo = (n: string) => (toR.get(n)?.distance ?? Infinity) + (1 - t) * on.curve.length;
+    const nodes = [...new Set([...fromR.keys(), ...toR.keys()])];
+    const far = Math.max(...nodes.map((n) => Math.min(viaFrom(n), viaTo(n))));
+    const ends = nodes.filter((n) => Math.min(viaFrom(n), viaTo(n)) > far - 1e-6);
+    // towards the far end: led towards the stretch's `from` end is led against its direction
+    const reverse = viaFrom(ends[0]!) < viaTo(ends[0]!) - 1e-9;
+    const way = new Map([...graph.reach(ends, { allow })].map(([id, r]) => [id, r.distance]));
+    const out = { edge: on, at, reverse, way };
+    this.leadWays.set(key, out);
+    return out;
+  }
+
+  /**
+   * The free stretch of a stem led from its stool, from where it stands (`from`: the bed, or the cut end of one cut in
+   * its free stretch) straight to the place on its lead's first member where it is tied, and how it is tied on there:
+   * the face, lane and hold `chooseNext` would give a main stem led along that member, arriving from the bed. A stem
+   * that cannot be tied there (nobody ties it in, the member is full, an exclusion) still grows its free stretch, and
+   * stops at the end of it.
+   */
+  private leadLeg(plant: Plant, axis: Axis, from: Vec3): Tip {
+    const { profile, model } = this.taxon(plant);
+    const { edge, at, reverse } = this.leadWay(plant, axis.led!.lead);
+    const by = this.holdOf(plant)!;
+    const verdict = assessAttachment(by, edge, model.params['attachment.maxGraspDiameterMm']);
+    const subLattice = edge.host.type === 'member' && this.tierOf.get(edge.host.id) === 'sub_lattice';
+    let mode: 'twine' | 'along' = 'along';
+    let tied = false;
+    let why = '';
+    if (verdict.outcome === 'self') {
+      tied = by === 'stem_twining' && plant.training.tieToTimber && subLattice;
+      mode = tied || by !== 'stem_twining' ? 'along' : 'twine';
+    } else if ((verdict.outcome === 'needs_tie' || verdict.outcome === 'unverified') && plant.training.tieToTimber) {
+      tied = true;
+    } else {
+      why = verdict.outcome === 'impossible' ? 'a declared exclusion' : verdict.outcome === 'unverified' ? 'it cannot be shown to grasp it, and nobody ties it in' : `${verdict.reason.split(';')[0]}, and nobody ties it in`;
+    }
+    // stems of this plant still on their free stretch to the same member have their lanes kept for them
+    const coming = plant.axisIds.filter((id) => {
+      const a = this.axes.get(id)!;
+      return a !== axis && a.removedDay === null && a.tip.state === 'led' && a.tip.onto?.edgeId === edge.id;
+    }).length;
+    const n = this.stemsOn(edge.id, axis) + coming;
+    if (!why && n >= this.capacity(edge, model)) why = `${edge.host.id} is already full of stems`;
+    const lane = this.laneOn(edge, axis, model, n);
+    // on the side the plan gives, or else the face with room, and where faces tie the one that looks towards the bed
+    const towardBed = normalize(v3(from.x - at.x, from.y - at.y, 0));
+    const side = mode === 'along' ? this.sideOf(plant, axis, edge) : null;
+    const face = side ? faceToward(edge, side, reverse) : mode === 'twine' && length(towardBed) > 0.5 ? faceToward(edge, towardBed, reverse) : chooseFace(edge, this.timber.wood, towardBed);
+    const laid =
+      mode === 'twine'
+        ? twinePath(edge, { reverse, handedness: profile.attachment.handedness?.value ?? 'right_handed', minPitchM: param(model, 'attachment.minPitchM'), pitchPerCircumference: param(model, 'attachment.pitchPerCircumference'), bulge: lane * 0.9, face })
+        : liePath(edge, { reverse, face, sideOffsetM: lane === 0 ? 0 : lane % 2 ? LANE_M * Math.ceil(lane / 2) : -LANE_M * Math.ceil(lane / 2), offFaceM: this.offFaceOf(plant, axis, edge) });
+    const path = this.timber.wrap(laid);
+    const d0 = nearestAlong(path.points, path.cumulative, at).s;
+    const tieAt = pathAt(path, d0).p;
+    axis.led!.tieAt = tieAt;
+    const fromNode = reverse ? edge.to : edge.from;
+    const toNode = reverse ? edge.from : edge.to;
+    return { state: 'led', path: freePath([from, tieAt]), d: 0, emitted: 0, onto: why ? null : { edgeId: edge.id, fromNode, toNode, path, d0, mode, tied }, why };
+  }
+
+  /**
+   * A stem led from its stool comes to the end of its free stretch: it is tied on to its line there and led along it
+   * from that place, as `chooseNext` puts a stem on a stretch of route, or it stops where it cannot be.
+   */
+  private tieLead(plant: Plant, axis: Axis, tip: Extract<Tip, { state: 'led' }>): void {
+    const end = pathAt(tip.path, pathLength(tip.path));
+    const lead = plant.training.leads![axis.led!.lead]!;
+    const o = tip.onto;
+    this.appendPoint(plant, axis, end.p, o ? pathAt(o.path, o.d0).away : ZERO);
+    const place = `${lead.fromM.toFixed(2)} m along ${lead.along[0]}`;
+    const free = `${axis.led!.freeM.toFixed(2)} m of stem free from the bed`;
+    if (!o) {
+      axis.tip = { state: 'stopped', reason: `not tied at ${place}: ${tip.why}` };
+      this.note('no_route', plant, axis, `stem ${axis.led!.stem + 1} of lead ${axis.led!.lead + 1} came to ${place} with ${free}, and was not tied on there: ${tip.why}`);
+      return;
+    }
+    axis.runs.push({ edgeId: o.edgeId, fromNode: o.fromNode, toNode: o.toNode, mode: o.mode, status: o.tied ? 'trained_by_human' : 'grasped', by: o.tied ? (plant.training.by ?? 'gardener') : 'plant', day: this.day, firstPoint: axis.contact.length - 1, lastPoint: axis.contact.length - 1 });
+    axis.used.add(o.edgeId);
+    this.enter(o.edgeId, axis);
+    axis.tip = { state: 'on_route', edgeId: o.edgeId, toNode: o.toNode, path: o.path, d: o.d0, emitted: o.d0, run: axis.runs.length - 1 };
+    axis.led!.tiedDay = this.day;
+    // arrived already, where the place it is tied is on the last stretch of its chain
+    if (axis.intent === 'riser' && this.leadWay(plant, axis.led!.lead).way.get(o.toNode) === 0) axis.intent = 'tier';
+    const how = o.tied ? 'tied on by the gardener' : o.mode === 'twine' ? 'twining it unaided' : 'holding it unaided';
+    this.note(o.tied ? 'tied' : 'route_chosen', plant, axis, `stem ${axis.led!.stem + 1} of lead ${axis.led!.lead + 1}: ${free} to ${place}, ${how} there on ${o.edgeId}, and led along ${lead.along.join(', ')}`);
   }
 
   /**
@@ -534,8 +700,11 @@ export class Simulation {
     plant.seasonStarted = null;
     plant.summerPrunedYear = null;
     plant.leafNodes = [];
-    const cane = this.newTrunkStem(plant, 0);
-    if (cane) this.advance(plant, cane, param(model, 'architecture.nurseryCaneM'));
+    if (plant.training.leads) this.setOutLeads(plant, param(model, 'architecture.nurseryCaneM'));
+    else {
+      const cane = this.newTrunkStem(plant, 0);
+      if (cane) this.advance(plant, cane, param(model, 'architecture.nurseryCaneM'));
+    }
     this.events.push(this.record(e, date, `${annual ? 'this year\'s plant set out' : 'the dead plant replaced'}: ${profile.names.label} at ${plant.stationId}`, true));
     this.note('replanted', plant, null, `a new ${profile.names.label} was planted at ${plant.stationId}`);
   }
@@ -602,6 +771,19 @@ export class Simulation {
         } else {
           axis.runs[tip.run]!.lastPoint = axis.contact.length - 1;
         }
+        continue;
+      }
+      if (tip.state === 'led') {
+        // the free stretch of a stem led from its stool: straight from the bed to where it is tied, on nothing
+        const total = pathLength(tip.path);
+        const go = Math.min(left, room, total - tip.d);
+        tip.d += go;
+        left -= go;
+        while (tip.emitted + STEP <= tip.d + 1e-9 && tip.emitted + STEP < total - 1e-6) {
+          tip.emitted += STEP;
+          this.appendPoint(plant, axis, pathAt(tip.path, tip.emitted).p, ZERO);
+        }
+        if (tip.d >= total - 1e-9) this.tieLead(plant, axis, tip);
         continue;
       }
       // unsupported: a rod under its own weight, which turns to the light and may take hold again (growFree)
@@ -941,7 +1123,7 @@ export class Simulation {
     // A main stem the gardener is leading up is taken the shortest way to the top that has room. Where no way leads
     // from here to the top (a part of the structure that stands by itself), there is nowhere to lead it, and it
     // finds its own way as any other shoot does.
-    const way = this.ledUp(plant, axis) ? this.wayToTop(plant) : null;
+    const way = this.ledUp(plant, axis) ? this.wayToTop(plant, axis) : null;
     const led = way && way.has(nodeId) ? way : null;
 
     let best: { edge: SupportEdge; mode: 'twine' | 'along'; tied: boolean; cost: number; dy: number; n: number; toGoM: number | null } | null = null;
@@ -991,7 +1173,8 @@ export class Simulation {
       if (axis.intent === 'riser' && dy > 0.02) cost -= param(model, 'routing.riserBonus');
       if (led) {
         // a stem trained along named members and cables is led along them and nothing else
-        if (plant.training.along && !plant.training.along.includes(edge.host.id)) {
+        const along = this.alongOf(plant, axis);
+        if (along && !along.includes(edge.host.id)) {
           refuse('off the members it is trained along');
           continue;
         }
@@ -1058,7 +1241,7 @@ export class Simulation {
     this.note(tied ? 'tied' : 'route_chosen', plant, axis, `at ${nodeId} took ${edge.id} (${what}, ${slope}, ${best.n} stem${best.n === 1 ? '' : 's'} already on it), ${how}${lead}`);
 
     // arrived: at the top of the support, or for a stem trained along named members, at their far end
-    if (axis.intent === 'riser' && (plant.training.along ? led?.get(toNode) === 0 : graph.nodes.get(toNode)!.position.z > this.topZ * 0.985)) axis.intent = 'tier';
+    if (axis.intent === 'riser' && (this.alongOf(plant, axis) ? led?.get(toNode) === 0 : graph.nodes.get(toNode)!.position.z > this.topZ * 0.985)) axis.intent = 'tier';
     // A shoot drops its preference by chance at each node: a plant finding its own way. A main stem that a gardener is
     // leading up is kept on its way until it has arrived. (The chance is drawn all the same, so that being led moves
     // nothing else the plant decides.)
@@ -1083,7 +1266,15 @@ export class Simulation {
 
   /** Whether this is a main stem on a member the training plan leads its main stems along. */
   private ledAlong(plant: Plant, axis: Axis, edge: SupportEdge): boolean {
-    return axis.parent === null && axis.role === 'leader' && (plant.training.along?.includes(edge.host.id) ?? false);
+    return axis.parent === null && axis.role === 'leader' && (this.alongOf(plant, axis)?.includes(edge.host.id) ?? false);
+  }
+
+  /**
+   * The members and cables this stem is led along, where its plan names any: its lead's, for a stem led from the stool
+   * (`TrainingPlan.leads`), and otherwise the plant's `along`.
+   */
+  private alongOf(plant: Plant, axis: Axis): readonly string[] | undefined {
+    return axis.led ? plant.training.leads![axis.led.lead]!.along : plant.training.along;
   }
 
   /**
@@ -1103,10 +1294,11 @@ export class Simulation {
    *
    * Reach is route length on the support graph, not height (CLAUDE.md, "Height is not route length").
    */
-  private wayToTop(plant: Plant): Map<string, number> {
+  private wayToTop(plant: Plant, axis: Axis): Map<string, number> {
     const { model } = this.taxon(plant);
     // keyed by what the plant holds by: a tree's way up is every stretch a gardener can tie it to, as a rose's is
     const mechanism = this.holdOf(plant)!;
+    if (axis.led) return this.leadWay(plant, axis.led.lead).way;
     if (plant.training.along) return this.wayAlong(plant, mechanism, model);
     let way = this.waysToTop.get(mechanism);
     if (!way) {
@@ -1702,7 +1894,8 @@ export class Simulation {
     const starts = param(model, 'architecture.trunkStemStartYears');
     // stems of a plant that has since died and been replaced do not count
     const leaders = plant.axisIds.filter((id) => this.axes.get(id)!.role === 'leader' && this.axes.get(id)!.bornYear >= plant.plantedYear).length;
-    if (leaders > 0) {
+    // a plant whose stems are led from the stool has the stems its plan gives, and no others
+    if (leaders > 0 && !plant.training.leads) {
       starts.forEach((s, i) => {
         if (i >= leaders && s === season) this.newTrunkStem(plant, i);
       });
@@ -2645,7 +2838,7 @@ export class Simulation {
         const along = e.train?.along ?? plant.training.along;
         const offFaceM = e.train?.offFaceM ?? plant.training.offFaceM;
         const faceTo = e.train?.faceToward ?? plant.training.faceToward;
-        const plan: TrainingPlan = { extent: e.train?.extent ?? plant.training.extent, stemsLedUp: e.train?.stemsLedUp ?? plant.training.stemsLedUp, ...(along ? { along } : {}), ...(offFaceM ? { offFaceM } : {}), ...(faceTo ? { faceToward: faceTo } : {}) };
+        const plan: TrainingPlan = { extent: e.train?.extent ?? plant.training.extent, stemsLedUp: e.train?.stemsLedUp ?? plant.training.stemsLedUp, ...(along ? { along } : {}), ...(offFaceM ? { offFaceM } : {}), ...(faceTo ? { faceToward: faceTo } : {}), ...(plant.training.leads ? { leads: plant.training.leads } : {}) };
         plant.training = { tieToTimber: e.tieToTimber, by: e.tieToTimber ? e.id : null, ...plan };
         let resumed = 0;
         if (e.tieToTimber) {
@@ -3094,6 +3287,16 @@ export class Simulation {
       const shoot = this.newAxis(plant, stub.role, stub.order, { axisId: stub.id, pointIndex: at }, Math.max(0.5, planned - below), stub.ratePerSeasonM);
       shoot.intent = stub.intent;
       this.appendPoint(plant, shoot, stub.contact[at]!, stub.away[at]!);
+      // a shoot from a stem led from the stool is led on as that stem was; cut in its free stretch, it grows the rest of it
+      if (stub.led) {
+        shoot.led = { ...stub.led };
+        if (!stub.runs.length || at < stub.runs[0]!.firstPoint) {
+          shoot.led.tiedDay = null;
+          shoot.tip = this.leadLeg(plant, shoot, stub.contact[at]!);
+          this.note('regrew', plant, shoot, `a new shoot broke from the stub of ${stub.id}, ${below.toFixed(2)} m from the ground, in the free stretch of its lead`);
+          continue;
+        }
+      }
       if (node !== undefined || !run) {
         shoot.tip = { state: 'at_node', nodeId: node ?? stub.runs[0]!.fromNode, came: at === 0 ? null : (run?.edgeId ?? null) };
       } else {
@@ -3374,6 +3577,7 @@ export class Simulation {
       lengthAt: axis.lengthAt.slice(keep).map((l) => l - base),
       radiusMm: axis.radiusMm.slice(keep),
       ...(axis.stock ? { stock: { ...axis.stock, fromM: axis.stock.fromM + base } } : {}),
+      ...(axis.led ? { led: { ...axis.led } } : {}),
       alive: axis.alive - keep,
       removedDay: null,
       targetLengthM: axis.targetLengthM - base,
@@ -3438,6 +3642,7 @@ export class Simulation {
     // the growing tip goes with what lives on; a shoot in the air sets out afresh from where it stands, as after any cut
     const tip = axis.tip;
     if (tip.state === 'on_route') upper.tip = { ...tip, run: runIndex.get(tip.run) ?? 0 };
+    else if (tip.state === 'led') upper.tip = tip;
     else if (tip.state === 'free') {
       const { rod: _rod, ...rest } = tip;
       upper.tip = rest;
@@ -3777,6 +3982,20 @@ function withStock(was: number, r2: number, kept: number, stockMm: number): numb
 
 /** What tells the decisions of a shoot that took hold from the air from every other decided at the same place. */
 const HOLD_SALT = { route: 1103 } as const;
+
+/** The place on a line (its points, and the distance along it to each) nearest `p`: how far along it, and how far off. */
+function nearestAlong(points: readonly Vec3[], cumulative: ArrayLike<number>, p: Vec3): { s: number; m: number } {
+  let best = { s: 0, m: points.length ? distance(points[0]!, p) : Infinity };
+  for (let i = 0; i + 1 < points.length; i++) {
+    const a = points[i]!;
+    const ab = sub(points[i + 1]!, a);
+    const l2 = dot(ab, ab);
+    const t = l2 > 0 ? Math.min(1, Math.max(0, dot(sub(p, a), ab) / l2)) : 0;
+    const m = distance(addScaled(a, ab, t), p);
+    if (m < best.m - 1e-12) best = { s: cumulative[i]! + t * (cumulative[i + 1]! - cumulative[i]!), m };
+  }
+  return best;
+}
 
 /** A cut whose upper part lived on through a join that conducts: the stub, what lives on and the joins it went through. */
 export interface LivedOn {

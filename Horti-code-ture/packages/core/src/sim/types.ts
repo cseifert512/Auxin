@@ -51,11 +51,31 @@ export type Tip =
   /** `rod` is the shoot as its mechanics see it, kept from its first free length on (`free-shoot.ts`). */
   | { state: 'free'; dir: Vec3; grownM: number; planM: number; rod?: FreeShoot }
   /**
+   * A stem led from its stool to a line (`TrainingPlan.leads`), on the free stretch between: `path` runs straight from
+   * where the stem stands to the place it is tied (no support, no route). There it is tied on to the line (`onto`), or,
+   * where `onto` is null, stops for the reason `why` gives.
+   */
+  | { state: 'led'; path: StemPath; d: number; emitted: number; onto: LeadTie | null; why: string }
+  /**
    * `retry` is set where the shoot stopped for want of a hold: a gardener who starts tying in can set it going again.
    * `held` is set where a gardener stopped it under the height the training plan holds the plant below, and is where
    * it was on its support: a later plan that takes the plant higher sets it going again from there.
    */
   | { state: 'stopped'; reason: string; retry?: { nodeId: string; came: string | null }; held?: Extract<Tip, { state: 'on_route' }> };
+
+/**
+ * Where a stem led from its stool is tied on to its line: the stretch of route it is tied to, the way along it, how it
+ * holds it, and how far along the path laid on that stretch the place it is tied stands (`d0`).
+ */
+export interface LeadTie {
+  edgeId: string;
+  fromNode: string;
+  toNode: string;
+  path: StemPath;
+  d0: number;
+  mode: Exclude<HoldMode, 'free'>;
+  tied: boolean;
+}
 
 export interface Axis {
   id: string;
@@ -138,6 +158,12 @@ export interface Axis {
   cutFrom?: { day: number; by: string };
   /** Wood it went in with, for a stem planted as stock of a given girth (`Planting.stockDiameterMm`). */
   stock?: Stock;
+  /**
+   * For a stem led from its stool to a line (`TrainingPlan.leads`), and a shoot that grows on from it after a cut:
+   * which lead (an index into `leads`), which of its stems, how long its free stretch is from the bed to the place it is
+   * tied, m, where that place is, and the day it was tied there (null until it is).
+   */
+  led?: { lead: number; stem: number; freeM: number; tieAt: Vec3; tiedDay: number | null };
 }
 
 /**
@@ -436,6 +462,24 @@ export interface TrainingPlan {
    * building, as where a design has drawn the stem.
    */
   faceToward?: Vec3;
+  /**
+   * Stems led from the plant's stool to lines of the building, where they are several and go different ways, as a
+   * gardener leads three rods of one willow stool up three blades. Each lead's stems grow from the plant's root station,
+   * its bed, free (as stem, with no support and no route) straight to the place `fromM` m along the first member or
+   * cable of its `along`, measured from that member's first point; there they are tied, and from there they are led
+   * along that chain to its far end as `along` leads a stem, with the plan's `faceToward` and `offFaceM`. Every stem
+   * of every lead goes in on planting day, each its own piece of stock, and they are the plant's main stems: the
+   * further trunk stems its growth model would start are not started. Not with `along`. A decision about this plant on
+   * this building: `fromM` and the free stretch are the design's, standing `given`, not figures about the plant.
+   */
+  leads?: readonly Lead[];
+}
+
+/** One lead of a training plan (`TrainingPlan.leads`): a chain of members and cables, where on the first the stems are tied, and how many stems. */
+export interface Lead {
+  along: readonly string[];
+  fromM: number;
+  stems: number;
 }
 
 /** The plan of a plant nobody has said anything about: to the top of the support, the first stem making the height. */

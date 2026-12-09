@@ -1,10 +1,15 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { readBower } from '../src/bower/description.ts';
+import { distance } from '../src/math/vec3.ts';
 import { loadGrowable } from '../src/node/load-taxa.ts';
 import { Simulation } from '../src/sim/engine.ts';
 import { param } from '../src/sim/model.ts';
 import { PLANTING_DAY, type PlantingPlan, parsePlantingPlan, plantingOn } from '../src/sim/planting.ts';
+import { toRenderData } from '../src/sim/render-data.ts';
+import { designReport, formatDesignReport } from '../src/sim/report.ts';
 import type { Axis } from '../src/sim/types.ts';
 
 // CLAUDE.md, "Nor is a height a stem length": how far a plant is taken is the gardener's training plan (`TrainingPlan`),
@@ -176,5 +181,185 @@ describe('a stem led along named members is held off their face and laid on thei
     const north = grow(plan({ plantId: 'rod', taxonId: ROD, stationId: 'foot', train: { along: ['bow'], faceToward: [0, 1, 0] } }), '2028-12-31');
     for (const { away } of onBow(south)) expect(away.y).toBeCloseTo(-1, 3);
     for (const { away } of onBow(north)) expect(away.y).toBeCloseTo(1, 3);
+  });
+});
+
+// docs/LIVING_STRUCTURE_JOINS.md, "What has to come first", and CLAUDE.md, "Nor is a height a stem length": where its
+// stems go is the gardener's training plan. A gardener leads several stems of one stool to several lines, as three rods
+// of a white willow stool up three blades whose feet stand round the bed (`TrainingPlan.leads`, the plan's
+// `train.leads`): each stem grows free from the bed to the place it is tied, a stem and not a route, and is led along
+// its line from there. Where it is tied, and so the free stretch, is the design's. Added 9 December 2026, for the
+// design tool's grove, where `along` refused a stool whose bed leads on to one blade foot only.
+const RING_M = 0.38;
+const ring = (deg: number): [number, number, number] => [RING_M * Math.cos((deg * Math.PI) / 180), RING_M * Math.sin((deg * Math.PI) / 180), 0];
+const blade = (id: string, foot: [number, number, number], top: [number, number, number]) => ({ id, tier: 'primary', role: 'blade', section: { shape: 'rect', widthMm: 60, depthMm: 60 }, points: [foot, top] });
+/** A bed with three blades round it, their feet 0.38 m from its middle: two lean across each other, the third away. A second bed off to the west, and one far to the east. */
+const grove = readBower(
+  {
+    schemaVersion: 1,
+    id: 'grove',
+    name: 'a stool and three blades',
+    frame: 'x east, y north, z up, metres',
+    members: [blade('E1', ring(30), [-0.15, 0.4, 2.4]), blade('E2', ring(150), [0.15, 0.2, 2.4]), blade('S', ring(270), [0, -0.9, 2.4])],
+    stations: [
+      { id: 'A.bed', position: [0, 0, 0] },
+      { id: 'B.bed', position: [-0.8, 0.5, 0] },
+      { id: 'far.bed', position: [1.6, 0.19, 0] },
+    ],
+  },
+  'grove',
+);
+type GrovePlant = PlantingPlan['plants'][number];
+const stool = (leads: NonNullable<NonNullable<GrovePlant['train']>['leads']>, extra: Partial<GrovePlant> = {}): GrovePlant => ({ plantId: 'A', taxonId: ROD, stationId: 'A.bed', train: { leads }, ...extra });
+const growGrove = (plants: GrovePlant[], until: string, binds?: PlantingPlan['binds']) =>
+  new Simulation(plantingOn(grove.bower, parsePlantingPlan({ schemaVersion: 1, name: 'grove', plants, ...(binds ? { binds } : {}) }), { taxa, plantingYear: 2027, years: 3 })).runUntil(until);
+const mains = (sim: Simulation, plantId = 'A') => [...sim.axes.values()].filter((a) => a.plantId === plantId && a.role === 'leader' && a.parent === null);
+const hostsOf = (a: Axis) => [...new Set(a.runs.map((r) => grove.bower.graph.edges.get(r.edgeId)!.host.id))];
+const THREE = [
+  { along: ['E1'], fromM: 0.3 },
+  { along: ['E2'], fromM: 0.3 },
+  { along: ['S'], fromM: 0 },
+];
+const lineDistance = (p: { x: number; y: number; z: number }, a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }) => {
+  const ab = { x: b.x - a.x, y: b.y - a.y, z: b.z - a.z };
+  const l2 = ab.x ** 2 + ab.y ** 2 + ab.z ** 2;
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * ab.x + (p.y - a.y) * ab.y + (p.z - a.z) * ab.z) / l2));
+  return Math.hypot(p.x - a.x - t * ab.x, p.y - a.y - t * ab.y, p.z - a.z - t * ab.z);
+};
+
+describe('stems of one stool led to several lines grow free from the bed and are tied along their own (TrainingPlan.leads)', () => {
+  it('a stool with three leads to three blades whose feet stand 0.38 m from the bed grows three stems, each tied along its own blade', () => {
+    const sim = growGrove([stool(THREE)], '2028-12-31');
+    const stems = mains(sim);
+    expect(stems).toHaveLength(3);
+    const station = grove.bower.rootStations.find((s) => s.id === 'A.bed')!;
+    for (const a of stems) {
+      const lead = THREE[a.led!.lead]!;
+      // rooted in the bed, the one plant's three stems
+      expect(a.contact[0]).toEqual(station.position);
+      // tied along its own blade and nothing else, and led up it to its top
+      expect(hostsOf(a)).toEqual(lead.along);
+      expect(a.runs[0]!.status).toBe('trained_by_human');
+      expect(a.contact[a.alive - 1]!.z).toBeGreaterThan(2.2);
+      // tied where the lead says: fromM along the blade from its foot, on its face
+      const member = grove.bower.members.find((m) => m.id === lead.along[0])!;
+      expect(a.led!.tieAt.z).toBeCloseTo(member.curve.pointAt(lead.fromM).z, 1);
+      expect(sim.timber.distance(a.led!.tieAt)).toBeLessThan(0.01);
+      expect(a.led!.freeM).toBeGreaterThan(RING_M - 0.05);
+    }
+    expect(new Set(stems.map((a) => a.led!.lead))).toEqual(new Set([0, 1, 2]));
+    // the model's further trunk stems are not started: the plan has said what the stool's stems are
+    sim.runUntil('2029-12-31');
+    expect(mains(sim)).toHaveLength(3);
+  });
+
+  it('the free stretch is a stem, not a route: straight from the bed to where it is tied, on nothing, and nothing is added to the building', () => {
+    const before = { members: grove.bower.members.length, supports: grove.bower.supports.length, edges: grove.bower.graph.edges.size, nodes: grove.bower.graph.nodes.size };
+    const sim = growGrove([stool(THREE)], '2027-12-31');
+    for (const a of mains(sim)) {
+      const tiedAt = a.runs[0]!.firstPoint;
+      expect(tiedAt).toBeGreaterThan(3);
+      for (let i = 0; i < tiedAt; i++) {
+        // unsupported, and on the straight line from the bed to the place it is tied
+        expect(a.away[i]).toEqual({ x: 0, y: 0, z: 0 });
+        expect(lineDistance(a.contact[i]!, a.contact[0]!, a.led!.tieAt)).toBeLessThan(1e-9);
+      }
+      expect(a.runs.every((r) => r.firstPoint >= tiedAt)).toBe(true);
+    }
+    expect({ members: grove.bower.members.length, supports: grove.bower.supports.length, edges: grove.bower.graph.edges.size, nodes: grove.bower.graph.nodes.size }).toEqual(before);
+    expect(grove.bower.supports.filter((s) => s.kind === 'cable')).toHaveLength(0);
+  });
+
+  it('several stems on one lead go in each as its own piece of stock, and lie side by side along the line', () => {
+    const GIVEN_MM = { value: STOCK_MM, ...GIVEN };
+    const sim = growGrove([stool([{ along: ['S'], fromM: 0.2, stems: 2 }], { stock: { lengthM: 1.5, diameterMm: GIVEN_MM } })], `2027-${PLANTING_DAY}`);
+    const [a, b] = mains(sim);
+    expect(mains(sim)).toHaveLength(2);
+    for (const s of [a!, b!]) {
+      expect(s.stock).toMatchObject({ radiusMm: STOCK_MM / 2, lengthM: 1.5 });
+      expect(lengthOf(s)).toBeCloseTo(1.5, 1);
+      expect(hostsOf(s)).toEqual(['S']);
+    }
+    expect(distance(a!.led!.tieAt, b!.led!.tieAt)).toBeGreaterThan(0.015);
+  });
+
+  it('a bind between stems of two different leads of the one stool is made where they cross, as between stems of two plants', () => {
+    // where the stems on the two crossing blades come nearest, above the bed
+    const nearest = (sim: Simulation, x: Axis, y: Axis) => {
+      let best = { m: Infinity, at: [0, 0, 0] as [number, number, number] };
+      for (let i = 0; i < x.alive; i++) {
+        if (x.contact[i]!.z < 1) continue;
+        for (let j = 0; j < y.alive; j++) {
+          const m = distance(x.contact[i]!, y.contact[j]!);
+          if (m < best.m) best = { m, at: [(x.contact[i]!.x + y.contact[j]!.x) / 2, (x.contact[i]!.y + y.contact[j]!.y) / 2, (x.contact[i]!.z + y.contact[j]!.z) / 2] };
+        }
+      }
+      return best;
+    };
+    const bindAt = (plants: GrovePlant[], ids: [string, string], pick: (sim: Simulation) => [Axis, Axis]) => {
+      const first = growGrove(plants, '2028-12-31');
+      const place = nearest(first, ...pick(first));
+      expect(place.m / 2).toBeLessThan(0.12);
+      const sim = growGrove(plants, '2029-12-31', [{ id: 'cross', plants: ids, at: place.at, year: 2029, reachM: 0.12 }]);
+      return { sim, join: sim.joins.joins.find((j) => j.id === 'cross') };
+    };
+    const onBlade = (sim: Simulation, plantId: string, host: string) => mains(sim, plantId).find((a) => hostsOf(a).includes(host))!;
+    // one plant named twice, for two of its own stems: those of its leads up E1 and E2
+    const own = bindAt([stool(THREE)], ['A', 'A'], (sim) => [onBlade(sim, 'A', 'E1'), onBlade(sim, 'A', 'E2')]);
+    expect(own.join).toBeDefined();
+    expect(new Set(own.join!.ends.map((e) => THREE[own.sim.axes.get(e.axisId)!.led!.lead]!.along[0]))).toEqual(new Set(['E1', 'E2']));
+    // and two plants, each led from its own stool
+    const two = bindAt([stool([THREE[0]!, THREE[2]!]), { plantId: 'B', taxonId: ROD, stationId: 'B.bed', train: { leads: [{ along: ['E2'], fromM: 0.3 }] } }], ['A', 'B'], (sim) => [onBlade(sim, 'A', 'E1'), onBlade(sim, 'B', 'E2')]);
+    expect(two.join).toBeDefined();
+    expect(new Set(two.join!.ends.map((e) => e.plantId))).toEqual(new Set(['A', 'B']));
+  });
+
+  it('the design report gives each lead its free length and where it is tied from, and says there is no figure to judge the length by', () => {
+    const r = designReport(growGrove([stool(THREE)], '2027-12-31'));
+    expect(r.leads).toHaveLength(3);
+    for (const l of r.leads!) {
+      expect(l.freeM).toBeGreaterThan(RING_M - 0.05);
+      expect(l.tied).toBe(`2027-${PLANTING_DAY}`);
+      expect(l.standsOutM).toBeNull();
+    }
+    const text = formatDesignReport(r);
+    expect(text).toContain('STEMS LED FROM THE STOOL');
+    expect(text).toMatch(/A, lead 1, stem 1 of 1: 0\.\d\d m free from the bed \(no figure in the library .*\); tied from 0\.30 m along E1 at \(/);
+    // no leads, no section
+    expect(designReport(grow(plan({ plantId: 'rod', taxonId: ROD, stationId: 'foot', train: { along: ['bow'] } }), '2027-12-31')).leads).toBeUndefined();
+  });
+
+  it('is refused, in words: with along; along a member the Bower does not have; tied off the end of its member; a free stretch longer than the plant\'s own library says a shoot stands out unsupported', () => {
+    const refuse = (p: GrovePlant) => () => plantingOn(grove.bower, parsePlantingPlan({ schemaVersion: 1, name: 'grove', plants: [p] }), { taxa });
+    expect(refuse({ ...stool(THREE), train: { leads: THREE, along: ['E1'] } })).toThrow(/gives both along and leads/);
+    expect(refuse(stool([{ along: ['E9'], fromM: 0.3 }]))).toThrow(/lead 1 is led along E9, which .* has no member or cable called/);
+    expect(refuse(stool([THREE[0]!, { along: ['S'], fromM: 9 }]))).toThrow(/lead 2 is tied 9 m along S, which is 2\.\d+ m long: the place is off the member/);
+    // wisteria's library gives how far its shoots stand out unsupported; a willow's gives nothing, so nothing is refused on length
+    const far = { along: ['E1'], fromM: 2.0 };
+    const wisteria = taxa.get('wisteria-sinensis')!.model.params['mechanics.searcherReachM'].value as number;
+    expect(refuse({ plantId: 'W', taxonId: 'wisteria-sinensis', stationId: 'far.bed', train: { leads: [far] } })).toThrow(new RegExp(`lead 1 has \\d\\.\\d\\d m of free stem .* the library gives ${wisteria} m as the farthest a shoot of .* stands out unsupported`));
+    expect(refuse({ plantId: 'W', taxonId: ROD, stationId: 'far.bed', train: { leads: [far] } })).not.toThrow();
+    expect(() => parsePlantingPlan({ schemaVersion: 1, name: 'x', plants: [stool([{ along: ['E1'], fromM: -0.1 }])] })).toThrow();
+    expect(() => parsePlantingPlan({ schemaVersion: 1, name: 'x', plants: [stool([{ along: ['E1'], fromM: 0.1, stems: 0 }])] })).toThrow();
+  });
+});
+
+const ROD_HASH = 'cab7bb92de9c1051';
+const BOW_HASH = 'bfcc6eb2043d9e03';
+
+describe('a plan with along and no leads grows byte for byte as it did before leads (TrainingPlan.leads, added 9 December 2026)', () => {
+  // the render data (less its contract number), the yearly account and the decisions, hashed at commit 0b9b842, before
+  // leads: the crossed rods for three years, and a rod trained along the bow with its face, a gap off it and its stock
+  const hash = (sim: Simulation) => {
+    const { contract: _c, ...d } = toRenderData(sim);
+    return createHash('sha256').update(JSON.stringify({ d, s: sim.summaries, x: sim.decisions })).digest('hex').slice(0, 16);
+  };
+  it('is byte-identical', () => {
+    const json = (rel: string) => JSON.parse(readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8'));
+    const rods = readBower(json('../../../examples/crossed-rods.bower.json'), 'crossed-rods.bower.json');
+    const rodsPlan = parsePlantingPlan(json('../../../examples/crossed-rods.planting.json'), 'crossed-rods.planting.json');
+    expect(hash(new Simulation(plantingOn(rods.bower, rodsPlan, { taxa, years: 3, seed: 7 })).runUntil('2029-12-31'))).toBe(ROD_HASH);
+    const trained = plan({ plantId: 'rod', taxonId: ROD, stationId: 'foot', train: { along: ['bow'], faceToward: [0, -1, 0], offFaceM: 0.02 }, stock: { lengthM: 2.0, diameterMm: { value: STOCK_MM, ...GIVEN } } });
+    expect(hash(grow(trained, '2029-12-31'))).toBe(BOW_HASH);
   });
 });

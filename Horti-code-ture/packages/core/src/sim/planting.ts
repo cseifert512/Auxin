@@ -22,10 +22,11 @@ import {
   vineRoutine,
   wisteriaRoutine,
 } from './scenarios.ts';
-import { v3 } from '../math/vec3.ts';
+import type { Polyline } from '../math/polyline.ts';
+import { distance, v3 } from '../math/vec3.ts';
 import { CUT_STUB, DESIGN_STANDING, JOIN_BARK, JOIN_HELD_BY, JOIN_METHOD, STEMS_LED_UP, TIE_RELEASE } from '../vocab.ts';
 import { refuseAcrossTaxa } from './joins.ts';
-import { param } from './model.ts';
+import { known, param } from './model.ts';
 import type { BindPlan, CutPlan, GardenerEvent, Planting, Scenario, TrainingPlan } from './types.ts';
 import { inWindow } from './windows.ts';
 import type { Viewpoint } from './view.ts';
@@ -62,6 +63,17 @@ export const plantingPlanSchema = z.strictObject({
             offFaceM: z.number().min(0).max(1).optional(),
             /** Which side of those members the stems lie on: the face that looks most nearly this way (`TrainingPlan.faceToward`). */
             faceToward: z.tuple([z.number(), z.number(), z.number()]).optional(),
+            /**
+             * Stems of this plant's stool led to several lines (`TrainingPlan.leads`). Each lead's stems grow free from
+             * the bed to the place `fromM` m along the first member or cable of `along` (from its first point), are
+             * tied there and led along `along` to its far end. `stems`, default 1: how many of the stool's stems go
+             * this way, each planted as its own piece of stock. `fromM` and the free stretch are the design's, standing
+             * `given`. Not with `along`.
+             */
+            leads: z
+              .array(z.strictObject({ along: z.array(z.string().min(1)).min(1), fromM: z.number().min(0), stems: z.number().int().positive().optional() }))
+              .min(1)
+              .optional(),
           })
           .optional(),
         /**
@@ -316,6 +328,48 @@ function checkAlong(bower: Bower, plan: PlantingPlan, p: PlantingPlan['plants'][
   if (!leads) throw new Error(`${where}: its station "${p.stationId}" leads on to ${station.entryNodeIds.join(', ') || 'nothing'}, which is on none of ${along.join(', ')}: a stem is led along them from where it is rooted`);
 }
 
+/** The centre line of the member or cable `id` names (a cable as `cable.<id>`, as `along` names it), or null. */
+export function elementCurve(bower: Bower, id: string): Polyline | null {
+  return bower.members.find((m) => m.id === id)?.curve ?? bower.supports.find((s) => s.id === id)?.curve ?? null;
+}
+
+/**
+ * How long a lead's free stretch is, m: straight from the plant's bed (its root station) to the place on the centre
+ * line of the lead's first member that its stems are tied at, `fromM` along it. A figure of the design.
+ */
+export function leadFreeM(bower: Bower, stationId: string, lead: { along: readonly string[]; fromM: number }): number {
+  const station = bower.rootStations.find((s) => s.id === stationId)!;
+  return distance(station.position, elementCurve(bower, lead.along[0]!)!.pointAt(lead.fromM));
+}
+
+/**
+ * Refuse leads (`train.leads`) that cannot be grown as the plan writes them: given with `along`; along a member or
+ * cable the Bower does not have; tied at a place off the end of its member; or with a free stretch longer than the
+ * plant's own library says one of its shoots stands out unsupported (`mechanics.searcherReachM`, the taxon's own value
+ * only: the generic woody climber's is not a figure about this plant, and where there is none nothing is refused on
+ * length; the design report gives each free length to be judged).
+ */
+function checkLeads(bower: Bower, plan: PlantingPlan, p: PlantingPlan['plants'][number], taxa: Growable): void {
+  const leads = p.train?.leads;
+  if (!leads) return;
+  const where = `planting plan "${plan.name}", plant "${p.plantId}"`;
+  if (p.train?.along) throw new Error(`${where}: it gives both along and leads. Say where its stems are led with one of them: along for stems led up from where the bed meets the structure, leads for stems led from the stool to several lines`);
+  const hosts = new Set([...bower.graph.edges.values()].map((e) => e.host.id));
+  const { model, profile } = taxa.get(p.taxonId)!;
+  const reach = known(model, 'mechanics.searcherReachM');
+  leads.forEach((lead, i) => {
+    const which = `lead ${i + 1}`;
+    const missing = lead.along.filter((id) => !hosts.has(id) || !elementCurve(bower, id));
+    if (missing.length) throw new Error(`${where}: its ${which} is led along ${missing.join(', ')}, which ${bower.name} has no member or cable called`);
+    const curve = elementCurve(bower, lead.along[0]!)!;
+    if (lead.fromM > curve.length + 1e-6) throw new Error(`${where}: its ${which} is tied ${lead.fromM} m along ${lead.along[0]}, which is ${curve.length.toFixed(3)} m long: the place is off the member`);
+    const freeM = leadFreeM(bower, p.stationId, lead);
+    if (reach !== null && freeM > reach) {
+      throw new Error(`${where}: its ${which} has ${freeM.toFixed(2)} m of free stem from the bed to where it is tied on ${lead.along[0]}, and the library gives ${reach} m as the farthest a shoot of ${profile.names.label} stands out unsupported (mechanics.searcherReachM, ${model.params['mechanics.searcherReachM'].status}). Tie it nearer the bed, or give it a line to lean on`);
+    }
+  });
+}
+
 /** A scenario from a Bower and a planting plan. Perennials go in on `PLANTING_DAY`, annuals on `ANNUAL_PLANTING_DAY`. */
 export function plantingOn(bower: Bower, plan: PlantingPlan, options: PlantingOptions): Scenario {
   const { taxa, plantingYear = 2027, years = 12, seed = 7, care = 'trained', viewpoints = [], site } = options;
@@ -332,7 +386,8 @@ export function plantingOn(bower: Bower, plan: PlantingPlan, options: PlantingOp
     }
     const annual = taxon.profile.ukCultivation === 'annual_replant';
     checkAlong(bower, plan, p);
-    const train: Partial<TrainingPlan> = { ...(p.train?.extent ? { extent: p.train.extent } : {}), ...(p.train?.stemsLedUp ? { stemsLedUp: p.train.stemsLedUp } : {}), ...(p.train?.along ? { along: p.train.along } : {}), ...(p.train?.offFaceM ? { offFaceM: p.train.offFaceM } : {}), ...(p.train?.faceToward ? { faceToward: v3(...p.train.faceToward) } : {}) };
+    checkLeads(bower, plan, p, taxa);
+    const train: Partial<TrainingPlan> = { ...(p.train?.extent ? { extent: p.train.extent } : {}), ...(p.train?.stemsLedUp ? { stemsLedUp: p.train.stemsLedUp } : {}), ...(p.train?.along ? { along: p.train.along } : {}), ...(p.train?.offFaceM ? { offFaceM: p.train.offFaceM } : {}), ...(p.train?.faceToward ? { faceToward: v3(...p.train.faceToward) } : {}), ...(p.train?.leads ? { leads: p.train.leads.map((l) => ({ along: l.along, fromM: l.fromM, stems: l.stems ?? 1 })) } : {}) };
     plantings.push({ plantId: p.plantId, taxonId: p.taxonId, stationId: p.stationId, date: `${plantingYear}-${annual ? ANNUAL_PLANTING_DAY : PLANTING_DAY}`, tieToTimber: care === 'trained', ...(p.train ? { train } : {}), ...(p.stock ? { stockLengthM: p.stock.lengthM } : {}), ...(p.stock?.diameterMm ? { stockDiameterMm: p.stock.diameterMm.value } : {}) });
     if (care !== 'trained') continue;
     const routine = MODELLED_ROUTINE[p.taxonId];

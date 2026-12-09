@@ -187,9 +187,67 @@ export interface DesignReport {
    * run planned no bind.
    */
   joins?: { made: JoinAccount[]; unmade: UnmadeBind[]; cuts: CutBand[] };
+  /**
+   * Each stem led from a stool to a line (`TrainingPlan.leads`): its free stretch from the bed, where it is tied from,
+   * and when. Absent where no plant's stems are led so.
+   */
+  leads?: LeadAccount[];
   assumptions: Record<string, Record<EvidenceStatus, number>>;
   proxyNote: string;
   statement: string;
+}
+
+/** One stem led from a plant's stool to a line (`TrainingPlan.leads`), as the design report gives it. */
+export interface LeadAccount {
+  plantId: string;
+  /** Which lead of the plant, and which of its stems, counted from 1. */
+  lead: number;
+  stem: number;
+  of: number;
+  along: readonly string[];
+  /** Where on the first member of `along` it is tied from, m along it from its first point: the design's, standing given. */
+  fromM: number;
+  /** The free stretch, straight from the bed to the place it is tied, m: stem with no support and no route. */
+  freeM: number;
+  /** The place it is tied, in the Bower's frame. */
+  tieAt: [number, number, number];
+  /** The day it was tied there, or null where it has not come to it or could not be tied. */
+  tied: string | null;
+  /**
+   * The farthest a shoot of the plant stands out unsupported, where its own library gives it (`mechanics.searcherReachM`,
+   * not the generic climber's), m; null where it gives none, and the free length is for the reader to judge.
+   */
+  standsOutM: number | null;
+}
+
+/** The stems led from stools in a run, one line each; null where there are none. */
+function leadAccounts(sim: Simulation): LeadAccount[] | null {
+  const out: LeadAccount[] = [];
+  const r = (x: number) => Math.round(x * 1000) / 1000;
+  for (const plant of sim.plants.values()) {
+    const leads = plant.training.leads;
+    if (!leads) continue;
+    const { model } = sim.scenario.taxa.get(plant.taxonId)!;
+    const own = model.params['mechanics.searcherReachM'].value;
+    for (const id of plant.axisIds) {
+      const a = sim.axes.get(id)!;
+      if (!a.led || a.parent !== null || a.bornYear < plant.plantedYear) continue;
+      const lead = leads[a.led.lead]!;
+      out.push({
+        plantId: plant.id,
+        lead: a.led.lead + 1,
+        stem: a.led.stem + 1,
+        of: lead.stems,
+        along: lead.along,
+        fromM: lead.fromM,
+        freeM: r(a.led.freeM),
+        tieAt: [r(a.led.tieAt.x), r(a.led.tieAt.y), r(a.led.tieAt.z)],
+        tied: a.led.tiedDay === null ? null : sim.calendar.dateOf(a.led.tiedDay).iso,
+        standsOutM: typeof own === 'number' ? own : null,
+      });
+    }
+  }
+  return out.length ? out : null;
 }
 
 /**
@@ -446,6 +504,7 @@ export function designReport(sim: Simulation, options: ReportOptions = {}): Desi
   // ---- joins between stems, where the plan binds any ---------------------------------
   const joined = joinReport(sim);
   if (joined) alerts.push(...joined.alerts);
+  const led = leadAccounts(sim);
 
   // ---- light, and each plant's place against its profile ---------------------------
   const lit = lightReport(sim, year);
@@ -483,6 +542,7 @@ export function designReport(sim: Simulation, options: ReportOptions = {}): Desi
     alerts,
     presses,
     ...(joined ? { joins: { made: joined.joins, unmade: joined.unmade, cuts: joined.cuts } } : {}),
+    ...(led ? { leads: led } : {}),
     assumptions,
     proxyNote: 'Stem volume is a bookkeeping proxy from modelled stem lengths and radii. It is not a mass, a load or an engineering quantity, and must not be used to size anything.',
     statement: data.statement,
@@ -589,6 +649,14 @@ export function formatDesignReport(r: DesignReport): string {
       : '  no stem presses into timber or a cable',
   );
   line();
+  if (r.leads) {
+    line('STEMS LED FROM THE STOOL (each stem free from the bed to where it is tied, then led along its line; where it is tied is the design\'s)');
+    for (const l of r.leads) {
+      const judged = l.standsOutM === null ? 'no figure in the library for how far it stands unsupported: judge it' : `within the ${l.standsOutM} m the library gives for a shoot standing out unsupported`;
+      line(`  ${l.plantId}, lead ${l.lead}, stem ${l.stem} of ${l.of}: ${l.freeM.toFixed(2)} m free from the bed (${judged}); tied from ${l.fromM.toFixed(2)} m along ${l.along[0]} at (${l.tieAt.map((x) => x.toFixed(2)).join(', ')}), then along ${l.along.join(', ')}; ${l.tied ? `tied on ${l.tied}` : 'not tied'}`);
+    }
+    line();
+  }
   if (r.joins) {
     for (const l of formatJoins({ joins: r.joins.made, unmade: r.joins.unmade, cuts: r.joins.cuts })) line(l);
     line();
