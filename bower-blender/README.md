@@ -593,9 +593,22 @@ solved under its own weight four ways (joints stiff or pinned, feet held or pinn
 case that falls with nothing resisting is said to fall. It says how many lines are joined
 to nothing. It can say a design does not stand and never that one does: no load
 combinations, no safety factors, no buckling, no wind, no strength in any joint. The timber
-class is a guess. Nothing living is in it. It is a voice and not a check here because it
-needs scipy, which Blender's own Python does not have: it is run by a Python that has it,
-and where none does it says so.
+class is a guess. It is a voice and not a check here because it needs scipy, which
+Blender's own Python does not have: it is run by a Python that has it, and where none does
+it says so. It paints only a stretch that fails, never a line it has nothing to act on.
+
+It asks three more things the same rough way. **Pushed sideways** by a small share of its
+own weight (the book's allowance for a frame not built plumb, a figure not opened), each of
+four ways, it says how far the top leans: a frame with nothing to stop it racking no longer
+reads as well as a braced one. That push is not wind, and the check says so once. **One
+piece lost** (`standing.lost`): with joints stiff and feet held, each line and each joint is
+taken away in turn, and it names the single losses that fell the rest or more than double
+its movement. **What the trained trees could add, year by year** (`standing.living`): for
+each year, movement and first natural frequency between two bounds, living wood carrying
+nothing and everything hoped for having happened; the frequency is what a sensor on the
+structure would read. What living wood is like it asks of the plants' voice and holds no
+plant figure itself; where a kind's green wood has no weight the stems are weightless in
+both bounds and each note says which bound that flatters. Its word there is always unknown.
 
 The sun's (`node ../drawings-in-code/table/sun.mjs
 <folder>`) asks the plant library's light model whether each plant gets the light its kind
@@ -623,8 +636,8 @@ Not there yet: a line is drawn and removed from the command line, not yet by han
 window; a cable cannot be changed (`restring`) or a span put between two lines from the
 sidebar, only from Python (`bower.table.restring`, `bower.table.span`); a cable's tube
 edited in edit mode is not watched; Blender's own undo has not been tried against it; what
-a note offers is words and numbers, not drawn; the standing sieve knows nothing of trained
-stems or of any load but the timber's own weight.
+a note offers is words and numbers, not drawn; the standing sieve asks nothing of wind,
+snow, people or anything hung on the structure.
 
 ## Trees trained along the timber
 
@@ -770,10 +783,9 @@ Not there yet: a stem's gap is one figure for its whole run, so a stem cannot be
 another only where they cross; a grown run (`npm run bonds`) answers only for the very
 folder it was grown from, so a working copy has to be grown itself
 (`node ../drawings-in-code/table/grow.mjs <folder>`); a year has no date until the structure says when it was planted. In the
-window: with every check painting at once the timbers are violet nearly everywhere, since
-the standing sieve never says fine, so a stem cannot be told from its rib by colour; the
-scale figure stands in front of the view the check takes; three voices starting together
-took 15 to 22 seconds to answer on a machine short of memory.
+window: the scale figure stands in front of the view the check takes, and its pictures do
+not yet show the stems clearly; three voices starting together took 15 to 22 seconds to
+answer on a machine short of memory (each alone answers in under two).
 
 ## Regenerate the scene
 

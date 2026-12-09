@@ -42,7 +42,7 @@ def a_book(folder) -> Path:
 
     record = {"schema": books.SCHEMA, "name": "a test's standing", "figures": {
         "timber.class": figure(24, "guess"), "timber.E_mean_n_per_m2": figure(11.5e9), "timber.G_mean_n_per_m2": figure(0.65e9),
-        "timber.density_kg_per_m3": figure(420), "timber.fm_k_n_per_m2": figure(24e6), "timber.km": figure(0.7), "gravity_m_per_s2": figure(9.81)}}
+        "timber.density_kg_per_m3": figure(420), "timber.fm_k_n_per_m2": figure(24e6), "timber.km": figure(0.7), "gravity_m_per_s2": figure(9.81), "push.share": figure(0.005)}}
     path = Path(folder) / "standing.json"
     path.write_text(json.dumps(record), encoding="utf-8")
     return path
@@ -234,7 +234,8 @@ def test_crossed_willows_four_cases():
     assert checks[0]["id"] == standing.CHECK and checks[0]["lines"]["fine"] == checks[0]["lines"]["costs"] == 0
     assert all(n["says"] in ("no", "unknown") for n in found)
     assert standing.SIEVE in found[0]["text"] and all("not an engineer's check" in n["text"] for n in found)
-    assert all(len(n["text"]) < 600 and len(n["more"]) == 4 for n in found)  # short, with the four cases one sentence each in more
+    timber = [n for n in found if n["check"] == standing.CHECK]
+    assert all(len(n["text"]) < 700 for n in found) and len(timber[0]["more"]) == 8 and all(len(n["more"]) == 4 for n in timber[1:])  # short; the four cases (and the four pushed) one sentence each in more
     assert any("not looked at" in m.lower() and "buckling" in m for m in checks[0]["more"]) and "guess" in checks[0]["more"][0]
     cases = {(c["joints"], c["feet"]): c for c in found[0]["figures"]["cases"]}
     # on pinned feet the pair tips over about the line between its feet, joined stiff or not; held at the feet it stands either way
@@ -502,6 +503,69 @@ def test_the_voice_answers_at_the_table():
         assert mine and mine[0]["says"] == "unknown" and set(found["paint"]) >= {"R.A", "R.B"}
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def bar(name, a, b, nodes=()):
+    """A straight 80 by 120 mm timber from a to b, its depth square to it and level where it can be."""
+    from bower.centreline import Anchor, BezierPath
+    from bower.member import Member
+
+    a, b = np.array(a, float), np.array(b, float)
+    third = (b - a) / 3
+    up = np.cross(b - a, (0.0, 0.0, 1.0))
+    if np.linalg.norm(up) < 1e-9:
+        up = np.array([1.0, 0.0, 0.0])
+    up /= np.linalg.norm(up)
+    return Member(name, "primary", 0.08, 0.12, BezierPath([Anchor(tuple(a), tuple(a - third), tuple(a + third), tuple(up)), Anchor(tuple(b), tuple(b - third), tuple(b + third), tuple(up))]), nodes=tuple(nodes))
+
+
+def _portal(braced: bool):
+    lines = [bar("P1", (0, 0, 0), (0, 0, 3), ("P1.foot", "P1.top")), bar("P2", (3, 0, 0), (3, 0, 3), ("P2.foot", "P2.top")), bar("B", (0, 0, 3), (3, 0, 3), ("P1.top", "P2.top"))]
+    if braced:
+        lines.append(bar("D", (0, 0, 0), (3, 0, 3), ("P1.foot", "P2.top")))
+    return structure.Structure("portal", lines, feet=[foot("P1", 0.0), foot("P2", 3.0)])
+
+
+def test_pushed_sideways_a_braced_frame_leans_less():
+    _, loose, _ = standing.check(_portal(False), [])
+    _, braced, _ = standing.check(_portal(True), [])
+    for n in (loose[0], braced[0]):
+        assert n["says"] == "unknown" and "Pushed sideways by 1/200 of its weight" in n["text"] and "wind" not in n["text"].lower()
+    lp = {(c["joints"], c["feet"]): c for c in loose[0]["figures"]["push"]["cases"]}
+    bp = {(c["joints"], c["feet"]): c for c in braced[0]["figures"]["push"]["cases"]}
+    for key in (("stiff", "fixed"), ("pinned", "fixed")):
+        assert lp[key]["stands"] and bp[key]["stands"]
+        assert lp[key]["ways"]["east"] > 3 * bp[key]["ways"]["east"], (key, lp[key]["ways"], bp[key]["ways"])  # in its own plane the brace takes the push
+    assert not lp["pinned", "pinned"]["stands"]  # four pins in a square rack with nothing to stop them
+    print(f"    portal pushed east, joints stiff and feet held: {lp['stiff', 'fixed']['ways']['east'] * 1000:.2f} mm unbraced, {bp['stiff', 'fixed']['ways']['east'] * 1000:.3f} mm braced")
+
+
+def _stool(legs: int):
+    corners = [(0.4 * math.cos(math.radians(90 + 120 * k)), 0.4 * math.sin(math.radians(90 + 120 * k))) for k in range(3)] if legs == 3 else [(0.0, 0.0), (0.6, 0.0)]
+    lines = [bar(f"L{k + 1}", (x, y, 0.0), (x, y, 0.45), (f"L{k + 1}.foot", f"L{k + 1}.top")) for k, (x, y) in enumerate(corners)]
+    pairs = [(0, 1), (1, 2), (2, 0)] if legs == 3 else [(0, 1)]
+    lines += [bar(f"S{a + 1}{b + 1}", (*corners[a], 0.45), (*corners[b], 0.45), (f"L{a + 1}.top", f"L{b + 1}.top")) for a, b in pairs]
+    return structure.Structure(f"stool-{legs}", lines, feet=[foot(f"L{k + 1}", x, y) for k, (x, y) in enumerate(corners)])
+
+
+def test_one_piece_lost():
+    checks, notes, paint = standing.check(_stool(3), [])
+    lost = next(n for n in notes if n["check"] == standing.LOST)
+    assert lost["says"] == "unknown" and not lost["figures"]["joints_untried"] and paint == {}
+    assert all(not r["falls"] for r in lost["figures"]["lines"].values())  # any one leg or rail lost, the rest stands
+    assert any(c["id"] == standing.LOST and c["asks"] == standing.ASKS_LOST for c in checks)
+    print(f"    three-legged stool: {lost['text']}")
+    _, notes, _ = standing.check(_stool(2), [])
+    lost2 = next(n for n in notes if n["check"] == standing.LOST)
+    assert lost2["says"] == "unknown" and all(not r["falls"] for r in lost2["figures"]["lines"].values())  # its feet held, a lost leg leaves the seat on the other, stiffly joined
+    print(f"    two-legged stool: {lost2['text']}")
+    # a seat on one leg: losing the leg brings it down, so the sieve says no and paints the leg whole
+    table = structure.Structure("table-1", [bar("L1", (0, 0, 0), (0, 0, 0.7), ("L1.foot", "L1.top")), bar("T", (0, 0, 0.7), (0.8, 0, 0.7), ("L1.top", "T.tip"))], feet=[foot("L1", 0.0)])
+    _, notes, paint = standing.check(table, [])
+    lost1 = next(n for n in notes if n["check"] == standing.LOST)
+    assert lost1["says"] == "no" and lost1["about"] == ["L1"] and "Losing L1 brings T down." in lost1["text"], lost1["text"]
+    assert set(paint) == {"L1"} and set(paint["L1"]["says"]) == {"n"}
+    assert lost1["figures"]["joints"]["T's end at L1.top"]["falls"] == ["T"]  # and losing the joint drops the seat too
 
 
 # --- the trees, year by year ---------------------------------------------------------------
