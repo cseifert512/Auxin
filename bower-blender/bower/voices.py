@@ -77,6 +77,11 @@ VOICES = {
         "run": [*_python_with("scipy"), str(REPO_ROOT / "bower-blender" / "bower" / "standing.py")],
         "when": lambda s: bool(s.lines),
     },
+    "assembly": {  # the order of putting up (check site.order): it answers as "assembly", so that is its id here
+        "asks": "In what order can it be put up, and what has to be propped meanwhile?",
+        "run": [*_python_with("scipy"), str(REPO_ROOT / "bower-blender" / "bower" / "assembly.py")],
+        "when": lambda s: bool(s.lines),
+    },
     "plants": {
         "asks": "What do the plants say of it?",
         "run": ["node", str(REPO_ROOT / "drawings-in-code" / "table" / "plants.mjs")],

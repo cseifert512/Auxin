@@ -262,7 +262,7 @@ def test_the_commands_say_what_they_did_in_words():
         assert code == 1 and "P.3 cannot be removed while things hang on it: it is in module P" in said and "Traceback" not in said, said
         code, said = run("remove", str(working), "P.3", "--with")
         assert code == 0 and said.startswith("Took away P.3, Q.3, T.3, with their feet (P.3.start.foot, Q.3.start.foot, T.3.start.foot)."), said
-        assert "went: P.1, P.3 (Where do the timbers meet" in said and said.rstrip().endswith("to take.") and "could" not in said, said  # only what changed, a line a note
+        assert ("went: P.1, P.3 (Where do the timbers meet" in said or " more: python -m bower.table said " in said) and said.rstrip().endswith("to take.") and "could" not in said, said  # only what changed, a line a note (past eight, counted)
         code, said = run("site", str(working), "--latitude=52.2", "--north=12")
         assert code == 0 and said.startswith("Said where it stands: latitude_deg 52.2, north_deg 12.0.") and table.read(working).site["north_deg"] == 12.0, said
         code, said = run("draw", str(working), "P.3", "--like=P.1")
@@ -932,7 +932,12 @@ def test_a_try_says_what_moves_would_do_and_leaves_the_folder_to_the_byte():
         said = table.try_moves(working, [turn["n"], f"python -m bower.table nudge {working} P.1 1 0 0 -1"], wait_s=0.0, book=a_book())
         assert _bytes(working) == before and len(table.journal(working, everything=True)) == entries  # untouched, nothing journalled
         lines = said.splitlines()
-        assert lines[0].startswith("Tried, nothing changed: Moved P.2") and "Moved P.1" in lines[0], said
+        assert lines[0].startswith("Tried on a copy; the folder is as it was. If made: Moved P.2") and "Moved P.1" in lines[0], said
+        assert any(line.startswith("`take` would take move 2 back, and make none after it:") and "[no] P.1" in line for line in lines), said  # the tight bend
+        told = {}
+        with table.trying(working, [f"python -m bower.table nudge {working} P.1 1 0 0 -1"], told) as scratch:  # what the sketch draws a tried move from
+            assert scratch.name == "posts" and scratch != working and math.dist(_lines(scratch)["P.1"].path.anchors[1].co, _lines(working)["P.1"].path.anchors[1].co) > 0.99
+        assert not scratch.exists() and told["did"] == ["Moved P.1, and its copy Q.1."] and _bytes(working) == before
         assert "What it would weigh, before -> after:" in lines and any("glue lines" in line and " -> " in line for line in lines), said
         assert str(working) not in said.replace(f"nudge {working}", "") or "bower-try-" not in said
         table.take(working, turn["n"], keep=True, book=a_book())  # the numbers are still good after a try
@@ -1059,6 +1064,65 @@ def test_when_a_voice_answers_later_the_notes_are_made_again_with_it():
         (working / "voice.standing.json").write_text(json.dumps(answer), encoding="utf-8")  # as the voice's own process writes it
         voices._heard(working)  # what that process does once its answers are in
         assert any(n["text"] == "came late" for n in N.read(working)["notes"]) and N.fresh(working)
+
+
+def test_a_share_is_typed_and_said_as_a_percent():
+    assert table._share_or_number("50%") == 0.5 and table._share_or_number("0.25") == 0.25
+    _refused(lambda: table._share_or_number("half%"), "50%")
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        code, said = run("want", str(working), "W.shade", "shade", "P.bench", "--most=30%", "--wait=0")
+        if code != 0:  # the posts' bench is the old form of a place, which the sun does not read
+            assert "W.shade" in said, said
+            table.place(working, "SEAT", "1,1", "2x1")
+            code, said = run("want", str(working), "W.shade", "shade", "SEAT", "--most=30%", "--wait=0")
+        assert code == 0 and "at most 30%" in said, said
+        assert next(w for w in table.read(working).wants if w["id"] == "W.shade")["most"] == 0.3
+        assert "at most 30%" in run("parts", str(working))[1]
+
+
+def test_a_lap_says_how_its_pass_is_shared_and_never_in_millimetres():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        code, said = run("join", str(working), "MT.1", "P.1@2.8474", "Q.1@2.8474", "--what=lap", "--cut=first", "--wait=0")
+        assert code == 0, said
+        assert table.read(working).meetings[0]["cut_share"] == 1.0
+        table.join(working, "MT.1", [{"line": "P.1", "at_m": 2.8474}, {"line": "Q.1", "at_m": 2.8474}], "lap", cut_share=table._cut_share("0.3"))
+        assert "MT.1  lap, P.1@2.8474 and Q.1@2.8474, cut 30% out of P.1 and 70% out of Q.1" in run("parts", str(working))[1]
+        assert table._cut_share("half") == 0.5 and table._cut_share("second") == 0.0
+        _refused(lambda: table._cut_share("1.5"), "from 0 to 1")
+        _refused(lambda: table._cut_share("none"), "half, first, second")
+        _refused(lambda: table.join(working, "MT.2", [{"line": "P.2", "at_m": 2.7}, {"line": "Q.2", "at_m": 2.7}], "bolted", cut_share=0.5), "only a lap is cut")
+
+
+def test_a_foot_states_what_holds_it_and_its_copies_follow():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)  # P, Q, T: each post's foot a copy of the others
+        feet = [f["id"] for f in table.read(working).feet]
+        first = next(f for f in feet if f.startswith("P."))
+        code, said = run("foot", str(working), first, "--holds=pin", "--what=a steel shoe on a pad", "--wait=0")
+        assert code == 0 and said.startswith(f"{first} and its copies"), said
+        details = {f["id"]: f["detail"] for f in table.read(working).feet}
+        copied = [f for f in feet if f.split(".", 1)[1] == first.split(".", 1)[1]]
+        assert len(copied) == 3 and all(details[f] == {"holds": "pin", "what": "a steel shoe on a pad"} for f in copied)
+        assert "holds as a pin: a steel shoe on a pad" in run("parts", str(working))[1]
+        table.foot(working, copied[-1], unstated=True)  # a copy changed changes the first and the others
+        assert all(table.read(working).feet[feet.index(f)]["detail"] is None for f in copied)
+        _refused(lambda: table.foot(working, first, holds="glued"), "--holds=stiff or --holds=pin")
+        _refused(lambda: table.foot(working, "nothing", holds="pin"), "is not a foot")
+
+
+def test_the_order_of_putting_up_is_a_voice_of_its_own():
+    voice = voices.VOICES["assembly"]
+    assert voice["run"][-1].endswith("assembly.py") and "put up" in voice["asks"]
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        done = subprocess.run([*voice["run"], str(working)], capture_output=True, text=True, encoding="utf-8", timeout=300)
+        if done.returncode == 1 and "numpy and scipy" in done.stderr:
+            print(f"    (skipped: {done.stderr.strip()})")
+            return
+        answer = json.loads(done.stdout)
+        assert voices._out_of_shape("assembly", answer) == "" and [c["id"] for c in answer["checks"]] == ["site.order"]
 
 
 def test_taxa_lists_the_plant_library_or_says_why_not():

@@ -518,6 +518,8 @@ python -m bower.table draw work/grove A.X.1 --like=A.E.1 --anchors='[[0,0,0],[0.
 python -m bower.table reshape work/grove A.E.1 --turn=77    # turn a line's section about its centre line, the same at every anchor (or --anchors= for a new curve, --depth-towards= for a facing)
 python -m bower.table remove work/grove A.X.1 --with        # a line, and with --with everything that hangs on it
 python -m bower.table join work/grove MT.1 A.E.1@4.86 A.E.2@4.86 --what=bound --over=1   # say what holds two timbers (lap, bolted, bound, splice; --made=shop|site)
+python -m bower.table join work/screen MT.2 P1@0.56 B1@0.17 --what=lap --cut=half   # how a lap's pass is shared: half, first, second, or the share cut out of the first (0 to 1)
+python -m bower.table foot work/screen P1.start.foot --holds=stiff --what="steel shoe on a pad"   # how a foot holds: stiff or pin (--unstated clears it)
 python -m bower.table unjoin work/grove MT.1
 python -m bower.table site work/grove --latitude=51.5 --north=0   # where it stands: north in degrees clockwise from +Y
 python -m bower.table bed work/grove C.bed --at=1.2,0 --radius=0.3   # a bed (unbed takes it away, refused while a plant is in it)
@@ -724,6 +726,18 @@ cannot judge, a lap with no depth of cut, a foot with no detail). "Fit to make f
 of those; no design at the table reaches it today. What the standing sieve does not know
 is listed last, for an engineer, and is never part of the verdict. No prices, no times, no
 stock sizes: each depth is divided evenly and the schedule says so.
+
+**Stating the details.** Two things a maker needs had no way to be said. A lap's cut
+(`join ... --what=lap --cut=half|first|second|<share>`) is held on the meeting as
+`cut_share`, the share of the pass cut out of the first timber named, never as
+millimetres, since the pass changes when a line moves; the pieces output multiplies ("cut
+26 mm deep on this piece, 26 mm on B1"). Laps stay flush, one layer: a lap is a notch in
+one timber or both, never one laid on the other. A foot's detail (`foot <id>
+--holds=stiff|pin --what=<words>`) is held as `{"holds", "what"}`; `holds` is read by the
+standing sieve and the order of putting up, which then solve that foot as stated and try
+only unstated feet both ways; `what` is free words until there is a book of foot details.
+A module's copies follow. On a screen designed at the table, stating every lap's cut and
+every foot takes the schedule from 23 open items to one: a twist the book cannot judge.
 
 **The years on one sheet.** `python -m bower.sketch <folder> --years --sheet` draws one
 picture per phase from one camera and one framing, with the year under each and what the

@@ -23,7 +23,7 @@ has a shape of its own.
                depth, metres), `turned` (degrees anticlockwise from above), `headroom_m`, `note`
                (see place_box)
     feet       where a line meets the ground: which line, which end, where. `detail` is what
-               holds it there, and is null until something is drawn
+               holds it there: null until stated, then {"holds": stiff or pin, "what": words}
     beds       soil in the ground that a plant roots in: where, how wide, how deep
     cables     thin cables for plants to climb, each fixed to the timber and so said in terms
                of it, so that it goes where its timber goes. Two kinds:
@@ -152,6 +152,7 @@ LATER_KINDS = ("phases", "living_members", "bonds", "meetings", "sensors", "bloc
 TO_COME = ("features", "containers", "routes", "temporaries")
 SENSOR_READS = ("movement", "strain", "moisture", "sap", "temperature", "light")  # what a sensor on the structure reads
 MEETING_WHATS = ("lap", "bolted", "bound", "splice")  # what the designer says holds two timbers together
+FOOT_HOLDS = ("stiff", "pin")  # what a foot's detail holds: stiff (fixed against turning) or as a pin; read by the standing sieve and the order of putting up
 MEETING_MADE = ("shop", "site")  # where a stated meeting is made: in the shop, so the two travel as one piece, or on site
 MEETING_DERIVED = ("ends_m", "gap_mm", "gap_unknown", "angle_deg")  # written for a reader with no curves, never read back
 STATUSES = ("measured", "book", "given", "guess")
@@ -411,6 +412,9 @@ def faults(s: Structure) -> list[str]:
         if not named(foot.get("line"), "lines") or foot.get("end") not in ("start", "end") or not _point(foot.get("at_m")):
             out.append(f"{fid}: a foot names a line, which end of it, and where")
             continue
+        detail = foot.get("detail")
+        if detail is not None and not (isinstance(detail, dict) and detail.get("holds") in FOOT_HOLDS and isinstance(detail.get("what", ""), str)):
+            out.append(f"{fid}: its detail is null (not stated) or says what it holds ({' or '.join(FOOT_HOLDS)}) and, in words, what it is")
         end = filed[foot["line"]].path.anchors[0 if foot["end"] == "start" else -1].co
         if math.dist(end, foot["at_m"]) > 1e-3:
             out.append(f"{fid}: is {math.dist(end, foot['at_m']):.3f} m from the {foot['end']} of {foot['line']}")
@@ -1071,6 +1075,11 @@ def meeting_faults(meeting: dict, filed: dict) -> list[str]:
         out.append("over_m is a length along each timber, or is left out")
     if meeting.get("made") is not None and meeting["made"] not in MEETING_MADE:
         out.append(f"where it is made is one of {', '.join(MEETING_MADE)}, or left out, not {meeting['made']!r}")
+    if meeting.get("cut_share") is not None:  # a lap: the share of the pass cut out of the first timber named, the rest out of the second; never millimetres, since the pass changes when a line moves
+        if meeting.get("what") != "lap":
+            out.append("only a lap is cut: cut_share is for a lap")
+        elif not (_number(meeting["cut_share"]) and 0.0 <= meeting["cut_share"] <= 1.0):
+            out.append("cut_share is the share of the pass cut out of the first timber, from 0 to 1")
     return out
 
 
