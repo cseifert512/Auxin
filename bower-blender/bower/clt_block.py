@@ -159,6 +159,17 @@ class _Block:
         sb = self.setback
         return (x0 + sb * ("west" in self.setback_faces), x1 - sb * ("east" in self.setback_faces), y0 + sb * ("south" in self.setback_faces), y1 - sb * ("north" in self.setback_faces))
 
+    def inside(self, q, margin=0.0):
+        """Whether a point is inside the building's solid (the block up to its terrace, the top floor up
+        to its roof, each with its floor or roof finish), with margin to spare."""
+        cx, cy = self.centre
+        x, y, z = q
+        if abs(x - cx) < self.hx + margin and abs(y - cy) < self.hy + margin and -margin < z < self.terrace + 0.05 + margin:
+            return True
+        x0, x1, y0, y1 = self.top_box()
+        top = self.roof + 0.05 if self.top_height > 0 else self.terrace + 0.05
+        return x0 - margin < x < x1 + margin and y0 - margin < y < y1 + margin and -margin < z < top + margin
+
     def outside_distance(self, x, y):
         """How far a plan point is outside the block's footprint (0 inside)."""
         cx, cy = self.centre
@@ -1244,6 +1255,7 @@ SOIL = (74, 56, 40)
 TROUGH = (176, 136, 96)
 STEEL = (118, 122, 126)
 PAVING = (214, 210, 200)
+LEAF_CLEAR_M = 0.03  # no leaf comes nearer the building's walls, floors or roofs than this
 GREENS = [(72, 104, 54), (92, 124, 60), (58, 90, 50), (112, 138, 70), (84, 116, 78), (100, 120, 52), (66, 98, 70)]
 FLOWERS = [(240, 236, 226), (186, 160, 204), (222, 160, 168), (236, 214, 150)]
 WISTERIA = [(170, 150, 210), (190, 172, 222), (150, 130, 196)]
@@ -1441,7 +1453,9 @@ def preview_faces(spec: dict, members, report) -> list:
         g = GREENS[prng.randrange(len(GREENS))]
         return tuple(int(max(0, min(255, g[k] + prng.gauss(0, 7) + bright * (18, 20, 6)[k]))) for k in range(3))
 
-    def leaf(p, n, size, tone):
+    def leaf(p, n, size, tone, over=None):
+        """One leaf, unless it would be inside the building or below the ground, or (for a shrub) not
+        over the roof or terrace it grows on: a plant never grows through the building."""
         nn = [n[k] + prng.gauss(0, 0.45) for k in range(3)]
         ln = math.sqrt(sum(c * c for c in nn)) or 1.0
         nn = [c / ln for c in nn]
@@ -1453,6 +1467,10 @@ def preview_faces(spec: dict, members, report) -> list:
         L, W = size, size * prng.uniform(0.45, 0.7)
         pts = [tuple(p[k] - a[k] * L * 0.5 for k in range(3)), tuple(p[k] - a[k] * L * 0.05 - b[k] * W * 0.5 for k in range(3)),
                tuple(p[k] + a[k] * L * 0.5 for k in range(3)), tuple(p[k] - a[k] * L * 0.05 + b[k] * W * 0.5 for k in range(3))]
+        if any(q[2] < 0.0 or block.inside(q, LEAF_CLEAR_M) for q in pts):
+            return
+        if over is not None and not all(over(q) for q in pts):
+            return
         leaves.append((pts, tone))
 
     roots = [(b["u"], 1.3, prng.uniform(10.0, 18.0)) for b in dsn["bundles"]]
@@ -1534,13 +1552,21 @@ def preview_faces(spec: dict, members, report) -> list:
                 for i in range(6):
                     leaf((p[0] + prng.gauss(0, 0.04), p[1] + prng.gauss(0, 0.04), p[2] - 0.12 - hang * i / 6), (n[0] + 0.3, n[1], 0.2), 0.09, WISTERIA[prng.randrange(3)])
             v += 0.15
-    # shrubs on the terrace and the roof garden
+    # shrubs on the terrace and the roof garden, each kept over what it grows on
+    rx0, rx1, ry0, ry1 = block.top_box() if block.top_height > 0 else (X0, X1, Y0, Y1)
+
+    def on_roof(q):
+        return rx0 + 0.1 < q[0] < rx1 - 0.1 and ry0 + 0.1 < q[1] < ry1 - 0.1
+
+    def on_terrace(q):
+        return X0 + 0.15 < q[0] < X1 - 0.15 and Y0 + 0.15 < q[1] < Y1 - 0.15
+
     for _ in range(14):
         hx, hy = prng.uniform(x0 + 1, x1 - 1), prng.uniform(y0 + 1, y1 - 1)
         hgt = prng.uniform(0.4, 1.6)
         for _ in range(int(90 * hgt)):
             r, a = prng.uniform(0, 0.6 + 0.5 * hgt), prng.uniform(0, 6.28)
-            leaf((hx + r * math.cos(a), hy + r * math.sin(a), block.roof + 0.35 + prng.uniform(0.0, 1) * hgt), (math.cos(a), math.sin(a), 0.9), prng.uniform(0.18, 0.3), green(27, 0.6))
+            leaf((hx + r * math.cos(a), hy + r * math.sin(a), block.roof + 0.2 + prng.uniform(0.0, 1) * hgt), (math.cos(a), math.sin(a), 0.9), prng.uniform(0.18, 0.3), green(27, 0.6), over=on_roof)
     if block.top_height > 0:
         for _ in range(9):
             if prng.random() < 0.6 and "south" in block.setback_faces:
@@ -1550,7 +1576,7 @@ def preview_faces(spec: dict, members, report) -> list:
             hgt = prng.uniform(0.6, 2.2)
             for _ in range(int(100 * hgt)):
                 r, a = prng.uniform(0, 0.5 + 0.35 * hgt), prng.uniform(0, 6.28)
-                leaf((hx + r * math.cos(a), hy + r * math.sin(a), block.terrace + 0.1 + prng.uniform(0.1, 1) * hgt), (math.cos(a), math.sin(a), 0.7), prng.uniform(0.16, 0.28), green(24, 0.6))
+                leaf((hx + r * math.cos(a), hy + r * math.sin(a), block.terrace + 0.1 + prng.uniform(0.1, 1) * hgt), (math.cos(a), math.sin(a), 0.7), prng.uniform(0.16, 0.28), green(24, 0.6), over=on_terrace)
     return faces + leaves
 
 

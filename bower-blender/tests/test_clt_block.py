@@ -325,6 +325,52 @@ def test_the_picture_stays_under_its_face_budget():
     print(f"    faces: timber {timber}, building and plants {len(others)} (about {leaves} green), total {timber + len(others)}")
 
 
+def _plant_faces(faces):
+    """The leaves and flowers among the drawn faces: small faces whose colour is green-led or a flower's."""
+    from bower.clt_block import FLOWERS, WISTERIA
+    blooms = set(FLOWERS) | set(WISTERIA)
+    out = []
+    for pts, tone in faces:
+        r, g, b = tone
+        if (g > r + 4 and g > b + 4) or tuple(tone) in blooms:
+            if max(math.dist(pts[i], pts[i - 1]) for i in range(len(pts))) < 0.6:
+                out.append(pts)
+    return out
+
+
+def _solids(spec):
+    """The building's solid volumes as boxes, worked out here from the spec, not from the generator:
+    the block to its terrace finish, and the set-back top floor to its roof finish."""
+    w, d = spec["footprint_m"]
+    cx, cy = spec["centre_m"]
+    terrace = spec["ground_storey_m"] + spec["storeys"] * spec["storey_m"]
+    boxes = [(cx - w / 2, cx + w / 2, cy - d / 2, cy + d / 2, 0.0, terrace + 0.05)]
+    top = spec.get("top_floor")
+    if top:
+        sb, faces = top["setback_m"], top.get("faces", spec["facade_faces"])
+        boxes.append((cx - w / 2 + sb * ("west" in faces), cx + w / 2 - sb * ("east" in faces),
+                      cy - d / 2 + sb * ("south" in faces), cy + d / 2 - sb * ("north" in faces),
+                      terrace, terrace + top["height_m"] + 0.05))
+    return boxes
+
+
+def _plants_through_the_building(spec):
+    members, _, report = build_clt_block(spec)
+    plants = _plant_faces(preview_faces(spec, members, report))
+    boxes = _solids(spec)
+    bad = [q for pts in plants for q in pts
+           if q[2] < 0.0 or any(x0 < q[0] < x1 and y0 < q[1] < y1 and z0 < q[2] < z1 for x0, x1, y0, y1, z0, z1 in boxes)]
+    return len(plants), bad
+
+
+def test_no_plant_grows_through_the_building():
+    for seed in (SPEC["seed"], 2, 5):
+        spec = dict(copy.deepcopy(SPEC), seed=seed)
+        count, bad = _plants_through_the_building(spec)
+        assert count > 5000, f"seed {seed}: only {count} leaves drawn"
+        assert not bad, f"seed {seed}: {len(bad)} leaf corners inside the building or the ground, e.g. {bad[:3]}"
+
+
 def test_another_seed_gives_another_facade_as_good():
     spec = copy.deepcopy(SPEC)
     spec["seed"] = 2
