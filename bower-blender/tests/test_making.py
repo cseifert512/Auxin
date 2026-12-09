@@ -118,7 +118,15 @@ def test_a_rib_that_leaves_its_plane_says_by_how_much():
     assert f"leaves its own plane by up to {out_mm:.0f} mm, and a rib in one plane bends one way only" in note["text"]
     assert note["figures"]["ways_bent"] == 2
     laid = [m for m in note["moves"] if m["do"] == "reshape" and "anchors" in m]
-    assert len(laid) == 1 and "command" not in laid[0] and laid[0]["words"].startswith("Lay its curve in one plane")  # in words until reshape keeps each anchor's facing
+    assert len(laid) == 1 and laid[0]["words"].startswith("Lay its curve in one plane") and laid[0]["flat"]
+    assert ("command" in laid[0]) == making._reshape_takes("flat") and laid[0].get("command", "python -m bower.table reshape w o --flat") == "python -m bower.table reshape w o --flat"
+    # the line as `reshape --flat` makes it (the table calls making.flattened on the line as filed) is what the offer tried
+    from bower import structure
+
+    flat = making.flattened(structure.as_filed(line), book)
+    then_flat = making.laminate(flat, book)
+    assert making.weigh(then_flat)["glue_lines"] == laid[0]["then"]["glue_lines"] and then_flat["says"] == laid[0]["then"]["says"]
+    assert making.off_plane(flat)[0] < 0.5 and abs(making.in_one_plane(line, book)["moved_mm"] - laid[0]["moved_mm"]) < 0.05
     after = _applied(line, laid[0])
     assert making.off_plane(after)[0] < 0.5  # it now lies in one plane
     assert math.dist(after.path.anchors[0].co, line.path.anchors[0].co) < 2e-5 and math.dist(after.path.anchors[-1].co, line.path.anchors[-1].co) < 2e-5  # its ends kept, to the hundredth of a millimetre a command gives
@@ -405,6 +413,46 @@ def test_a_screen_with_every_lap_cut_and_every_foot_stated_is_fit_to_make_from()
         s.meetings = [LAP]
         sc, said = _verdict(s, folder, a_book())
         assert sc["verdict"] == "fit to ask a price of, not to make from" and "foot whose detail is not stated (Y.foot)" in said[0] and "depth of cut is not stated" in said[0], said[0]
+
+
+def test_each_line_s_answer_is_kept_and_asked_again_only_when_what_it_reads_changes():
+    from test_structure import small
+
+    from bower import structure
+
+    book = a_book()
+    with tempfile.TemporaryDirectory() as tmp:
+        s = small()
+        s.made = {**s.made, "table": {"copies": {"P.1": [["Q.1", -1]], "P.2": [["Q.2", -1]]}}}  # which line is whose copy, as the table keeps it once a folder is begun
+        folder = Path(tmp) / s.name
+        structure.write(s, folder)
+        first = making.check(s, book, folder=folder)
+        assert sorted(making.check.asked) == sorted(m.id for m in s.lines) and (folder / making.KEPT_FILE).exists()
+        again = making.check(structure.read(folder, sound=False), book, folder=folder)
+        assert making.check.asked == [] and json.dumps(again) == json.dumps(first)  # served from what was kept, the same to the word
+        # one line changed: that line is asked again, and no other
+        changed = structure.read(folder, sound=False)
+        changed.lines[1] = replace(changed.lines[1], depth=0.12)
+        making.check(changed, book, folder=folder)
+        assert making.check.asked == ["P.2"], making.check.asked
+        # another book, or other code: every line again
+        making.check(changed, a_book(**{"lamella.standard_mm": 20}), folder=folder)
+        assert sorted(making.check.asked) == sorted(m.id for m in s.lines)
+        was = making._CODE
+        making._CODE = "other code"
+        try:
+            making.check(changed, a_book(**{"lamella.standard_mm": 20}), folder=folder)
+            assert sorted(making.check.asked) == sorted(m.id for m in s.lines)
+        finally:
+            making._CODE = was
+        making.check(changed, a_book(**{"lamella.standard_mm": 20}), folder=folder)  # kept again for this code
+        # something hung on a line that its answer names: that line again
+        changed.meetings = [{"id": "MT.9", "what": "lap", "joins": [{"line": "P.1", "at_m": 1.0}, {"line": "Q.1", "at_m": 1.0}]}]
+        making.check(changed, a_book(**{"lamella.standard_mm": 20}), folder=folder)
+        assert sorted(making.check.asked) == ["P.1", "Q.1"], making.check.asked
+    # with no working folder, nothing is kept and every line is asked
+    making.check(small(), book)
+    assert len(making.check.asked) == 4
 
 
 def test_a_set_of_several_lamella_thicknesses_says_why():

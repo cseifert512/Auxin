@@ -36,6 +36,7 @@ Pure Python (no bpy).
 """
 from __future__ import annotations
 
+import json
 import math
 from dataclasses import replace
 
@@ -333,8 +334,44 @@ LEAST_DEPTH = "section.least_depth_mm"  # what the book would call the least dep
 SLIMMER_UNSEEN = "a slimmer rib moves more: try it and read what the sieve says"
 
 
-def reshape_takes_section() -> bool:
-    """Whether the table's reshape takes --section yet (its `reshape` has a `section` argument): read from table.py's text, not imported."""
+def in_one_plane(line: Member, book: Book) -> dict:
+    """The line laid in its own best plane and faced to it, exactly as the making check's plane offer tries it (`reshape --flat`).
+
+    Where its centre line leaves that plane by more than one flat bed forms (pieces.FLAT_BED_MM),
+    its anchors and handles are moved square into the plane, its ends kept; then every anchor is
+    faced with its depth in the plane, square to the curve, or (where that takes less by this
+    check) with its width in it. Gives {"member": the line so laid, "laid": whether the curve
+    was moved, "square": whether its width (not its depth) lies in the plane, "plane_point",
+    "plane_normal", "out_of_plane_mm": how far it left the plane before, "moved_mm": the most
+    any point of it moved, "then": what this check's laminating says of it}.
+    """
+    from .pieces import FLAT_BED_MM  # one flat bed forms a centre line within this of its plane: bower/pieces.py's choice, not a figure of the making line
+
+    out_mm, point, normal = off_plane(line)
+    leaves = out_mm > FLAT_BED_MM
+    flat = laid_flat(line, point, normal) if leaves else line
+    tried = []
+    for square in (False, True):
+        member = faced_to(flat, normal, square)
+        then = laminate(member, book)
+        tried.append((_key(weigh(then)), square, member, then))
+    _, square, member, then = min(tried, key=lambda x: x[:2])
+    return {"member": member, "laid": leaves, "square": square, "plane_point": tuple(point), "plane_normal": tuple(normal), "out_of_plane_mm": out_mm, "moved_mm": _moved_mm(line, member), "then": then}
+
+
+def flattened(line: Member, book: Book | None = None) -> Member:
+    """The line as `reshape --flat` makes it: `in_one_plane(line, book)["member"]`, with the making book this checkout has where none is given (the plane offer of the check tried exactly this)."""
+    if book is None:
+        from .pieces import making_book
+
+        book = making_book()
+        if book is None:
+            raise ValueError("there is no book of making figures, so which way to face a line laid in its plane cannot be chosen")
+    return in_one_plane(line, book)["member"]
+
+
+def _reshape_takes(arg: str) -> bool:
+    """Whether the table's reshape takes this argument yet: read from table.py's text, not imported."""
     import ast
     from pathlib import Path
 
@@ -342,7 +379,12 @@ def reshape_takes_section() -> bool:
         tree = ast.parse((Path(__file__).with_name("table.py")).read_text(encoding="utf-8"))
     except (OSError, SyntaxError):
         return False
-    return any(isinstance(n, ast.FunctionDef) and n.name == "reshape" and any(a.arg == "section" for a in n.args.args + n.args.kwonlyargs) for n in tree.body)
+    return any(isinstance(n, ast.FunctionDef) and n.name == "reshape" and any(a.arg == arg for a in n.args.args + n.args.kwonlyargs) for n in tree.body)
+
+
+def reshape_takes_section() -> bool:
+    """Whether the table's reshape takes --section yet (its `reshape` has a `section` argument): read from table.py's text, not imported."""
+    return _reshape_takes("section")
 
 
 def _slimmer(line: Member, found: dict, book: Book, folder, then_words, best) -> tuple | None:
@@ -432,31 +474,27 @@ def _keeping(line: Member, found: dict, book: Book, along: list, folder, s: Stru
         said.append(f"Turning its section 90 degrees to put the bend in its width into its depth does not help: it would then take {_takes(then)}.")
     from .pieces import FLAT_BED_MM  # one flat bed forms a centre line within this of its plane: bower/pieces.py's choice, not a figure of the making line
 
-    out_mm, point, normal = off_plane(line)
-    leaves = out_mm > FLAT_BED_MM
+    laid = in_one_plane(line, book)
+    out_mm, normal, leaves, square, member, then = laid["out_of_plane_mm"], laid["plane_normal"], laid["laid"], laid["square"], laid["member"], laid["then"]
     if leaves:
         said.append(f"Its centre line leaves its own plane by up to {out_mm:.0f} mm, and a rib in one plane bends one way only.")
-    flat = laid_flat(line, point, normal) if leaves else line
-    tried = []
-    for square in (False, True):
-        member = faced_to(flat, normal, square)
-        then = laminate(member, book)
-        tried.append((_key(weigh(then)), square, member, then))
-    key, square, member, then = min(tried, key=lambda x: x[:2])
-    if key < best:
+    if _key(weigh(then)) < best:
         w = weigh(then)
         anchors = [[[round(c, 5) + 0.0 for c in p] for p in (a.co, a.handle_left, a.handle_right)] + [[round(c, 6) + 0.0 for c in a.depth_axis]] for a in member.path.anchors]
         facing = "its width" if square else "its depth"
         if leaves:
             short = f"Laid in that plane with {facing} in it all along, it would take {_takes(then)}."
-            words = f"Lay its curve in one plane (no point of it moved more than {_moved_mm(line, member):.0f} mm, its ends kept) with {facing} in that plane all along"
+            words = f"Lay its curve in one plane (no point of it moved more than {laid['moved_mm']:.0f} mm, its ends kept) with {facing} in that plane all along"
         else:
             short = f"Faced to the plane of its curve, {facing} in it all along, it would take {_takes(then)}."
             words = f"Face its section to the plane of its curve, {facing} in it all along (where now it turns out of it)"
         said.append(short)
-        moves.append({"do": "reshape", "line": line.id, "anchors": anchors,  # in words only, with no command, until the table's reshape keeps each anchor's facing as given
-                      "plane_normal": [round(c, 4) + 0.0 for c in normal], "moved_mm": round(_moved_mm(line, member), 1), "then": {"says": then["says"], **{k: v for k, v in w.items() if k != "rank"}}, "would": would(w),
-                      "words": f"{words}: {then_words(then, w, 'the curve' if leaves else 'the same curve')}."})
+        move = {"do": "reshape", "line": line.id, "anchors": anchors, "flat": True,
+                "plane_normal": [round(c, 4) + 0.0 for c in normal], "moved_mm": round(laid["moved_mm"], 1), "then": {"says": then["says"], **{k: v for k, v in w.items() if k != "rank"}}, "would": would(w),
+                "words": f"{words}: {then_words(then, w, 'the curve' if leaves else 'the same curve')}."}
+        if _reshape_takes("flat"):  # a command once the table's reshape lays a line in its plane as `in_one_plane` does
+            move["command"] = f"python -m bower.table reshape {folder} {line.id} --flat"
+        moves.append(move)
     slimmer = _slimmer(line, found, book, folder, then_words, best)
     if slimmer is not None:
         said.append(slimmer[0])
@@ -559,46 +597,144 @@ def check(s: Structure, book: Book, step: float = STEP_M, folder=None) -> tuple[
     rules = [book.get(key) for key in ("bend.fine_ratio", "bend.least_ratio", "lamella.thinnest_mm", "lamella.standard_mm", "layer.standard_mm", "bend.full_strength_ratio")]
     bed = book.get("bed.length_m")
     can_twist = book.get("twist.most_deg_per_m") if "twist.most_deg_per_m" in book else None
+    rests = {"rules": rules, "twist": [can_twist] if can_twist else [], "bed": [bed]}
+    kept_path = _kept_path(folder)
+    kept = _read_kept(kept_path)
+    common = _common_key(s, book, step, folder)
+    now_kept, asked = {}, []
+    from .structure import as_filed
+
     for line in s.lines:
-        along = bends(line, step)
-        found = laminate(line, book, along)
-        weighed[line.id] = weigh(found)
-        swing, fastest = twist(along)
-        twisted = swing >= TWIST_WORTH_SAYING_DEG
-        twist_says = "fine" if not twisted or (can_twist and fastest <= can_twist.value) else ("no" if can_twist else "unknown")
-        length_says = "fine" if line.path.length <= bed.value else "no"
-        counts[LAMINATE][found["says"]] += 1
-        counts[TWIST][twist_says] += 1
-        counts[LENGTH][length_says] += 1
-
-        said = list(found["along"])
-        if twist_says != "fine":
-            said = [N.worst((x, twist_says)) if abs(math.degrees(p["turn"])) >= TWISTING_DEG_PER_M else x for x, p in zip(said, along)]
-        if length_says != "fine":
-            said = [N.worst((x, length_says)) for x in said]
-        paint[line.id] = {"step_m": round(line.path.length / max(1, len(along) - 1), 5), "says": "".join(N.LETTER[x] for x in said)}
-
-        if found["says"] != "fine":
-            text, moves = _in_words(line, found, book, along, folder, s)
-            figures = {"length_m": round(line.path.length, 3), **{way: {k: (round(v, 4) if isinstance(v, float) else v) for k, v in found[way].items() if k not in ("stretches", "word")} for way, *_ in WAYS},
-                       **{k: v for k, v in weighed[line.id].items() if k != "rank"}}
-            tell(LAMINATE, line, found["says"], text, figures, rules, moves)
-        if twist_says != "fine":
-            figures = {"swing_deg": round(swing, 1), "fastest_deg_per_m": round(fastest, 1)}
-            if can_twist:
-                text = f"Its section swings through {swing:.0f} degrees along it, {fastest:.0f} degrees a metre at the fastest, and the line gives a rib {can_twist.value:.0f} a metre at most."
-            else:
-                text = f"Its section swings through {swing:.0f} degrees along it, {fastest:.0f} degrees a metre at the fastest. The book has no figure for how the line gives a rib twist, so nothing can be said."
-            tell(TWIST, line, twist_says, text, figures, [can_twist] if can_twist else [])
-        if length_says != "fine":
-            pieces = math.ceil(line.path.length / bed.value)
-            tell(LENGTH, line, "no", f"It is {line.path.length:.1f} m long and the bed is {bed.value:.0f} m: it is made in {pieces} and spliced.", {"length_m": round(line.path.length, 3)}, [bed], [{"do": "splice", "line": line.id, "pieces": pieces, "words": f"Make it in {pieces} pieces and splice them."}])
+        key = _line_key(as_filed(line), s, common)  # keyed by the line as its file holds it: one read back is the same line
+        answer = (kept.get(line.id) or {}).get("answer") if (kept.get(line.id) or {}).get("key") == key else None
+        if answer is None:
+            answer = json.loads(json.dumps(_line_answer(line, s, book, step, folder, can_twist, bed)))  # as it would come back from disk, so a kept answer and a fresh one are the same to the word
+            asked.append(line.id)
+        now_kept[line.id] = {"key": key, "answer": answer}
+        weighed[line.id] = answer["weighed"]
+        for check_id, says in answer["says"].items():
+            counts[check_id][says] += 1
+        paint[line.id] = answer["paint"]
+        for check_id, says, text, figures, rest, moves in answer["tells"]:
+            tell(check_id, line, says, text, figures, rests[rest], moves)
+    if kept_path is not None and (asked or set(kept) != set(now_kept)):
+        _write_kept(kept_path, now_kept)
+    check.asked = asked  # which lines were asked afresh on the last call (the rest were served from what was kept): for the tests
     checks = [{"id": key, "asks": asks, "book": book.name, "lines": counts[key]} for key, asks in ASKS.items()]
     out = list(notes.values())
     if len(s.lines) > 1:
         checks.append({"id": COUNT, "asks": ASKS_COUNT, "book": book.name, "structures": {"fine": 1, "costs": 0, "no": 0, "unknown": 0}})
         out.append(N.note(COUNT, [], "fine", *count(weighed), rules) | {"measure": True})
     return checks, out, paint
+
+
+KEPT_FILE = "making.kept.json"  # each line's answer, kept beside the voices' answers in the working folder, keyed by everything it reads
+KEPT_SCHEMA = "bower.making-kept/1"
+_CODE = None
+
+
+def _code_hash() -> str:
+    """A stamp of the code an answer comes from: this file and the ones whose geometry and choices it reads."""
+    global _CODE
+    if _CODE is None:
+        import hashlib
+        from pathlib import Path
+
+        h = hashlib.sha256()
+        here = Path(__file__).parent
+        for name in ("making.py", "pieces.py", "centreline.py", "member.py", "structure.py", "notes.py"):
+            path = here / name
+            h.update(name.encode() + (path.read_bytes() if path.exists() else b""))
+        _CODE = h.hexdigest()
+    return _CODE
+
+
+def _kept_path(folder):
+    from pathlib import Path
+
+    try:
+        here = Path(folder)
+        return here / KEPT_FILE if here.is_dir() and (here / "structure.json").exists() else None
+    except (TypeError, OSError):
+        return None
+
+
+def _read_kept(path) -> dict:
+    if path is None or not path.exists():
+        return {}
+    try:
+        out = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return out.get("lines", {}) if isinstance(out, dict) and out.get("schema") == KEPT_SCHEMA else {}
+
+
+def _write_kept(path, lines: dict) -> None:
+    import os
+
+    part = path.with_name(path.name + ".part")
+    try:
+        part.write_text(json.dumps({"schema": KEPT_SCHEMA, "lines": lines}), encoding="utf-8")
+        os.replace(part, path)
+    except OSError:
+        pass  # keeping is only for speed: a folder that cannot be written to is asked afresh each time
+
+
+def _common_key(s: Structure, book: Book, step: float, folder) -> str:
+    """What every line's answer reads alike: the code, the book's figures, the step, how the folder is named in a command, and whether the table's reshape takes --section."""
+    figures = {k: [f.value, f.unit, f.status, f.source, f.read] for k in sorted(book.figures) for f in [book.get(k)]}
+    return json.dumps([_code_hash(), book.name, figures, step, str(folder), reshape_takes_section(), _reshape_takes("flat")], sort_keys=True, default=repr)
+
+
+def _line_key(line: Member, s: Structure, common: str) -> str:
+    """A hash of everything one line's answer reads: the line as filed, what hangs on it that the answer names, the copies of it a move changes, and what every line reads alike."""
+    import hashlib
+
+    p = line.path
+    me = [line.id, line.role, line.width, line.depth, line.parent, line.family, list(line.nodes), line.end_cut, line.start_cut,
+          [[a.co, a.handle_left, a.handle_right, a.depth_axis] for a in p.anchors]]
+    on = lambda xs, pred: [x for x in xs if isinstance(x, dict) and pred(x)]  # noqa: E731
+    hangs = [on(s.meetings, lambda m: any(isinstance(j, dict) and j.get("line") == line.id for j in m.get("joins") or [])),
+             on(s.living_members, lambda m: m.get("along") == line.id),
+             on(s.cables, lambda c: c.get("line") == line.id or any(isinstance(e, dict) and e.get("line") == line.id for e in c.get("ends") or [])),
+             on(s.bonds, lambda b: any(isinstance(j, dict) and j.get("line") == line.id for j in b.get("joins") or [])),
+             on(s.sensors, lambda x: x.get("on") == line.id), on(s.feet, lambda f: f.get("line") == line.id), _family(s, line.id)]
+    return hashlib.sha256(json.dumps([common, me, hangs], sort_keys=True, default=repr).encode()).hexdigest()
+
+
+def _line_answer(line: Member, s: Structure, book: Book, step: float, folder, can_twist, bed) -> dict:
+    """One line's whole answer, as plain figures: what it weighs, what each check says of it, its paint, and its notes (check, says, text, figures, which figures it rests on, moves)."""
+    along = bends(line, step)
+    found = laminate(line, book, along)
+    weighed = weigh(found)
+    swing, fastest = twist(along)
+    twisted = swing >= TWIST_WORTH_SAYING_DEG
+    twist_says = "fine" if not twisted or (can_twist and fastest <= can_twist.value) else ("no" if can_twist else "unknown")
+    length_says = "fine" if line.path.length <= bed.value else "no"
+    said = list(found["along"])
+    if twist_says != "fine":
+        said = [N.worst((x, twist_says)) if abs(math.degrees(p["turn"])) >= TWISTING_DEG_PER_M else x for x, p in zip(said, along)]
+    if length_says != "fine":
+        said = [N.worst((x, length_says)) for x in said]
+    paint = {"step_m": round(line.path.length / max(1, len(along) - 1), 5), "says": "".join(N.LETTER[x] for x in said)}
+    tells = []
+    if found["says"] != "fine":
+        text, moves = _in_words(line, found, book, along, folder, s)
+        figures = {"length_m": round(line.path.length, 3), **{way: {k: (round(v, 4) if isinstance(v, float) else v) for k, v in found[way].items() if k not in ("stretches", "word")} for way, *_ in WAYS},
+                   **{k: v for k, v in weighed.items() if k != "rank"}}
+        tells.append((LAMINATE, found["says"], text, figures, "rules", moves))
+    if twist_says != "fine":
+        figures = {"swing_deg": round(swing, 1), "fastest_deg_per_m": round(fastest, 1)}
+        if can_twist:
+            text = f"Its section swings through {swing:.0f} degrees along it, {fastest:.0f} degrees a metre at the fastest, and the line gives a rib {can_twist.value:.0f} a metre at most."
+        else:
+            text = f"Its section swings through {swing:.0f} degrees along it, {fastest:.0f} degrees a metre at the fastest. The book has no figure for how the line gives a rib twist, so nothing can be said."
+        tells.append((TWIST, twist_says, text, figures, "twist", []))
+    if length_says != "fine":
+        pieces = math.ceil(line.path.length / bed.value)
+        tells.append((LENGTH, "no", f"It is {line.path.length:.1f} m long and the bed is {bed.value:.0f} m: it is made in {pieces} and spliced.", {"length_m": round(line.path.length, 3)}, "bed",
+                      [{"do": "splice", "line": line.id, "pieces": pieces, "words": f"Make it in {pieces} pieces and splice them."}]))
+    return {"weighed": weighed, "says": {LAMINATE: found["says"], TWIST: twist_says, LENGTH: length_says}, "paint": paint, "tells": tells}
 
 
 def count(weighed: dict) -> tuple[str, dict]:
