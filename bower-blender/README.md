@@ -526,6 +526,9 @@ python -m bower.table module work/grove tree A.X.1,A.X.2 --copies='[{"id":"B","a
 python -m bower.table stays work/grove A.X.1 --until=y10    # timber there only for some years (--from= --until=, --always clears it)
 python -m bower.table sense work/grove SN.1 A.E.1 --at=4.2 --reads=movement   # a sensor on a line, a stem or a bond (unsense)
 python -m bower.table place work/seat bench --at=0,0.4 --size=1.6x0.5 --headroom=2.2   # what the design is for: a box people are in (unplace)
+python -m bower.table want work/seat shady shade bench --by=y10 --least=0.5   # what it is for, as a figure a measure gives (unwant)
+python -m bower.table block work/screen wall --at=0,0.75 --size=7x0.3 --height=4   # a neighbour that is not ours: a wall, a building (unblock)
+python -m bower.table try work/grove 2 3 4                  # what would these offered moves do? made on a scratch copy, reported, thrown away (or quoted commands)
 python -m bower.table take work/grove 3                     # take the third move the checks offered at the last look (several numbers, or --check=<check id> for all of one check's; --keep)
 python -m bower.table back work/grove                       # take the last change back, whoever made it
 python -m bower.table phase work/grove y10 10 "Year 10"     # and the moves for a trained tree: see Trees trained along the timber
@@ -624,15 +627,44 @@ alone shades; nothing of leaves, which the plant library cannot give).
 `"blocks": [{"id", "at", "size", "turned", "height_m", "base_m", "note"}]` in
 `structure.json`. `site.blocks` (bower/blocks.py) says no where timber, a cable or a stem
 passes through one, and gives the nearest the structure comes to each as a measure; the
-sketch draws them pale, named and never painted. There is no move for one yet (put it in
-the file by hand), and the sun's voice does not yet read them.
+sketch draws them pale, named and never painted. `block` puts one (`unblock` takes it
+away); it is never in a module, never travels, and `freeze` keeps it. The sun's voice does
+not yet read them.
+
+**What it is for, as a figure: a want.** A want names a figure some measure already gives,
+what it is a figure of, a year, and a least or a most (`want`; held as `"wants": [{"id",
+"what", "of", "by", "least", "most", "note"}]`): `cover` of a cable by a year, `sun` or
+`shade` of a place, `glue-lines` of the structure, `moves` and `hums` in a year and bound,
+`largest-piece`, `clear-height` of a place, `apart` from a neighbour, `hold-down` of a foot,
+`flowerless-months`. `wants.held` (bower/wants.py) judges each only from the measure's
+figures, never its words, and is printed first in a look under "What it is for". Its
+answers keep the measure's own limits: a floor (the timber alone shades 28% of the
+afternoon; leaves add an amount nobody knows) can say no to a most and never fine to a
+least, so a want of shade answers "not ruled out"; a sieve's figure can say no and never
+fine; a band that straddles the wanted figure is unknown and says both ends. A want of
+something that is not there is refused in words. A want resting on a voice goes from
+unknown to its answer when the voice's answer arrives, without another move.
+
+**Trying before making.** `try <folder> <n> [<n> ...]` (or quoted commands) makes the moves
+on a scratch copy, looks, prints what would change in what the checks say and then the
+measures that would move, before and after, and throws the copy away: the folder is the
+same to the byte and the numbers of the last look stay good. On the seat, trying all seven
+offered turns at once: glue lines 1027 to 453 and the want of at most 600 held; four
+meetings and two stems saying no; first frequency of the timber from 3.9 to 2.6 Hz. A try
+is not guarded: it is asked in order to weigh.
+
+**What the table does not read, it keeps.** A top-level kind in `structure.json` that this
+code has no reader for, or a key on a line or a cable it has no field for, is carried
+through every move and `back` unchanged and in its place, and `file.sound` says of each
+that it is kept and that no check has seen it. Kinds are often put in by hand before they
+have moves; a move must never drop them.
 
 **Starting from nothing.** `new` makes a table with a site, flat ground and nothing on it.
 The first line has no other to be like, so `draw` then needs `--section=` and `--word=`,
 and the section's facing is given by `--depth-towards=` (a point, `up` or `middle`); left
 out, the depth lies in the plane of the curve with its depth+ face on the inside of the
-bend. Beds, views and modules have moves of their own (`bed`, `view`, `module`); there is
-no `unmodule` yet. Known gap: the first line drawn has no middle to face towards, so its
+bend. Beds, views and modules have moves of their own (`bed`, `view`, `module`,
+`unmodule`). Known gap: the first line drawn has no middle to face towards, so its
 move's line can say "away" where `parts` later says "towards".
 
 **Waiting for a voice.** At the command line `look`, `take` and every move wait two seconds
