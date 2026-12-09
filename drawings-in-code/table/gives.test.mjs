@@ -63,6 +63,10 @@ test('gives: the willows\' calendar is one measure about the whole planting, wit
   assert.ok(n.text.includes(`Nothing is in flower ${during(none)}.`), n.text);
   assert.match(n.text, /leaf months are guesses/);
   assert.ok(Array.isArray(n.figures.months_nothing_in_leaf), 'no evergreen: the months with nothing in leaf are named');
+  assert.deepEqual(n.figures.months_in_flower, fm);
+  assert.deepEqual(n.figures.months_flower_not_known, []);
+  assert.equal(n.figures.leaf_months_guessed, true);
+  assert.deepEqual([...n.figures.months_nothing_in_leaf, ...n.figures.months_leaf_not_known].every((m) => n.figures.leaf[m - 1] !== 'L'), true);
   assert.equal(n.rows.length, 3);
   assert.equal(n.rows[0].trim(), 'J F M A M J J A S O N D');
   assert.ok(n.more.some((m) => /does not change with the years/.test(m)));
@@ -82,6 +86,10 @@ test('gives: a kind whose flowering months the library lacks is named as not kno
   // the months salix-alba does not flower in are now '?', not '.': alder might flower then
   assert.deepEqual(n.figures.months_nothing_in_flower, []);
   assert.ok(n.figures.flower.includes('?'));
+  // a want reads the months not known apart from the months with nothing: here every month the willow is out of flower
+  const fm = taxon('salix-alba').flowering.monthsUK.value;
+  assert.deepEqual(n.figures.months_flower_not_known, [...Array(12).keys()].map((i) => i + 1).filter((m) => !fm.includes(m)));
+  assert.deepEqual(n.figures.months_in_flower, fm);
 });
 
 test('gives: with an evergreen in the planting, every month is in leaf (the RHS) and no month is named as bare', () => {
@@ -90,7 +98,8 @@ test('gives: with an evergreen in the planting, every month is in leaf (the RHS)
   const out = run(folderWith(asTaxon(ever, ['PL.B'])));
   const [n] = noteOf(out, CALENDAR);
   assert.equal(n.figures.leaf, 'LLLLLLLLLLLL');
-  assert.equal(n.figures.months_nothing_in_leaf, undefined);
+  assert.deepEqual(n.figures.months_nothing_in_leaf, []);
+  assert.deepEqual(n.figures.months_leaf_not_known, []);
 });
 
 test('gives: wildlife is unknown about the planting, naming what the library lacks, and lifts no loose phrase into an answer', () => {

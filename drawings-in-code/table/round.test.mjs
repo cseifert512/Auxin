@@ -82,7 +82,7 @@ const climbing = () => ({
   phases: [{ id: 'y0', year: 0 }, { id: 'y2', year: 2 }, { id: 'y5', year: 5 }],
   beds: [{ id: 'E', at_m: [0, 0, 0] }],
   cables: [
-    { id: 'c1', diameter_mm: 4, surface: 'smooth', points_m: [[0, 0, 1], [0, 0, 2], [0, 0, 3]] },
+    { id: 'c1', diameter_mm: 4, surface: 'smooth', points_m: [[0, 0, 0.5], [0, 0, 1.75], [0, 0, 3]] },
     { id: 'c2', diameter_mm: 4, surface: 'smooth', points_m: [[0, 0.5, 3], [0, 0.5, 4], [0, 0.5, 6]] },
   ],
   plants: [{ id: 'P', taxon: 'lonicera-periclymenum-graham-thomas', bed: 'E', climbs: ['c1', 'c2'] }],
@@ -96,9 +96,9 @@ test('cover: the route in stretches, the air from the bed and between cables eac
   assert.equal(n.says, 'fine');
   assert.equal(n.measure, true);
   assert.deepEqual(n.figures.route.map((s) => s.on), [null, 'c1', null, 'c2']);
-  assert.deepEqual(n.figures.route.map((s) => [s.from_m, s.to_m]), [[0, 1], [0, 2], [0, 0.5], [0, 3]]);
+  assert.deepEqual(n.figures.route.map((s) => [s.from_m, s.to_m]), [[0, 0.5], [0, 2.5], [0, 0.5], [0, 3]]);
   assert.equal(n.figures.route_m, 6.5);
-  assert.match(n.text, /1\.0 m from the bed to the first thing it climbs and 0\.5 m from one support to the next is through the air/);
+  assert.match(n.text, /0\.5 m from the bed to the first thing it climbs and 0\.5 m from one support to the next is through the air/);
   assert.deepEqual(Object.keys(n.figures.by_phase), ['y0', 'y2', 'y5']);
   for (const b of Object.values(n.figures.by_phase)) assert.ok(b.slow_m <= b.fast_m && b.fast_m <= n.figures.route_m);
 });
@@ -140,11 +140,11 @@ test('sun.place: hours at the middle of each place, the open one getting every h
   assert.deepEqual(check.places, { fine: 2, costs: 0, no: 0, unknown: 0 });
   const seat = out.notes.find((n) => n.check === PLACE && n.about[0] === 'SEAT');
   const open = out.notes.find((n) => n.check === PLACE && n.about[0] === 'OPEN');
-  assert.equal(open.figures.midsummer_h, open.figures.midsummer_possible_h);
+  assert.equal(open.figures.hours_midsummer, open.figures.possible_hours_midsummer);
   assert.equal(open.figures.afternoon_shaded_share, 0);
-  assert.ok(seat.figures.midsummer_h < open.figures.midsummer_h, 'the beam to the south takes sun from the seat');
+  assert.ok(seat.figures.hours_midsummer < open.figures.hours_midsummer, 'the beam to the south takes sun from the seat');
   assert.ok(seat.figures.afternoon_shaded_share > 0);
-  assert.ok(seat.figures.equinox_h.March <= open.figures.equinox_h.March);
+  assert.ok(seat.figures.hours_march <= open.figures.hours_march);
   assert.equal(seat.figures.sit_m, SITTING_M.value);
   assert.ok(seat.rests_on.some((f) => f.id === 'SEAT.sit_m' && f.status === 'guess'));
   assert.match(seat.text, /Leaves are not counted, because the plant library gives no crown, so the shade by year 5 is not known/);
@@ -158,4 +158,44 @@ test('sun.place: a structure with no places key has no place check; one with no 
   const n = nowhere.notes.find((x) => x.check === PLACE);
   assert.equal(n.says, 'unknown');
   assert.equal(nowhere.checks.find((c) => c.id === PLACE).places.unknown, 1);
+});
+
+test('cover stops a climber at air wider than the library says its shoot stands out unsupported, as the simulator refuses it', async () => {
+  const s = climbing();
+  s.beds[0].at_m = [0, -1.5, 0.5]; // 1.5 m from the start of c1
+  const out = await plantsSpeak(folderOf(s));
+  const n = out.notes.find((x) => x.check === COVER);
+  const reach = json(join(LIBRARY, 'species', 'lonicera-periclymenum-graham-thomas', 'model.json')).params['mechanics.searcherReachM'];
+  assert.ok(n.figures.route[0].to_m > reach.value);
+  assert.equal(n.figures.stops_at_m, 0);
+  for (const b of Object.values(n.figures.by_phase)) assert.deepEqual(b, { slow_m: 0, fast_m: 0 });
+  assert.match(n.text, new RegExp(`The library gives ${reach.value} m .* as the farthest a shoot of it stands out unsupported, and the air from its bed is 1\.5 m`));
+  assert.ok(n.rests_on.some((f) => f.id.endsWith('mechanics.searcherReachM')));
+});
+
+test('sun.place by phase: only the timber there that year shades the place; with no lines coming and going there is no by_phase', needs, async () => {
+  const s = { ...sited([{ id: 'SEAT', at: [0, 0] }]), phases: [{ id: 'y0', year: 0 }, { id: 'y5', year: 5 }, { id: 'y10', year: 10 }], lines: { B: { phases: { from: null, until: 'y5' } } } };
+  const out = await sunSpeak(folderOf(s, beam));
+  const f = out.notes.find((n) => n.check === PLACE).figures;
+  assert.ok(f.by_phase.y0.afternoon_shaded_share > 0, 'the beam is there at planting');
+  assert.equal(f.by_phase.y5.afternoon_shaded_share, 0, 'taken away at the start of y5');
+  assert.equal(f.by_phase.y10.hours_midsummer, f.possible_hours_midsummer);
+  assert.equal(f.afternoon_shaded_share, f.by_phase.y0.afternoon_shaded_share, 'the plain figure counts every line drawn');
+  delete s.lines;
+  const plain = (await sunSpeak(folderOf(s, beam))).notes.find((n) => n.check === PLACE).figures;
+  assert.equal(plain.by_phase, undefined);
+});
+
+test('sun.place: a neighbour shades in every year; a 4 m wall due south takes the March noon sun, one due north does not', needs, async () => {
+  const wall = (y) => ({ id: 'WALL', at: [0, y], size: [6, 0.3], turned: 0, height_m: 4, base_m: 0, note: '' });
+  const at = (blocks) => sunSpeak(folderOf({ ...sited([{ id: 'SEAT', at: [0, 0] }]), blocks }, []));
+  const open = (await at([])).notes.find((n) => n.check === PLACE).figures;
+  const south = (await at([wall(-0.6)])).notes.find((n) => n.check === PLACE);
+  const north = (await at([wall(0.6)])).notes.find((n) => n.check === PLACE).figures;
+  assert.ok(south.figures.hours_march < open.hours_march - 1, 'shaded through the middle of a March day');
+  assert.equal(north.hours_march, open.hours_march, 'a wall to the north takes no March sun');
+  assert.ok(south.figures.afternoon_shaded_by_blocks > 0);
+  assert.equal(south.figures.afternoon_shaded_by_timber, 0);
+  assert.deepEqual(south.figures.blocks_counted, ['WALL']);
+  assert.match(south.text, /the neighbours shade \d+% of a midsummer afternoon \(noon to six by the sun\), the timber 0% more/);
 });

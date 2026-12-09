@@ -243,6 +243,7 @@ function bowerFor(lib, timber, structure, things, beds) {
     });
   }
   const rootStations = [...beds.values()].map((b) => ({ id: b.id, position: vec(b.at_m) }));
+  if (!nodes.size) for (const st of rootStations) nodes.set(`${st.id}.station`, { id: `${st.id}.station`, position: st.position }); // the light model finds the middle of the structure from its nodes
   return { bower: { members, supports, graph: { nodes, edges }, rootStations }, unsized };
 }
 
@@ -253,12 +254,94 @@ export function placesOf(structure) {
   return (Array.isArray(structure.places) ? structure.places : []).filter((p) => p && typeof p.id === 'string');
 }
 
+// --- what is there in a year: timber that comes and goes, and neighbours that are always there ----
+
+/** The structure's phases, by id: { id, year }. */
+export function phasesOf(structure) {
+  return (Array.isArray(structure.phases) ? structure.phases : []).filter((p) => p && typeof p.id === 'string' && Number.isInteger(p.year));
+}
+
 /**
- * The sun at the middle of each place, at sitting height, from the library's light geometry with every timber line
- * and cable in the way and nothing else: the hours of direct sun on a clear day at midsummer and in the months of the
- * equinoxes, and the share of a midsummer afternoon (noon to six by the sun) the timber shades. A measure for each.
- * The afternoon reads the library's own sky map of the point (LightGeometry's mask, the one its hours are summed
- * from) against its own sun path; sun.test.mjs fails if the whole day read so differs from the library's hours.
+ * Whether a timber line is there in a year: from the start of its `from` phase until the start of its `until` phase
+ * (lines.<id>.phases, bower/structure.py `present`); a line with no entry is there always. Null year: every line.
+ */
+export function lineThere(structure, id, year) {
+  if (year === null) return true;
+  const stay = structure.lines?.[id]?.phases;
+  if (!stay) return true;
+  const years = new Map(phasesOf(structure).map((p) => [p.id, p.year]));
+  const from = stay.from == null ? null : years.get(stay.from);
+  const until = stay.until == null ? null : years.get(stay.until);
+  return (from == null || from <= year) && (until == null || year < until);
+}
+
+/** Whether any line comes or goes by phase. */
+export const linesComeAndGo = (structure) => phasesOf(structure).length > 0 && Object.values(structure.lines ?? {}).some((l) => l?.phases && (l.phases.from != null || l.phases.until != null));
+
+/**
+ * The neighbours (structure.json `blocks`: solids that are not ours, a wall, a building) as the light model takes a
+ * building: its footprint, solid from the ground to its top. Each block's corners by the rule of bower/blocks.py box.
+ * A block raised off the ground (`base_m`) is taken solid down to it: the light model has no other kind.
+ */
+export function blocksOf(structure) {
+  const level = isNum(structure.site?.ground?.level_m) ? structure.site.ground.level_m : 0;
+  const out = [];
+  const said = [];
+  for (const b of Array.isArray(structure.blocks) ? structure.blocks : []) {
+    if (!b || typeof b.id !== 'string') continue;
+    const ok = Array.isArray(b.at) && isNum(b.at[0]) && isNum(b.at[1]) && Array.isArray(b.size) && isNum(b.size[0]) && isNum(b.size[1]) && b.size[0] > 0 && b.size[1] > 0 && isNum(b.height_m) && level + b.height_m > 0;
+    if (!ok) {
+      said.push(`The neighbour ${b.id} has no place, size or height the light model can take, so its shade is not counted.`);
+      continue;
+    }
+    const turn = ((isNum(b.turned) ? b.turned : 0) * Math.PI) / 180;
+    const [c, sn] = [Math.cos(turn), Math.sin(turn)];
+    const [w, d] = [b.size[0] / 2, b.size[1] / 2];
+    const footprint = [[-w, -d], [w, -d], [w, d], [-w, d]].map(([u, v]) => [b.at[0] + c * u - sn * v, b.at[1] + sn * u + c * v]);
+    out.push({ id: b.id, kind: 'building', footprint, heightM: level + b.height_m });
+    if (isNum(b.base_m) && b.base_m > 0) said.push(`The neighbour ${b.id} stands ${b.base_m} m off the ground; the light model takes it solid down to the ground, so it may shade more than it does.`);
+  }
+  return { obstructions: out, said };
+}
+
+/** A copy of the drawing's timber with only the lines there in a year. */
+const timberIn = (structure, timber, year) => ({ ...timber, members: (timber.members ?? []).filter((l) => lineThere(structure, l.id, year)) });
+
+/**
+ * The library's direct sun at a point of a light geometry over one month's sun path, between two solar hours: the
+ * hours of sun and the share of that time shaded. Read from the library's own sky map of the point (LightGeometry's
+ * mask, the one its hours are summed from) and its own sun path; null where the whole day read so differs from the
+ * library's own hours (no leaves are counted, so the two must agree).
+ */
+function sunBetween(light, g, i, month, [a, b]) {
+  const path = light.sunPath(g.site, light.MID_MONTH_DOY[month]); // the library's own steps, its default (exposure.ts reads each month so)
+  const mask = g.mask(i);
+  const cells = g.sunCell[month];
+  const hrs = g.sunHours[month];
+  if (!mask || !cells || cells.length !== path.length) return null;
+  let all = 0;
+  let shaded = 0;
+  let day = 0;
+  path.forEach((sp, k) => {
+    day += (1 - mask[cells[k]] / 255) * hrs[k];
+    if (sp.hour < a || sp.hour >= b) return;
+    all += hrs[k];
+    shaded += (mask[cells[k]] / 255) * hrs[k];
+  });
+  if (!(all > 0) || Math.abs(day - g.light(i).hours[month]) >= 1e-3) return null;
+  return shaded / all;
+}
+
+/**
+ * The sun at the middle of each place, at sitting height, from the library's light geometry: the hours of direct sun
+ * on a clear day at midsummer and in the months of the equinoxes, and the share of a midsummer afternoon (noon to six
+ * by the sun) shaded, said apart for the neighbours (blocks) and the timber. Counted with every line drawn, and, where
+ * lines come and go by phase, for each phase with the timber there that year; neighbours in every year. A measure.
+ *
+ * figures: at, sit_m, possible_hours_midsummer, then (for every line drawn, and in by_phase.<phase id> for each phase
+ * where lines come and go) hours_midsummer, hours_march, hours_september, afternoon_shaded_share,
+ * afternoon_shaded_by_blocks, afternoon_shaded_by_timber (the share the timber shades beyond the blocks); and
+ * leaves_counted: false, blocks_counted: the ids of the blocks counted.
  */
 export function sayPlaces({ places, structure, timber, light, latitude, bearingDeg, placeFigures, north }) {
   const notes = [];
@@ -276,53 +359,68 @@ export function sayPlaces({ places, structure, timber, light, latitude, bearingD
   const sitOf = (pl) => (isNum(pl.sit_m) ? { value: pl.sit_m, unit: 'm', status: 'given', source: `${pl.id}.sit_m` } : SITTING_M);
   // a place's middle as a station: the library reads a station its own height above the point it is given
   const stations = new Map(ok.map((pl) => [`place:${pl.id}`, { id: `place:${pl.id}`, at_m: [pl.at[0], pl.at[1], ground + sitOf(pl).value - M.stationHeightM.value] }]));
-  const { bower, unsized } = bowerFor(light, timber, structure, new Map(), stations);
-  const g = new light.LightGeometry(bower, { latitudeDeg: latitude, longitudeDeg: 0, bearingDeg, obstructions: [], name: 'the table', assumed: false, basis: 'structure.json' });
+  const blocks = blocksOf(structure);
+  const geometries = new Map(); // which lines and whether the blocks -> { g, unsized }
+  const geometryOf = (year, withTimber, withBlocks) => {
+    const t = withTimber ? timberIn(structure, timber, year) : { ...timber, members: [] };
+    const key = `${t.members.map((l) => l.id).join('|')}#${withTimber && (structure.cables ?? []).length ? 'c' : ''}#${withBlocks ? 'b' : ''}`;
+    if (!geometries.has(key)) {
+      const { bower, unsized } = bowerFor(light, t, withTimber ? structure : { ...structure, cables: [] }, new Map(), stations);
+      geometries.set(key, { g: new light.LightGeometry(bower, { latitudeDeg: latitude, longitudeDeg: 0, bearingDeg, obstructions: withBlocks ? blocks.obstructions : [], name: 'the table', assumed: false, basis: 'structure.json' }), unsized });
+    }
+    return geometries.get(key);
+  };
   const summer = light.midsummerMonth(latitude);
   const [march, september] = [MONTHS.indexOf('March'), MONTHS.indexOf('September')];
-  const path = light.sunPath(g.site, light.MID_MONTH_DOY[summer]); // the library's own steps, its default (exposure.ts reads each month so)
+  const byYear = linesComeAndGo(structure);
+  const phases = phasesOf(structure);
+  const hasBlocks = blocks.obstructions.length > 0;
+  /** One place's figures with the timber there in a year (null: every line drawn). */
+  const read = (pl, year) => {
+    const { g } = geometryOf(year, true, true);
+    const i = g.byStation.get(`place:${pl.id}`);
+    const l = g.light(i);
+    const all = sunBetween(light, g, i, summer, AFTERNOON);
+    let byBlocks = 0;
+    if (hasBlocks) {
+      const b = geometryOf(year, false, true).g;
+      byBlocks = sunBetween(light, b, b.byStation.get(`place:${pl.id}`), summer, AFTERNOON);
+    }
+    return {
+      hours_midsummer: r1(l.hours[summer]),
+      hours_march: r1(l.hours[march]),
+      hours_september: r1(l.hours[september]),
+      afternoon_shaded_share: all === null ? null : r3(all),
+      afternoon_shaded_by_blocks: byBlocks === null || all === null ? null : r3(byBlocks),
+      afternoon_shaded_by_timber: byBlocks === null || all === null ? null : r3(Math.max(0, all - byBlocks)),
+    };
+  };
+  const { g: g0, unsized } = geometryOf(null, true, true);
   const more = [
     `Direct sun on a clear day, as the library's light model gives it (light/exposure.ts), at ${list(ok.map((pl) => pl.id))}: the middle of each place, ${SITTING_M.value} m above the ground unless the place says its own height (sit_m). ${SITTING_M.value} m is ours, a guess at a seated adult's head.`,
     `Midsummer is the middle of ${MONTHS[summer]}; the equinoxes are read in the middle of ${MONTHS[march]} and of ${MONTHS[september]}, the library's days nearest them, each a few days before.`,
-    `In the way: every timber line in centrelines.json and every cable, as the light model sees them (each a strip as wide as a round bar of its girth). Nothing in leaf is counted, at any time of year: the plant library gives no crown for a plant, so how much the leaves shade a place by year 5, or any year, is not known. Nothing off the structure is known to it: a wall, a neighbour, a tree beside it shade nothing here.`,
+    `In the way: every timber line in centrelines.json and every cable, as the light model sees them (each a strip as wide as a round bar of its girth)${byYear ? ', and, phase by phase, only the lines there that year (lines.<id>.phases)' : ''}${hasBlocks ? `; and the neighbours ${list(blocks.obstructions.map((b) => b.id))} (structure.json blocks), solid, in every year` : ''}. Nothing in leaf is counted, at any time of year: the plant library gives no crown for a plant, so how much the leaves shade a place by year 5, or any year, is not known.${hasBlocks ? ' Nothing off the structure is known to it but the blocks drawn.' : ' Nothing off the structure is known to it: a wall, a neighbour, a tree beside it shade nothing here.'}`,
     `The site at latitude ${latitude} degrees, the ground flat at ${ground} m.${north === null ? " The drawing's +Y is taken as true north." : ` True north lies ${north} degrees clockwise from the drawing's +Y.`}`,
+    ...blocks.said,
   ];
   if (unsized.length) more.push(`${list(unsized)} ${unsized.length === 1 ? 'has' : 'have'} no section in the drawing and ${unsized.length === 1 ? 'is' : 'are'} not counted as in the way.`);
+  const shadeWords = (f) => {
+    if (f.afternoon_shaded_share === null) return 'how much of a midsummer afternoon is shaded could not be read';
+    if (!hasBlocks) return `the timber alone shades ${pct(f.afternoon_shaded_share)} of a midsummer afternoon (noon to six by the sun)`;
+    return `the neighbours shade ${pct(f.afternoon_shaded_by_blocks)} of a midsummer afternoon (noon to six by the sun), the timber ${pct(f.afternoon_shaded_by_timber)} more`;
+  };
   for (const pl of ok) {
-    const i = g.byStation.get(`place:${pl.id}`);
-    const l = g.light(i);
-    const mask = g.mask(i);
-    const cells = g.sunCell[summer];
-    const hrs = g.sunHours[summer];
-    // the afternoon from the library's sky map and sun path; read only where the whole day read the same way gives
-    // the library's own hours (no leaves are counted, so the two must agree), else not read
-    let afternoon = null;
-    if (mask && cells && cells.length === path.length) {
-      let all = 0;
-      let shaded = 0;
-      let day = 0;
-      path.forEach((sp, k) => {
-        day += (1 - mask[cells[k]] / 255) * hrs[k];
-        if (sp.hour < AFTERNOON[0] || sp.hour >= AFTERNOON[1]) return;
-        all += hrs[k];
-        shaded += (mask[cells[k]] / 255) * hrs[k];
-      });
-      if (all > 0 && Math.abs(day - l.hours[summer]) < 1e-3) afternoon = shaded / all;
+    const f = read(pl, null);
+    const figures = { at: pl.at, sit_m: sitOf(pl).value, possible_hours_midsummer: r1(g0.possibleHours[summer]), ...f, leaves_counted: false, blocks_counted: blocks.obstructions.map((b) => b.id) };
+    const said = [`${pl.id}: ${f.hours_midsummer} h of direct sun on a clear midsummer day (of ${figures.possible_hours_midsummer} h from sunrise to sunset), ${f.hours_march} h in mid-${MONTHS[march]} and ${f.hours_september} h in mid-${MONTHS[september]}, with nothing in leaf and every line drawn; ${shadeWords(f)}.`];
+    if (byYear) {
+      figures.by_phase = Object.fromEntries(phases.map((p) => [p.id, read(pl, p.year)]));
+      said.push(`By phase, with the timber there that year: ${phases.map((p) => { const b = figures.by_phase[p.id]; return `${p.id} ${b.hours_midsummer} h at midsummer, ${b.afternoon_shaded_share === null ? 'afternoon not read' : `${pct(b.afternoon_shaded_share)} of the afternoon shaded`}`; }).join('; ')}.`);
     }
-    const figures = {
-      at: pl.at,
-      sit_m: sitOf(pl).value,
-      midsummer_h: r1(l.hours[summer]),
-      midsummer_possible_h: r1(g.possibleHours[summer]),
-      equinox_h: { [MONTHS[march]]: r1(l.hours[march]), [MONTHS[september]]: r1(l.hours[september]) },
-      afternoon_shaded_share: afternoon === null ? null : r3(afternoon),
-      leaves_counted: false,
-      off_structure_counted: false,
-    };
-    const text = `${pl.id}: ${r1(l.hours[summer])} h of direct sun on a clear midsummer day (of ${r1(g.possibleHours[summer])} h from sunrise to sunset), ${r1(l.hours[march])} h in mid-${MONTHS[march]} and ${r1(l.hours[september])} h in mid-${MONTHS[september]}, with nothing in leaf; ${afternoon === null ? 'how much of a midsummer afternoon the timber shades could not be read' : `the timber alone shades ${pct(afternoon)} of a midsummer afternoon (noon to six by the sun)`}. Leaves are not counted, because the plant library gives no crown, so the shade by year 5 is not known; nothing off the structure (a wall, a neighbour) is known to it.`;
+    said.push(`Leaves are not counted, because the plant library gives no crown, so the shade by year 5 is not known; ${hasBlocks ? 'nothing off the structure is known to it but the neighbours drawn' : 'nothing off the structure (a wall, a neighbour) is known to it'}.`);
     const sit = sitOf(pl);
     const restsOn = [...placeFigures, { id: `${pl.id}.sit_m`, value: sit.value, unit: 'm', status: sit.status, read: false, source: sit.source }];
-    notes.push({ check: PLACE, about: [pl.id], says: 'fine', measure: true, text, more, figures, rests_on: restsOn, moves: [] });
+    notes.push({ check: PLACE, about: [pl.id], says: 'fine', measure: true, text: said.join(' '), more, figures, rests_on: restsOn, moves: [] });
     counts.fine += 1;
   }
   return { notes, counts };
@@ -456,8 +554,11 @@ export async function speak(folder, { light = null, library = null, every = READ
     asked.push({ plant, given, bed: bedOk ? bed : null, bedMissing: bedOk ? null : bed ? `its bed "${bed.id}" has no place` : `its bed "${plant.bed}" is not in the structure` });
   }
 
-  const { bower, unsized } = bowerFor(light, timber, structure, things, beds);
-  const g = new light.LightGeometry(bower, { latitudeDeg: latitude, longitudeDeg: 0, bearingDeg, obstructions: [], name: 'the table', assumed: false, basis: 'structure.json' });
+  // the light of the year it is planted: the lines there at its first phase, and the neighbours (blocks)
+  const blocks = blocksOf(structure);
+  const plantYear = phasesOf(structure).length ? Math.min(...phasesOf(structure).map((p) => p.year)) : null;
+  const { bower, unsized } = bowerFor(light, timberIn(structure, timber, plantYear), structure, things, beds);
+  const g = new light.LightGeometry(bower, { latitudeDeg: latitude, longitudeDeg: 0, bearingDeg, obstructions: blocks.obstructions, name: 'the table', assumed: false, basis: 'structure.json' });
   const summer = light.midsummerMonth(latitude);
   const readAt = (i) => g.light(i); // no foliage: nothing has grown at the table
   const lightOf = new Map(); // thing id -> per place {hours, share}
@@ -484,10 +585,12 @@ export async function speak(folder, { light = null, library = null, every = READ
     `In the way: every timber line as drawn in centrelines.json${bower.supports.length ? ' and every cable' : ''}, each taken by the light model as the strip it presents on average, and the line a plant lies on as its own face. Not in the way: the leaves of other plants, because nothing has grown at the table (the library would shade by the leaf other plants carried the season before, its leaf in the way taken as ${M.leafProjection.value} of its area, a provisional assumption, so a guess), and the trained stems themselves. So this is the light of the bare structure, the most a plant will get: once anything is in leaf it gets less. It is true of the year of planting, and nothing is said here of later years.`,
     said('Light along what a plant grows on is read this far off it, where its leaves are taken to be', M.standOffM),
     said('Light at a bed is read this far above it', M.stationHeightM),
-    `The site at latitude ${latitude} degrees, the ground flat, nothing beside the structure casting shade.${north === null ? ' The drawing\'s +Y is taken as true north, as structure.json\'s axes say.' : ` True north lies ${north} degrees clockwise from the drawing's +Y (site.north_deg), so +Y points to compass bearing ${bearingDeg}.`}`,
+    `The site at latitude ${latitude} degrees, the ground flat, ${blocks.obstructions.length ? 'nothing beside the structure casting shade but the neighbours drawn' : 'nothing beside the structure casting shade'}.${north === null ? ' The drawing\'s +Y is taken as true north, as structure.json\'s axes say.' : ` True north lies ${north} degrees clockwise from the drawing's +Y (site.north_deg), so +Y points to compass bearing ${bearingDeg}.`}`,
     said('Where a share of light is given, it mixes light from the whole sky with the sun\'s beam; the share from the sky is taken as', M.diffuseShare),
     `Sampled: light is read every ${every} m along each thing a plant grows on (finer than the library's own reading of a route), the sun's path, the days and the sky as the library samples them (exposure.ts: the sun's path on the 15th of each month). Nothing was coarsened.`,
   ];
+  if (blocks.obstructions.length) commonMore.push(`The neighbours ${list(blocks.obstructions.map((b) => b.id))} (structure.json blocks) are counted as solid, shading everything behind them.`, ...blocks.said);
+  if (linesComeAndGo(structure)) commonMore.push(`Only the timber there in the year of planting is counted (lines.<id>.phases): ${list((timber.members ?? []).filter((l) => !lineThere(structure, l.id, plantYear)).map((l) => l.id)) || 'every line is'}${(timber.members ?? []).some((l) => !lineThere(structure, l.id, plantYear)) ? ' not there then' : ''}.`);
   if (Array.isArray(site.nearby) && site.nearby.length) commonMore.push(`The site names ${site.nearby.length} thing${site.nearby.length === 1 ? '' : 's'} nearby; none is read here, so whatever shade ${site.nearby.length === 1 ? 'it casts' : 'they cast'} is not counted.`);
   if (unsized.length) commonMore.push(`${list(unsized)} ${unsized.length === 1 ? 'has' : 'have'} no section in the drawing and ${unsized.length === 1 ? 'is' : 'are'} not counted as in the way.`);
 

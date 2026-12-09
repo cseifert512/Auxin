@@ -545,7 +545,30 @@ function coverOne(lib, t, route, phases) {
   }
   const slowModel = lib.atBandEnd(t.model, 'low');
   const fastModel = lib.atBandEnd(t.model, 'high');
-  const got = (model, n) => r3(Math.min(R, lengthAfter(model, n)));
+  // a stretch through the air longer than the library says a shoot of this plant stands out unsupported
+  // (mechanics.searcherReachM, its own figure): by the library's figures the stem does not get across, and the
+  // simulator refuses a lead longer than it (sim/planting.ts checkLeads). Where it gives none, crossing is not known.
+  const reach = t.model.params['mechanics.searcherReachM'];
+  const reachM = reach && typeof reach.value === 'number' ? reach.value : null;
+  let stop = R;
+  const restsReach = [];
+  if (airs.length) {
+    if (reachM === null) said.push(`The plant library gives no figure for how far a shoot of ${label} stands out unsupported (mechanics.searcherReachM), so whether it crosses the air is not known: the rows take it that it does.`);
+    else {
+      restsReach.push(theirFigure(`${t.id}.model.mechanics.searcherReachM`, reach));
+      let at = 0;
+      for (const x of stretches) {
+        if (x.on === null && x.to_m > reachM) {
+          stop = at;
+          said.push(`The library gives ${reachM} m (${IN_WORDS[reach.status]}) as the farthest a shoot of it stands out unsupported, and the air ${at === 0 ? 'from its bed' : `${m(at)} along the route`} is ${m(x.to_m)}: by those figures it does not get across, so the rows stop there, ${stop === 0 ? 'at its bed' : `${m(stop)} along`}. The simulator refuses to grow it so.`);
+          figures.stops_at_m = r3(stop);
+          break;
+        }
+        at += x.on === null ? x.to_m : Math.abs(x.to_m - x.from_m);
+      }
+    }
+  }
+  const got = (model, n) => r3(Math.min(stop, R, lengthAfter(model, n)));
   for (const p of phases) figures.by_phase[p.id] = { slow_m: got(slowModel, p.year), fast_m: got(fastModel, p.year) };
   const rows = phases.map((p) => {
     const b = figures.by_phase[p.id];
@@ -555,12 +578,13 @@ function coverOne(lib, t, route, phases) {
   if (rows.length) said.push(`By phase, slow end to fast end of a year's growth: ${rows.join('; ')}.`);
   else said.push('The structure gives no phases to measure by.');
   if (leader.range === undefined || leader.range === null) said.push('The library gives one figure for a year\'s growth and no range, so the slow and fast ends are the same.');
-  said.push('A stem is taken to grow along the route as fast as its leader extends, the air stretches too; nothing is taken off for shade, for the turns round its support, or for a stem that will not cross the air, so these are the furthest the figures allow.');
+  said.push('A stem is taken to grow along the route as fast as its leader extends, the air stretches too; nothing is taken off for shade or for the turns round its support, so these are the furthest the figures allow.');
   const stem = t.model.params['architecture.maxStemLengthM'];
   if (stem && Array.isArray(stem.value) && stem.value[1] < R) said.push(`Its stems are given as at most ${stem.value[1]} m long, short of the route: they stop there whatever these rows say.`);
   const { rest, guesses } = growthFigures(t);
   if (guesses.length) said.push(`That rests on guesses: ${list(guesses)}.`);
-  return { says: 'fine', measure: true, text: said.join(' '), figures, rests_on: rest, moves: [] };
+  const moves = stop < R ? [{ words: `A bed within ${reachM} m of where it starts to climb, or something to lean on across the air.` }] : [];
+  return { says: 'fine', measure: true, text: said.join(' '), figures, rests_on: [...rest, ...restsReach], moves };
 }
 
 const seasonWords = (n) => (n === 0 ? 'on its nursery cane, the day it is planted' : `in its ${ordinal(n)} growing season`);

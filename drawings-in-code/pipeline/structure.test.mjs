@@ -12,7 +12,7 @@ import { dirname, join, resolve } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { openSimulator } from './bonds.mjs';
-import { leadFreeM, leadsOf, pointAlong, simulatorInputs } from './structure.mjs';
+import { leadFreeM, leadsOf, plantingOf, pointAlong, simulatorInputs } from './structure.mjs';
 import { speak } from '../table/plants.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -174,4 +174,41 @@ test('after join runs that give no stems, a stool\'s stems share the plant\'s th
   const n = out.notes.find((x) => x.check === 'living.thick' && x.about.includes('LM.D'));
   assert.match(n.text, /one figure for the plant's 3 stems: the thickest/);
   assert.equal(n.figures.grown.says, 'unknown');
+});
+
+// --- climbers and timber that leaves: no simulator needed ---------------------------------------
+
+const screenRead = () => ({
+  structure: {
+    name: 'screen',
+    beds: [{ id: 'E', at_m: [0, 0, 0] }],
+    cables: [
+      { id: 'c1', diameter_mm: 8, points_m: [[0, 0.5, 0.5], [0, 0.5, 1.5], [0, 0.5, 2.5]] },
+      { id: 'c2', diameter_mm: 8, points_m: [[0, 0.6, 2.5], [0, 0.6, 3.5]] },
+    ],
+    plants: [
+      { id: 'P', taxon: 'lonicera-periclymenum-graham-thomas', bed: 'E', climbs: ['c1', 'c2'] },
+      { id: 'Q', taxon: 'clematis-viticella-etoile-violette', bed: 'E', climbs: ['L1'] },
+      { id: 'R', taxon: 'hedera-helix', bed: 'E', climbs: ['nowhere'] },
+    ],
+    lines: { L1: { phases: { from: null, until: 'y10' } } },
+  },
+  centrelines: { members: [{ id: 'L1', points_m: [[0, 0, 0], [0, 0, 3]] }] },
+});
+
+test('a climber is handed its route: along it where its bed leads on to the first, else led free from the bed to its start', async () => {
+  const leadsOn = await plantingOf(screenRead(), { entryLines: new Map([['E', new Set(['c1', 'L1'])]]) });
+  const by = (r, id) => r.plan.plants.find((p) => p.plantId === id);
+  assert.deepEqual(by(leadsOn, 'P').train, { along: ['cable.c1', 'cable.c2'] });
+  assert.deepEqual(by(leadsOn, 'Q').train, { along: ['L1'] });
+  const not = await plantingOf(screenRead(), { entryLines: new Map([['E', new Set(['L1'])]]) });
+  assert.deepEqual(by(not, 'P').train, { leads: [{ along: ['cable.c1', 'cable.c2'], fromM: 0 }] });
+  assert.ok(not.notes.includes("P's bed E does not lead on to c1: its stem is grown free from the bed to the start of c1, then led along c1, c2"));
+  assert.equal(by(not, 'R').train, undefined);
+  assert.ok(not.notes.some((n) => n.startsWith('R is given nowhere to climb, which the structure has no cable or line called')));
+});
+
+test('timber that is taken out is said: the simulator grows with it there to the end', async () => {
+  const { notes } = await plantingOf(screenRead(), { entryLines: null });
+  assert.ok(notes.includes("L1 is taken out after y10: the simulator's structure stands whole for the whole run, so L1 is there from planting to the end, and nothing is grown as if it had gone"));
 });

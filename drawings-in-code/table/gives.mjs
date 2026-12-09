@@ -230,7 +230,18 @@ export async function speak(folder, { library = null } = {}) {
       text: knowsSomething ? said.join(' ') : 'The library knows neither leaf nor flower for anything in this planting.',
       more,
       rows,
-      figures: { leaf: leafRow.join(''), flower: flowerRow.join(''), months_nothing_in_flower: noFlower, ...(anyEvergreen ? {} : { months_nothing_in_leaf: noLeaf }), not_known: [...new Set([...flowerUnknown, ...leafUnknown].map((k) => k.id))] },
+      // for a want to read: months 1 to 12; a month not known is in neither the "nothing" list nor the "in" list
+      figures: {
+        leaf: leafRow.join(''),
+        flower: flowerRow.join(''),
+        months_in_flower: inFlower,
+        months_nothing_in_flower: noFlower,
+        months_flower_not_known: flowerRow.map((c, i) => (c === '?' ? i + 1 : null)).filter(Boolean),
+        months_nothing_in_leaf: anyEvergreen ? [] : noLeaf,
+        months_leaf_not_known: leafRow.map((c, i) => (c === '?' ? i + 1 : null)).filter(Boolean),
+        leaf_months_guessed: leafGuessed.length > 0,
+        not_known: [...new Set([...flowerUnknown, ...leafUnknown].map((k) => k.id))],
+      },
       rests_on: rests,
     });
   }

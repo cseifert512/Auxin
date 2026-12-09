@@ -303,14 +303,21 @@ export async function plantingOf(read, { plantingYear = PLANTING_YEAR_ASSUMED, h
     const train = useLeads
       ? { leads: leads.map((l) => ({ along: l.along, fromM: l.fromM, ...(l.stems > 1 ? { stems: l.stems } : {}) })), ...(leadFace ? { faceToward: leadFace } : {}), ...(offFaceM > 0 ? { offFaceM } : {}) }
       : { along, ...(faceToward ? { faceToward } : {}), ...(offFaceM > 0 ? { offFaceM } : {}) };
+    const route = own.length ? null : climberRoute(structure, centrelines, p, entry, notes);
     return {
       plantId: p.id,
       taxonId: p.taxon,
       stationId: p.bed,
-      ...(along.length ? { train } : {}),
+      ...(along.length ? { train } : route ? { train: route } : {}),
       ...(typeof length === 'number' && length > 0 ? { stock: { lengthM: length, ...(stockDiameter ? { diameterMm: stockDiameter } : {}) } } : {}),
     };
   });
+  // timber that leaves: the simulator's structure stands whole for the whole run
+  const lineDates = structure.lines && typeof structure.lines === 'object' ? structure.lines : {};
+  for (const [id, l] of Object.entries(lineDates)) {
+    const ph = l?.phases ?? {};
+    if (ph.until || ph.from) notes.push(`${id} ${[ph.from ? `comes in at ${ph.from}` : null, ph.until ? `is taken out after ${ph.until}` : null].filter(Boolean).join(' and ')}: the simulator's structure stands whole for the whole run, so ${id} is there from planting to the end, and nothing is grown as if it had gone`);
+  }
   for (const b of structure.beds ?? []) {
     const size = [b.radius_m ? `${round(b.radius_m * 2, 2)} m across` : null, b.depth_m ? `${b.depth_m} m deep` : null].filter(Boolean);
     if (size.length) notes.push(`${b.id} is ${size.join(' and ')}: the simulator takes where a bed is and not its size, and holds the soil a plant has as unknown`);
@@ -331,6 +338,36 @@ export async function plantingOf(read, { plantingYear = PLANTING_YEAR_ASSUMED, h
     }));
   const plan = { schemaVersion: 1, name: `the plants of ${structure.name}, planted in ${plantingYear} (assumed)`, plants, ...(binds.length ? { binds } : {}) };
   return { plan, notes };
+}
+
+/**
+ * A climber's route (`climbs`: cables and lines of the structure, in the order it climbs them) as the simulator leads a
+ * plant: along them from where its bed meets the structure (`train.along`) where the bed leads on to the first; else
+ * as a lead, its stem grown free from the bed to the end of the first nearer the bed and led on from there
+ * (`train.leads`, the library's own measure of the free stretch). Null, with a note, where the route names nothing the
+ * structure has. Without it the simulator grows a climber up whatever its bed leads on to, whatever the design gives it.
+ */
+export function climberRoute(structure, centrelines, p, entry, notes) {
+  const climbs = Array.isArray(p.climbs) ? p.climbs : [];
+  if (!climbs.length) return null;
+  const cables = new Map((structure.cables ?? []).map((c) => [c.id, c]));
+  const lines = new Map(centrelines.members.map((m) => [m.id, m]));
+  const unknown = climbs.filter((id) => !cables.has(id) && !lines.has(id));
+  if (unknown.length) {
+    notes.push(`${p.id} is given ${unknown.join(', ')} to climb, which the structure has no cable or line called: the simulator is given no route for it, and grows it up whatever its bed leads on to`);
+    return null;
+  }
+  const along = climbs.map((id) => (cables.has(id) ? `cable.${id}` : id));
+  if (entry === null || entry.has(climbs[0])) return { along };
+  const first = cables.get(climbs[0])?.points_m ?? lines.get(climbs[0]).points_m;
+  const bed = (structure.beds ?? []).find((b) => b.id === p.bed)?.at_m;
+  const d = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  let len = 0;
+  for (let i = 1; i < first.length; i++) len += d(first[i - 1], first[i]);
+  const fromEnd = bed && d(bed, first.at(-1)) < d(bed, first[0]);
+  if (fromEnd) notes.push(`${p.id} meets ${climbs[0]} at its last point: the simulator leads a stem from the place it is tied to the far end of the line, so it is led along none of it`);
+  notes.push(`${p.id}'s bed ${p.bed} does not lead on to ${climbs[0]}: its stem is grown free from the bed to ${fromEnd ? 'the end' : 'the start'} of ${climbs[0]}, then led along ${climbs.join(', ')}`);
+  return { leads: [{ along, fromM: fromEnd ? round(len) : 0 }] };
 }
 
 /**
