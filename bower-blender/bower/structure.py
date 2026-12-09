@@ -147,8 +147,8 @@ SCHEMA = "bower.structure/1"
 TIMBER_SCHEMA = "bower.centrelines/1"  # bower/snapshot.py's CENTRELINE_SCHEMA
 STRUCTURE_FILE, TIMBER_FILE = "structure.json", "centrelines.json"
 AXES = {"up": "+Z", "north": "+Y"}
-KINDS = ("places", "feet", "beds", "cables", "plants", "modules", "views", "phases", "living_members", "bonds", "meetings", "sensors")  # each a list of things with IDs
-LATER_KINDS = ("phases", "living_members", "bonds", "meetings", "sensors")  # written only where there are any, so a structure without them is written as it was before they came
+KINDS = ("places", "feet", "beds", "cables", "plants", "modules", "views", "phases", "living_members", "bonds", "meetings", "sensors", "blocks", "wants")  # each a list of things with IDs
+LATER_KINDS = ("phases", "living_members", "bonds", "meetings", "sensors", "blocks", "wants")  # written only where there are any, so a structure without them is written as it was before they came
 TO_COME = ("features", "containers", "routes", "temporaries")
 SENSOR_READS = ("movement", "strain", "moisture", "sap", "temperature", "light")  # what a sensor on the structure reads
 MEETING_WHATS = ("lap", "bolted", "bound", "splice")  # what the designer says holds two timbers together
@@ -172,6 +172,7 @@ ON_LINE_M = 1e-3  # how far past either end of its line a cable's distances may 
 # (0 for a disc) to `outer_m`, from height `from_m` up to `to_m`. A solid may also say which `part` of its place it is.
 SOLIDS = {"ring": ("centre_m", "inner_m", "outer_m", "from_m", "to_m")}
 COLOURED = ("ground", "figure", "places", "beds", "families")  # what a dressing may give a flat colour to
+READ_KEYS = {"schema", "name", "units", "axes", "made", "standing", "planted_on", "timber", "site", "dressing", "lines", *KINDS}  # what this reader reads; any other key of structure.json is kept as it is
 TIMBER_NOTE = "Centrelines are the members; solids are derived from them. Sections are provisional concept values."
 
 
@@ -199,6 +200,8 @@ class Structure:
     bonds: list = field(default_factory=list)
     meetings: list = field(default_factory=list)
     sensors: list = field(default_factory=list)
+    blocks: list = field(default_factory=list)  # what is not ours: a wall, a building, a kerb, as a box (see block_box); never in a module, never copied
+    wants: list = field(default_factory=list)  # what the design is for, as a figure some measure gives (bower/wants.py judges them)
     line_phases: dict = field(default_factory=dict)  # line id -> {"from": phase id or None, "until": phase id or None}: when it is there (see present)
     site: dict = field(default_factory=_site)
     dressing: dict = field(default_factory=dict)
@@ -207,6 +210,7 @@ class Structure:
     planted_on: str | None = None  # the day it was planted, YYYY-MM-DD, or None where none is given
     sample_spacing_m: float = 0.1  # how far apart the sampled points of each line are written
     exact: bool = True  # False where the timber was read from a file that does not say how each anchor's section faces
+    kept: dict = field(default_factory=dict)  # what the file holds that this reader has no kind or field for, carried through unchanged: {"top": {key: value}, "order": [keys], "lines": {line id: {key: value}}}
 
 
 # --- timber lines ------------------------------------------------------------------------
@@ -387,6 +391,8 @@ def faults(s: Structure) -> list[str]:
     def named(thing_id, *kinds) -> bool:
         return thing_id in known and (not kinds or known[thing_id][0] in kinds)
 
+    for block in s.blocks:
+        out += [f"{block.get('id')}: {fault}" for fault in _block_faults(block)]
     for place in s.places:
         pid = place.get("id")
         if "size" in place:  # where people are, as a box on the ground (see place_box)
@@ -1307,6 +1313,19 @@ def write(s: Structure, folder, replace: bool = False, sound: bool = True) -> di
     }
     if s.line_phases:  # when a line is there, kept beside the timber so its file and hash are as they were
         record["lines"] = {line_id: {"phases": stay} for line_id, stay in s.line_phases.items()}
+    kept = s.kept if isinstance(s.kept, dict) else {}
+    here = {m.id for m in s.lines}
+    for line_id, more in (kept.get("lines") or {}).items():  # a line's keys this reader has no field for, back where they were
+        if line_id in here:
+            entry = {k: v for k, v in more.items() if k != "phases" or line_id in s.line_phases}  # in the file's own order, its phases as they now are
+            if line_id in s.line_phases:
+                entry["phases"] = s.line_phases[line_id]
+            record.setdefault("lines", {})[line_id] = entry
+    for key, value in (kept.get("top") or {}).items():  # a kind this reader does not know yet: carried as it is
+        record[key] = value
+    order = kept.get("order") or []
+    if order:  # each key where the file had it; a new one after
+        record = {**{k: record[k] for k in order if k in record}, **{k: v for k, v in record.items() if k not in order}}
     if s.living_members:
         record["living_members"] = [living_record(s, member) if isinstance(member, dict) else member for member in s.living_members]
     if s.bonds:
@@ -1355,7 +1374,9 @@ def read(folder, sound: bool = True) -> Structure:
         planted_on=record.get("planted_on"),
         sample_spacing_m=record["timber"]["sample_spacing_m"],
         exact=exact,
-        line_phases={k: (v["phases"] if isinstance(v, dict) and set(v) == {"phases"} else v) for k, v in record["lines"].items()} if isinstance(record.get("lines"), dict) else record.get("lines", {}),  # a line holds only its phases here; anything else is a fault
+        line_phases={k: (v["phases"] if isinstance(v, dict) and "phases" in v else v) for k, v in record["lines"].items() if not (isinstance(v, dict) and "phases" not in v and v)} if isinstance(record.get("lines"), dict) else record.get("lines", {}),  # a line's phases; its other keys are kept apart
+        kept={"top": {k: v for k, v in record.items() if k not in READ_KEYS}, "order": list(record),
+              "lines": {k: dict(v) for k, v in record["lines"].items() if isinstance(v, dict) and set(v) - {"phases"}} if isinstance(record.get("lines"), dict) else {}},
     )
     if folder.name != s.name:
         raise StructureError(f"{s.name}: is in a folder called {folder.name!r}")
@@ -1515,12 +1536,32 @@ def _place_box_faults(place: dict) -> list:
         out.append("headroom_m is a height above the ground, or left out")
     if place.get("note") is not None and not isinstance(place["note"], str):
         out.append("its note is words")
-    if set(place) - set(PLACE_KEYS):
-        out.append(f"holds {', '.join(sorted(set(place) - set(PLACE_KEYS)))}, which a place has no room for")
-    return out
+    return out  # a key it has no field for is kept as it is, and said (unread) by the table
 
 
 PLACE_HEADROOM_M = 2.2  # the headroom of a place that says none. A choice of this tool, not a rule
+BLOCK_KEYS = ("id", "at", "size", "turned", "height_m", "base_m", "note")
+WANT_KEYS = ("id", "what", "of", "by", "least", "most", "note")  # what each means, and whether it holds together, is bower/wants.py's to say
+
+
+def _block_faults(block: dict) -> list:
+    out = [fault.replace("a place", "a block") for fault in _place_box_faults({k: v for k, v in block.items() if k not in ("height_m", "base_m")})]
+    if not (_number(block.get("height_m")) and block["height_m"] > 0):
+        out.append("a block has a height above the ground (height_m)")
+    if block.get("base_m") is not None and not (_number(block["base_m"]) and (not _number(block.get("height_m")) or block["base_m"] < block["height_m"])):
+        out.append("base_m is the height its underside stands at, below its top, or left out")
+    return out
+
+
+def block_box(s: Structure, block: dict) -> list:
+    """A block's eight corners, [x, y, z]: the four at its base (`base_m` above the ground) first, anticlockwise from above, then the four at `height_m`."""
+    level = s.site.get("ground", {}).get("level_m", 0.0) if isinstance(s.site, dict) else 0.0
+    (x, y), (w, d) = block["at"], block["size"]
+    turn = math.radians(block.get("turned") or 0.0)
+    c, si = math.cos(turn), math.sin(turn)
+    low, top = level + float(block.get("base_m") or 0.0), level + float(block["height_m"])
+    ground = [(x + c * u - si * v, y + si * u + c * v) for u, v in ((-w / 2, -d / 2), (w / 2, -d / 2), (w / 2, d / 2), (-w / 2, d / 2))]
+    return [[round(px, 6), round(py, 6), low] for px, py in ground] + [[round(px, 6), round(py, 6), top] for px, py in ground]
 
 
 def place_box(s: Structure, place: dict) -> list:

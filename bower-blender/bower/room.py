@@ -402,9 +402,25 @@ def _clears(s: Structure, members: dict, a: str, b: str, changed: dict | None = 
     return not ({(a, b), (b, a)} & now) and now <= was
 
 
-def _other_faces(s: Structure, folder, members: dict, a: str, b: str, was: set | None = None, runs: dict | None = None) -> list:
-    """For each of two stems that lies on a face of a line, each other face that this check finds clears it of the other and says no new no: a retrain move for each."""
+def _whole_keys(worked: dict) -> set:
+    """What room says no of in the whole structure, read off the check already worked out, in `_no_keys`'s form."""
+    return ({(mid, what) for mid, clashes in worked["found"].items() for what, *_ in (clashes or [])}
+            | {("bond",) + tuple(n["about"]) for n in worked["notes"] if n["says"] == "no"})
+
+
+def _clears_whole(s: Structure, members: dict, mid: str, side: str, whole_was: set, copies: dict) -> bool:
+    """Whether retraining a stem on another face, as the table does it (its copies with it), says no new no anywhere in the structure: every stem it can now meet, not only the one it was offered for."""
+    moved = {mid, *(c for c in copies.get(mid, []) if c in members)}
+    changed = [{**m, "side": side} if m.get("id") in moved else m for m in s.living_members]
+    now = _no_keys(replace(s, living_members=changed), list(members))
+    return now <= whole_was
+
+
+def _other_faces(s: Structure, folder, members: dict, a: str, b: str, was: set | None = None, runs: dict | None = None, worked: dict | None = None) -> list:
+    """For each of two stems that lies on a face of a line, each other face that this check finds clears it of the other and says no new no, tried first on the two alone and then on the whole structure with its copies moved too: a retrain move for each."""
     lines = {x.id for x in s.lines}
+    whole_was = _whole_keys(worked) if worked is not None else None
+    copies = _copies_of(s) if worked is not None else {}
     out = []
     for mid in (a, b):
         member = members[mid]
@@ -413,7 +429,7 @@ def _other_faces(s: Structure, folder, members: dict, a: str, b: str, was: set |
         for side in structure.SIDES:
             if side == member["side"]:
                 continue
-            if _clears(s, members, a, b, changed={mid: {**member, "side": side}}, was=was, runs=runs):
+            if _clears(s, members, a, b, changed={mid: {**member, "side": side}}, was=was, runs=runs) and (whole_was is None or _clears_whole(s, members, mid, side, whole_was - {(a, b), (b, a)}, copies)):
                 command = f"python -m bower.table retrain {folder} {mid} --side={side}"
                 out.append({"do": "retrain", "living": mid, "side": side, "command": command,
                             "words": f"Train {mid} on the {side} face of {member['along']} instead of {member['side']}: tried, it then clears {b if mid == a else a} and runs into nothing new. {command}"})
@@ -687,7 +703,7 @@ def check(s: Structure, folder=None, tried: bool = True) -> tuple[list, list, di
             was = _kept_keys(worked, members, a, b)
             if not crossing or not _clears(s, members, a, b, bond=trial, was=was, runs=worked["runs"]):  # a bond is for a crossing, and only where, tried, it clears them
                 moves[0] = {"words": "Move one of them to another face, stand it further off (gap_m), or move what it follows: a bond, tried here, does not clear them."}
-                faces = _other_faces(s, folder, members, a, b, was, worked["runs"])
+                faces = _other_faces(s, folder, members, a, b, was, worked["runs"], worked)
                 if faces:
                     moves.extend(faces)
                 else:

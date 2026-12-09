@@ -54,6 +54,16 @@ def oriented_box(bld):
     return (u * ax - v * ay, u * ay + v * ax), (max(along) - min(along), max(across) - min(across))
 
 
+# Where the park is not simply toward the hollow's middle. B (turned 178 degrees, so its own north looks south) fronts
+# the street on the park's north side and, now plot A is park, the park's new west end: its facade goes on those two
+# faces, its own north and east, and round the corner between them.
+FACES_BY_PLOT = {"B": ["east", "north"]}
+
+
+def faces_for(pid, centre, angle_deg):
+    return FACES_BY_PLOT.get(pid) or facade_faces(centre, angle_deg)
+
+
 def facade_faces(centre, angle_deg):
     """The faces that look toward the park, in order round the block."""
     a = math.radians(angle_deg)
@@ -281,7 +291,7 @@ def fit_to_site(blds, ids, with_c=True):
     todo = {}
     for pid in ids:
         centre, length, depth = plot_size(blds[pid])
-        todo[pid] = _Fit(pid, centre, length, depth, blds[pid]["ang"], facade_faces(centre, blds[pid]["ang"]))
+        todo[pid] = _Fit(pid, centre, length, depth, blds[pid]["ang"], faces_for(pid, centre, blds[pid]["ang"]))
     if with_c:
         c = json.loads(C_SPEC.read_text(encoding="utf-8"))
         L, W = c.get("plot_m", c["footprint_m"])
@@ -322,7 +332,7 @@ STANDOFF_M = 1.4
 
 def spec_for(bld, seed, character="espalier", wall=None, fitted=None):
     centre, length, depth = fitted or plot_size(bld)
-    faces = facade_faces(centre, bld["ang"])
+    faces = faces_for(bld["id"], centre, bld["ang"])
     sizes = {"south": length, "north": length, "east": depth, "west": depth}
     turn = STANDOFF_M * math.pi / 2  # the facade rounds each corner at its standoff, which adds this much along it
     total = sum(sizes[f] for f in faces) + turn * (len(faces) - 1)

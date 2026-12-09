@@ -1727,7 +1727,7 @@ WALLS = {
     "natural": [(232, 220, 197), (224, 210, 184), (150, 132, 108), (220, 206, 180), (200, 186, 160)],
     "limewash": [(238, 235, 228), (226, 222, 212), (172, 166, 156), (228, 224, 214), (208, 204, 194)],
     "larch": [(216, 188, 148), (206, 177, 136), (150, 120, 88), (230, 216, 192), (208, 190, 162)],  # natural larch cladding, warm honey
-    "silvered": [(168, 162, 152), (156, 150, 140), (108, 102, 94), (214, 208, 196), (192, 186, 174)],  # timber left to weather silver-grey (a dark brown stain read as brick)
+    "silvered": [(184, 172, 154), (172, 160, 142), (112, 102, 88), (222, 212, 196), (200, 190, 172)],  # timber left to weather, grey with the warmth still in it (a dark brown stain read as brick, a cold grey as concrete)
 }
 # The climbers, as drawn: leaf greens, leaf size (m), how thick they grow at the foot, the height
 # over which they thin (so most are thick low and thin high), how high they reach at most, and

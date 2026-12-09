@@ -1,0 +1,145 @@
+"""Is it doing what it is for? (bower/wants.py), on made-up notes. No Blender needed: python tests/test_wants.py"""
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO))
+
+from bower import notes as N  # noqa: E402
+from bower import wants  # noqa: E402
+from bower.centreline import Anchor, BezierPath  # noqa: E402
+from bower.member import Member  # noqa: E402
+from bower.structure import Structure  # noqa: E402
+
+SIDE = 0.1
+
+
+def straight(line_id, start, end, depth_axis=(0.0, 0.0, 1.0)):
+    third = tuple((b - a) / 3.0 for a, b in zip(start, end))
+    a = Anchor(start, tuple(p - t for p, t in zip(start, third)), tuple(p + t for p, t in zip(start, third)), depth_axis)
+    b = Anchor(end, tuple(p - t for p, t in zip(end, third)), tuple(p + t for p, t in zip(end, third)), depth_axis)
+    return Member(line_id, "primary", SIDE, SIDE, BezierPath((a, b)), family="rib")
+
+
+def frame(*want_list) -> Structure:
+    """A beam B 4 m long, 3 m up, over a place PL.1; a foot F.1; years 0, 2 and 10; the wants given."""
+    s = Structure("frame", [straight("B", (-2.0, 0.0, 3.0), (2.0, 0.0, 3.0))])
+    s.places = [{"id": "PL.1", "at": [0.0, 0.0], "size": [2.0, 1.0], "turned": 0, "headroom_m": 2.2, "note": ""}]
+    s.feet = [{"id": "F.1", "line": "B", "end": "start", "at_m": [-2.0, 0.0, 0.0], "detail": None}]
+    s.phases = [{"id": "y0", "name": "Planted", "year": 0}, {"id": "y2", "name": "Year 2", "year": 2}, {"id": "y10", "name": "Year 10", "year": 10}]
+    s.wants = list(want_list)
+    return s
+
+
+def want(wid, what, of, by=None, least=None, most=None, note=""):
+    return {"id": wid, "what": what, "of": of, "by": by, "least": least, "most": most, "note": note}
+
+
+COVER = {"check": "plants.cover", "about": ["P.1", "B"], "says": "fine", "measure": True, "text": "Words that are never read.", "rests_on": [{"id": "x", "status": "guess"}],
+         "figures": {"route_m": 4.5, "route": [{"on": None, "from_m": 0, "to_m": 0.5, "between": [[0, 0, 0], [-2, 0, 3]]}, {"on": "B", "from_m": 0, "to_m": 4.0}],
+                     "by_phase": {"y0": {"slow_m": 0.5, "fast_m": 0.5}, "y2": {"slow_m": 2.0, "fast_m": 5.0}, "y10": {"slow_m": 4.5, "fast_m": 4.5}}}}
+SUN = {"check": "sun.place", "about": ["PL.1"], "says": "fine", "measure": True, "text": "Words.", "rests_on": [],
+       "figures": {"at": [0.0, 0.0], "sit_m": 1.2, "midsummer_h": 10.0, "afternoon_shaded_share": 0.18, "leaves_counted": False}}
+
+
+def living(phase, lower_mm, lower_hz, upper_mm=None, upper_hz=None):
+    def side(mm, hz):
+        return {"cases": [{"stands": True, "move_m": mm / 1000.0}, {"stands": True, "move_m": 2 * mm / 1000.0}, {"stands": False}], "frequency_hz": hz}
+    f = {"phase": phase, "lower": side(lower_mm, lower_hz)}
+    if upper_mm is not None:
+        f["upper"] = side(upper_mm, upper_hz)
+    return {"check": "standing.living", "about": [], "says": "unknown", "text": "Words.", "figures": f, "phase": phase}
+
+
+def one(s, notes):
+    checks, out, paint = wants.check(s, notes)
+    assert paint == {} and checks[0]["id"] == wants.CHECK and N.checks_out_of_shape(checks) in ("", None)
+    return {n["about"][0]: n for n in out}
+
+
+def test_cover_a_band_either_side_is_unknown_a_ceiling_short_of_it_is_no_and_never_fine():
+    s = frame(want("end", "cover", "B", "y2", least=4.0), want("some", "cover", "B", "y2", least=1.0),
+              want("first", "cover", "B", "y0", least=4.0), want("under", "cover", "B", "y10", most=5.0))
+    got = one(s, [COVER])
+    assert got["end"]["says"] == "unknown" and "1.50 m and 4.00 m, fall either side" in got["end"]["text"], got["end"]["text"]
+    assert got["end"]["figures"]["band"] == [1.5, 4.0] and got["end"]["about"] == ["end", "B"] and got["end"]["phase"] == "y2"
+    assert got["some"]["says"] == "unknown" and "not ruled out" in got["some"]["text"]  # the slow end gets there, but both are the furthest the figures allow
+    assert "the furthest the plants' figures allow" in got["some"]["text"] and "rest on guesses" in got["some"]["text"]
+    assert got["first"]["says"] == "no" and "not held" in got["first"]["text"]  # by year 0 not a metre of B: even the furthest is short
+    assert got["under"]["says"] == "fine"  # a ceiling can hold a most
+    assert abs(got["end"]["at"][0] - 2.0) < 1e-3  # at the furthest it reaches along B: its far end
+
+
+def test_shade_is_a_floor_and_sun_a_ceiling():
+    s = frame(want("shady", "shade", "PL.1", least=0.5), want("not-dark", "shade", "PL.1", most=0.1),
+              want("sunny", "sun", "PL.1", least=12.0), want("not-baked", "sun", "PL.1", most=12.0))
+    got = one(s, [SUN])
+    assert got["shady"]["says"] == "unknown" and "The timber alone shades 18% of a midsummer afternoon" in got["shady"]["text"]
+    assert "what leaves add is not known" in got["shady"]["text"] and got["shady"]["at"] == [0.0, 0.0, 1.2]
+    assert got["not-dark"]["says"] == "no"  # the timber alone already shades more than is wanted
+    assert got["sunny"]["says"] == "no" and got["not-baked"]["says"] == "fine"
+
+
+def test_a_frequency_band_straddling_the_want_says_both_ends_and_a_floor_of_movement_says_no_above_it():
+    s = frame(want("lively", "hums", "structure", "y10", least=2.0), want("stiff", "moves", "timber-alone", "y10", most=10.0),
+              want("easy", "moves", "timber-alone", "y10", most=20.0), want("trees", "hums", "trees-at-most", "y10", least=3.0),
+              want("early", "hums", "structure", "y0", least=3.0))
+    got = one(s, [living("y0", 11.7, 3.9), living("y10", 11.7, 1.7, 9.0, 3.2)])
+    assert got["lively"]["says"] == "unknown" and "1.7 Hz and 3.2 Hz, fall either side" in got["lively"]["text"], got["lively"]["text"]
+    assert got["stiff"]["says"] == "no" and "11.7 mm with timber alone" in got["stiff"]["text"]  # the kindest case that stands, and a floor
+    assert got["easy"]["says"] == "unknown" and "not ruled out" in got["easy"]["text"]
+    assert got["trees"]["says"] == "fine" and "nothing says they will" in got["trees"]["text"]
+    assert got["early"]["says"] == "fine" and "the trees add nothing" in got["early"]["text"]  # no stem counts by year 0: one bound
+
+
+def test_exact_figures_judge_both_ways():
+    making = {"check": "making.count", "about": [], "says": "fine", "measure": True, "text": "Words.", "figures": {"glue_lines": 50, "glue_lines_straight": 40, "not_counted": []}}
+    clear = {"check": "place.clear", "about": ["PL.1"], "says": "fine", "text": "Words.", "figures": {"headroom_m": 2.2, "enters": [], "clear_m": 2.95, "clear_under": "B"}, "at": [0, 0, 2.95]}
+    s = frame(want("few", "glue-lines", "structure", most=60), want("fewer", "glue-lines", "structure", most=45), want("tall", "clear-height", "PL.1", least=2.4))
+    got = one(s, [making, clear])
+    assert got["few"]["says"] == "fine" and got["fewer"]["says"] == "no" and "50 glue lines (40 glue lines if they were straight)" in got["few"]["text"]
+    assert got["tall"]["says"] == "fine" and got["tall"]["at"] == [0, 0, 2.95]
+
+
+def test_a_measure_not_answered_names_the_voice_to_wait_for():
+    voice = {"check": "voice.sun", "about": [], "says": "unknown", "text": "The sun voice (Does each plant get the light?) has not yet answered for the structure as it now stands, so nothing is known. More.", "figures": {}}
+    s = frame(want("shady", "shade", "PL.1", least=0.5), want("few", "glue-lines", "structure", most=60))
+    got = one(s, [voice])
+    assert got["shady"]["says"] == "unknown" and "waiting for the sun voice: The sun voice" in got["shady"]["text"]
+    assert got["few"]["says"] == "unknown" and "making.count has given nothing" in got["few"]["text"]
+    got = one(s, [])
+    assert "the sun voice has given no sun.place" in got["shady"]["text"]
+
+
+def test_a_want_of_something_not_there_is_refused_in_words():
+    s = frame(want("a", "shade", "PL.9", least=0.5), want("b", "cover", "B", "y7", least=1.0), want("c", "loveliness", "structure", least=1),
+              want("d", "cover", "B", least=1.0), want("e", "sun", "PL.1", least=5, most=2), want("f", "sun", "PL.1"), want("g", "shade", "PL.1", least=50),
+              want("h", "hums", "B", "y2", least=1.0))
+    said = wants.problems(s)
+    assert "a: there is no place 'PL.9' in the structure" in said
+    assert "b: there is no phase 'y7': the phases are y0, y2, y10" in said
+    assert any(p.startswith("c: no measure gives 'loveliness'") for p in said)
+    assert "d: cover is measured year by year, so it needs a year (by)" in said
+    assert "e: its least (5) is more than its most (2)" in said
+    assert "f: it gives neither a least nor a most, so it asks for nothing" in said
+    assert "g: shade is a share of the afternoon, from 0 to 1" in said
+    assert any(p.startswith("h: hums is of a bound") for p in said)
+    assert wants.problems(frame(want("ok", "shade", "PL.1", least=0.5))) == []
+    got = one(s, [SUN])
+    assert got["a"]["says"] == "unknown" and "a cannot be judged: there is no place 'PL.9'" in got["a"]["text"]
+
+
+def test_a_want_that_says_no_outlines_what_it_is_of_in_the_sketch():
+    from bower import sketch
+
+    s = frame(want("not-dark", "shade", "PL.1", most=0.1))
+    _, out, _ = wants.check(s, [SUN])
+    assert sketch._alarmed({"notes": out}, {}, None, None) >= {"PL.1"}
+
+
+if __name__ == "__main__":
+    tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
+    for name, fn in tests:
+        fn()
+        print("ok", name)
+    print(f"{len(tests)} passed")

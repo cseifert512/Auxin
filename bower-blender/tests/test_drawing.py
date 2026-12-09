@@ -915,6 +915,161 @@ def test_a_voice_whose_code_has_changed_since_it_answered_is_asked_again():
         assert "The plain voice has changed since it answered: asked again." in table.changes_in_words({"checks": [], "notes": []}, found, working)
 
 
+# --- round 8: try, neighbours, wants, untried offers after a move, unmodule, taxa -------------------------------------
+
+
+def _bytes(folder) -> dict:
+    return {p.name: p.read_bytes() for p in sorted(Path(folder).iterdir()) if p.is_file()}
+
+
+def test_a_try_says_what_moves_would_do_and_leaves_the_folder_to_the_byte():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        table.nudge(working, "P.2", -1, (0.3, 0.0, 0.0))
+        found = table.look(working, a_book(), registry={})
+        turn = next(o for o in found["offers"] if o.get("n") and "--turn=" in o["command"])
+        before, entries = _bytes(working), len(table.journal(working, everything=True))
+        said = table.try_moves(working, [turn["n"], f"python -m bower.table nudge {working} P.1 1 0 0 -1"], wait_s=0.0, book=a_book())
+        assert _bytes(working) == before and len(table.journal(working, everything=True)) == entries  # untouched, nothing journalled
+        lines = said.splitlines()
+        assert lines[0].startswith("Tried, nothing changed: Moved P.2") and "Moved P.1" in lines[0], said
+        assert "What it would weigh, before -> after:" in lines and any("glue lines" in line and " -> " in line for line in lines), said
+        assert str(working) not in said.replace(f"nudge {working}", "") or "bower-try-" not in said
+        table.take(working, turn["n"], keep=True, book=a_book())  # the numbers are still good after a try
+        _refused(lambda: table.try_moves(working, [1]), "look again")
+        _refused(lambda: table.try_moves(working, ["python -m bower.table nudge elsewhere P.1 1 0 0 1"]), "not for this folder")
+
+
+def test_a_neighbour_is_a_box_that_is_never_ours():
+    from bower import blocks
+
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)  # modules P, Q, T
+        code, said = run("block", str(working), "WALL", "--at=4,0", "--size=10x0.3", "--height=3", "--turned=90", "--base=0.5", "--wait=0")
+        assert code == 0, said
+        s = table.read(working)
+        (wall,) = s.blocks
+        assert wall == {"id": "WALL", "at": [4.0, 0.0], "size": [10.0, 0.3], "turned": 90.0, "height_m": 3.0, "base_m": 0.5}
+        box = structure.block_box(s, wall)
+        assert box[0][2] == 0.5 and box[4][2] == 3.0 and abs(max(c[1] for c in box) - 5.0) < 1e-6 and abs(max(c[0] for c in box) - 4.15) < 1e-6  # turned, it runs along y
+        assert blocks.box(s, wall) == box  # the check reads the same corners
+        assert "WALL  10 by 0.3 m at (4, 0), turned 90 deg, from 0.5 to 3 m up" in run("parts", str(working))[1]
+        assert not any("WALL" in (m.get("members") or []) for m in s.modules) and "WALL" not in table._pairs(s)
+        assert any(c["id"] == blocks.CHECK for c in table.look(working, a_book(), registry={})["checks"])
+        _refused(lambda: table.block(working, "P.1", "0,0", "1x1", 2.0), "already the name")
+        _refused(lambda: table.block(working, "W2", "0,0", "1x1", 2.0, base_m=3.0), "base_m")
+        table.freeze(working, Path(tmp) / "frozen" / "kept")
+        assert structure.read(Path(tmp) / "frozen" / "kept", sound=False).blocks == [wall]  # freeze keeps it
+        assert table.unblock(working, "WALL") and table.read(working).blocks == []
+
+
+def test_a_want_is_refused_where_it_wants_what_is_not_there_and_its_answer_is_said_first():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        _refused(lambda: table.want(working, "W.sun", "sun", "NOWHERE", least=6), "W.sun")
+        code, said = run("want", str(working), "W.glue", "glue-lines", "structure", "--most=400", "--note=a budget", "--wait=0")
+        assert code == 0, said
+        assert table.read(working).wants == [{"id": "W.glue", "what": "glue-lines", "of": "structure", "by": None, "least": None, "most": 400.0, "note": "a budget"}]
+        found = table.look(working, a_book(), registry={})
+        theirs = [n for n in found["notes"] if n["check"] == table.WANTS_CHECK]
+        assert theirs and found["checks"][-2]["id"] == table.WANTS_CHECK  # judged last, before the soundness of the description
+        words = table.in_words(found).splitlines()
+        assert words[0] == "What it is for:" and "W.glue" in words[1]
+        assert "W.glue  glue-lines of structure, at most 400; a budget" in run("parts", str(working))[1]
+        assert table.unwant(working, "W.glue") and table.read(working).wants == []
+
+
+def test_without_the_wants_module_a_want_is_said_unjudged():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        table.want(working, "W.glue", "glue-lines", "structure", most=400)
+        was, table.wants_module = table.wants_module, None
+        try:
+            found = table.look(working, a_book(), registry={})
+        finally:
+            table.wants_module = was
+        (note,) = [n for n in found["notes"] if n["check"] == table.WANTS_CHECK]
+        assert note["says"] == "unknown" and table.WANTS_UNJUDGED in note["text"]
+
+
+def test_after_a_move_the_room_check_does_not_try_its_offers_and_a_look_does():
+    from bower import room
+
+    asked = []
+    real = room.check
+
+    def spy(s, folder=None, tried=True):
+        asked.append(tried)
+        return real(s, folder, tried=tried)
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        room.check = spy
+        try:
+            table.look(working, a_book(), registry={})
+            table._said_after("nudge", working, None, [], None, wait_s=0.0)
+        finally:
+            room.check = real
+    assert asked == [True, False]
+
+
+def test_a_module_is_undone_and_its_copies_stay():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        before = _files(working)
+        code, said = run("unmodule", str(working), "Q", "--wait=0")
+        assert code == 0 and said.startswith("Undid module Q: Q.1, Q.2 and what hangs on them now stand by themselves; P, T stay."), said
+        s = table.read(working)
+        assert [m["id"] for m in s.modules] == ["P", "T"] and structure.faults(s) == []
+        pairs = table._pairs(s)
+        assert not any(k.startswith("Q.") for k in pairs) and pairs["P.1"] == [["T.1", 1]]
+        assert all(m.parent is None for m in s.lines if m.id.startswith("Q."))
+        table.back(working)
+        assert _files(working) == before
+        _refused(lambda: table.unmodule(working, "Z"), "is not a module", "P, Q, T")
+
+
+def test_what_the_reader_does_not_know_is_kept_through_a_move_and_back_to_the_byte():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        path = working / structure.STRUCTURE_FILE
+        record, by_hand = json.loads(path.read_text(encoding="utf-8")), {}
+        for key, value in record.items():  # a kind put in by hand, in its place, before any move knows it
+            by_hand[key] = value
+            if key == "site":
+                by_hand["hedges"] = [{"id": "H1", "made_up": True}]
+        by_hand.setdefault("lines", {})["P.1"] = {"made_up_note": "by hand"}
+        path.write_bytes((json.dumps(by_hand, indent=1) + "\n").encode("utf-8"))
+        hand = path.read_bytes()
+        table.nudge(working, "P.2", -1, (0.1, 0.0, 0.0))
+        moved = json.loads(path.read_text(encoding="utf-8"))
+        assert moved["hedges"] == by_hand["hedges"] and list(moved).index("hedges") == list(by_hand).index("hedges") and moved["lines"]["P.1"] == {"made_up_note": "by hand"}
+        table.back(working)
+        assert path.read_bytes() == hand
+        notes = [n["text"] for n in table.look(working, a_book(), registry={})["notes"] if n["check"] == table.SOUND]
+        assert "the file holds 'hedges', which this table does not read yet: kept as it is, and no check of ours has seen it" in notes
+        assert any(t.startswith("P.1 holds 'made_up_note'") for t in notes) and structure.faults(table.read(working)) == []
+
+
+def test_when_a_voice_answers_later_the_notes_are_made_again_with_it():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        table.look(working, a_book(), registry={}, numbered=False)
+        assert not any(n["check"] == "voice.test" for n in N.read(working)["notes"])
+        answer = {"schema": voices.SCHEMA, "voice": "standing", "of": N.state(working), "checks": [{"id": "test.late", "asks": "Late?", "lines": {"fine": 1}}], "notes": [N.note("test.late", ["P.1"], "fine", "came late")]}
+        (working / "voice.standing.json").write_text(json.dumps(answer), encoding="utf-8")  # as the voice's own process writes it
+        voices._heard(working)  # what that process does once its answers are in
+        assert any(n["text"] == "came late" for n in N.read(working)["notes"]) and N.fresh(working)
+
+
+def test_taxa_lists_the_plant_library_or_says_why_not():
+    said = table.taxa("clematis")
+    if "is not there" in said or "could not be asked" in said:
+        print(f"    (skipped: the plant library is not installed here: {said})")
+        return
+    lines = said.splitlines()
+    assert lines and all(line.split()[0].startswith("clematis") for line in lines), said[:300]
+
+
 if __name__ == "__main__":
     tests = [fn for name, fn in sorted(globals().items()) if name.startswith("test_")]
     for fn in tests:

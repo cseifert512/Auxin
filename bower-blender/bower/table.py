@@ -61,6 +61,10 @@ Pure Python (no bpy).
     python -m bower.table untrain|unbond|unphase <working folder> <id>
     python -m bower.table take <working folder> <n> [<n> ...] | --check=<check id> [--keep]   make moves offered in the last look (could [n]), in order. Refused once the folder has changed (look again); a move that leaves a fault, or after which its check says a new no, is taken back (--keep keeps the second)
     python -m bower.table place <working folder> <id> --at=<x,y> --size=<w>x<d> [--turned=<deg>] [--headroom=<m>] [--note=]   what the design is for: a box on the ground; and unplace <folder> <id>
+    python -m bower.table block <working folder> <id> --at=<x,y> --size=<w>x<d> --height=<m> [--turned=<deg>] [--base=<m>] [--note=]   a neighbour, not ours (a wall, a building); and unblock <folder> <id>
+    python -m bower.table want <working folder> <id> <what> <of> [--by=<phase>] [--least=<n>] [--most=<n>] [--note=]   what it is for, as a figure a measure gives (bower/wants.py says which); and unwant <folder> <id>
+    python -m bower.table try <working folder> <n> [<n> ...] | '<command>' ['<command>' ...] [--wait=]   what moves would do, made on a scratch copy and thrown away: the folder is not touched
+    python -m bower.table unmodule <working folder> <module>   the module's lines and what hangs on them stand by themselves; its copies stay, as lines of their own
     python -m bower.table new <working folder> [--name=<words>] [--latitude=<deg>] [--north=<deg>]   begin from nothing: flat ground and a site
     python -m bower.table bed <working folder> <id> --at=<x,y> --radius=<m> [--module=<id>] [--depth=<m>]   and unbed <folder> <id>
     python -m bower.table view <working folder> <id> --from=<x,y,z> --to=<x,y,z> [--lens=<mm>] [--phase=<id>] [--note=]   and unview <folder> <id>
@@ -128,6 +132,16 @@ try:  # what the design is for: bower/places.py, written by another hand; asked 
     from .places import check as places_check
 except ImportError:
     places_check = None
+try:  # a neighbour: bower/blocks.py
+    from .blocks import check as blocks_check
+except ImportError:
+    blocks_check = None
+try:  # what it is for, held against what the others measure: bower/wants.py
+    from . import wants as wants_module
+except ImportError:
+    wants_module = None
+WANTS_UNJUDGED = "wants are not judged here yet"
+WANTS_CHECK = "wants.held"
 from . import voices
 from .book import Book, BookError, read as read_book
 from .centreline import Anchor, BezierPath, add, norm, reject, sub, unit
@@ -274,6 +288,110 @@ def _command_args(folder, command: str) -> list:
     if Path(words[4]).resolve() != Path(folder).resolve():
         raise TableError(f"the command is for {words[4]}, not for this folder ({folder}): a move is taken only in the folder it was offered for")
     return words[3:]
+
+
+def _weighed(figures) -> dict:
+    """The figures a try is asked in order to weigh, from one note's figures: its glue lines, the largest piece to travel (kg, and its length), the most the structure moves (mm) and its first frequency (Hz) over every case it gives, and a place's sun (midsummer hours, the share of the afternoon shaded)."""
+    out = {}
+    if not isinstance(figures, dict):
+        return out
+    if isinstance(figures.get("glue_lines"), (int, float)):
+        out["glue lines"] = figures["glue_lines"]
+    largest = figures.get("largest_timber")
+    if isinstance(largest, dict) and isinstance(largest.get("kg"), (int, float)):
+        out["largest piece, kg"] = largest["kg"]
+        if isinstance(largest.get("box_m"), list) and largest["box_m"]:
+            out["largest piece, m long"] = max(largest["box_m"])
+    for key, label in (("midsummer_h", "midsummer sun, h"), ("afternoon_shaded_share", "afternoon shaded, share")):
+        if isinstance(figures.get(key), (int, float)):
+            out[label] = figures[key]
+    moves, hertz = [], []
+
+    def walk(v):
+        if isinstance(v, dict):
+            if isinstance(v.get("move"), dict) and isinstance(v["move"].get("m"), (int, float)):
+                moves.append(v["move"]["m"] * 1000.0)
+            if isinstance(v.get("frequency_hz"), (int, float)):
+                hertz.append(v["frequency_hz"])
+            for w in v.values():
+                walk(w)
+        elif isinstance(v, list):
+            for w in v:
+                walk(w)
+    walk(figures)
+    if moves:
+        out["most movement, mm"] = max(moves)
+    if hertz:
+        out["first frequency, Hz"] = min(hertz)
+    return out
+
+
+def _weighed_words(before: dict | None, after: dict) -> list:
+    """Each weighed figure that moved, before and after, a line each: what it is of, which check, the figure."""
+    def table_of(found):
+        out = {}
+        for n in (found or {}).get("notes", []):
+            for label, value in _weighed(n.get("figures")).items():
+                out[(n["check"], tuple(n["about"]), n.get("phase"), label)] = value
+        return out
+    was, now = table_of(before), table_of(after)
+    lines = []
+    for key in list(dict.fromkeys(list(now) + list(was))):
+        check_id, about, phase, label = key
+        a, b = was.get(key), now.get(key)
+        if a is not None and b is not None and abs(a - b) <= 1e-9 * max(1.0, abs(a)):
+            continue
+        who = (", ".join(about[:3]) + (f" and {len(about) - 3} more" if len(about) > 3 else "")) or "the structure"
+        fmt = lambda v: "none" if v is None else f"{v:.3g}" if isinstance(v, float) else str(v)  # noqa: E731
+        lines.append(f"  {who} ({check_id}{', ' + phase if phase else ''}): {label}  {fmt(a)} -> {fmt(b)}")
+    return lines
+
+
+def try_moves(folder, what, wait_s: float | None = 2.0, book: Book | None = None) -> str:
+    """What moves would do, without making them: the folder's two files copied to a scratch folder of the same name, the moves made there in order (unguarded: all of them, whatever they leave), a look, and the change report a move prints, set against the folder's present notes, ending with the weighed figures that moved. The scratch folder is then thrown away; the folder is not touched, nothing is journalled, and its numbers stay good.
+
+    `what` is numbers from the last look (as take takes them) or commands for this folder."""
+    import shutil
+    import tempfile as _tempfile
+
+    s = read(folder)
+    found = N.read(folder)
+    commands = []
+    for item in what:
+        if isinstance(item, int) or str(item).strip().isdigit():
+            if found is None or not N.fresh(folder, found) or found.get("unnumbered"):
+                raise TableError("the folder has changed since the look whose numbers these are, so they may no longer be what was offered: look again, and try numbers from that")
+            offers = {o["n"]: o for o in found.get("offers", [])}
+            if int(item) not in offers:
+                raise TableError(f"no move {item} is offered: {len(offers)} are")
+            commands.append(offers[int(item)]["command"])
+        else:
+            commands.append(str(item))
+    words = [_command_args(folder, c) for c in commands]  # each refused, in words, before anything is made
+    scratch = Path(_tempfile.mkdtemp(prefix="bower-try-")) / s.name
+    try:
+        scratch.mkdir()
+        for name in (structure.STRUCTURE_FILE, structure.TIMBER_FILE):
+            shutil.copyfile(Path(folder) / name, scratch / name)
+        made, refused = [], []
+        for n, args in enumerate(words, 1):
+            try:
+                _move([args[0], str(scratch)] + list(args[2:]))
+                made.append(n)
+            except (TableError, StructureError) as error:
+                refused.append(f"move {n} was refused, so the rest were tried without it: {error}")
+        did = [did_words(e) for e in journal(scratch)]
+        after = look(scratch, book, wait_s=wait_s, numbered=False)
+        report = changes_in_words(found, after, folder).replace(str(scratch), str(folder)).splitlines()
+        report = [line for line in report if not line.endswith("prints them numbered, to take.") and " prints them" not in line]
+        report = [line.split(":")[0] + "." if line.startswith("and ") and line.endswith("prints every note") else line for line in report]
+        report = [f"Still working when the try ended: {line[len('Still working: the '):].split('.')[0]}; left out (--wait=all waits for every voice)." if line.startswith("Still working: ") else line for line in report]
+        first = "Tried, nothing changed: " + (" ".join(did) if did else "no move was made.")
+        weighed = _weighed_words(found, after)
+        tail = (["What it would weigh, before -> after:"] + weighed) if weighed else ["None of the figures a try weighs (glue lines, the largest piece, movement and first frequency, a place's sun) moved."]
+        return "\n".join([first] + refused + report + tail)
+    finally:
+        shutil.rmtree(scratch.parent, ignore_errors=True)
 
 
 def take_offer(folder, offer, by: str = "agent", keep: bool = False, book: Book | None = None):
@@ -560,7 +678,7 @@ def _now() -> str:
 # --- the checks ---------------------------------------------------------------------------
 
 
-def look(folder, book: Book | None = None, ask: bool = True, registry: dict | None = None, timeout_s: float = voices.TIMEOUT_S, wait_s: float | None = None, numbered: bool = True) -> dict:
+def look(folder, book: Book | None = None, ask: bool = True, registry: dict | None = None, timeout_s: float = voices.TIMEOUT_S, wait_s: float | None = None, numbered: bool = True, tried: bool = True) -> dict:
     """Run every check on the working copy as it stands and write what they say beside it.
 
     The checks here are run in this process. Checks that live outside it (`voices`) are asked
@@ -595,7 +713,7 @@ def look(folder, book: Book | None = None, ask: bool = True, registry: dict | No
     checks, found, paint = making.check(s, book, folder=folder) if book is not None else _no_book(s)
     by_check = {}
     _kept_apart(by_check, checks, paint, "making")
-    more_checks, more_found, _ = room.check(s, folder)
+    more_checks, more_found, _ = room.check(s, folder, tried=tried)  # after a move its offers are not tried (a second a pair): the next look tries them
     checks, found = checks + more_checks, found + more_found
     if s.living_members or s.plants:  # can a gardener get to every tie, join and tip: with no book of care it answers unknown, in words
         care = _book_path("care.json", CARE_BOOK_VARIABLE)
@@ -612,6 +730,10 @@ def look(folder, book: Book | None = None, ask: bool = True, registry: dict | No
         place_checks, place_notes, place_paint = places_check(s)
         checks, found, paint = checks + place_checks, found + place_notes, merged_paint(paint, place_paint)
         _kept_apart(by_check, place_checks, place_paint, "places")
+    if blocks_check is not None and s.blocks:  # a neighbour: in this process
+        block_checks, block_notes, block_paint = blocks_check(s, folder)
+        checks, found, paint = checks + block_checks, found + block_notes, merged_paint(paint, block_paint)
+        _kept_apart(by_check, block_checks, block_paint, "blocks")
     counted_checks, counted_notes, counted = C.check(s, folder)
     checks, found = checks + counted_checks, found + counted_notes
     by_phase, stems = {}, {}
@@ -623,6 +745,16 @@ def look(folder, book: Book | None = None, ask: bool = True, registry: dict | No
     for fault in faults:
         about = fault.split(":", 1)[0]
         found.append(N.note(SOUND, [about] if about in known else [], "no", fault))
+    for key in (s.kept.get("top") or {}) if isinstance(s.kept, dict) else ():  # not a fault: carried through every move unchanged
+        found.append(N.note(SOUND, [], "unknown", f"the file holds {key!r}, which this table does not read yet: kept as it is, and no check of ours has seen it"))
+    for line_id, more in ((s.kept.get("lines") or {}) if isinstance(s.kept, dict) else {}).items():
+        for key in [k for k in more if k != "phases"]:
+            found.append(N.note(SOUND, [line_id], "unknown", f"{line_id} holds {key!r}, which this table does not read yet: kept as it is, and no check of ours has seen it"))
+    for kind, keys in (("places", structure.PLACE_KEYS), ("blocks", structure.BLOCK_KEYS), ("wants", structure.WANT_KEYS)):
+        for thing in getattr(s, kind):
+            if isinstance(thing, dict) and (kind != "places" or "size" in thing):
+                for key in [k for k in thing if k not in keys]:
+                    found.append(N.note(SOUND, [thing.get("id")], "unknown", f"{thing.get('id')} holds {key!r}, which this table does not read yet: kept as it is, and no check of ours has seen it"))
     waiting = _trees_waiting(s, folder)
     if waiting:
         checks.append({"id": WAITING, "asks": ASKS_WAITING, "book": None, "plants": {"fine": 0, "costs": 0, "no": 0, "unknown": len(waiting)}})
@@ -670,6 +802,13 @@ def look(folder, book: Book | None = None, ask: bool = True, registry: dict | No
         found.append(N.note(f"voice.{voice_id}", [], "unknown", text))
         checks.append({"id": f"voice.{voice_id}", "asks": voice["asks"], "book": None, "answered": False})
         heard[voice_id] = {"answered": False, "took_s": took, "why": why}
+    if s.wants:  # what it is for: judged last, from every other check's and voice's figures for this state
+        if wants_module is None:
+            checks.append({"id": WANTS_CHECK, "asks": "Is it doing what it is for?", "book": None, "answered": False})
+            found.append(N.note(WANTS_CHECK, [w.get("id") for w in s.wants if isinstance(w, dict)], "unknown", f"There are {len(s.wants)} wants, but {WANTS_UNJUDGED}: bower/wants.py is not in this checkout."))
+        else:
+            want_checks, want_notes, _ = wants_module.check(s, found, folder)
+            checks, found = checks + want_checks, found + want_notes
     checks.append({"id": SOUND, "asks": ASKS_SOUND, "book": None, "faults": len(faults)})
     phases = [{"id": p.get("id"), "name": p.get("name"), "year": p.get("year")} for p in s.phases if isinstance(p, dict)]
     out = N.record(folder, checks, found, paint, time.perf_counter() - began, heard, phases=phases, paint_by_phase=by_phase, stems=stems, counts=counted if phases else None)
@@ -811,6 +950,11 @@ def in_words(found: dict, phase: str | None = None, more: bool = False, folder=N
     if phase is not None and phase not in phases:
         raise TableError(f"{phase!r} is not a phase of the structure: its phases are {', '.join(phases) or 'none'}")
     out = [f"Showing {_year_name(found, phase)}: the notes about that year, and those about no one year."] if phase is not None else []
+    wanted = [n for n in found["notes"] if n["check"] == WANTS_CHECK]
+    if wanted:  # what the designer asked of it, first
+        out.append("What it is for:")
+        out += [line for n in wanted for line in words(n)]
+        found = {**found, "notes": [n for n in found["notes"] if n["check"] != WANTS_CHECK]}
     for check in found["checks"]:
         out.append(f"{check['asks']}  {_tally(check, found['notes'])}".rstrip() + f"  [{check['id']}]")
         out += [f"      {sentence}" for sentence in (check.get("more") or [])] if more else []
@@ -1986,6 +2130,66 @@ def unplace(folder, place_id: str, by: str = "agent") -> list:
     return _put(folder, s, {}, {"by": by, "did": "unplace", "thing": place_id}, {place_id: ("places", None, None)})
 
 
+def _named_elsewhere(s: Structure, thing_id: str, kind: str) -> None:
+    known = structure.things(s)
+    if thing_id in known and known[thing_id][0] != kind:
+        raise TableError(f"{thing_id!r} is already the name of one of the {known[thing_id][0].replace('_', ' ')} of {s.name}")
+
+
+@_locked
+def block(folder, block_id: str, at, size, height_m: float, turned: float = 0.0, base_m: float | None = None, note: str | None = None, by: str = "agent") -> list:
+    """Put a neighbour: a solid that is not ours (a wall, a building), as a box on the ground at `at` (x,y), of `size` (width x depth), `height_m` tall, its underside at `base_m`. Never in a module and never copied. Given again, it is changed."""
+    s = read(folder)
+    _named_elsewhere(s, block_id, "blocks")
+    try:
+        w, d = (float(v) for v in str(size).lower().split("x"))
+    except ValueError:
+        raise TableError(f"--size is width x depth in metres, as 12x0.3, not {size!r}") from None
+    made = {"id": block_id, "at": _xy(at, "--at")[:2], "size": [w, d], "turned": float(turned or 0.0), "height_m": float(height_m)}
+    if base_m is not None:
+        made["base_m"] = float(base_m)
+    if note:
+        made["note"] = note
+    wrong = structure._block_faults(made)
+    if wrong:
+        raise TableError(f"{block_id}: " + "; ".join(wrong))
+    return _put(folder, s, {}, {"by": by, "did": "block", "thing": block_id}, {block_id: ("blocks", made, None)}, own={block_id})
+
+
+@_locked
+def unblock(folder, block_id: str, by: str = "agent") -> list:
+    """Take a neighbour away."""
+    s = read(folder)
+    if not any(isinstance(x, dict) and x.get("id") == block_id for x in s.blocks):
+        raise TableError(f"{block_id!r} is not a block of {s.name}")
+    return _put(folder, s, {}, {"by": by, "did": "unblock", "thing": block_id}, {block_id: ("blocks", None, None)})
+
+
+@_locked
+def want(folder, want_id: str, what: str, of: str, by_phase: str | None = None, least: float | None = None, most: float | None = None, note: str | None = None, by: str = "agent") -> list:
+    """Say what the design is for, as a figure some measure gives (bower/wants.py's WHAT): of what, by which year, the least and the most that will do. Refused, in words, where it wants something that is not there. Given again, it is changed."""
+    s = read(folder)
+    _named_elsewhere(s, want_id, "wants")
+    made = {"id": want_id, "what": what, "of": of, "by": by_phase, "least": least, "most": most}
+    if note:
+        made["note"] = note
+    if wants_module is not None:
+        others = [w for w in s.wants if isinstance(w, dict) and w.get("id") != want_id]
+        wrong = [p for p in wants_module.problems(s, others + [made]) if p.startswith(f"{want_id}:")]
+        if wrong:
+            raise TableError("; ".join(wrong))
+    return _put(folder, s, {}, {"by": by, "did": "want", "thing": want_id}, {want_id: ("wants", made, None)}, own={want_id})
+
+
+@_locked
+def unwant(folder, want_id: str, by: str = "agent") -> list:
+    """Take a want away."""
+    s = read(folder)
+    if not any(isinstance(x, dict) and x.get("id") == want_id for x in s.wants):
+        raise TableError(f"{want_id!r} is not a want of {s.name}")
+    return _put(folder, s, {}, {"by": by, "did": "unwant", "thing": want_id}, {want_id: ("wants", None, None)})
+
+
 # --- living members, bonds, phases and the record -----------------------------------------
 
 def _face_by_word(s: Structure, line_id: str, word: str, from_m=None, to_m=None) -> tuple[str, dict]:
@@ -2434,6 +2638,30 @@ def module(folder, type_id: str, line_ids: list, copies: list, module_id: str = 
     return _put(folder, s, {}, {"by": by, "did": "module", "thing": module_id, "words": f"made {', '.join(line_ids)} module {module_id}, of the type {type_id}, standing at ({origin[0]:g}, {origin[1]:g}), with " + (f"its cop{'y' if len(copies) == 1 else 'ies'} {', '.join(c['id'] for c in copies)}" if copies else "no copies")}, things, pairs, own=set(things))
 
 
+@_locked
+def unmodule(folder, module_id: str, by: str = "agent") -> list:
+    """Undo a module, leaving everything where it stands: its lines, and what hangs on them, become lines and things of their own, no longer copies of anything; the module's copies stay, as copies of each other where there are two or more, else as lines of their own too. One journal entry."""
+    s = read(folder)
+    here = next((m for m in s.modules if isinstance(m, dict) and m.get("id") == module_id), None)
+    if here is None:
+        raise TableError(f"{module_id!r} is not a module of {s.name}: its modules are {', '.join(m.get('id') for m in s.modules if isinstance(m, dict)) or 'none'}")
+    homes = structure.home(s)
+    lines = {m.id: m for m in s.lines if homes.get(m.id, {}).get("id") == module_id}
+    hangs = _hanging(s, set(lines))
+    beds = [b for b in here.get("members") or [] if structure.things(s).get(b, ("",))[0] == "beds"]
+    plants = [p["id"] for p in s.plants if isinstance(p, dict) and p.get("bed") in beds]
+    mine = set(here.get("members") or []) | set(lines) | set(beds) | set(plants) | {i for kind in ("feet", "cables", "members", "bonds", "meetings", "sensors") for i in hangs[kind]}
+    pairs = _pairs(s)
+    pairs = {thing: [pair for pair in likes if pair[0] not in mine] for thing, likes in pairs.items() if thing not in mine}
+    pairs = {thing: likes for thing, likes in pairs.items() if likes}
+    things = {module_id: ("modules", None, None)}
+    for line_id, m in lines.items():
+        things[line_id] = ("lines", structure.as_filed(_replace(m, parent=None)), None)
+    alone = [m["id"] for m in s.modules if isinstance(m, dict) and m.get("id") != module_id and m.get("type") == here.get("type")]
+    words = f"undid module {module_id}: {', '.join(lines) or 'nothing'}" + (f" and what hangs on {'it' if len(lines) == 1 else 'them'} now stand by themselves" if lines else "") + (f"; {', '.join(alone)} stay{'s' if len(alone) == 1 else ''}" if alone else "")
+    return _put(folder, s, {}, {"by": by, "did": "unmodule", "thing": module_id, "words": words}, things, pairs)
+
+
 # --- a trained tree on a line's copies ---------------------------------------------------
 
 
@@ -2809,6 +3037,8 @@ def parts(folder, thing_id: str | None = None) -> dict:
         "sensors": [{**x, "point_m": _sensor_point(s, x)} for x in s.sensors if isinstance(x, dict)],
         "views": [v for v in s.views if isinstance(v, dict)],
         "places": [x for x in s.places if isinstance(x, dict)],
+        "blocks": [x for x in s.blocks if isinstance(x, dict)],
+        "wants": [x for x in s.wants if isinstance(x, dict)],
     }
 
 
@@ -2882,6 +3112,8 @@ def parts_in_words(told: dict) -> str:
         ("bonds", "Bonds", lambda b: f"{b['id']}  {b.get('how')}, " + " and ".join(f"{e.get('living', e.get('line'))}@{e.get('at_m')}" for e in b.get("joins") or [])),
         ("meetings", "Stated meetings", lambda m: f"{m['id']}  {m.get('what')}, " + " and ".join(f"{e.get('line')}@{e.get('at_m')}" for e in m.get("joins") or []) + (f", over {m['over_m']:g} m" if m.get("over_m") else "")),
         ("phases", "Phases", lambda p: f"{p['id']}  {p.get('name')}, year {p.get('year')}"),
+        ("blocks", "Neighbours (not ours)", lambda x: f"{x['id']}  {x['size'][0]:g} by {x['size'][1]:g} m at ({x['at'][0]:g}, {x['at'][1]:g})" + (f", turned {x['turned']:g} deg" if x.get("turned") else "") + f", from {x.get('base_m') or 0:g} to {x['height_m']:g} m up" + (f"; {x['note']}" if x.get("note") else "")),
+        ("wants", "What it is for", lambda x: f"{x['id']}  {x.get('what')} of {x.get('of')}" + (f" by {x['by']}" if x.get("by") else "") + (f", at least {x['least']:g}" if isinstance(x.get("least"), (int, float)) else "") + (f", at most {x['most']:g}" if isinstance(x.get("most"), (int, float)) else "") + (f"; {x['note']}" if x.get("note") else "")),
         ("places", "Places", lambda x: (f"{x['id']}  {x['size'][0]:g} by {x['size'][1]:g} m at ({x['at'][0]:g}, {x['at'][1]:g})" + (f", turned {x['turned']:g} deg" if x.get("turned") else "") + f", {x.get('headroom_m') or structure.PLACE_HEADROOM_M:g} m of headroom" + (f"; {x['note']}" if x.get("note") else "")) if "size" in x else f"{x['id']}  {x.get('word')}, its surface {x.get('level_m')} m up"),
         ("views", "Views", lambda v: f"{v['id']}  from ({', '.join(f'{c:g}' for c in v.get('location_m') or [])}) towards ({', '.join(f'{c:g}' for c in v.get('target_m') or [])}), " + (f"{v['lens_mm']:g} mm" if v.get("lens_mm") else f"ortho {v.get('ortho_scale_m')} m") + (f", year {v['year']}" if v.get("year") is not None else "") + (f"; {v['note']}" if v.get("note") else "")),
         ("sensors", "Sensors", lambda x: f"{x['id']}  reads {x.get('reads')}, on {x.get('on')}" + (f" at {x['at_m']:g} m" if isinstance(x.get("at_m"), (int, float)) else "") + (f", {x['point_m'][2]:.2f} m up" if x.get("point_m") else "") + (f"; {x['note']}" if x.get("note") else "")),
@@ -2909,7 +3141,7 @@ def _line_words(line: dict) -> list:
     return [first, f"    faces: {faces}{turns}"]
 
 
-MOVES = ("planted", "nudge", "string", "unstring", "unplant", "plant", "phase", "train", "bond", "untrain", "unbond", "unphase", "record", "draw", "remove", "join", "unjoin", "site", "stays", "sense", "unsense", "span", "restring", "reshape", "retrain", "place", "unplace", "bed", "unbed", "view", "unview", "module", "back")  # what changes the folder, from the command line or taken as an offer
+MOVES = ("planted", "nudge", "string", "unstring", "unplant", "plant", "phase", "train", "bond", "untrain", "unbond", "unphase", "record", "draw", "remove", "join", "unjoin", "site", "stays", "sense", "unsense", "span", "restring", "reshape", "retrain", "place", "unplace", "block", "unblock", "want", "unwant", "unmodule", "bed", "unbed", "view", "unview", "module", "back")  # what changes the folder, from the command line or taken as an offer
 
 
 def _move(args: list):
@@ -2966,6 +3198,20 @@ def _move(args: list):
         return place(args[1], args[2], given["at"], given["size"], turned=_number_or_none(given.get("turned", "0")), headroom_m=_number_or_none(given["headroom_m"]) if "headroom_m" in given else None, note=given.get("note"))
     if len(args) == 3 and name == "unplace":
         return unplace(args[1], args[2])
+    if len(args) >= 3 and name == "block":
+        given = _options(args[3:], {"at": "at", "size": "size", "height": "height_m", "turned": "turned", "base": "base_m", "note": "note"})
+        if not {"at", "size", "height_m"} <= set(given):
+            raise TableError("block is given --at=<x,y>, --size=<width>x<depth> and --height=<m>, in metres")
+        return block(args[1], args[2], given["at"], given["size"], _number_or_none(given["height_m"]), turned=_number_or_none(given.get("turned", "0")),
+                     base_m=_number_or_none(given["base_m"]) if "base_m" in given else None, note=given.get("note"))
+    if len(args) == 3 and name == "unmodule":
+        return unmodule(args[1], args[2])
+    if len(args) == 3 and name in ("unblock", "unwant"):
+        return (unblock if name == "unblock" else unwant)(args[1], args[2])
+    if len(args) >= 5 and name == "want":
+        given = _options(args[5:], {"by": "by_phase", "least": "least", "most": "most", "note": "note"})
+        return want(args[1], args[2], args[3], args[4], by_phase=given.get("by_phase"), least=_number_or_none(given["least"]) if "least" in given else None,
+                    most=_number_or_none(given["most"]) if "most" in given else None, note=given.get("note"))
     if len(args) >= 6 and name == "plant":
         given = _options(args[6:], {"stock-diameter": "diameter_mm", "stock-length": "length_m", "stock-age": "age_years", "cut": "cut"})
         cut = given.pop("cut", None)
@@ -3063,6 +3309,10 @@ def _named(thing: dict | None, kind: str) -> str:
         return f"{tid} at the {thing.get('end')} of {thing.get('line')}"
     if kind == "phases":
         return f"{tid} ({thing.get('name')}, year {thing.get('year')})"
+    if kind == "blocks":
+        return f"{tid}, {thing['size'][0]:g} by {thing['size'][1]:g} m at ({thing['at'][0]:g}, {thing['at'][1]:g}), {thing['height_m']:g} m tall"
+    if kind == "wants":
+        return f"{tid}: {thing['what']} of {thing['of']}" + (f" by {thing['by']}" if thing.get("by") else "") + (f", at least {thing['least']:g}" if thing.get("least") is not None else "") + (f", at most {thing['most']:g}" if thing.get("most") is not None else "")
     if kind == "places" and "size" in thing:
         return f"{tid}, {thing['size'][0]:g} by {thing['size'][1]:g} m at ({thing['at'][0]:g}, {thing['at'][1]:g})" + (f", turned {thing['turned']:g} deg" if thing.get("turned") else "") + f", {thing.get('headroom_m') or structure.PLACE_HEADROOM_M:g} m of headroom"
     if kind == "beds":
@@ -3074,7 +3324,7 @@ def _named(thing: dict | None, kind: str) -> str:
     return str(tid)
 
 
-VERBS = {"places": "put the place", "beds": "put the bed", "views": "set the view", "sensors": "put the sensor", "living_members": "trained", "cables": "strung", "plants": "planted", "meetings": "joined", "bonds": "bonded", "feet": "put a foot", "phases": "added the phase", "lines": "drew"}
+VERBS = {"blocks": "put the neighbour", "wants": "said it wants", "places": "put the place", "beds": "put the bed", "views": "set the view", "sensors": "put the sensor", "living_members": "trained", "cables": "strung", "plants": "planted", "meetings": "joined", "bonds": "bonded", "feet": "put a foot", "phases": "added the phase", "lines": "drew"}
 
 
 def did_words(entry: dict) -> str:
@@ -3105,7 +3355,7 @@ def did_words(entry: dict) -> str:
     gone_feet = [i for i, t in told.items() if t["now"] is None and t["was"] is not None and t["kind"] == "feet"]
     if gone or gone_feet:
         said.append(f"took away {', '.join(gone) or 'feet'}" + (f", with {'its foot' if len(gone_feet) == 1 else 'their feet'} ({', '.join(gone_feet)})" if gone and gone_feet else f" ({', '.join(gone_feet)})" if gone_feet else ""))
-    if entry.get("did") == "module" and entry.get("words"):
+    if entry.get("did") in ("module", "unmodule") and entry.get("words"):
         said = [entry["words"]]
         told = {}
     if entry.get("faces"):
@@ -3215,8 +3465,10 @@ def _said_after(name: str, folder, result, entries: list, before: dict | None, e
         return
     if name == "planted":
         print(C.in_words(read(folder), C.check(read(folder), folder)[2]))
-    after = look(folder, wait_s=wait_s, numbered=False)
+    after = look(folder, wait_s=wait_s, numbered=False, tried=False)
     print(in_words(after, folder=folder) if everything else changes_in_words(before, after, folder))
+    if any(str(m.get("words", "")).startswith("A look (python -m bower.table look) tries") for n in after["notes"] if n["check"] == room.CHECK for m in n.get("moves", []) if isinstance(m, dict)):
+        print("Offers are tried at the next look.")
 
 
 def _made(folder, run, everything: bool, wait_s: float | None = 2.0) -> None:
@@ -3315,6 +3567,8 @@ if __name__ == "__main__":
                 raise TableError("parts takes a folder, at most one id, and --json")
             told = parts(args[1], rest[0] if rest else None)
             print(json.dumps(told, indent=1) if as_json else parts_in_words(told))
+        elif len(args) >= 3 and args[0] == "try":
+            print(try_moves(args[1], args[2:], wait_s=wait_s))
         elif len(args) >= 3 and args[0] == "take":
             folder = args[1]
             if args[2].startswith("--check="):

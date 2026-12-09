@@ -217,7 +217,7 @@ def answers(found) -> str:
     return hashlib.sha256(json.dumps(found, sort_keys=True).encode()).hexdigest()[:16]
 
 
-WAS = {"crossed-willows-v1": "9936fd1bb638d873", "trial-grove-stop1": "2aa23bac0b12a12c"}  # meetings.at_table's checks, notes and paint, taken before lines could come and go; the grove's retaken when offers came to be tried against the check (only its offered joins changed)
+WAS = {"crossed-willows-v1": "9936fd1bb638d873", "trial-grove-stop1": "066c5606d266d04a"}  # meetings.at_table's checks, notes and paint, taken before lines could come and go; the grove's retaken when offers came to be tried against the check (only its offered joins changed), and again when a gap came to be the larger of the pieces' and the fine boxes' (two near meetings, 3.5 mm apart now 3.8 mm)
 
 
 def test_with_no_line_phases_the_answer_is_as_it_was():
@@ -346,6 +346,43 @@ def test_an_end_run_into_the_side_of_another_is_offered_the_cut_that_lets_a_bolt
     _, notes, _ = M.check(shorter, folder="work")
     (bolt,) = [mv for n in notes for mv in n["moves"] if mv.get("do") == "join"]
     assert bolt["what"] == "bolted"
+
+
+def test_the_cut_is_found_by_the_search_even_where_the_box_test_calls_the_end_clear():
+    """On the seat, with its two end meetings unstated, the box test called both ends of T.1 clear (a cut of nothing), so no cut was offered: the cut is measured by the search it is offered against."""
+    was = M._stop_short
+    M._stop_short = lambda s, m, line_id: 0.0
+    try:
+        _, notes, _ = M.check(end_into_side(0.06), folder="work")
+    finally:
+        M._stop_short = was
+    (cut,) = [mv for n in notes for mv in n["moves"] if mv.get("do") == "reshape"]
+    assert 60 <= cut["short_mm"] <= 62, cut
+
+
+def test_a_cut_the_table_would_refuse_says_what_stands_in_the_way_and_is_not_offered_to_take():
+    s = end_into_side(0.06)
+    s.sensors = [{"id": "SN.1", "on": "P", "at_m": 1.99, "reads": "movement", "note": ""}]  # near the top of the post, where the cut goes
+    assert not structure.faults(s), structure.faults(s)
+    _, notes, _ = M.check(s, folder="work")
+    (note,) = [n for n in notes if "P" in n["about"] and "B" in n["about"]]
+    (cut,) = [mv for mv in note["moves"] if "short_mm" in mv]
+    assert "do" not in cut and "command" not in cut  # not to be taken as things stand
+    assert cut["in_the_way"] and cut["in_the_way"][0].startswith("SN.1") and "SN.1" in cut["words"] and "Move that first" in cut["words"]
+    assert "python -m bower.table reshape work P --anchors=" in cut["words"]  # the cut, to make once it is cleared
+
+
+def test_where_no_cut_parts_them_the_offer_says_why_and_does_not_stop_at_no_kind_fits():
+    was = M._cut_most, M._stop_short
+    M._cut_most = lambda s, end_line, other: 0.004  # no cut it is allowed parts them
+    M._stop_short = lambda s, m, line_id: 0.0  # and the box test is no help, as on the seat
+    try:
+        _, notes, _ = M.check(end_into_side(0.06), folder="work")
+    finally:
+        M._cut_most, M._stop_short = was
+    (note,) = [n for n in notes if "P" in n["about"] and "B" in n["about"]]
+    last = note["moves"][-1]["words"]
+    assert "does not take it out of B, so stopping it short does not part them" in last and last.endswith("then state how they are held."), last
 
 
 def test_a_stated_meeting_says_its_place_without_brackets():

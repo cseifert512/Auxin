@@ -198,6 +198,23 @@ def test_two_stems_run_together_are_offered_another_face_not_a_bond_and_the_face
         assert not pair_note(moved) and not [n for n in room.check(moved, "here")[1] if n["says"] == "no"], mv
 
 
+def test_another_face_is_tried_against_every_stem_it_can_meet_not_only_the_one_it_was_offered_for():
+    s = side_by_side()
+    third = dict(s.living_members[0], id="LM.C", plant="PL.C", side="depth+")  # on R.A's top face: clear of both as drawn
+    s.living_members.append(third)
+    assert [n["about"] for n in room.check(s, "here")[1] if n["says"] == "no"] == [["LM.A", "LM.B"]]
+    (note,) = pair_note(s)
+    faces = [mv for mv in note["moves"] if mv.get("do") == "retrain"]
+    assert faces and not [mv for mv in faces if mv["living"] == "LM.A" and mv["side"] == "depth+"], faces  # it clears LM.B, and runs into LM.C
+    for mv in faces:  # each taken, as offered: nothing at all is said no of
+        moved = side_by_side()
+        moved.living_members.append(dict(third))
+        for m in moved.living_members:
+            if m["id"] == mv["living"]:
+                m["side"] = mv["side"]
+        assert not [n for n in room.check(moved, "here")[1] if n["says"] == "no"], mv
+
+
 def test_where_no_face_clears_a_run_together_it_says_so_and_offers_no_bond():
     s = side_by_side()
     up = (0.0, 0.0, 1.0)

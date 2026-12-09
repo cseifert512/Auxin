@@ -1,0 +1,556 @@
+"""Is it doing what it is for? Each want of the structure, held against the figures that measure it.
+
+A want (`s.wants`) says what the design is for, as a figure some measure gives:
+
+    id      its name
+    what    which figure (WHAT below)
+    of      what it is a figure of: a cable or line, a place, a block, a foot, a bound, or the
+            structure (WHAT says which)
+    by      the phase (by id) it is wanted by, or null where it is wanted always
+    least   the least that will do, or null
+    most    the most that will do, or null
+    note    words, for whoever reads it
+
+A want is judged only from a measure's `figures`, never from its words: the figures every other
+check and voice has already given for this state of the folder (the table passes them; this reads
+nothing else of theirs). Each answers:
+
+    fine     every value the figures allow is inside what is wanted
+    no       every value the figures allow is outside it
+    unknown  the figures allow both: a band (slow and fast) either side of it, or a one-sided
+             figure on the side that cannot settle it. A floor (the timber alone shades 18% of the
+             afternoon; leaves add to it by an amount not known) can say no to a most and never
+             fine to a least; a ceiling (the furthest a plant can get) can say no to a least and
+             never fine: "not ruled out". Also unknown where the measure has not answered for this
+             state, naming the voice to wait for
+
+Each answer is one line: the figure, where it came from, and the measure's own caveat. A want of
+something that is not there (no such place, year or figure) is refused in words by `problems`,
+which the table can call when the want is put in; `check` says unknown of it, with the same words.
+
+The structure does not yet read wants (the table is to add the kind); until it does, `of_` reads
+them from the folder's structure.json where a folder is given, as bower/blocks.py does.
+
+Answers in the form every check speaks (bower/notes.py): (checks, notes, paint), with no paint.
+Each note is `about` the want's id and what it is of, and `at` where that has a place, so a sketch
+outlines what a want that says no is of, as it does for any other no.
+
+Pure Python (no bpy).
+"""
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+
+from . import notes as N
+from . import structure
+from .structure import Structure
+
+CHECK = "wants.held"
+ASKS = "Is it doing what it is for?"
+EPS = 1e-6  # how far past a wanted figure a value may be and still be said to meet it: rounding only
+
+BOUNDS = {"timber-alone": "lower", "trees-at-most": "upper", "structure": None}  # what `moves` and `hums` may be of: a bound, or the structure as it will be (between the two)
+
+# each what: the measure that gives it, the voice that measure is in (None: the table's own), what it is of, its unit, and whether it needs a year
+WHAT = {
+    "cover": {"check": "plants.cover", "voice": "plants", "of": "cable or line", "unit": "m", "by": True,
+              "reads": "how far along it the plants' routes reach by a year, slow and fast growth (by_phase slow_m, fast_m, laid on route)"},
+    "sun": {"check": "sun.place", "voice": "sun", "of": "place", "unit": "h",
+            "reads": "hours of direct sun at its middle on a clear midsummer day (midsummer_h)"},
+    "shade": {"check": "sun.place", "voice": "sun", "of": "place", "unit": "share",
+              "reads": "the share of a midsummer afternoon the timber shades at its middle (afternoon_shaded_share)"},
+    "glue-lines": {"check": "making.count", "voice": None, "of": "structure", "unit": "glue lines",
+                   "reads": "glue lines in all its ribs (glue_lines)"},
+    "moves": {"check": "standing.living", "voice": "standing", "of": "bound", "unit": "mm", "by": True,
+              "reads": "how far it moves at most in the kindest case that stands (lower or upper cases, move_m)"},
+    "hums": {"check": "standing.living", "voice": "standing", "of": "bound", "unit": "Hz", "by": True,
+             "reads": "its first natural frequency (lower or upper frequency_hz)"},
+    "largest-piece": {"check": "make.travel", "voice": None, "of": "structure", "unit": "m",
+                      "reads": "the longest side of its largest piece as it travels (pieces box_m)"},
+    "clear-height": {"check": "place.clear", "voice": None, "of": "place", "unit": "m",
+                     "reads": "the height of the lowest thing over it (clear_m)"},
+    "apart": {"check": "site.blocks", "voice": None, "of": "block", "unit": "m",
+              "reads": "how near the structure comes to it (nearest apart_m, or 0 where anything enters)"},
+    "hold-down": {"check": "standing.feet", "voice": "standing", "of": "foot", "unit": "kN",
+                  "reads": "how hard the foot must be held down at most (down_kn)"},
+    "flowerless-months": {"check": "gives.calendar", "voice": "gives", "of": "structure", "unit": "months",
+                          "reads": "months of the year with nothing in flower (months_nothing_in_flower)"},
+}
+
+
+# --- reading the wants ---------------------------------------------------------------------
+
+def of_(s: Structure, folder=None) -> list:
+    """The structure's wants: its own `wants` where it has them, else those in the folder's structure.json, else none."""
+    own = getattr(s, "wants", None)
+    if isinstance(own, list):
+        return list(own)
+    if folder is not None:
+        try:
+            record = json.loads((Path(folder) / structure.STRUCTURE_FILE).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return []
+        return list(record.get("wants") or [])
+    return []
+
+
+def _num(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _things(s: Structure, kind: str) -> set:
+    if kind == "cable or line":
+        return {m.id for m in s.lines} | {c.get("id") for c in s.cables if isinstance(c, dict)}
+    if kind == "place":
+        return {p.get("id") for p in s.places if isinstance(p, dict)}
+    if kind == "block":
+        from . import blocks
+        return {b.get("id") for b in blocks.of(s)}
+    if kind == "foot":
+        return {f.get("id") for f in s.feet if isinstance(f, dict)}
+    if kind == "bound":
+        return set(BOUNDS)
+    return {"structure", s.name}
+
+
+def problems(s: Structure, wants: list | None = None) -> list[str]:
+    """What is wrong with the structure's wants, each in words: a want of something that is not there, a year that is not one of its phases, a figure no measure gives. Empty where nothing is."""
+    wants = of_(s) if wants is None else wants
+    out, seen = [], set()
+    for k, want in enumerate(wants):
+        wid = want.get("id") if isinstance(want, dict) else None
+        name = wid if isinstance(wid, str) and wid else f"want {k + 1}"
+        out += [f"{name}: {p}" for p in _faults(s, want, seen)]
+        if isinstance(wid, str):
+            seen.add(wid)
+    return out
+
+
+def _faults(s: Structure, want, seen: set = frozenset()) -> list[str]:
+    if not isinstance(want, dict):
+        return ["a want is an object: id, what, of, by, least, most, note"]
+    out = []
+    wid = want.get("id")
+    if not isinstance(wid, str) or not wid:
+        out.append("it has no id")
+    elif wid in seen:
+        out.append("another want has the same id")
+    what = want.get("what")
+    kind = WHAT.get(what)
+    if kind is None:
+        out.append(f"no measure gives {what!r}: a want is one of {', '.join(WHAT)}")
+    else:
+        of = want.get("of")
+        if of not in _things(s, kind["of"]):
+            if kind["of"] == "bound":
+                out.append(f"{what} is of a bound: timber-alone, trees-at-most or structure (between the two), not {of!r}")
+            elif kind["of"] == "structure":
+                out.append(f"{what} is of the structure: give of as \"structure\", not {of!r}")
+            else:
+                out.append(f"there is no {kind['of']} {of!r} in the structure")
+    years = structure.phase_years(s)
+    by = want.get("by")
+    if by is not None and by not in years:
+        out.append(f"there is no phase {by!r}: the phases are {', '.join(years) or 'none'}")
+    elif by is None and kind is not None and kind.get("by"):
+        out.append(f"{what} is measured year by year, so it needs a year (by)" + ("" if years else ", and the structure has no phases"))
+    least, most = want.get("least"), want.get("most")
+    for word, v in (("least", least), ("most", most)):
+        if v is not None and not _num(v):
+            out.append(f"its {word} is a number or null, not {v!r}")
+    if least is None and most is None:
+        out.append("it gives neither a least nor a most, so it asks for nothing")
+    elif _num(least) and _num(most) and least > most:
+        out.append(f"its least ({least}) is more than its most ({most})")
+    if what == "shade" and any(_num(v) and not 0.0 <= v <= 1.0 for v in (least, most)):
+        out.append("shade is a share of the afternoon, from 0 to 1")
+    if want.get("note") is not None and not isinstance(want.get("note"), str):
+        out.append("its note is words, or left out")
+    return out
+
+
+# --- words ---------------------------------------------------------------------------------
+
+def _fmt(v: float, unit: str) -> str:
+    if v is None:
+        return "?"
+    if math.isinf(v):
+        return "no end" if v > 0 else "nothing"
+    if unit == "share":
+        return f"{v * 100:.0f}%"
+    if unit in ("glue lines", "months"):
+        return f"{v:.0f} {unit}" if v != 1 else f"1 {unit[:-1]}"
+    if unit == "mm":
+        return f"{v:.1f} mm"
+    if unit == "Hz":
+        return f"{v:.1f} Hz"
+    if unit == "kN":
+        return f"{v:.3f} kN"
+    if unit == "h":
+        return f"{v:.1f} h"
+    return f"{v:.2f} {unit}"
+
+
+def _wanted(want: dict, unit: str) -> str:
+    least, most = want.get("least"), want.get("most")
+    if least is not None and most is not None:
+        return f"between {_fmt(least, unit)} and {_fmt(most, unit)}"
+    return f"at least {_fmt(least, unit)}" if least is not None else f"at most {_fmt(most, unit)}"
+
+
+def _year(s: Structure, by) -> str:
+    if by is None:
+        return ""
+    p = next((p for p in s.phases if isinstance(p, dict) and p.get("id") == by), {})
+    return f" by year {p.get('year')}" + (f" ({p['name']})" if p.get("name") and p.get("name") != f"Year {p.get('year')}" else "")
+
+
+def _first(text: str) -> str:
+    text = str(text or "").strip()
+    cut = text.find(". ")
+    return (text[:cut] if cut > 0 else text.rstrip("."))
+
+
+def _judge(lo: float, hi: float, want: dict) -> str:
+    least, most = want.get("least"), want.get("most")
+    if (least is not None and hi < least - EPS) or (most is not None and lo > most + EPS):
+        return "no"
+    if (least is None or lo >= least - EPS) and (most is None or hi <= most + EPS):
+        return "fine"
+    return "unknown"
+
+
+# --- what each measure's figures say -------------------------------------------------------
+# A reading: {"lo", "hi"} the values the figures allow; "words" the figure; "band" (slow, fast) where it is
+# one; "caveat"; "at". Or a string: why nothing can be read.
+
+def _guessed(note: dict) -> bool:
+    return bool(note.get("guess")) or N.rests_on_a_guess(note)
+
+
+def _length_and_point(s: Structure, thing: str, along: float | None = None):
+    """A line's or cable's length, and the point `along` metres along it (None where not asked or not found)."""
+    lines = {m.id: m for m in s.lines}
+    try:
+        if thing in lines:
+            path = structure.as_filed(lines[thing]).path
+            if along is None:
+                return path.length, None
+            return path.length, [round(float(c), 4) for c in path.station_at(min(max(along, 0.0), path.length)).point]
+        cable = next((c for c in s.cables if isinstance(c, dict) and c.get("id") == thing), None)
+        if cable is None:
+            return None, None
+        pts = structure.cable_points(s, cable, 0.05)
+        total, at = 0.0, None
+        for a, b in zip(pts, pts[1:]):
+            step = math.dist(a, b)
+            if along is not None and at is None and total + step >= along:
+                t = (along - total) / step if step else 0.0
+                at = [round(float(p + (q - p) * t), 4) for p, q in zip(a, b)]
+            total += step
+        if along is not None and at is None and pts:
+            at = [round(float(c), 4) for c in pts[-1]]
+        return total, at
+    except Exception:  # noqa: BLE001 - a thing whose geometry cannot be read has no length to say
+        return None, None
+
+
+def _union(spans: list) -> float:
+    total, end = 0.0, -math.inf
+    for a, b in sorted(spans):
+        if b > end:
+            total += b - max(a, end)
+            end = b
+    return total
+
+
+def _cover(s, want, mine):
+    thing, by = want["of"], want["by"]
+    spans = {"slow": [], "fast": []}
+    runs, guess, stopped = [], False, []
+    for n in mine:
+        f = n.get("figures") or {}
+        route = f.get("route") if isinstance(f.get("route"), list) else []
+        start, legs = 0.0, []
+        for leg in route:
+            if not isinstance(leg, dict) or not _num(leg.get("from_m")) or not _num(leg.get("to_m")):
+                continue
+            length = abs(leg["to_m"] - leg["from_m"])
+            if leg.get("on") == thing:
+                legs.append((start, length, leg["from_m"], 1.0 if leg["to_m"] >= leg["from_m"] else -1.0))
+            start += length
+        if not legs:
+            continue
+        b = (f.get("by_phase") or {}).get(by)
+        if not isinstance(b, dict) or not _num(b.get("slow_m")) or not _num(b.get("fast_m")):
+            return f"{n['about'][0] if n.get('about') else 'a plant'}'s route runs along {thing}, but plants.cover gives no figure for it{_year(s, by)}"
+        runs.append(n["about"][0] if n.get("about") else "?")
+        guess = guess or _guessed(n)
+        if _num(f.get("stops_at_m")):
+            stopped.append(runs[-1])
+        for end, reach in (("slow", b["slow_m"]), ("fast", b["fast_m"])):
+            for c, length, origin, way in legs:
+                got = min(max(reach - c, 0.0), length)
+                if got > 0:
+                    spans[end].append(tuple(sorted((origin, origin + way * got))))
+    length, _ = _length_and_point(s, thing)
+    long = f" ({_fmt(length, 'm')} long)" if length else ""
+    if not runs:
+        return {"lo": 0.0, "hi": 0.0, "words": f"no plant's route runs along {thing}{long}, so nothing covers it", "caveat": "", "at": None}
+    slow, fast = _union(spans["slow"]), _union(spans["fast"])
+    reach = max((b for _, b in spans["fast"]), default=0.0)
+    _, at = _length_and_point(s, thing, reach)
+    got = _fmt(slow, "m") if abs(fast - slow) < 0.0005 else f"{_fmt(slow, 'm')} to {_fmt(fast, 'm')} (slow to fast growth)"
+    caveat = "these are the furthest the plants' figures allow: nothing is taken off for shade or for the turns round the support" + (", and they rest on guesses" if guess else "")
+    if stopped:
+        caveat += f"; by those figures {', '.join(stopped)} {'does' if len(stopped) == 1 else 'do'} not get across the air from {'its bed' if len(stopped) == 1 else 'their beds'}, so {'it stops' if len(stopped) == 1 else 'they stop'} there"
+    whose = f"the route of {runs[0]}" if len(runs) == 1 else f"the routes of {', '.join(runs)}"
+    return {"lo": 0.0, "hi": fast, "band": (slow, fast), "words": f"{_year(s, by).strip() or 'in time'} {whose} {'covers' if len(runs) == 1 else 'cover'} {got} of {thing}{long}", "caveat": caveat, "at": at, "ceiling": True}
+
+
+def _gone_by(s: Structure, by) -> list:
+    """The lines not there in phase `by` (taken away, or not yet put up): a measure of every line drawn is not of that year."""
+    if by is None or not s.line_phases:
+        return []
+    try:
+        return [m.id for m in s.lines if not structure.present(s, m.id, by)]
+    except (KeyError, TypeError):
+        return []
+
+
+def _sun(s, want, mine, shade: bool):
+    thing, by = want["of"], want.get("by")
+    note = next((n for n in mine if (n.get("about") or [None])[0] == thing), None)
+    if note is None:
+        return f"sun.place said nothing of {thing}"
+    f = note.get("figures") or {}
+    gone = _gone_by(s, by)
+    if gone:
+        return f"sun.place counts every line drawn, and {', '.join(gone)} {'is' if len(gone) == 1 else 'are'} not there{_year(s, by)}, so its figure is not of that year"
+    at = (list(f["at"][:2]) + [f.get("sit_m") or 0.0]) if isinstance(f.get("at"), list) and len(f["at"]) >= 2 else note.get("at")
+    if shade:
+        v = f.get("afternoon_shaded_share")
+        if not _num(v):
+            return f"sun.place could not read how much of a midsummer afternoon is shaded at {thing}: {_first(note.get('text'))}"
+        return {"lo": float(v), "hi": 1.0, "words": f"the timber alone shades {_fmt(v, 'share')} of a midsummer afternoon (noon to six by the sun) at {thing}",
+                "caveat": "what leaves add is not known, and nothing off the structure is counted, so this is a floor", "at": at, "floor": True}
+    v = f.get("midsummer_h")
+    if not _num(v):
+        return f"sun.place gives no hours of sun at {thing}: {_first(note.get('text'))}"
+    return {"lo": 0.0, "hi": float(v), "words": f"{thing} gets {_fmt(v, 'h')} of direct sun on a clear midsummer day, with the timber alone in the way",
+            "caveat": "leaves are not counted and nothing off the structure is known, so this is the most it gets", "at": at, "ceiling": True}
+
+
+def _glue(s, want, mine):
+    note = mine[0]
+    f = note.get("figures") or {}
+    if not _num(f.get("glue_lines")):
+        return f"making.count gives no count of glue lines: {_first(note.get('text'))}"
+    v = float(f["glue_lines"])
+    straight = f" ({_fmt(f['glue_lines_straight'], 'glue lines')} if they were straight)" if _num(f.get("glue_lines_straight")) else ""
+    left = [x for x in f.get("not_counted") or []]
+    if left:
+        return {"lo": v, "hi": math.inf, "words": f"the ribs counted take {_fmt(v, 'glue lines')}{straight}", "caveat": f"{', '.join(map(str, left))} {'is' if len(left) == 1 else 'are'} not counted, so this is a floor", "at": None, "floor": True}
+    return {"lo": v, "hi": v, "words": f"its ribs take {_fmt(v, 'glue lines')}{straight}", "caveat": "", "at": None}
+
+
+def _living(s, want, mine, hums: bool):
+    by, bound = want["by"], want["of"]
+    note = next((n for n in mine if n.get("phase") == by), None)
+    if note is None:
+        return f"standing.living said nothing of{_year(s, by)}"
+    f = note.get("figures") or {}
+    sides = {"lower": f.get("lower"), "upper": f.get("upper") if isinstance(f.get("upper"), dict) else None}
+    no_trees = sides["upper"] is None
+    if no_trees:
+        sides["upper"] = sides["lower"]  # no stem counts by then: the trees add nothing, and the two bounds are one
+    want_sides = ["lower", "upper"] if BOUNDS[bound] is None else [BOUNDS[bound]]
+    values = {}
+    for side in want_sides:
+        got = sides[side] if isinstance(sides[side], dict) else {}
+        if hums:
+            v = got.get("frequency_hz")
+            if not _num(v):
+                return f"standing.living gives no frequency{' for the trees at their most' if side == 'upper' else ' with timber alone'}{_year(s, by)}"
+            values[side] = float(v)
+        else:
+            standing = [c["move_m"] for c in got.get("cases") or [] if isinstance(c, dict) and c.get("stands") and _num(c.get("move_m"))]
+            values[side] = min(standing) * 1000.0 if standing else math.inf
+    name = {"lower": "with timber alone", "upper": "with the trees at their most"}
+    hope = "" if no_trees or "upper" not in values else "; the trees at their most is if every stem reaches its thickness and every join carries, which nothing says they will"
+    trees = "; no stem counts as structure by then, so the trees add nothing" if no_trees else ""
+    if hums:
+        lo, hi = min(values.values()), max(values.values())
+        words = "; ".join(f"{_fmt(v, 'Hz')} {name[k]}" for k, v in values.items())
+        band = (lo, hi) if len(values) > 1 and hi - lo > EPS else None
+        return {"lo": lo, "hi": hi, "band": band, "words": f"{_year(s, by).strip()} its first frequency is {words}", "caveat": "from lumped masses, as the standing voice models it" + trees + hope, "at": note.get("at")}
+    lo = min(values.values())
+    if math.isinf(lo):
+        return {"lo": math.inf, "hi": math.inf, "words": f"{_year(s, by).strip()} it falls in every case {' and '.join(name[k] for k in values)}", "caveat": "", "at": note.get("at")}
+    words = "; ".join(f"{_fmt(v, 'mm')} {name[k]}" if not math.isinf(v) else f"it falls {name[k]}" for k, v in values.items())
+    return {"lo": lo, "hi": math.inf, "words": f"{_year(s, by).strip()} it moves at least {words}", "floor": True, "at": note.get("at"),
+            "caveat": "the kindest case that stands, under its own weight and the sideways share alone: no wind, snow or people, so a floor under the real figure" + trees + hope}
+
+
+def _travel(s, want, mine):
+    whole, least_end, pieces = 0.0, 0.0, True
+    for n in mine:
+        f = n.get("figures") or {}
+        if isinstance(f.get("pieces"), list) and f["pieces"]:
+            longest = max(max(p.get("box_m") or [0.0]) for p in f["pieces"] if isinstance(p, dict))
+            whole, least_end = max(whole, longest), max(least_end, longest)
+        else:
+            pieces = False
+            w = max((f.get("whole") or {}).get("box_m") or [0.0])
+            t = max((f.get("largest_timber") or {}).get("box_m") or [0.0])
+            if not w or not t:
+                return f"make.travel gives no size of what travels: {_first(n.get('text'))}"
+            whole, least_end = max(whole, w), max(least_end, t)
+    if pieces:
+        return {"lo": whole, "hi": whole, "words": f"its largest piece as it travels is {_fmt(whole, 'm')} along its longest side", "caveat": "held as its stated meetings hold it", "at": None}
+    return {"lo": least_end, "hi": whole, "band": (least_end, whole), "at": None,
+            "words": f"its largest piece as it travels is between {_fmt(least_end, 'm')} (its largest timber) and {_fmt(whole, 'm')} (the whole) along its longest side",
+            "caveat": "nothing says how all its timbers are held to each other"}
+
+
+def _by_phase(s: Structure, notes: list, by) -> dict | None:
+    """Of notes about one thing, some for the year each starts at: the one that holds `by` (the latest starting at or before it), or the only one."""
+    if len(notes) <= 1 or by is None:
+        return notes[0] if len(notes) == 1 else None
+    years = structure.phase_years(s)
+    held = [n for n in notes if n.get("phase") in years and years[n["phase"]] <= years.get(by, -1)]
+    return max(held, key=lambda n: years[n["phase"]]) if held else None
+
+
+def _clear(s, want, mine):
+    thing = want["of"]
+    note = _by_phase(s, [n for n in mine if (n.get("about") or [None])[0] == thing], want.get("by"))
+    if note is None:
+        return f"place.clear said nothing of {thing}" + ("" if want.get("by") is None else _year(s, want["by"]))
+    f = note.get("figures") or {}
+    if "clear_m" not in f:
+        return f"place.clear gives no clear height over {thing}: {_first(note.get('text'))}"
+    if f["clear_m"] is None:
+        return {"lo": math.inf, "hi": math.inf, "words": f"nothing of the structure is over {thing}", "caveat": "", "at": note.get("at")}
+    enters = f" ({len(f.get('enters') or [])} {'thing comes' if len(f.get('enters') or []) == 1 else 'things come'} into it)" if f.get("enters") else ""
+    return {"lo": float(f["clear_m"]), "hi": float(f["clear_m"]), "words": f"the lowest thing over {thing} is {_fmt(f['clear_m'], 'm')} up ({f.get('clear_under')}){enters}", "caveat": "", "at": note.get("at")}
+
+
+def _apart(s, want, mine):
+    thing = want["of"]
+    note = _by_phase(s, [n for n in mine if (n.get("figures") or {}).get("block") == thing or (n.get("about") or [None])[0] == thing], want.get("by"))
+    if note is None:
+        return f"site.blocks said nothing of {thing}"
+    f = note.get("figures") or {}
+    if f.get("enters"):
+        e = f["enters"][0]
+        return {"lo": 0.0, "hi": 0.0, "words": f"{e.get('what')} comes {_fmt(e.get('into_m'), 'm')} into {thing}", "caveat": "", "at": e.get("at")}
+    near = f.get("nearest") or {}
+    if not _num(near.get("apart_m")):
+        return f"site.blocks gives no distance from {thing}: {_first(note.get('text'))}"
+    return {"lo": float(near["apart_m"]), "hi": float(near["apart_m"]), "words": f"the structure comes {_fmt(near['apart_m'], 'm')} from {thing} at its nearest ({near.get('what')})", "caveat": "", "at": near.get("at")}
+
+
+def _feet(s, want, mine):
+    thing, by = want["of"], want.get("by")
+    note = next((n for n in mine if (n.get("about") or [None])[0] == thing), None)
+    if note is None:
+        return f"standing.feet said nothing of {thing}"
+    years = structure.phase_years(s)
+    cases = {k: v for k, v in (note.get("figures") or {}).items() if isinstance(v, dict) and _num(v.get("down_kn"))}
+    if by is not None:
+        starts = {k: k.split(".", 1)[0] for k in cases}
+        held = [years[p] for p in starts.values() if p in years and years[p] <= years[by]]
+        cases = {k: v for k, v in cases.items() if held and years.get(starts[k]) == max(held)}
+    if not cases:
+        return f"standing.feet gives no figure for {thing}" + _year(s, by)
+    v = max(c["down_kn"] for c in cases.values())
+    words = f"{thing} must be held down by at least {_fmt(v, 'kN')}" if v > 0 else f"{thing} is never pulled up"
+    return {"lo": float(v), "hi": math.inf, "words": f"{_year(s, by).strip() + ' ' if by else ''}{words}", "caveat": "no wind, snow or people, so a floor", "at": note.get("at"), "floor": True}
+
+
+def _calendar(s, want, mine):
+    if len(mine) > 1:
+        return "gives.calendar speaks of more than one planting, and the want is of the structure"
+    note = mine[0]
+    f = note.get("figures") or {}
+    if f.get("not_known"):
+        return f"gives.calendar does not know when {', '.join(map(str, f['not_known']))} flowers"
+    months = f.get("months_nothing_in_flower")
+    if not isinstance(months, list):
+        return f"gives.calendar gives no months: {_first(note.get('text'))}"
+    v = float(len(months))
+    return {"lo": v, "hi": v, "words": f"nothing is in flower in {_fmt(v, 'months')} of the year", "caveat": "the flowering months as the plant library gives them", "at": None}
+
+
+READ = {"cover": _cover, "sun": lambda s, w, m: _sun(s, w, m, False), "shade": lambda s, w, m: _sun(s, w, m, True), "glue-lines": _glue,
+        "moves": lambda s, w, m: _living(s, w, m, False), "hums": lambda s, w, m: _living(s, w, m, True), "largest-piece": _travel,
+        "clear-height": _clear, "apart": _apart, "hold-down": _feet, "flowerless-months": _calendar}
+
+
+def _waiting(kind: dict, notes: list) -> str:
+    """Why a measure has given nothing: the voice to wait for, in its own first words, or that the measure has not answered."""
+    voice = kind["voice"]
+    if voice:
+        said = next((n for n in notes if n.get("check") == f"voice.{voice}"), None)
+        if said is not None:
+            return f"waiting for the {voice} voice: {_first(said.get('text'))}"
+        return f"the {voice} voice has given no {kind['check']} for this state of the folder: wait for it, or look again"
+    return f"{kind['check']} has given nothing for this state of the folder"
+
+
+# --- the check -----------------------------------------------------------------------------
+
+def check(s: Structure, notes: list, folder=None) -> tuple[list, list, dict]:
+    """Each want held against the figures in `notes` (every other check's and voice's notes for this state): the check run, its notes, no paint."""
+    wants = of_(s, folder)
+    if not wants:
+        return [], [], {}
+    counts = {word: 0 for word in N.SAYS}
+    out, seen = [], set()
+    for k, want in enumerate(wants):
+        wid = want.get("id") if isinstance(want, dict) and isinstance(want.get("id"), str) and want.get("id") else f"want {k + 1}"
+        faults = _faults(s, want, seen)
+        seen.add(wid)
+        if faults:
+            note = N.note(CHECK, [wid], "unknown", f"{wid} cannot be judged: {'; '.join(faults)}.")
+            out.append(note)
+            counts["unknown"] += 1
+            continue
+        kind = WHAT[want["what"]]
+        about = [wid, want["of"]]
+        mine = [n for n in notes if isinstance(n, dict) and n.get("check") == kind["check"]]
+        reading = READ[want["what"]](s, want, mine) if mine else _waiting(kind, notes)
+        head = f"{wid} ({want['what']} of {want['of']}, {_wanted(want, kind['unit'])}{_year(s, want.get('by'))})"
+        if isinstance(reading, str):
+            says, text, figures, at = "unknown", f"{head}: not known, {reading}.", {}, None
+        else:
+            says = _judge(reading["lo"], reading["hi"], want)
+            verdict = {"fine": "held", "no": "not held"}.get(says)
+            if verdict is None:
+                band = reading.get("band")
+                edges = [x for x in (want.get("least"), want.get("most")) if x is not None]
+                if band and any(band[0] + EPS < x < band[1] - EPS or (reading.get("ceiling") and band[0] < x - EPS <= band[1]) for x in edges):
+                    verdict = f"not known: the ends, {_fmt(band[0], kind['unit'])} and {_fmt(band[1], kind['unit'])}, fall either side of it"
+                else:
+                    verdict = "not ruled out, and not shown"
+            caveat = f"; {reading['caveat']}" if reading.get("caveat") else ""
+            text = f"{head}: {verdict}. {reading['words'][0].upper()}{reading['words'][1:]}{caveat} ({kind['check']})."
+            figures = {"want": {k2: want.get(k2) for k2 in ("what", "of", "by", "least", "most")}, "from": kind["check"],
+                       "low": None if math.isinf(reading["lo"]) else round(reading["lo"], 6), "high": None if math.isinf(reading["hi"]) else round(reading["hi"], 6)}
+            if reading.get("band"):
+                figures["band"] = [round(x, 6) for x in reading["band"]]
+            at = reading.get("at")
+        note = N.note(CHECK, about, says, text, figures, phase=want.get("by"))
+        if at is not None:
+            note["at"] = at
+        if isinstance(want.get("note"), str) and want["note"]:
+            note["more"] = [want["note"]]
+        out.append(note)
+        counts[says] += 1
+    out.sort(key=lambda n: N.PRESSING.index(n["says"]))
+    more = ["A want is judged only from a measure's figures, never from its words. Where the figures allow values on both sides of what is wanted (a band, or a floor or ceiling on the side that cannot settle it), it says unknown, never fine.",
+            "\"figures\": low and high are the values the figures allow (null where there is no end), band the slow and fast ends where there are two."]
+    return [{"id": CHECK, "asks": ASKS, "book": None, "wants": counts, "more": more}], out, {}
