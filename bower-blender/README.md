@@ -1115,6 +1115,14 @@ gusts, no dynamics, no snow, no people, no shelter counted from a wall beside it
 engineer decides. The engineer's model (`python -m bower.engineer`) carries the wind cases
 as named load cases.
 
+It also says which piece is bent most and where in each bound, and whether that is a post
+acting as a cantilever from the ground, since the cure then is the post's section at its
+foot or a tie to something beside it, not its joints. Offers lead with what they do in
+the bound that matters, best first, and section moves are tried: on the trial screen,
+"6 timbers, each half as wide again: bent to 259% -> 115% as a sheet", against 247% for
+the worst post alone. A tie to a neighbour is something this tool cannot yet state. Every
+foot has its own figures for each bound.
+
 `python -m bower.sketch <folder> --check=standing.wind` draws it: an arrow at each foot
 for how it is pulled up or pressed down and one for how it is pushed sideways, thin and
 dark for the bare bound, thick and pale for the sheet, to a scale in the legend, with the

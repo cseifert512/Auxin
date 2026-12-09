@@ -70,7 +70,8 @@ JOINS_WORK = {"assembled": 1,       # the same stiffness matrix
               "solved": 2500,       # 2171 today: one back-substitution per column of each update, the bulk of the time
               "modes": 0,           # the hum an offered join would change is found by Rayleigh's method from the shape already solved: no modes
               "largest": 5391}      # the grove's unknowns with the joins left loose
-IS_WORK = {"assembled": 6,          # 5 today: timber alone, the two living bounds, the wind's frame, and the frame its join offers are tried on
+IS_WORK = {"assembled": 10,         # 9 today: timber alone, the two living bounds, the wind's frame, the frame its join offers are tried on,
+                                    # and four sections tried (the piece bent most, and every piece past its strength, each deeper and wider)
            "factorised": 105,       # 91 today: the timber check above, the living bounds' cases, the feet and forces, the wind's two cases and its offers tried
            "solved": 435,           # 379 today: the wind solves eight directions twice over (bare and as a sheet) on each factorisation
            "modes": 4,              # 4 today: one hum each for the timber and the living bounds, and the tightest
@@ -821,7 +822,7 @@ def test_what_each_sensor_would_read():
     assert low["says"] == "costs" and low["moves"][0]["on"] == "LM.1" and low["moves"][0]["at_m"] > 1.0, low["text"]
     mv = low["moves"][0]  # the one command that puts a new sensor there, with an id not in use; the old one can then go
     assert mv["command"] == f"python -m bower.table sense tripod {mv['sensor']} LM.1 --at={mv['at_m']:.3f} --reads=movement" and mv["sensor"] not in {x["id"] for x in s.sensors} and "unsense" in mv["words"]  # near its root it sees little of the first mode; further up, much
-    assert by["SN.sap"]["says"] == "unknown" and "nothing to say" in by["SN.sap"]["text"]
+    assert by["SN.sap"]["says"] == "fine" and by["SN.sap"]["measure"] and "nothing to say" in by["SN.sap"]["text"]  # nothing the sieve could answer: a measure, not an open question
     assert by["SN.bend"]["says"] in ("fine", "costs") and "bending" in by["SN.bend"]["text"]
     with tempfile.TemporaryDirectory() as tmp:  # a sensor already where there is most to read: nothing offered
         there = _tripod(Path(tmp) / "c", sensors=[{"id": "SN.foot", "on": "LM.1", "at_m": 0.1, "reads": "movement"}, {"id": "SN.there", "on": "LM.1", "at_m": round(mv["at_m"] + 0.05, 3), "reads": "movement"}])
@@ -1185,7 +1186,8 @@ def test_where_a_bond_would_let_the_trees_take_part():
         offered = [n for n in notes if n["moves"]]
         best = offered[0]
         print(f"    {best['text']}")
-        assert best["figures"]["takes_over"] and "the trees could take over" in best["text"] and all(n["says"] == "unknown" for n in notes)
+        assert best["figures"]["takes_over"] and "the trees could take over" in best["text"] and all(n["says"] == "unknown" for n in offered)
+        assert all(n["says"] == "fine" and n.get("measure") for n in notes if not n["moves"])  # what was tried, said as a measure: each offer is its own open note
         move = best["moves"][0]
         assert move["command"].startswith(f"python -m bower.table bond tripod {move['bond']} ")
         table.bond(Path(tmp) / "tripod", move["bond"], move["joins"], move["how"], move["held_by"], move["bark"], move["plan"])  # take the offer
@@ -1373,7 +1375,7 @@ def test_a_portal_bare_and_as_a_sheet():
     assert f["sheet"]["move_m"] > f["bare"]["move_m"] > 0 and set(feet) - {"_pressure"} == {"P1.foot", "P2.foot"}
     assert all(feet[x]["sheet"]["side_kn"] > feet[x]["bare"]["side_kn"] for x in ("P1.foot", "P2.foot"))
     assert "Nothing near it is counted as shelter" in n["text"]
-    assert "On pinned feet it does not stand even under its own weight" in n["text"] and not n["moves"]  # four pins in a square: standing.timber's to say, not the wind's
+    assert "On pinned feet it does not stand even under its own weight" in n["text"] and {m["do"] for m in n["moves"]} == {"reshape"}  # four pins in a square: standing.timber's to say, not the wind's; the section of the piece bent most is offered
     print(f"    {n['text']}")
 
 
@@ -1383,8 +1385,11 @@ def test_what_does_most_against_the_wind():
         s = _tripod(Path(tmp), gone=False)
         n = standing.wind(s, [], BOOK, "tripod")[1][0]
     moves = [m for m in n["moves"] if m["do"] == "foot"]
-    assert moves and all("--holds=stiff" in m["command"] and m["would"]["moves"] < 0 and m["would"]["against"].endswith("as a sheet") for m in moves), n["moves"]
-    assert "On pinned feet it still stands" in n["text"] and "Against the wind as a sheet: holding" in n["text"], n["text"]
+    assert moves and all("--holds=stiff" in m["command"] and m["would"]["moves"] < 0 and m["would"]["against"].endswith("as a sheet") and " -> " in m["words"].split(". ")[0] for m in moves), n["moves"]
+    assert "On pinned feet it still stands" in n["text"] and "What would help most against the wind as a sheet, best first: " in n["text"], n["text"]
+    shares = [m["would"]["share_after"] for m in n["moves"]]
+    assert shares == sorted(shares), shares  # best first: the least bent as a sheet
+    assert not n["figures"]["sheet"]["bent_most"]["cantilever"] and "cantilever" not in n["text"]  # bent most at a foot, but braced: the legs carry the wind, not the foot's turning
     assert n["figures"]["tried"]["feet"] == 3
     print(f"    {n['text']}")
 
@@ -1500,6 +1505,76 @@ def test_every_joint_and_foot_stated_is_one_case():
     n = standing.check(s, [])[1][0]
     assert n["text"].startswith("Every joint and foot states how it holds, so it is asked the one way they state.") and len(n["figures"]["cases"]) == 1, n["text"]
     assert "every joint and foot held as stated" in n["text"]
+
+
+
+def test_every_foot_has_its_figures():
+    # two timbers drawn from one foot point, each with its foot there: one support under both, each given it and named as sharing it
+    lines = [bar("L1", (0, 0, 0), (0, 0, 3), ("base", "L1.top")), bar("L2", (0, 0, 0), (1.5, 0, 2.6), ("base", "L2.top")), bar("R", (3, 0, 0), (3, 0, 3), ("R.foot", "R.top"))]
+    s = structure.Structure("shared", lines + [bar("T", (0, 0, 3), (3, 0, 3), ("L1.top", "R.top"))], feet=[foot("L1", 0.0), foot("L2", 0.0), foot("R", 3.0)])
+    n = standing.wind(s, [], BOOK)[1][0]
+    feet = n["figures"]["feet"]
+    assert set(feet) == {"L1.foot", "L2.foot", "R.foot"}, feet
+    for f, by in feet.items():
+        for b in ("bare", "sheet"):
+            fw = by[b]
+            assert {"pulled_up_kn", "up_from", "pushed_down_kn", "down_from", "side_kn", "side_from"} <= set(fw), (f, fw)
+    assert feet["L1.foot"]["sheet"].get("shares_its_support_with") == ["L2.foot"] and feet["L2.foot"]["sheet"].get("shares_its_support_with") == ["L1.foot"]
+    if GROVE.exists():
+        from bower import meetings
+        g = structure.read(GROVE, sound=False)
+        grove = standing.wind(g, meetings.find(g), BOOK)[1][0]["figures"]["feet"]
+        assert set(grove) == {f["id"] for f in g.feet}, sorted({f["id"] for f in g.feet} - set(grove))
+        print(f"    the grove: every one of its {len(grove)} feet has its figures")
+
+
+def test_the_piece_bent_most_and_its_section():
+    # one post held at its foot: a cantilever from the ground, bent most at its foot; the cure offered is its section, tried, ranked, with what it would do
+    s = structure.Structure("post", [upright("P", 0.0, 0.0, 3.0, width=0.08, depth=0.1)], feet=[foot("P", 0.0)])
+    took, work, (checks, notes, feet) = _counted(lambda: standing.wind(s, [], _windy_book(1000.0), "post"))
+    n = notes[0]
+    for b in ("bare", "sheet"):
+        most = n["figures"][b]["bent_most"]
+        assert most["line"] == "P" and most["at_m"] == 0.0 and most["cantilever"], most
+    assert "Bent most: bare, P" in n["text"] and "bending as a cantilever from the ground" in n["text"] and "not joints" in n["text"] and "cannot yet state" in n["text"], n["text"]
+    (move,) = n["moves"]
+    assert move["do"] == "reshape" and move["command"].startswith("python -m bower.table reshape post P --section=") and move["words"].startswith("P at "), move
+    w = move["would"]
+    assert w["share_after"] < w["share_before"] and w["moves"] < 0 and " -> " in move["words"].split(".")[0] and "as a sheet" in move["words"].split(".")[0]
+    # the work: one frame for the wind and one for each section tried (two); every foot held, three factorisations (two whiskers and a clean solve);
+    # every foot a pin, two (it falls, so no clean solve); and one for each section tried
+    assert work == {"assembled": 3, "factorised": 7, "solved": work["solved"], "modes": 0, "largest": work["largest"]}, work
+    print(f"    {move['words'].split(': python')[0]}")
+
+
+def test_a_joint_offer_says_what_it_does_in_the_wind():
+    n = standing.check(_tripod_with_an_arm(), [], folder="arm")[1][0]
+    (move,) = [m for m in n["moves"] if m.get("do") == "join"]
+    assert move["words"].startswith("MT.1 stated stiff: as a sheet bent to ") and "with every joint stiff" in move["words"].split(". ")[0], move["words"]
+    assert move["would"]["sheet_share"] > 0 and move["would"]["sheet_share_every_joint_stiff"] > 0  # with the legs' joints as pins it is bent less or more: both are said
+    print(f"    {move['words'].split('. ')[0]}.")
+
+
+
+def test_every_note_says_who_it_waits_on():
+    # a commanded offer: the designer; whether it holds with nothing to offer: the engineer; fine: nobody; never the maker
+    assert standing.waits_on({"says": "unknown", "moves": [{"do": "join", "command": "python -m bower.table join x MT.1"}]}) == "designer"
+    assert standing.waits_on({"says": "no", "moves": [{"do": "note", "words": "an engineer decides"}]}) == "engineer"
+    assert standing.waits_on({"says": "fine", "moves": []}) is None
+    with tempfile.TemporaryDirectory() as d:
+        folder = Path(d) / "tripod"
+        _tripod(folder, gone=False)
+        for part in ("is", "would"):
+            got = standing.answer(folder, part=part)
+            assert got["notes"] and all("waits_on" in n and n["waits_on"] in ("engineer", "designer", None) for n in got["notes"]), [(n["check"], n.get("waits_on")) for n in got["notes"]]
+            assert all(n["waits_on"] is None for n in got["notes"] if n["says"] == "fine")
+
+
+def test_nothing_left_to_offer_is_not_unknown():
+    # every place within reach already a stated meeting: nothing is open, so it is said as a measure, not as something an engineer must answer
+    s = structure.Structure("post", [upright("P", 0.0, 0.0, 3.0)], feet=[foot("P", 0.0)])
+    (n,) = standing.joins(s, [], BOOK)[1]
+    assert n["says"] == "fine" and n.get("measure") and standing.waits_on(n) is None, n
 
 
 if __name__ == "__main__":
