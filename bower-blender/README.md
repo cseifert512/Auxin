@@ -766,20 +766,68 @@ A module's copies follow. On a screen designed at the table, stating every lap's
 every foot takes the schedule from 23 open items to one: a twist the book cannot judge.
 
 **Cuts a machine can make.** `python -m bower.pieces <folder> --piece=<id> --json` carries
-`making.features` (schema `bower.features/1`): everything to cut in the piece or fix to
-it, each in the piece's own frame. A lap's `notch` has where it is along the centre line,
-its face, its length, width and depth (the depth from the stated cut), the skew of the
-other timber across the face, the tilt of its bottom, and the bottom's centre and three
-axes as numbers; a `hole` is a bolt, a cable's fixing or a span's end, with what is and is
-not stated of it; an `end_cut` is an end cut to another's side; the `foot` carries its
-stated detail. What nobody has stated is listed under `not_here` and never guessed.
-`--features` prints them in words: "0.557 m: notch for MT.2 (B1) in its width+ face, 62.7
-mm along, 25.8 mm deep of a 51.5 mm pass, the other -13.5 degrees from square across".
-The test that matters rebuilds each notch as a box in space from the feature and the
-piece's frame alone: on a screen with nine laps, both notches of every lap hold the
-meeting's point, lie along the other timber within 0.05 degrees, and their bottoms meet
-to a thousandth of a millimetre. Timber is taken as straight through a notch. Where a
-thinner timber sits below the other's face, each notch says by how much.
+`making.features` (schema `bower.features/2`): everything to cut in the piece or fix to
+it, each in the piece's own frame. What nobody has stated is listed under `not_here` and
+never guessed. `--features` prints them in words.
+
+A lap's `notch` is a slot cut right across the piece, and is said as one: where it is
+along the centre line (`at_m`), the face it is cut in, the slot's width square to its own
+run (`slot_mm`), the direction it runs (`run`) and its angle from square (`skew_deg`),
+what that takes along this piece (`length_mm`), the piece's own width where it is cut
+(`across_mm`), its depth from the stated cut, the tilt of its floor, and the floor's
+centre and three axes as numbers. `through` is true where the other timber runs on past
+both edges; a stopped housing says how far from each edge the other's end falls
+(`stops_mm`). In words: "0.174 m: notch for MT.2 (P1) right across its width+ face (61
+mm), a slot 114.5 mm wide running -13.5 degrees from square, so 117.8 mm along this
+piece, 25.8 mm deep of a 51.5 mm pass". The first version gave a length and a width that
+were both the other timber's and never said how far the cut runs across; a picture drawn
+from it alone showed a pocket hanging off both edges of a branch.
+
+The slot holds the other timber as it truly runs: its sides are the envelope of the other
+timber's real curve and section through the piece, and `play_mm` is the most gap that
+leaves beside it (0 where the other is straight). More than 2 mm of play, a limit of this
+tool's own choosing, is said as a cost: a straight slot is a poor fit there.
+
+The test that matters is that the two pieces go together: for each lap both cuts are
+rebuilt as volumes from the features and the frames alone, and every point of one timber
+that lies inside the other's uncut solid must lie inside one of the two cuts, within 0.05
+mm. Nine laps on a trial screen pass. Written first against straight slots, it failed on
+one lap by half a millimetre: a curved branch crossing a post at 64 degrees.
+
+Where a thinner timber stops short of the other's face ("B1 stands 14 mm below this
+face"), the notch cut from that face leaves an open recess of that depth over it, and
+each notch says so.
+
+**Hardware by name.** A hole needs a size. The book holds a small catalogue
+(`book/details.json`: `bolts`, cable `fixings`, foot `shoes`, each with an id, its
+figures, its status and where it is from), and a design names what it uses: a meeting's
+`with` and `count`, a cable's `fixing`, a foot's `shoe` (which then says how the foot
+holds, unless stated). A hole then has its diameter, depth and direction; a bolted
+meeting's holes are laid out and held to the catalogue's edge distance, a no where they do
+not fit; the schedule counts hardware by id; an id the catalogue does not hold is said so
+and never guessed. A stretch bound in the shop is scheduled as shop work with its glued
+area. Known fault: where a timber's end is bolted to another's side the holes are laid
+out past the end, and the verdict says no; being mended.
+
+**One piece, as a machine is told to make it.** `python -m bower.sketch <folder>
+--piece=<id>` draws the piece alone from the pieces output and nothing else: its solid,
+each slot cut as its numbers say, holes with what is and is not stated, the foot, the
+lamellae at one end, the busiest notch close up, and the features' own words beneath. It
+never reads the structure, so where the features are wrong the picture shows it; a cut
+that would fall outside the piece is drawn red.
+
+**The order of putting up, as pictures.** `python -m bower.sketch <folder> --assembly`
+(`--steps=3-6` for a range) draws one panel per step from one fixed view: what is up
+plain, what goes up coloured, the joins made ringed, a prop where a case calls for one
+with until which step, a piece that would fall in red, and the assembly's own sentence
+under each.
+
+**Answers kept between looks.** What is slow in a look is searching how every pair of
+timbers lies and how the pieces box up for a lorry. Each of those answers is kept in the
+working folder (`meetings.kept.json`, `travel.kept.json`, beside `making.kept.json`),
+keyed by everything it read and the code that made it, so nothing stale is served. A
+second look at a 24-line grove takes about 3 s where the first takes about 14. No test
+asserts a time: each check counts its work, and the tests hold it to the count.
 
 **The years on one sheet.** `python -m bower.sketch <folder> --years --sheet` draws one
 picture per phase from one camera and one framing, with the year under each and what the

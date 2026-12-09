@@ -6,6 +6,8 @@
     python -m bower.sketch <folder> --turn=<n> --out=<stem> [--sheet] [the same choices]
     python -m bower.sketch <folder> --years --out=<stem> [--sheet] [the same choices]   one picture for each year, framed alike
     python -m bower.sketch <folder> --near=<line>,<line> --out=<file.png>   where two lines come nearest, the gap as a dimension in mm, with a view from above
+    python -m bower.sketch <folder> --piece=<id> --out=<file.png>   one piece alone, drawn from bower.pieces' own figures: its notches, holes, foot and lamellae
+    python -m bower.sketch <folder> --assembly [--steps=3-6] --out=<file.png>   the order of putting up from bower.assembly, a panel a step, props and falls drawn
     python -m bower.sketch <folder> --needs --sheet --out=<file.png>   where the design stands on one sheet: the painted picture with its marks, the plan, the years, the moves offered
     python -m bower.sketch <folder> --try=<n>[,<n>...] | --try='<command>' [--try=...] --out=<file or stem> [--sheet] [--years] [--wait=<s>|all] [the same choices]
         the structure as those moves would leave it, made on a scratch copy and thrown away (the folder is not touched): how it is
@@ -1995,6 +1997,446 @@ def near(folder, a: str, b: str, size=(1400, 900), phase: str | None = None, **c
     return img
 
 
+# --- one piece, as a machine is told to make it: drawn from the pieces module's own figures ----------
+
+CUT = (0.60, 0.42, 0.24)  # the cut wood at a notch's bottom
+CUT_WALL = (0.74, 0.56, 0.36)  # and its walls
+STEEL = (0.55, 0.57, 0.60)
+HOLE = (0.10, 0.25, 0.70)
+LAMELLA_LINE = (0.35, 0.28, 0.20)
+
+
+def piece_figures(folder, piece_id: str) -> tuple[dict, list]:
+    """What the pieces module says of one piece, by running it as a command (its insides are not used): (its --json record, the lines its --features prints). Refused in words where it says no such piece."""
+    import subprocess
+    here = Path(__file__).resolve().parents[1]
+    where = str(Path(folder).resolve())
+    asked = [sys.executable, "-m", "bower.pieces", where, f"--piece={piece_id}"]
+    got = subprocess.run(asked + ["--json"], cwd=here, capture_output=True, text=True, encoding="utf-8")
+    if got.returncode != 0:
+        raise SketchError((got.stdout or got.stderr).strip() or f"bower.pieces said nothing of {piece_id}")
+    try:
+        record = json.loads(got.stdout)
+    except json.JSONDecodeError:
+        raise SketchError(f"bower.pieces did not answer in JSON for {piece_id}: {got.stdout.strip()[:200]}") from None
+    record = record[0] if isinstance(record, list) and record else record
+    words = subprocess.run(asked + ["--features"], cwd=here, capture_output=True, text=True, encoding="utf-8")
+    return record, [x.rstrip() for x in (words.stdout or "").splitlines() if x.strip()]
+
+
+def _twist_at(twist: list, along: float) -> float:
+    pts = [(float(a), float(d)) for a, d in twist or [] if isinstance(a, (int, float)) and isinstance(d, (int, float))]
+    if not pts:
+        return -90.0
+    if along <= pts[0][0]:
+        return pts[0][1]
+    for (a0, d0), (a1, d1) in zip(pts, pts[1:]):
+        if along <= a1:
+            return d0 + (d1 - d0) * ((along - a0) / (a1 - a0) if a1 > a0 else 0.0)
+    return pts[-1][1]
+
+
+def piece_solid(record: dict) -> dict:
+    """The piece's solid in its own frame (metres), from its record alone: the centre line (`flat`), its section (`section_mm`, width by depth) turned by `twist_deg`
+    (the depth in the piece's plane at -90). {"P": points, "W": width axes, "D": depth axes, "along": m, "width", "depth"}."""
+    P = np.asarray(record.get("flat") or [], dtype=float)
+    if len(P) < 2:
+        raise SketchError(f"bower.pieces gives no centre line for {record.get('id')}")
+    width, depth = (float(x) / 1000.0 for x in (record.get("section_mm") or [60, 140])[:2])
+    T = np.gradient(P, axis=0)
+    T /= np.maximum(np.linalg.norm(T, axis=1, keepdims=True), 1e-12)
+    z = np.array([0.0, 0.0, 1.0])
+    along = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))])
+    D, W = np.empty_like(P), np.empty_like(P)
+    for i in range(len(P)):
+        n = _unit(np.cross(z, T[i]))
+        th = math.radians(_twist_at(record.get("twist_deg"), along[i]))
+        D[i] = _unit(-math.sin(th) * n + math.cos(th) * z)
+        W[i] = _unit(np.cross(T[i], D[i]))
+    return {"P": P, "W": W, "D": D, "T": T, "along": along, "width": width, "depth": depth}
+
+
+def _piece_scene(solid: dict, feats: list) -> _Scene:
+    """The piece as quads (four faces between stations and its two ends), and its foot as a plate beyond the end it stands on."""
+    scene = _Scene()
+    P, W, D = solid["P"], solid["W"] * solid["width"] / 2.0, solid["D"] * solid["depth"] / 2.0
+    rings = np.stack([P + W + D, P - W + D, P - W - D, P + W - D], axis=1)
+    k2 = np.array([1, 2, 3, 0])
+    corners = np.stack([rings[:-1], rings[1:], rings[1:][:, k2], rings[:-1][:, k2]], axis=2).reshape(-1, 4, 3)
+    mids = np.repeat((P[:-1] + P[1:]) / 2.0, 4, axis=0)
+    scene.quads_of(corners, TIMBER, corners.mean(axis=1) - mids, edged=True, owner="piece")
+    for i, back in ((0, -1.0), (len(P) - 1, 1.0)):
+        scene.quad(rings[i], TIMBER, back * solid["T"][i], edged=True, owner="piece")
+    scene.place("piece", P)
+    for f in feats:
+        if f.get("kind") != "foot":
+            continue
+        i = 0 if f.get("end") == "start" else len(P) - 1
+        out = -solid["T"][0] if i == 0 else solid["T"][-1]
+        hw, hd = solid["width"] / 2.0 + 0.03, solid["depth"] / 2.0 + 0.03
+        e = P[i]
+        box = [e + s1 * hw * solid["W"][i] + s2 * hd * solid["D"][i] + o * out for o in (0.0, 0.012) for s1, s2 in ((1, 1), (-1, 1), (-1, -1), (1, -1))]
+        box = np.asarray(box)
+        middle = box.mean(axis=0)
+        for face in BOX_FACES:
+            quad = box[list(face)]
+            scene.quad(quad, STEEL, quad.mean(axis=0) - middle, edged=True, owner="foot")
+        scene.place("foot", box)
+    return scene
+
+
+NOTCH_KEYS = ("bottom_centre_mm", "along", "across", "normal", "length_mm")
+NOTCH_SLACK_MM = 2.0  # how far two figures of one notch may differ and still be said to agree: rounding only. A choice of this tool
+V1_WORDS = "this pieces output is bower.features/1: the notch's run across the piece is not given"
+
+
+def _station(solid: dict, at_m: float) -> int:
+    return int(np.argmin(np.abs(solid["along"] - float(at_m))))
+
+
+def notch_shape(f: dict, solid: dict) -> dict:
+    """A notch as it would be cut, in metres in the piece's frame: {"floor", "mouth"} (four corners each: a slot running along `run`, `slot_mm` wide square to it,
+    across the piece's face to its edges, or stopping where `stops_mm` says, its floor at `bottom_centre_mm` and `depth_mm` below the face along `normal`), "red" (polygons
+    where the feature disagrees with the piece), "said" (each disagreement in words), "schema" (1 or 2). From bower.features/2's keys where the feature has them; else, said,
+    the slot from `skew_deg` and the piece's own section, through."""
+    c = np.asarray(f["bottom_centre_mm"], dtype=float) / 1000.0
+    a, x, n = (_unit(np.asarray(f[k], dtype=float)) for k in ("along", "across", "normal"))
+    deep = float(f.get("depth_mm") or 0.0) / 1000.0
+    i = _station(solid, f.get("at_m", 0.0))
+    section_across = abs(x @ solid["W"][i]) * solid["width"] + abs(x @ solid["D"][i]) * solid["depth"]
+    said, red = [], []
+    if isinstance(f.get("run"), list) and _num_ok(f.get("slot_mm")):
+        schema, r = 2, _unit(np.asarray(f["run"], dtype=float))
+        slot = float(f["slot_mm"]) / 1000.0
+        across = float(f["across_mm"]) / 1000.0 if _num_ok(f.get("across_mm")) else section_across
+        if abs(across - section_across) * 1000.0 > NOTCH_SLACK_MM:
+            said.append(f"{f['for']}: across_mm says the face is {across * 1000:.0f} mm wide, the piece's section {section_across * 1000:.0f} mm")
+        through = f.get("through", True) is not False
+        stops = [float(v) / 1000.0 for v in (f.get("stops_mm") or [0.0, 0.0])[:2]] if not through else [0.0, 0.0]
+    else:
+        schema = 1
+        skew = math.radians(float(f.get("skew_deg") or 0.0))
+        r = _unit(math.cos(skew) * x + math.sin(skew) * a)
+        slot = float(f["length_mm"]) / 1000.0 * abs(math.cos(skew))
+        across, through, stops = section_across, True, [0.0, 0.0]
+        said.append(f"{f['for']}: {V1_WORDS}; drawn from its skew and the piece's own section, right through")
+    r = _unit(r - (r @ n) * n)  # on the floor
+    side = _unit(np.cross(n, r))
+    rx = float(r @ x)
+    floor = []
+    if abs(rx) < 1e-6:  # it runs along the piece: it never crosses the face
+        said.append(f"{f['for']}: its slot runs along the piece, not across it")
+        rx = 1e-6
+    for e, s in ((1, 1), (1, -1), (-1, -1), (-1, 1)):
+        q = c + s * (slot / 2.0) * side
+        t = (e * across / 2.0 - (q - c) @ x) / rx
+        stop = stops[0] if e > 0 else stops[1]
+        t -= e * math.copysign(1.0, rx) * stop
+        floor.append(q + r * t)
+    floor = np.array(floor)
+    if not through and sum(stops) * abs(rx) >= across - 1e-6:  # the stops are along its run, which crosses the face at a slant
+        said.append(f"{f['for']}: it stops {stops[0] * 1000:.0f} and {stops[1] * 1000:.0f} mm short of the edges along its run, more than the {across / abs(rx) * 1000:.0f} mm its run takes across the {across * 1000:.0f} mm face, so nothing is cut")
+        red.append(floor)
+    mouth = floor + n * deep
+    taken, need = float(f["length_mm"]) / 1000.0, slot / max(abs(rx), 1e-6)  # a slot crossing the piece at a slant takes more of its length than its own width
+    if schema == 2 and abs(need - taken) * 1000.0 > NOTCH_SLACK_MM:
+        said.append(f"{f['for']}: length_mm says {taken * 1000:.0f} mm along the piece; a {slot * 1000:.0f} mm slot on that run takes {need * 1000:.0f}")
+    half = abs(n @ solid["W"][i]) * solid["width"] / 2.0 + abs(n @ solid["D"][i]) * solid["depth"] / 2.0
+    off = float((mouth.mean(axis=0) - solid["P"][i]) @ n) - half
+    if abs(off) * 1000.0 > NOTCH_SLACK_MM:
+        said.append(f"{f['for']}: its mouth lies {abs(off) * 1000:.0f} mm {'outside' if off > 0 else 'inside'} the piece's face: the floor and the depth do not meet the face")
+        red.append(mouth)
+    if deep >= 2.0 * half - 1e-6:
+        said.append(f"{f['for']}: {deep * 1000:.0f} mm deep in a piece {2 * half * 1000:.0f} mm thick there: it would cut right through")
+        red.append(floor)
+    return {"floor": floor, "mouth": mouth, "red": red, "said": said, "schema": schema, "through": through}
+
+
+def _num_ok(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v > 0
+
+
+def _draw_features(img, cam: Camera, solid: dict, feats: list, plan: dict | None) -> list:
+    """Each feature laid over the picture from its own numbers: a notch as a cut-out (its walls and bottom), drawn faint where its mouth looks away; a hole as a ring with its axis;
+    the lamellae on the end that faces the eye. Gives what is said of them in the picture (notches on the far face)."""
+    pen = ImageDraw.Draw(img, "RGBA")
+    font = _font(12)
+    said, far = [], []
+    for f in feats:
+        if f.get("kind") != "notch" or not all(k in f for k in NOTCH_KEYS):
+            continue
+        shape = notch_shape(f, solid)
+        bottom, mouth = shape["floor"], shape["mouth"]
+        said += [x for x in shape["said"] if x not in said]
+        if isinstance(f.get("play_mm"), (int, float)) and f["play_mm"] > 0.5:
+            said.append(f"{f['for']}: the cut leaves up to {f['play_mm']:.1f} mm of play beside {f.get('other', 'the other timber')}")
+        facing = float(np.asarray(f["normal"], dtype=float) @ (cam.location - mouth.mean(axis=0))) > 0 if cam.ortho_m is None else float(np.asarray(f["normal"]) @ -cam.forward) > 0
+        (b2, bz), (m2, mz) = cam.project(bottom), cam.project(mouth)
+        if np.any(bz <= 0.05) or np.any(mz <= 0.05):
+            continue
+        if not facing:
+            far.append(f["for"])
+            pen.polygon([tuple(p) for p in m2], outline=_rgb(CUT) + (150,), width=1)
+            continue
+        walls = [(np.mean(np.concatenate([bz[[i, (i + 1) % 4]], mz[[i, (i + 1) % 4]]])), [tuple(b2[i]), tuple(b2[(i + 1) % 4]), tuple(m2[(i + 1) % 4]), tuple(m2[i])]) for i in range(4)]
+        pen.polygon([tuple(p) for p in b2], fill=_rgb(CUT) + (255,))
+        for _, quad in sorted(walls, key=lambda w: -w[0]):
+            pen.polygon(quad, fill=_rgb(CUT_WALL) + (200,), outline=(60, 40, 25, 255))
+        pen.polygon([tuple(p) for p in m2], outline=(40, 25, 15, 255), width=2)
+        for poly in shape["red"]:  # where the feature disagrees with the piece
+            (r2, rz) = cam.project(poly)
+            if np.all(rz > 0.05):
+                pen.polygon([tuple(p) for p in r2], fill=_rgb(SAID["no"]) + (110,), outline=_rgb(SAID["no"]) + (255,), width=3)
+        centre = m2.mean(axis=0)
+        pen.text((centre[0], centre[1] - 14), f["for"], fill=(40, 25, 15), font=font, anchor="mb")
+    for f in feats:
+        if f.get("kind") != "hole" or not isinstance(f.get("centre_mm"), list):
+            continue
+        c = np.asarray(f["centre_mm"], dtype=float) / 1000.0
+        axis = f.get("axis")
+        (p,), (pz,) = cam.project([c])
+        if pz <= 0.05:
+            continue
+        if isinstance(axis, list):
+            (q,), _ = cam.project([c + np.asarray(axis, dtype=float) * 0.05])
+            pen.line([tuple(p), tuple(q)], fill=_rgb(HOLE), width=2)
+        pen.ellipse([p[0] - 6, p[1] - 6, p[0] + 6, p[1] + 6], outline=_rgb(HOLE), width=2)
+        pen.text((p[0] + 9, p[1] + 2), f"hole: {', '.join(f.get('not_stated') or []) or 'all'} not stated", fill=_rgb(HOLE), font=font)
+    for f in feats:
+        if f.get("kind") == "foot":
+            i = 0 if f.get("end") == "start" else len(solid["P"]) - 1
+            (p,), (pz,) = cam.project([solid["P"][i] - solid["D"][i] * (solid["depth"] / 2.0 + 0.05)])
+            if pz > 0.05:
+                detail = f.get("detail")
+                words = f"foot {f.get('for')}: " + (", ".join(str(v) for v in detail.values()) if isinstance(detail, dict) else "its detail not stated")
+                pen.text(tuple(p), words, fill=(60, 60, 65), font=font, anchor="mt")
+    stack = (plan or {}).get("stack") or {}
+    if stack:  # the lamellae on the end that faces the eye: each lamella across the depth, each layer across the width
+        ends = [0, len(solid["P"]) - 1]
+        i = max(ends, key=lambda k: float((-solid["T"][0] if k == 0 else solid["T"][-1]) @ (cam.location - solid["P"][k])))
+        e, Wv, Dv = solid["P"][i], solid["W"][i] * solid["width"] / 2.0, solid["D"][i] * solid["depth"] / 2.0
+        for key, vary, keep in (("lamellae", Dv, Wv), ("layers", Wv, Dv)):
+            n = int((stack.get(key) or {}).get("count") or 0)
+            for k in range(1, n):
+                f = -1.0 + 2.0 * k / n
+                (a, b), z = cam.project([e + vary * f - keep, e + vary * f + keep])
+                if np.all(z > 0.05):
+                    pen.line([tuple(a), tuple(b)], fill=_rgb(LAMELLA_LINE), width=1)
+        la, ly = stack.get("lamellae") or {}, stack.get("layers") or {}
+        said.append(f"lamellae shown on its {'start' if i == 0 else 'end'}: {la.get('count', '?')} of {la.get('thickness_mm', '?')} mm in its depth, {ly.get('count', '?')} of {ly.get('thickness_mm', '?')} mm in its width")
+    if far:
+        said.append(f"notches on the far face drawn faint: {', '.join(far)}")
+    return said
+
+
+def piece_sheet(folder, piece_id: str, size=(1400, 900)) -> "Image.Image":
+    """One piece alone as the pieces module would tell a machine to make it, drawn from its record and never from the structure: the whole piece, and a close view of its busiest
+    notch, side by side, each feature drawn from its own numbers, with a line for each feature under them in the words `bower.pieces --features` prints."""
+    if Image is None:
+        raise SketchError("bower.sketch needs Pillow, which this Python does not have: pip install pillow")
+    record, words = piece_figures(folder, piece_id)
+    making = record.get("making") or {}
+    feats = ((making.get("features") or {}).get("features")) or []
+    solid = piece_solid(record)
+    scene = _piece_scene(solid, feats)
+    blank = type("Site", (), {"site": {}})()
+    notches = [f for f in feats if f.get("kind") == "notch" and isinstance(f.get("bottom_centre_mm"), list)]
+    normals = [np.asarray(f["normal"], dtype=float) for f in notches if isinstance(f.get("normal"), list)]
+    side = 1.0 if not normals or sum(float(n[2]) for n in normals) >= 0 else -1.0  # from the face most notches open on
+    centre, radius = _middle(scene)
+    pts = _points(scene)
+    way = _unit(np.array([0.25, -0.55, side * 1.0]))
+    whole_cam = _fitted(scene, Camera(centre + way * radius * 4.0, centre, size, 50.0), 0.9, pts)
+    whole = draw(scene, whole_cam, blank, ground=False)
+    said = _draw_features(whole, whole_cam, solid, feats, making.get("plan"))
+    copy = "" if record.get("id") == piece_id else f" (a copy of {record.get('id')}: its features are that piece's)"
+    _caption(whole, f"{record.get('id')}{copy}; {record.get('length_m', 0):.3f} m, {' x '.join(f'{x:g}' for x in record.get('section_mm') or [])} mm; drawn from bower.pieces' own figures (making.features, its centre line and section), not from the structure"
+                    + "".join(f"; {x}" for x in said))
+    pictures = [(f"{record.get('id')}, the whole piece", whole)]
+    if notches:
+        def busy(f):
+            return (sum(1 for g in feats if g is not f and abs(float(g.get("at_m", 0)) - float(f["at_m"])) < 0.3), float(f.get("length_mm") or 0.0))
+        f = max(notches, key=busy)
+        shape = notch_shape(f, solid)
+        bottom, mouth = shape["floor"], shape["mouth"]
+        middle = (bottom.mean(axis=0) + mouth.mean(axis=0)) / 2.0
+        n = np.asarray(f["normal"], dtype=float)
+        look = _unit(n * 1.0 + np.asarray(f["across"], dtype=float) * 0.45 + np.asarray(f["along"], dtype=float) * 0.25)
+        reach = max(float(f["length_mm"]), float(f.get("across_mm") or 0.0), solid["depth"] * 1000.0) / 1000.0 * 2.2
+        near_pts = np.vstack([bottom, mouth, [p for p in pts if np.linalg.norm(p - middle) < reach]])
+        close_cam = _fitted(scene, Camera(middle + look * reach * 3.0, middle, size, 50.0), 0.85, near_pts)
+        close = draw(scene, close_cam, blank, ground=False)
+        close_said = _draw_features(close, close_cam, solid, [f] + [g for g in feats if g.get("kind") != "notch"], making.get("plan"))
+        bit = next((w.strip() for w in words if f" notch for {f['for']} " in w), "")
+        _caption(close, f"close on {f['for']}, the busiest notch: {bit}" + "".join(f"; {x}" for x in close_said if not x.startswith("lamellae")))
+        pictures.append((f"close on the notch for {f['for']} ({f['other']}), {f['at_m']:.3f} m along", close))
+    out = sheet(pictures)
+    return _foot(out, ["What a machine is told (python -m bower.pieces --features):"] + [("  " + w if not w.startswith(" ") else w) for w in words])
+
+
+# --- the order of putting up, as pictures: one panel a step, from one view ----------------------
+
+GOING_UP = (0.13, 0.52, 0.62)  # what goes up in a step: coloured, apart from the window's words
+PROP = (0.30, 0.30, 0.32)
+PROP_PX = 7
+JOIN_MARK = (0.85, 0.45, 0.05)
+CASE_WORDS = {"fixed": "feet holding stiff", "pinned": "feet that only pin"}
+
+
+def assembly_figures(folder) -> tuple[dict, dict, list]:
+    """What bower.assembly says of a folder, by running it as a command: (its --json answer, its sentence for each step by number, its other lines). Refused in words where it says nothing."""
+    import subprocess
+    here = Path(__file__).resolve().parents[1]
+    where = str(Path(folder).resolve())
+    got = subprocess.run([sys.executable, "-m", "bower.assembly", where, "--json"], cwd=here, capture_output=True, text=True, encoding="utf-8")
+    try:
+        record = json.loads(got.stdout)
+    except json.JSONDecodeError:
+        raise SketchError(f"bower.assembly gave no order for {Path(folder).name}: {(got.stdout or got.stderr).strip()[:300]}") from None
+    words = subprocess.run([sys.executable, "-m", "bower.assembly", where], cwd=here, capture_output=True, text=True, encoding="utf-8").stdout or ""
+    sentences, other = {}, []
+    for line in words.splitlines():
+        m = re.match(r"\s+(\d+)\. (.*)", line)
+        if m:
+            sentences[int(m.group(1))] = m.group(2).strip()
+        elif line.strip():
+            other.append(line.strip())
+    return record, sentences, other
+
+
+def _steps_range(text: str | None, n: int) -> list:
+    """The steps asked, by number from 1: all, or a range such as 3-6, or one."""
+    if not text:
+        return list(range(1, n + 1))
+    m = re.fullmatch(r"\s*(\d+)\s*(?:-\s*(\d+))?\s*", text)
+    if not m:
+        raise SketchError(f"--steps is a step or a range of them, such as 3-6, not {text!r}")
+    a, b = int(m.group(1)), int(m.group(2) or m.group(1))
+    if not 1 <= a <= b <= n:
+        raise SketchError(f"--steps={text}: the order has steps 1 to {n}")
+    return list(range(a, b + 1))
+
+
+def _high_end(s: Structure, line_id: str):
+    line = next((m for m in s.lines if m.id == line_id), None)
+    if line is None:
+        return None
+    path = structure.as_filed(line).path
+    ends = [np.asarray(path.station_at(x).point, dtype=float) for x in (0.0, path.length)]
+    return max(ends, key=lambda p: p[2])
+
+
+def _join_point(s: Structure, meeting_id: str):
+    st = next((m for m in s.meetings if isinstance(m, dict) and m.get("id") == meeting_id), None)
+    lines = {m.id: m for m in s.lines}
+    pts = []
+    for j in (st or {}).get("joins") or []:
+        if isinstance(j, dict) and j.get("line") in lines and isinstance(j.get("at_m"), (int, float)):
+            pts.append(np.asarray(structure.as_filed(lines[j["line"]]).path.station_at(float(j["at_m"])).point, dtype=float))
+    return np.mean(pts, axis=0) if pts else None
+
+
+def assembly_panels(folder, size=(1400, 900), steps: str | None = None, record: dict | None = None, sentences: dict | None = None) -> list:
+    """One picture for each step of the order of putting up, from one view chosen once for the whole structure: [(label, image)]. What is already up plain, what goes up in
+    the step coloured, what is not yet up faint, the joins made in it marked, a prop where a case calls for one (a strut to the ground from the piece's high end, kept until the
+    step it is to stay to), a piece that falls in a case in red; labelled with the assembly's own sentence. A last picture for what is never put up or stays propped to the end."""
+    if record is None:
+        record, sentences, _ = assembly_figures(folder)
+    sentences = sentences or {}
+    s, _ = _read(folder)
+    all_steps = record.get("steps") or []
+    if not all_steps:
+        raise SketchError(f"bower.assembly gives no steps for {Path(folder).name}")
+    asked = _steps_range(steps, len(all_steps))
+    lines = {m.id for m in s.lines}
+    level = _level(s)
+    base = build(s, None, None, plain=True)
+    views = [v for v in s.views if isinstance(v, dict)]
+    centre, radius = _middle(base)
+    cam = _from_view(views[0], size) if views else _fitted(base, _orbit(centre, radius, 200.0, 22.0, size))  # one view for every step, so the eye can follow
+    props = []  # (case, piece, from step, until step)
+    for k, step in enumerate(all_steps, 1):
+        for case, said in (step.get("cases") or {}).items():
+            if isinstance(said, dict) and said.get("propped"):
+                for piece in said.get("falls") or step.get("pieces") or []:
+                    props.append((case, piece, k, said.get("prop_until") or len(all_steps)))
+    out = []
+    for k in asked:
+        step = all_steps[k - 1]
+        before = [x for st in all_steps[:k - 1] for x in st.get("pieces") or [] if not st.get("taken_away")]
+        gone = {x for st in all_steps[:k] for x in st.get("pieces") or [] if st.get("taken_away")}
+        now = [x for x in step.get("pieces") or [] if x in lines]
+        falls = {x for said in (step.get("cases") or {}).values() if isinstance(said, dict) for x in said.get("falls") or []}
+        scene = build(s, None, None, plain=True)
+        up = (set(before) - gone) | (set(now) if not step.get("taken_away") else set())
+        for kk, owners in enumerate(scene.owners):  # the lines not up yet, and everything not a line (stems, cables, bonds), faint
+            faint = np.isin(owners, list(lines - up)) | (~np.isin(owners, list(lines)) & (owners != ""))
+            scene.ghost[kk] = scene.ghost[kk] | faint
+        scene.segments = [seg if seg[3] in up else (seg[0], seg[1], _wash(seg[2], 0.25), *seg[3:]) for seg in scene.segments]
+        for x in now:
+            scene.recolour(x, SAID["no"] if x in falls else GOING_UP)
+        standing = [(case, piece, until) for case, piece, start, until in props if start <= k <= until and piece in up]
+        for case, piece, until in standing:
+            top = _high_end(s, piece)
+            if top is not None:
+                out_way = np.array([top[0] - centre[0], top[1] - centre[1], 0.0])
+                out_way = _unit(out_way) if np.linalg.norm(out_way) > 1e-6 else np.array([1.0, 0.0, 0.0])
+                foot = np.array([top[0], top[1], level]) + out_way * max(0.4, (top[2] - level) * 0.3)
+                scene.segments.append((top, foot, PROP, "prop", PROP_PX))
+        img = draw(scene, cam, s)
+        pen, font = ImageDraw.Draw(img, "RGBA"), _font(13)
+        for j in step.get("joins_made") or []:
+            at = _join_point(s, j.get("meeting")) if isinstance(j, dict) else None
+            if at is None:
+                continue
+            (p,), (z,) = cam.project([at])
+            if z > 0.05:
+                pen.ellipse([p[0] - 9, p[1] - 9, p[0] + 9, p[1] + 9], outline=_rgb(JOIN_MARK), width=3)
+                pen.text((p[0] + 12, p[1] - 8), f"{j.get('meeting')} ({j.get('what')})", fill=_rgb(JOIN_MARK), font=font)
+        for case, piece, until in standing:
+            top = _high_end(s, piece)
+            (p,), (z,) = cam.project([top])
+            if z > 0.05:
+                pen.text((p[0] + 10, p[1] + 6), f"prop under {piece} ({CASE_WORDS.get(case, case)}), until step {until}", fill=_rgb(PROP), font=font)
+        if step.get("taken_away"):
+            for x in step.get("pieces") or []:
+                pts = base.points.get(x)
+                if pts:
+                    (p,), (z,) = cam.project([np.asarray(pts, dtype=float).mean(axis=0)])
+                    if z > 0.05:
+                        pen.text(tuple(p), f"{x} taken away", fill=(90, 90, 90), font=font, anchor="mm")
+        _caption(img, f"{Path(folder).name}; step {k} of {len(all_steps)}" + ("; red: falls in a case" if falls else ""))
+        out.append((f"{k}. {sentences.get(k) or ', '.join(step.get('pieces') or [])}", img))
+    never = [x for x in record.get("never") or [] if isinstance(x, str)]
+    to_end = {case: list(v) for case, v in (record.get("still_propped") or {}).items() if v}
+    if (never or to_end) and asked[-1] == len(all_steps):
+        scene = build(s, None, None, plain=True)
+        for x in never:
+            scene.recolour(x, SAID["no"])
+        for case, pieces in to_end.items():
+            for piece in pieces:
+                top = _high_end(s, piece)
+                if top is not None:
+                    scene.segments.append((top, np.array([top[0], top[1], level]), PROP, "prop", PROP_PX))
+        img = draw(scene, cam, s)
+        words = ([f"never put up: {', '.join(never)}"] if never else []) + [f"still propped at the end with {CASE_WORDS.get(c, c)}: {', '.join(v)}" for c, v in to_end.items()]
+        _caption(img, f"{Path(folder).name}; at the end")
+        out.append(("; ".join(words), img))
+    return out
+
+
+ASSEMBLY_LEGEND = ["Coloured: goes up in this step. Plain: already up. Faint: not up yet (stems, cables and bonds always faint). Red: falls in a case.",
+                   "prop: a grey strut to the ground from a piece's high end, with the case that calls for it and until which step. Orange ring: a join made in this step."]
+
+
+def assembly_sheet(folder, size=(1400, 900), steps: str | None = None) -> "Image.Image":
+    """The order of putting up on one sheet: a panel a step (wrapped to rows), each under the assembly's own sentence, and the legend under them."""
+    record, sentences, other = assembly_figures(folder)
+    panels = assembly_panels(folder, size, steps, record, sentences)
+    head = next((x for x in other if x.startswith("[")), "")
+    return _foot(sheet(panels), ([head] if head else []) + ASSEMBLY_LEGEND)
+
+
 def changes(s: Structure, phase: str, before: str | None) -> str:
     """What differs in a year from the year before, in plain words, from the structure alone: the lines that come or go, the bonds whose plan changes state, the stems first due to reach their thickness."""
     said = []
@@ -2160,7 +2602,7 @@ def main(argv) -> int:
         if a.startswith("--try="):
             value = a[len("--try="):].strip()
             trying += [x.strip() for x in value.split(",")] if re.fullmatch(r"\d+(\s*,\s*\d+)*", value) else [value]
-    known = {"out", "view", "from", "about", "phase", "check", "marks", "size", "turn", "sheet", "note", "stems", "plain", "plan", "years", "try", "wait", "costs", "unknown", "near", "needs"}
+    known = {"out", "view", "from", "about", "phase", "check", "marks", "size", "turn", "sheet", "note", "stems", "plain", "plan", "years", "try", "wait", "costs", "unknown", "near", "needs", "piece", "assembly", "steps"}
     wrong = sorted(set(opts) - known)
     if len(args) != 1 or "out" not in opts or wrong:
         print(__doc__.split("\n\n")[1] if not wrong else f"bower.sketch does not know {', '.join('--' + w for w in wrong)}.")
@@ -2183,6 +2625,16 @@ def main(argv) -> int:
                 raise SketchError(f"--note is the number of a note as the marks number them, not {opts['note']!r}") from None
         choices = {"about": opts.get("about") or None, "phase": opts.get("phase") or None, "check": opts.get("check") or None, "marks": "marks" in opts, "note": note, "stems": opts.get("stems") or None, "plain": "plain" in opts, "plan": "plan" in opts, "costs": "costs" in opts, "unknown": "unknown" in opts}
         Path(opts["out"]).parent.mkdir(parents=True, exist_ok=True)  # a folder for the picture, where it is not there yet
+        if "assembly" in opts:
+            img = assembly_sheet(args[0], size, opts.get("steps") or None)
+            img.save(opts["out"])
+            print(f"wrote {opts['out']} (the order of putting up, a panel a step) in {time.perf_counter() - began:.2f} s")
+            return 0
+        if opts.get("piece"):
+            img = piece_sheet(args[0], opts["piece"], size)
+            img.save(opts["out"])
+            print(f"wrote {opts['out']} (the piece {opts['piece']} as bower.pieces would have it made) in {time.perf_counter() - began:.2f} s")
+            return 0
         if opts.get("near"):
             pair = [x.strip() for x in opts["near"].split(",") if x.strip()]
             if len(pair) != 2:

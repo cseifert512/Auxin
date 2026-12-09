@@ -133,9 +133,20 @@ PIN = (True,) * 3 + (False,) * 3  # a prop holds where it touches as a pin
 
 def stated_feet(s: Structure) -> dict:
     """How each foot that states its detail holds, by (line, end): "fixed" for `holds: stiff`, "pinned" for `holds: pin`."""
-    out = {}
+    out, details = {}, None
+    if any(isinstance(f, dict) and isinstance(f.get("detail"), dict) and f["detail"].get("shoe") and not f["detail"].get("holds") for f in s.feet):
+        from . import pieces  # a foot that names a shoe holds as the catalogue's shoe does, unless it says otherwise
+
+        try:
+            details = pieces.details_book()
+        except (OSError, ValueError):
+            details = None
     for f in s.feet:
         d = f.get("detail") if isinstance(f, dict) else None
+        if isinstance(d, dict) and d.get("shoe") and not d.get("holds"):
+            from . import pieces
+
+            d = pieces.foot_detail(f, details)
         if isinstance(d, dict) and d.get("holds") in ("stiff", "pin"):
             out[f.get("line"), f.get("end")] = "fixed" if d["holds"] == "stiff" else "pinned"
     return out

@@ -344,8 +344,22 @@ def _with_notes(tmp, s, notes: list) -> Path:
     return folder
 
 
-def _verdict(s, folder, book):
-    sc = pieces.schedule(s, pieces.of(s, making=book), folder)
+def a_catalogue(**more):
+    """A catalogue of hardware made up for these tests."""
+    record = {"schema": pieces.DETAILS_SCHEMA, "name": "a test's details",
+              "bolts": [{"id": "M12", "hole_mm": 13, "washer_mm": 36, "edge_mm": 30, "status": "guess", "source": MADE_UP}, {"id": "M8", "hole_mm": 9, "washer_mm": 24, "edge_mm": 20, "status": "guess", "source": MADE_UP}],
+              "fixings": [{"id": "eye-10", "what": "an eye bolt", "hole_mm": 11, "through": True, "status": "guess", "source": MADE_UP}, {"id": "screw-eye", "what": "a screw eye", "hole_mm": 5, "through": False, "depth_mm": 50, "status": "guess", "source": MADE_UP}],
+              "shoes": [{"id": "pin-shoe", "what": "a steel shoe on one pin", "holds": "pin", "holes": [{"hole_mm": 17, "count": 1, "through": True}], "status": "guess", "source": MADE_UP}]}
+    for kind, entries in more.items():
+        record[kind] = entries
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "details.json"
+        path.write_text(json.dumps(record), encoding="utf-8")
+        return pieces.read_details(path)
+
+
+def _verdict(s, folder, book, details=None):
+    sc = pieces.schedule(s, pieces.of(s, making=book, details=details), folder, details)
     return sc, pieces.schedule_words(sc).splitlines()
 
 
@@ -388,9 +402,15 @@ def test_a_made_up_set_with_nothing_unknown_to_a_maker_is_fit_to_make_from():
     from test_pieces import crossed
 
     with tempfile.TemporaryDirectory() as tmp:
-        s = crossed(BOLT)
+        s = crossed({**BOLT, "with": "M12", "count": 1})
         folder = _with_notes(tmp, s, [{"check": "standing.joins", "about": [], "says": "unknown", "text": "no figure"}, {"check": "timber.meet", "about": ["X", "Y"], "says": "costs", "text": "a bolt"}])
-        sc, said = _verdict(s, folder, a_book())
+        sc, said = _verdict(s, folder, a_book(), a_catalogue())
+        assert sc["hardware"] == [{"id": "M12", "what": "bolt", "count": 1}] and "Hardware: M12 bolt x 1." in said
+        # with no bolt stated it is a maker's unknown
+        s2 = crossed(BOLT)
+        folder2 = _with_notes(tmp + "/b", s2, [])
+        sc2, said2 = _verdict(s2, folder2, a_book(), a_catalogue())
+        assert sc2["verdict"] == "fit to ask a price of, not to make from" and "1 bolted meeting whose bolt is not stated (MT.1)" in said2[0], said2[0]
         assert sc["verdict"] == "fit to make from" and said[0] == "Fit to make from." and sc["rows"][0]["features"] == {"bolted": 1}
         assert said[-1] == "For an engineer, unknown: standing.joins of the whole."  # never in the verdict
         assert not any("different lamella thicknesses" in x for x in said)  # both pieces take the same lamellae
@@ -470,7 +490,9 @@ def _notches_in_space(s):
             nrm, al, ac = (r @ np.asarray(f[k]) for k in ("normal", "along", "across"))
             sk = math.radians(f["skew_deg"])
             e1 = math.cos(sk) * ac + math.sin(sk) * al
-            out.setdefault(f["for"], {})[p["id"]] = {"q": q, "n": nrm, "e1": e1, "e2": np.cross(nrm, e1), "f": f}
+            run = r @ np.asarray(f["run"])
+            assert abs(float(np.dot(run, e1))) >= math.cos(math.radians(0.1)), f  # the slot runs as its skew says
+            out.setdefault(f["for"], {})[p["id"]] = {"q": q, "n": nrm, "e1": e1, "e2": np.cross(nrm, e1), "run": run, "f": f}
     return out
 
 
@@ -496,7 +518,7 @@ def test_every_notch_rebuilt_in_space_holds_its_meeting_lies_along_the_other_and
             f = me["f"]
             assert f["depth_mm"] is not None and f["other"] == (b if me is na else a)
             # it holds the meeting's point: within the other timber's width across, and between the two bottoms' far faces along the normal
-            assert abs(float(np.dot(point - me["q"], me["e2"]))) <= f["width_mm"] / 2000.0 + tol, (m["id"], f)
+            assert abs(float(np.dot(point - me["q"], me["e2"]))) <= f["slot_mm"] / 2000.0 + tol, (m["id"], f)
             up = float(np.dot(point - me["q"], me["n"]))
             assert -other["f"]["depth_mm"] / 1000.0 - tol <= up <= f["depth_mm"] / 1000.0 + tol, (m["id"], up)
             # it lies along the other timber within a degree
@@ -515,8 +537,223 @@ def test_every_notch_rebuilt_in_space_holds_its_meeting_lies_along_the_other_and
     # the CLI gives the same, under making.features, and nothing stated is left in not_here for the laps
     for p in pieces.of(s):
         fs = p["making"]["features"]
-        assert fs["schema"] == "bower.features/1" and not any("cut_share" in x for x in fs["not_here"])
+        assert fs["schema"] == "bower.features/2" and not any("cut_share" in x for x in fs["not_here"])
         assert all(f["detail"] for f in fs["features"] if f["kind"] == "foot")
+
+
+def _inside_solid(line, x, shrink: float) -> bool:
+    """Whether a point is inside a line's uncut solid (its rectangle swept along it), more than `shrink` from its surface."""
+    s_ = line.path.length / 2.0
+    for _ in range(4):  # the nearest station, by stepping along the tangent
+        st = line.path.station_at(min(max(s_, 0.0), line.path.length))
+        s_ = s_ + float(np.dot(np.asarray(x) - np.asarray(st.point), np.asarray(st.tangent)))
+    if s_ < shrink or s_ > line.path.length - shrink:
+        return False
+    st = line.path.station_at(s_)
+    d = np.asarray(x) - np.asarray(st.point)
+    return abs(float(np.dot(d, st.width_axis))) < line.width / 2.0 - shrink and abs(float(np.dot(d, st.depth_axis))) < line.depth / 2.0 - shrink
+
+
+def _in_cut(cut, x, tol: float) -> bool:
+    """Whether a point is inside a notch rebuilt from its feature: above its bottom (towards the other timber), within the slot, and on the other's side of its end where the slot is stopped."""
+    f = cut["f"]
+    d = np.asarray(x) - cut["q"]
+    if float(np.dot(d, cut["n"])) < -tol or abs(float(np.dot(d, cut["e2"]))) > f["slot_mm"] / 2000.0 + tol:
+        return False
+    if not f["through"]:
+        along, end = float(np.dot(d, cut["run"])), f["ends_at_mm"] / 1000.0
+        return along <= end + tol if end > 0 else along >= end - tol
+    return True
+
+
+def test_the_two_pieces_of_every_lap_go_together():
+    from bower import structure
+
+    folder = Path(__file__).resolve().parents[1] / "work" / "check-d9-fable-19" / "trial-d9-screen"
+    if not folder.exists():
+        print("    passed over: no check-d9-fable-19/trial-d9-screen on this machine")
+        return
+    s = structure.read(folder, sound=False)
+    worst, sampled = _go_together(s, GO_TOGETHER_M)
+    assert sampled > 500 and not worst, {k: round(v, 3) for k, v in worst.items()}
+
+
+GO_TOGETHER_M = 0.00005  # how far the other timber may stand outside the two cuts of a lap, anywhere, for the pieces to be said to go together
+
+
+def _go_together(s, tol: float, built=None):
+    """Where, and by how much (mm), the other timber's solid stands outside both cuts of each lap, sampled along it every 3 mm past both pieces."""
+    from bower import structure
+
+    lines = {m.id: structure.as_filed(m) for m in s.lines}
+    built = built or _notches_in_space(s)
+    worst, sampled = {}, 0
+    for m in (m for m in s.meetings if m["what"] == "lap"):
+        ids = [e["line"] for e in m["joins"]]
+        ats = {e["line"]: e["at_m"] for e in m["joins"]}
+        for me, other in (ids, ids[::-1]):
+            line, oline = lines[me], lines[other]
+            cuts = built[m["id"]]
+            a, b = max(0.0, ats[other] - 0.3), min(oline.path.length, ats[other] + 0.3)  # the other timber, well past this piece on both sides, or to its end
+            k = 0
+            while a + k * 0.003 <= b:
+                st = oline.path.station_at(a + k * 0.003)
+                k += 1
+                w, d = np.asarray(st.width_axis) * oline.width / 2.0, np.asarray(st.depth_axis) * oline.depth / 2.0
+                for x in (st.point + sw * w + sd * d for sw, sd in ((1, 1), (1, -1), (-1, 1), (-1, -1), (1, 0), (-1, 0), (0, 1), (0, -1))):
+                    if not _inside_solid(line, x, tol):
+                        continue
+                    sampled += 1
+                    if not (_in_cut(cuts[me], x, tol) or _in_cut(cuts[other], x, tol)):
+                        out = min(max(-float(np.dot(np.asarray(x) - c["q"], c["n"])), abs(float(np.dot(np.asarray(x) - c["q"], c["e2"]))) - c["f"]["slot_mm"] / 2000.0) for c in (cuts[me], cuts[other]))
+                        worst[m["id"], me] = max(worst.get((m["id"], me), 0.0), out * 1000.0)
+    return worst, sampled
+
+
+def test_every_bolt_hole_rebuilt_in_space_is_one_line_through_both_timbers_and_the_set_counts_its_hardware():
+    import shutil
+
+    from bower import structure
+
+    source = Path(__file__).resolve().parents[1] / "work" / "check-d9-fable-19" / "trial-d9-screen"
+    if not source.exists():
+        print("    passed over: no check-d9-fable-19/trial-d9-screen on this machine")
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp) / source.name
+        shutil.copytree(source, folder)
+        record = json.loads((folder / "structure.json").read_text(encoding="utf-8"))
+        bolted = {"MT.1": ("M12", 2), "MT.9": ("M8", 1), "MT.7": ("M12", 3)}
+        for m in record["meetings"]:
+            if m["id"] in bolted:
+                m["with"], m["count"] = bolted[m["id"]]
+        for c in record["cables"]:
+            c["fixing"] = "eye-10" if c["id"] != "P5.c2" else "screw-eye"
+        for f in record["feet"]:
+            if f["line"] == "P1":
+                f["detail"] = {"shoe": "pin-shoe"}
+            if f["line"] == "P2":
+                f["detail"] = {"shoe": "a shoe nobody has"}
+        (folder / "structure.json").write_text(json.dumps(record), encoding="utf-8")
+        s = structure.read(folder, sound=False)
+        lines = {m.id: structure.as_filed(m) for m in s.lines}
+        cat = a_catalogue()
+        holes = {}
+        for p in pieces.of(s, details=cat):
+            place = next(pl for pl in p["places"] if pl["line"] == p["id"])
+            r, o = np.asarray(place["rotation"]), np.asarray(place["origin_m"])
+            line = lines[p["id"]]
+            for f in p["making"]["features"]["features"]:
+                if f["kind"] != "hole" or f.get("centre_mm") is None or f.get("axis") is None:
+                    continue
+                c, ax = r @ (np.asarray(f["centre_mm"]) / 1000.0) + o, r @ np.asarray(f["axis"])
+                st = line.path.station_at(f["at_m"])
+                if f["through"] == "a bolt":
+                    holes.setdefault((f["for"], f["of"][0]), {})[p["id"]] = (c, ax, f)
+                    assert f["diameter_mm"] == {"M12": 13, "M8": 9}[f["bolt"]] and f["goes_through"]
+                    assert abs(f["depth_mm"] / 1000.0 - 2 * pieces._extent(st, (line.width, line.depth), ax)) <= 0.0005  # through this timber, along the bolt
+                    assert math.dist(c, st.point) <= 0.08 and abs(float(np.dot(np.asarray(c) - np.asarray(st.point), ax))) <= 0.0005  # on this timber's middle
+                else:  # a cable's fixing: it enters at its face and goes in square to it
+                    entry = r @ (np.asarray(f["entry_mm"]) / 1000.0) + o
+                    assert abs(float(np.dot(entry - np.asarray(st.point), -ax)) - pieces._extent(st, (line.width, line.depth), ax)) <= 0.0005
+                    assert f["diameter_mm"] == (11 if f["fixing"] == "eye-10" else 5) and f["depth_mm"] == (50 if f["fixing"] == "screw-eye" else f["depth_mm"])
+        assert sorted({k[0] for k in holes}) == sorted(bolted) and len(holes) == 6
+        for (mid, k), both in holes.items():
+            (ca, aa, fa), (cb, ab, fb) = both.values()
+            assert math.degrees(math.acos(min(1.0, abs(float(np.dot(aa, ab)))))) <= 1.0, (mid, k)
+            off = (cb - ca) - float(np.dot(cb - ca, aa)) * aa
+            assert float(np.linalg.norm(off)) <= 0.0005, (mid, k, float(np.linalg.norm(off)))  # one line through both timbers
+            assert fa["edge_mm"] > 0
+        # three M12 in MT.7 do not keep the catalogue's edge distance: a no, with what would fit
+        sc = pieces.schedule(s, pieces.of(s, details=cat), folder, cat)
+        said = pieces.schedule_words(sc)
+        assert sc["verdict"] == "not fit to send" and any(x.startswith("MT.7: 3 bolts M12 keep only") and "would fit" in x for x in sc["in_the_way"])
+        assert {h["id"]: h["count"] for h in sc["hardware"]} == {"M12": 5, "M8": 1, "eye-10": 14, "screw-eye": 2, "pin-shoe": 1}
+        assert "M12 bolt x 5" in said and sc["unknown"]["hardware the catalogue does not hold"] == ["P2.start.foot names shoe 'a shoe nobody has', which the catalogue does not hold"]
+        p1 = next(p for p in pieces.of(s, details=cat) if p["id"] == "P1")
+        foot = next(f for f in p1["making"]["features"]["features"] if f["kind"] == "foot")
+        assert foot["detail"]["holds"] == "pin" and foot["shoe"] == "pin-shoe"
+        assert not any("the hole's diameter" in x for x in p1["making"]["features"]["not_here"])
+
+
+def test_a_bound_stretch_is_shop_work_with_its_glued_area():
+    from test_pieces import crossed  # noqa: F401  (the helpers' timbers)
+
+    from bower.structure import Structure
+
+    a = _straight_for_shop("A", (0.0, 0.0, 0.0), (2.0, 0.0, 0.0))
+    b = _straight_for_shop("B", (0.0, 0.0601, 0.0), (2.0, 0.0601, 0.0))
+    s = Structure("fork", [a, b])
+    s.meetings = [{"id": "B.bound", "what": "bound", "made": "shop", "over_m": 0.6, "joins": [{"line": "A", "at_m": 1.0}, {"line": "B", "at_m": 1.0}]}]
+    (work,) = pieces.shop_work(s)
+    assert work["pieces"] == ["A", "B"] and abs(work["glued_area_m2"] - 0.6 * 0.14) < 1e-4  # side by side across their widths: the 140 mm depth faces meet
+    sc = pieces.schedule(s, pieces.of(s), None)
+    assert sc["shop_work"] == [work] and "Shop work: B.bound, A and B glued flank to flank over 0.60 m, 0.084 m2 glued (140 mm face)." in pieces.schedule_words(sc)
+
+
+def _old_rule_cuts(s):
+    """Each lap's two cuts as the old rule made them: the other's width square to its run at the crossing, centred on the crossing."""
+    out = {}
+    for m in (m for m in s.meetings if m["what"] == "lap"):
+        for e in m["joins"]:
+            nt = pieces.lap_notch(s, m, e["line"])
+            f = {"slot_mm": nt["width_at_crossing_m"] * 1000.0, "through": nt["through"], "ends_at_mm": None if nt["end_at_m"] is None else nt["end_at_m"] * 1000.0}
+            out.setdefault(m["id"], {})[e["line"]] = {"q": nt["crossing_centre"], "n": nt["normal"], "e2": np.cross(nt["normal"], nt["run"]), "run": nt["run"], "f": f}
+    return out
+
+
+def _curved_through_a_skew():
+    """A straight 60 x 140 timber along x, and a 140 x 60 timber curving at 3 m radius in the plane of the first's top, through it at 60 degrees from square."""
+    a = _straight_for_shop("A", (0.0, 0.0, 0.0), (2.0, 0.0, 0.0))
+    radius, length, sk = 3.0, 1.6, math.radians(60.0)
+    t_mid, left = np.array([math.sin(sk), math.cos(sk), 0.0]), np.array([-math.cos(sk), math.sin(sk), 0.0])
+    mid = np.array([1.0, 0.0, 0.06])
+    centre = mid + radius * left
+    phi = length / 2.0 / radius
+    rot = np.array([[math.cos(-phi), -math.sin(-phi), 0.0], [math.sin(-phi), math.cos(-phi), 0.0], [0.0, 0.0, 1.0]])
+    start, t0 = centre + rot @ (mid - centre), rot @ t_mid
+    b = Member("B", "primary", 0.06, 0.14, arc_path(tuple(start), tuple(t0), tuple(centre - start), radius, length), family="rib")
+    s = Structure("curved-skew", [a, b])
+    s.meetings = [{"id": "L.1", "what": "lap", "cut_share": 0.5, "joins": [{"line": "A", "at_m": 1.0}, {"line": "B", "at_m": length / 2.0}]}]
+    return s
+
+
+def test_a_curved_timber_through_a_60_degree_skew_is_held_by_its_true_envelope_where_the_old_rule_fails():
+    s = _curved_through_a_skew()
+    mid = s.lines[1].path.station_at(0.8)
+    assert np.allclose(mid.point, (1.0, 0.0, 0.06), atol=1e-6) and abs(float(np.dot(mid.tangent, (math.sin(math.radians(60)), math.cos(math.radians(60)), 0.0)))) > 0.99999
+    old, _ = _go_together(s, GO_TOGETHER_M, _old_rule_cuts(s))
+    assert max(old.values()) >= 1.0, old  # the slot sized at the crossing leaves the curved timber standing a millimetre or more outside it
+    worst, sampled = _go_together(s, GO_TOGETHER_M)
+    assert sampled > 100 and not worst, worst
+    a = next(p for p in pieces.of(s) if p["id"] == "A")
+    (f,) = [f for f in a["making"]["features"]["features"] if f["kind"] == "notch"]
+    assert abs(f["skew_deg"]) > 59.0 and f["play_mm"] > pieces.PLAY_POOR_MM and f["at_m"] != f["crossing_at_m"]
+    words = pieces.features_words(a)
+    assert f"the other curves {f['play_mm']:.1f} mm through it, and the slot is cut to hold that" in words
+    assert any(x["says"] == "costs" and "a poor fit (more than 2 mm, this tool's own figure)" in x["text"] for x in a["making"]["features"]["faults"])
+    said = pieces.schedule_words(pieces.schedule(s, pieces.of(s), None))
+    assert f"Costs: L.1 on A: B curves {f['play_mm']:.1f} mm through it, so a straight slot cut to hold it leaves up to that beside it" in said  # the designer sees it with the set
+
+
+def test_a_stopped_housing_holds_the_other_timber_to_its_end():
+    a = _straight_for_shop("A", (0.0, 0.0, 0.0), (2.0, 0.0, 0.0))
+    b = _straight_for_shop("B", (1.0, -1.0, 0.07), (1.0, 0.012, 0.07))  # ends 12 mm past A's middle, inside its 60 mm width
+    s = Structure("stopped", [a, b])
+    s.meetings = [{"id": "L.1", "what": "lap", "cut_share": 0.5, "joins": [{"line": "A", "at_m": 1.0}, {"line": "B", "at_m": b.path.length}]}]
+    worst, sampled = _go_together(s, GO_TOGETHER_M)
+    assert sampled > 20 and not worst, worst
+    a_piece = next(p for p in pieces.of(s) if p["id"] == "A")
+    (f,) = [f for f in a_piece["making"]["features"]["features"] if f["kind"] == "notch"]
+    assert not f["through"] and abs(abs(f["ends_at_mm"]) - 12.0) < 0.1 and abs(f["play_mm"]) < 0.01
+    assert abs(f["slot_mm"] - 60.0) < 0.05 and sorted(round(x, 1) for x in f["stops_mm"]) == [18.0, 42.0], f  # from its end to A's near edge, and to the far one
+
+
+def _straight_for_shop(name, start, end):
+    third = tuple((y - x) / 3.0 for x, y in zip(start, end))
+    a = Anchor(start, tuple(p - t for p, t in zip(start, third)), tuple(p + t for p, t in zip(start, third)), (0.0, 0.0, 1.0))
+    b = Anchor(end, tuple(p - t for p, t in zip(end, third)), tuple(p + t for p, t in zip(end, third)), (0.0, 0.0, 1.0))
+    return Member(name, "primary", 0.06, 0.14, BezierPath((a, b)), family="rib")
 
 
 def test_a_set_of_several_lamella_thicknesses_says_why():
