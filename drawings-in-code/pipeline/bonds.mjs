@@ -27,6 +27,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { PLANTING_YEAR_ASSUMED, entryLinesOf, phaseYears, simulatorInputs, stemsOf } from './structure.mjs';
+import { eyesOf, hidesOf } from './hides.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
@@ -34,7 +35,7 @@ const root = resolve(here, '..');
 /** The simulator's modules this reads, from the Horti-code-ture folder beside this one or HORTI_DIR. */
 export async function openSimulator(dir = process.env.HORTI_DIR ?? resolve(root, '../Horti-code-ture')) {
   const core = (file) => import(pathToFileURL(resolve(dir, 'packages/core/src', file)).href);
-  const [planting, description, load, joinSens, growthSens, joinModel, engine] = await Promise.all([
+  const [planting, description, load, joinSens, growthSens, joinModel, engine, render, view, lightModel, sun] = await Promise.all([
     core('sim/planting.ts'),
     core('bower/description.ts'),
     core('node/load-taxa.ts'),
@@ -42,8 +43,12 @@ export async function openSimulator(dir = process.env.HORTI_DIR ?? resolve(root,
     core('sim/growth-sensitivity.ts'),
     core('sim/join-model.ts'),
     core('sim/engine.ts'),
+    core('sim/render-data.ts'),
+    core('sim/view.ts'),
+    core('light/model.ts'),
+    core('light/sun.ts'),
   ]);
-  return { dir, planting, description, load, joinSens, growthSens, joinModel, engine };
+  return { dir, planting, description, load, joinSens, growthSens, joinModel, engine, render, view, lightModel, sun };
 }
 
 // --- reading the runs ------------------------------------------------------------------------
@@ -193,9 +198,12 @@ export async function bondsReport(folder, { plantingYear = PLANTING_YEAR_ASSUMED
   // end of its growth models' extension, the library's own Simulation run to each year's end as joinSensitivity runs it
   const trainedPlan = inputs.plan.plants.some((p) => p.train);
   const plain = !joins.runs.length && trainedPlan ? {} : null;
+  let geometrySim = null; // the run as modelled, kept for what it hides
   if (plain) {
     for (const end of ['as_modelled', 'low', 'high']) {
-      plain[end] = feetByYear(new S.engine.Simulation(make(end === 'as_modelled' ? library : S.growthSens.taxaAtBandEnd(library, end))), plantingYear, until);
+      const one = new S.engine.Simulation(make(end === 'as_modelled' ? library : S.growthSens.taxaAtBandEnd(library, end)));
+      if (end === 'as_modelled') geometrySim = one;
+      plain[end] = feetByYear(one, plantingYear, until);
       onRun(`plain run (no stems are bound, so no join is asked): ${end === 'as_modelled' ? 'as modelled' : `every plant at the ${end} end of its extension`}`);
     }
   }
@@ -331,6 +339,28 @@ export async function bondsReport(folder, { plantingYear = PLANTING_YEAR_ASSUMED
     members: memberRows,
     names: Object.fromEntries([...plants.values()].map((p) => [p.id, taxonName(p.taxon)])),
   };
+  // what the grown planting hides of each neighbour, and how much of a midsummer afternoon each place is shaded with
+  // its leaves: from the run as modelled, sampled at midsummer and midwinter of each phase (pipeline/hides.mjs)
+  if (eyesOf(structure).length && phaseYears(structure).size && S.render?.toRenderData) {
+    if (!geometrySim) {
+      geometrySim = new S.engine.Simulation(make(library));
+      geometrySim.runUntil(until);
+      onRun('a run as modelled, kept for what it hides');
+    }
+    const growth = S.render.toRenderData(geometrySim);
+    const start = Date.parse(`${growth.start}T00:00:00Z`);
+    const lat = structure.site?.latitude_deg;
+    const north = typeof structure.site?.north_deg === 'number' ? structure.site.north_deg : 0;
+    const bearingDeg = (360 - (north % 360)) % 360;
+    const afternoonSun = typeof lat === 'number' ? S.sun.sunPath({ latitudeDeg: lat, bearingDeg }, S.sun.MID_MONTH_DOY[lat >= 0 ? 5 : 11]).filter((x) => x.hour >= 12 && x.hour < 18) : [];
+    report.hides = {
+      ...hidesOf({ structure, centrelines: inputs.read.centrelines, growth, dayOf: (iso) => Math.round((Date.parse(`${iso}T00:00:00Z`) - start) / 86_400_000), yearOfPhase: (n) => plantingYear + n - 1, afternoonSun, silhouette: S.view.leafSilhouetteAreaM2, projection: S.lightModel.LIGHT_MODEL.leafProjection.value }),
+      run: 'as modelled',
+      seed,
+      leafProjection: S.lightModel.LIGHT_MODEL.leafProjection,
+      latitude_deg: typeof lat === 'number' ? lat : null,
+    };
+  }
   report.parting = partings(report);
   return { report, text: formatBonds(report), inputs };
 }

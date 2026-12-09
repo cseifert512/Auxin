@@ -42,18 +42,21 @@
 // checked here. With node_modules, the library's own readers check them.
 
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { stemLeadM } from '../pipeline/structure.mjs';
 import { heldTaxa, nearestTaxa, voiceLine } from './taxa.mjs';
+import { eyesOf as hidesEyes } from '../pipeline/hides.mjs';
 
 export const SCHEMA = 'bower.voice/1';
 export const HOLD = 'plants.hold';
 export const REACH = 'plants.reach';
 export const COVER = 'plants.cover';
 export const LEAD = 'plants.lead';
+export const HIDES = 'grown.hides';
+export const SHADE = 'grown.shade';
 export const HELD = 'living.held';
 export const LREACH = 'living.reach';
 export const BEND = 'living.bend';
@@ -71,6 +74,8 @@ const ASKS = {
   [REACH]: 'Can each plant get to the end of what it is given, and how soon?',
   [COVER]: 'How far along its route has each plant got, year by year?',
   [LEAD]: 'Can each plant reach from its bed to the first thing it climbs?',
+  [HIDES]: 'How much of each neighbour does the grown planting hide, from each place, year by year?',
+  [SHADE]: 'How much of a midsummer afternoon is each place shaded, with the grown leaves counted?',
   [HELD]: 'How is each trained stem held?',
   [LREACH]: 'Does each trained stem reach the end of its run, and by when?',
   [BEND]: 'Can each trained stem be bent to its rib?',
@@ -1714,6 +1719,67 @@ export async function speak(folder, lib = null, { grown = null, today = null } =
     for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;
     return a.length - b.length;
   };
+  // --- what a grown run hides, and the shade of its leaves: from the latest grown run for this very state
+  const hideCounts = zero();
+  const shadeCounts = zero();
+  {
+    const eyes = hidesEyes(structure);
+    const blocksHere = (Array.isArray(structure.blocks) ? structure.blocks : []).filter((b) => b && typeof b.id === 'string');
+    const placesHere = (Array.isArray(structure.places) ? structure.places : []).filter((x) => x && typeof x.id === 'string');
+    const phasesHere = phases.filter((ph) => ph.year > 0);
+    const wantHides = blocksHere.length && eyes.length && phasesHere.length;
+    const wantShade = placesHere.length && phasesHere.length;
+    if (wantHides || wantShade) {
+      const H = grownRun(grownFile, of);
+      // the table has no grow move yet, so this is said in words and carries no command: a numbered offer must be one the table can take
+      const command = `node drawings-in-code/table/grow.mjs ${folder}`;
+      const notYet = (why) => {
+        const found = { says: 'unknown', text: `${why} Grow it: ${command}.`, figures: {}, rests_on: [], moves: [{ do: 'grow', words: `Grow it (a heavy job of some minutes, from the repository's top): ${command}.` }] };
+        if (wantHides) { tell(HIDES, blocksHere.map((b) => b.id), found); hideCounts.unknown += 1; }
+        if (wantShade) { tell(SHADE, placesHere.map((x) => x.id), found); shadeCounts.unknown += 1; }
+      };
+      if (!H.run) notYet(H.other ? `The folder has changed since it was last grown, so that run's figures are stale and none is given. ${H.other}` : 'No grown run for this folder, so nothing says what the grown planting hides or shades.');
+      else if (!H.run.hides) notYet('The grown run for this folder was made before what a run hides was kept.');
+      else {
+        const h = H.run.hides;
+        let when = 'on a day not said';
+        try { when = `on ${statSync(H.file).mtime.toISOString().slice(0, 10)}`; } catch {}
+        const from = `From one grown run of this very state of the folder (npm run bonds, the run as modelled, seed ${h.seed ?? H.run.seed ?? 'not said'}, grown ${when}; the simulator ${H.run.simulator ?? 'at a commit not said'}): a scenario on provisional assumptions, not what the plants will do.`;
+        const leafRule = `each leaf a disc of the silhouette its length gives, ${h.leafProjection?.value ?? 'a share'} of it in the way (light/model.ts leafProjection, a provisional assumption, so a guess)`;
+        const pctOf = (x) => (x === null || x === undefined ? 'not read' : `${Math.round(100 * x)}%`);
+        const rests = h.leafProjection ? [{ id: 'light.model.leafProjection', value: h.leafProjection.value, unit: 'share', status: STANDING[h.leafProjection.status] ?? 'guess', their_status: h.leafProjection.status, read: false }] : [];
+        for (const row of h.rows ?? []) {
+          const ys = phasesHere.filter((ph) => row.hidden_share_by_year[ph.id] !== undefined);
+          const words = ys.map((ph) => { const w = row.hidden_with_leaves_by_year[ph.id] ?? {}; return `by ${ph.id} about ${pctOf(w.midsummer)} hidden in June and ${pctOf(w.midwinter)} in January with the leaves, at least ${pctOf(row.hidden_share_by_year[ph.id])} by timber and stems alone`; });
+          const found = {
+            says: 'fine',
+            measure: true,
+            text: `${row.block} seen from ${row.from}: ${words.join('; ')}. With leaves it is a guess (${leafRule}); stems and timber alone are a floor (every stem as thin as a growing tip, the run giving thickness only at its end). ${h.leaves_in_run ? '' : 'The run holds no leaves, so only the floor is known. '}${from}`,
+            figures: { from: row.from, block: row.block, hidden_share_by_year: row.hidden_share_by_year, hidden_with_leaves_by_year: row.hidden_with_leaves_by_year, hidden_by_timber_by_year: row.hidden_by_timber_by_year, floor: 'hidden_share_by_year', guess: 'hidden_with_leaves_by_year', samples: row.samples, sample_m: h.sample_m },
+            rests_on: rests,
+            moves: [],
+          };
+          tell(HIDES, [row.block, row.from], found);
+          hideCounts.fine += 1;
+        }
+        for (const row of h.shade ?? []) {
+          const ys = phasesHere.filter((ph) => row.afternoon_shaded_share_with_leaves_by_year[ph.id] !== undefined);
+          const found = {
+            says: 'fine',
+            measure: true,
+            text: `${row.place}: of a midsummer afternoon (noon to six by the sun), ${ys.map((ph) => `by ${ph.id} ${pctOf(row.afternoon_shaded_share_with_leaves_by_year[ph.id])} shaded with the grown leaves, ${pctOf(row.afternoon_shaded_share_without_leaves_by_year[ph.id])} without them`).join('; ')}. With leaves it is a guess (${leafRule}); the eye at the place's middle at sitting height, the neighbours and the timber there that year counted. ${from}`,
+            figures: { place: row.place, afternoon_shaded_share_with_leaves_by_year: row.afternoon_shaded_share_with_leaves_by_year, afternoon_shaded_share_without_leaves_by_year: row.afternoon_shaded_share_without_leaves_by_year },
+            rests_on: rests,
+            moves: [],
+          };
+          tell(SHADE, [row.place], found);
+          shadeCounts.fine += 1;
+        }
+        if (wantShade && !(h.shade ?? []).length) notYet('The grown run has no afternoon shade: the site gave no latitude when it was grown.');
+      }
+    }
+  }
+
   const notes = [...grouped.values()].sort((a, b) => order[a.says] - order[b.says] || (a.check < b.check ? -1 : a.check > b.check ? 1 : 0) || byAbout(a.about, b.about));
   const painted = {};
   for (const [id, words] of paint) {
@@ -1724,6 +1790,8 @@ export async function speak(folder, lib = null, { grown = null, today = null } =
   Object.assign(painted, livingPaint, bondPaint);
   // The climber's two questions are listed where a plant was asked them, or where there are no plants at all.
   const checks = plants.length && !asked ? [] : [HOLD, REACH].map((id) => ({ id, asks: ASKS[id], book, plants: counts[id] }));
+  if (Object.values(hideCounts).some(Boolean)) checks.push({ id: HIDES, asks: ASKS[HIDES], book: 'a grown run of this state of the folder (npm run bonds), pipeline/hides.mjs', measure: true, places: hideCounts });
+  if (Object.values(shadeCounts).some(Boolean)) checks.push({ id: SHADE, asks: ASKS[SHADE], book: 'a grown run of this state of the folder (npm run bonds), pipeline/hides.mjs', measure: true, places: shadeCounts });
   if (Object.values(counts[LEAD]).some(Boolean)) checks.push({ id: LEAD, asks: ASKS[LEAD], book, plants: counts[LEAD] });
   if (Object.values(counts[COVER]).some(Boolean)) checks.push({ id: COVER, asks: ASKS[COVER], book, measure: true, plants: counts[COVER] });
   if (taxonCounts.no) checks.unshift({ id: TAXON, asks: ASKS[TAXON], book, plants: taxonCounts });

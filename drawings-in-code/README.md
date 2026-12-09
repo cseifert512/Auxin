@@ -412,6 +412,21 @@ cover it.
 `high_mm`, `from`, `status` and `missing`), so a picture can draw the stems thickening. Where no measurement of that
 kind at that age exists the year is unknown and says which is missing: for white willow today, years 3 and 5.
 
+**What the grown planting hides, and how much it shades** (`grown.hides`, `grown.shade`). A screen is designed to
+hide a wall by some year, and at the table nothing could say whether it does: cover is metres along a cable and the
+library gives no crown. A grown run has the plants themselves, every stem and every leaf with the days it is on the
+plant. Where a folder has places or views and phases, the table's grow keeps the run as modelled and samples each
+phase at mid-June and mid-January by the run's own flush and fall dates (`pipeline/hides.mjs`; the figures go in the
+run's `bonds.json` under `hides`). `grown.hides` then answers, for each neighbour seen from each place or view, the
+share of its face hidden: `hidden_with_leaves_by_year.<phase>` as `{midsummer, midwinter}` (a guess: each leaf is
+the library's disc, half of it counted as blocking), `hidden_share_by_year` with timber and stems only (a floor: the
+stems as thin as a growing tip) and `hidden_by_timber_by_year`. `grown.shade` answers the share of a midsummer
+afternoon each place is shaded with the grown leaves counted
+(`afternoon_shaded_share_with_leaves_by_year.<phase>`, and the same without leaves). Each note names its run (seed,
+the day it was grown, the simulator's commit) and says which figure is the floor and which the guess. It is one run
+on provisional assumptions, a scenario and never a promise. Where the folder has not been grown, or has changed
+since, the answer is unknown, says so first and gives the command that grows it; a stale figure is never given.
+
 ### The sun at the table
 
 ```bash

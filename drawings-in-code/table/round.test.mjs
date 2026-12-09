@@ -266,3 +266,64 @@ test('thickness by phase: each trained stem\'s foot at every phase in the thickn
   assert.ok(['guess', 'book', 'measured'].includes(t.y10.status) || t.y10.status === 'unknown');
   assert.deepEqual(out.stems[n.about[0]], t, 'the drawing reads the same rows');
 });
+
+// --- what a grown run hides, and the shade of its leaves ----------------------------------------
+
+test('hides: leaves in front of a wall hide it in June; a deciduous leaf not in January, an evergreen still; stems and timber alone are the floor', async () => {
+  const { hidesOf } = await import('../pipeline/hides.mjs');
+  const structure = {
+    site: { latitude_deg: 51.5, ground: { level_m: 0 } },
+    phases: [{ id: 'y0', year: 0 }, { id: 'y1', year: 1 }],
+    places: [{ id: 'path', at: [0, -0.8] }],
+    blocks: [{ id: 'wall', at: [0, 1], size: [7, 0.3], turned: 0, height_m: 3 }],
+  };
+  const start = Date.parse('2027-03-01T00:00:00Z');
+  const dayOf = (iso) => Math.round((Date.parse(`${iso}T00:00:00Z`) - start) / 86_400_000);
+  const leaf = (evergreen) => ({ plantId: 'P', stemId: 's', position: [0, 0.3, 1.2], direction: [0, 0, 1], lengthM: 1, firstYear: 2027, lastYear: null, evergreen, bornDay: 10, removedDay: -1 });
+  const growth = (evergreen) => ({ start: '2027-03-01', lastDay: dayOf('2027-12-31'), thickening: { tipRadiusMm: 2 }, stems: [], leaves: [leaf(evergreen), { ...leaf(evergreen), position: [0, -0.8, 2.2] }], seasons: [{ plantId: 'P', year: 2027, leafFlush: [dayOf('2027-04-01'), dayOf('2027-04-20')], leafFall: [dayOf('2027-10-20'), dayOf('2027-11-10')] }] });
+  const sunUp = [{ direction: { x: 0, y: 0, z: 1 }, hours: 1 }]; // the sun straight overhead, through the leaf over the eye
+  const run = (evergreen) => hidesOf({ structure, centrelines: { members: [] }, growth: growth(evergreen), dayOf, yearOfPhase: (n) => 2027 + n - 1, afternoonSun: sunUp, silhouette: (l) => Math.PI * l * l, projection: 1 });
+  const dec = run(false);
+  const [row] = dec.rows;
+  assert.equal(row.block, 'wall');
+  assert.equal(row.from, 'path');
+  assert.deepEqual(Object.keys(row.hidden_with_leaves_by_year), ['y1'], 'year 0 is the planting day: nothing grown to hide');
+  assert.ok(row.hidden_with_leaves_by_year.y1.midsummer > 0.1);
+  assert.equal(row.hidden_with_leaves_by_year.y1.midwinter, 0, 'a deciduous leaf has fallen by January');
+  assert.equal(row.hidden_share_by_year.y1, 0, 'no stems, no timber: the floor is nothing');
+  const ever = run(true).rows[0];
+  assert.equal(ever.hidden_with_leaves_by_year.y1.midwinter, ever.hidden_with_leaves_by_year.y1.midsummer);
+  const [shade] = dec.shade;
+  assert.equal(shade.afternoon_shaded_share_with_leaves_by_year.y1, 1);
+  assert.equal(shade.afternoon_shaded_share_without_leaves_by_year.y1, 0);
+});
+
+test('hides in the plants\' voice: from a grown run of this very state, the run named; stale or missing, unknown with the command first', async () => {
+  const s = { ...sited([{ id: 'path', at: [0, -0.8] }]), phases: [{ id: 'y0', year: 0 }, { id: 'y5', year: 5 }], blocks: [{ id: 'wall', at: [0, 1], size: [7, 0.3], turned: 0, height_m: 3 }], plants: [] };
+  const f = folderOf(s);
+  const none = await plantsSpeak(f, null, { grown: join(f, 'no-such.json') });
+  const n0 = none.notes.find((n) => n.check === 'grown.hides');
+  assert.equal(n0.says, 'unknown');
+  assert.match(n0.text, /^No grown run for this folder/);
+  assert.ok(n0.moves.some((mv) => mv.do === 'grow'));
+  const { state } = await import('./plants.mjs');
+  const report = (of) => ({ schema: 'drawings-in-code.bonds/1', of, seed: 7, simulator: 'abc', members: [], hides: { seed: 7, sample_m: 0.25, leaves_in_run: true, leafProjection: { value: 0.5, status: 'provisional_design_assumption' }, rows: [{ from: 'path', block: 'wall', samples: 100, hidden_share_by_year: { y5: 0.1 }, hidden_with_leaves_by_year: { y5: { midsummer: 0.6, midwinter: 0.35 } }, hidden_by_timber_by_year: { y5: 0.05 } }], shade: [{ place: 'path', afternoon_shaded_share_with_leaves_by_year: { y5: 0.4 }, afternoon_shaded_share_without_leaves_by_year: { y5: 0.1 } }] } });
+  const file = join(f, 'bonds.json');
+  writeFileSync(file, JSON.stringify(report(state(f))));
+  const out = await plantsSpeak(f, null, { grown: file });
+  const h = out.notes.find((n) => n.check === 'grown.hides');
+  assert.equal(h.says, 'fine');
+  assert.equal(h.measure, true);
+  assert.match(h.text, /^wall seen from path: by y5 about 60% hidden in June and 35% in January with the leaves, at least 10% by timber and stems alone\./);
+  assert.match(h.text, /a guess/);
+  assert.match(h.text, /a floor/);
+  assert.match(h.text, /seed 7/);
+  assert.deepEqual(h.figures.hidden_with_leaves_by_year, { y5: { midsummer: 0.6, midwinter: 0.35 } });
+  const sh = out.notes.find((n) => n.check === 'grown.shade');
+  assert.deepEqual(sh.figures.afternoon_shaded_share_with_leaves_by_year, { y5: 0.4 });
+  writeFileSync(file, JSON.stringify(report('an earlier state')));
+  const stale = (await plantsSpeak(f, null, { grown: file })).notes.find((n) => n.check === 'grown.hides');
+  assert.equal(stale.says, 'unknown');
+  assert.match(stale.text, /^The folder has changed since it was last grown, so that run's figures are stale/);
+  assert.equal(stale.figures.hidden_with_leaves_by_year, undefined);
+});
