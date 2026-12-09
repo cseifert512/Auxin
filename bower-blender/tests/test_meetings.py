@@ -149,7 +149,7 @@ def test_a_found_meeting_with_one_stated_at_its_place_is_told_as_that():
     spaced = M.check(stated(crossed(lift=SIDE + 0.03), {"id": "MT.1", "joins": joins("X", 1.0, "Y", 1.0), "what": "bolted"}))[1]
     assert [n["says"] for n in spaced] == ["costs"] and "30 mm" in spaced[0]["text"] and "spacer" in spaced[0]["text"]
     bound = M.check(stated(crossed(lift=SIDE + 0.03), {"id": "MT.1", "joins": joins("X", 1.0, "Y", 1.0), "what": "bound", "over_m": 0.3}))[1]
-    assert [n["says"] for n in bound] == ["costs"] and "0.3 m stated" in bound[0]["text"]
+    assert [n["says"] for n in bound] == ["no"] and "they lie at 90 degrees to each other" in bound[0]["text"]  # bound is side by side: square across, it is not
     no_splice = M.check(stated(crossed(), {"id": "MT.1", "joins": joins("X", 1.0, "Y", 1.0), "what": "splice"}))[1]
     assert [n["says"] for n in no_splice] == ["no"]
     up = (0.0, 0.0, 1.0)
@@ -218,7 +218,7 @@ def answers(found) -> str:
     return hashlib.sha256(json.dumps(found, sort_keys=True).encode()).hexdigest()[:16]
 
 
-WAS = {"crossed-willows-v1": "9936fd1bb638d873", "trial-grove-stop1": "8da478e4d005e946"}  # meetings.at_table's checks, notes and paint, taken before lines could come and go; the grove's retaken when offers came to be tried against the check (only its offered joins changed), and again when a gap came to be the larger of the pieces' and the fine boxes' (two near meetings, 3.5 mm apart now 3.8 mm), and again when timbers passing within a section's depth came to be asked about, each with its tried nudges
+WAS = {"crossed-willows-v1": "9936fd1bb638d873", "trial-grove-stop1": "d8d0467823433cb1"}  # meetings.at_table's checks, notes and paint, taken before lines could come and go; the grove's retaken when offers came to be tried against the check (only its offered joins changed), and again when a gap came to be the larger of the pieces' and the fine boxes' (two near meetings, 3.5 mm apart now 3.8 mm), and again when timbers passing within a section's depth came to be asked about, each with its tried nudges, and again when bound came to mean side by side
 
 
 def test_with_no_line_phases_the_answer_is_as_it_was():
@@ -509,15 +509,15 @@ def test_an_end_that_cutting_back_cannot_free_is_offered_the_tried_sideways_nudg
     assert cut is not None and cut["short_mm"] < 200, cut  # the cut, found by the search, is short, not 760 mm
 
 
-def test_an_end_that_runs_along_the_other_is_offered_binding_not_cutting_back():
+def test_an_end_that_runs_along_the_other_is_offered_laying_them_flank_to_flank_not_cutting_back():
     a = straight("A", (0.0, 0.0, 1.0), (3.0, 0.0, 1.0), (0.0, 0.0, 1.0))
-    b = straight("B", (1.0, 0.0, 1.06), (4.0, 0.0, 1.5), (0.0, 0.0, 1.0))  # its start lies 40 mm into A and runs along it before rising away
+    b = straight("B", (1.0, 0.0, 1.06), (4.0, 0.0, 1.2), (0.0, 0.0, 1.0))  # its start lies 40 mm into A and runs along it, rising away at under 3 degrees
     s = Structure("along", [a, b])
     _, notes, _ = M.check(s, None, "work/along")
     (note,) = [n for n in notes if set(n["about"]) == {"A", "B"}]
     assert not any(mv.get("do") == "reshape" for mv in note["moves"]), [mv["words"] for mv in note["moves"]]
-    joined = [mv for mv in note["moves"] if mv.get("do") == "join"]
-    assert joined and joined[0]["what"] == "bound", [mv["words"] for mv in note["moves"]]
+    (nudge,) = [mv for mv in note["moves"] if mv.get("do") == "nudge"]
+    assert nudge["then"] == "bound" and abs(nudge["found"]["gap_m"]) <= M.TOUCH_M  # out of each other's space, flank to flank: then they can be bound
 
 
 def test_a_bound_offer_over_a_near_run_is_reported_over_that_run_once_stated():
@@ -583,3 +583,34 @@ def test_what_is_kept_on_disk_is_the_same_to_the_figure_and_never_stale():
         assert M.at_table.asked == 0
         M.at_table(structure.read(folder, sound=False), folder)
         assert M.at_table.asked > 0  # what changed is worked out again: the file keeps only what the last look used
+
+
+def test_a_binding_into_each_other_at_an_angle_is_a_no_with_the_nudge_and_the_restatement():
+    s = crossed(lift=0.04)  # 60 mm into each other, square
+    s = Structure(s.name, s.lines, meetings=[{"id": "MT.1", "what": "bound", "over_m": 0.1, "joins": [{"line": "X", "at_m": 1.0}, {"line": "Y", "at_m": 1.0}]}])
+    _, notes, _ = M.check(s, None, "work/crossed")
+    (note,) = [n for n in notes if "MT.1" in n["about"]]
+    assert note["says"] == "no" and "not side by side" in note["text"] and "60 mm into each other" in note["text"] and "this tool's own choice" in note["text"]
+    lap = next(mv for mv in note["moves"] if mv.get("do") == "join")
+    assert lap["what"] == "lap" and "X notched 30 mm deep and Y 30 mm" in lap["words"]
+    nudge = next(mv for mv in note["moves"] if mv.get("do") == "nudge")
+    assert nudge["and_then"] == "python -m bower.table join work/crossed MT.1 X@1.0000 Y@1.0000 --what=bolted" and "would still not hold as stated bound" in nudge["words"]
+
+
+def test_a_binding_flank_to_flank_holds_and_one_a_few_degrees_apart_does_not():
+    a = straight("A", (0.0, 0.0, 1.0), (3.0, 0.0, 1.0), (0.0, 0.0, 1.0))
+    flank = straight("B", (0.5, 0.0, 1.0 + SIDE - 0.001), (2.5, 0.0, 1.0 + SIDE - 0.001), (0.0, 0.0, 1.0))  # 1 mm into it all along: within the tolerance
+    stated = {"id": "MT.1", "what": "bound", "over_m": 1.0, "joins": [{"line": "A", "at_m": 0.6}, {"line": "B", "at_m": 0.1}]}
+    _, notes, _ = M.check(Structure("run", [a, flank], meetings=[stated]), None, "work/run")
+    assert next(n for n in notes if "MT.1" in n["about"])["says"] == "costs"
+    tilted = straight("B", (0.5, 0.0, 1.0 + SIDE - 0.001), (2.5, 0.0, 1.0 + SIDE - 0.001 + 2.0 * math.tan(math.radians(10.0))), (0.0, 0.0, 1.0))  # rising away at 10 degrees
+    _, notes, _ = M.check(Structure("run", [a, tilted], meetings=[stated]), None, "work/run")
+    note = next(n for n in notes if "MT.1" in n["about"])
+    assert note["says"] == "no" and "degrees to each other" in note["text"] and note["moves"]
+
+
+def test_a_bolt_says_how_far_in_it_takes_for_touching():
+    s = crossed(lift=0.04)
+    s = Structure(s.name, s.lines, meetings=[{"id": "MT.1", "what": "bolted", "joins": [{"line": "X", "at_m": 1.0}, {"line": "Y", "at_m": 1.0}]}])
+    (note,) = [n for n in M.check(s, None, "work/crossed")[1] if "MT.1" in n["about"]]
+    assert "more than 1.0 mm in, this tool's own tolerance for touching" in note["text"]

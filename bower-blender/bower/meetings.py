@@ -80,6 +80,8 @@ NUDGE_TRIES = 20  # how many narrowing steps a nudge is looked for in. A choice 
 NUDGE_TOL_M = 0.0008  # a nudge is found when what it aims at is within this: under TOUCH_M, so that two brought face to face are said to touch. A choice of this tool
 NUDGE_STEP_M = 0.0002  # a nudge is not looked for finer than this. A choice of this tool
 NUDGE_LEAST_MOST_M = 0.3  # the furthest a nudge offered may move an anchor, at least (or twice the two sections' diagonals, where more). A choice of this tool
+BOUND_INTO_M = 0.002  # two timbers stated bound may pass into each other by this much and still lie flank to flank; more is a cut nobody has stated. A choice of this tool
+BOUND_DEG = 5.0  # two timbers stated bound lie within this many degrees of each other where they are bound; more and they are not side by side. A choice of this tool
 RUNS_ALONG_SIDES = 3.0  # an end in another timber over more than this many of its section's larger side runs along it: binding, not cutting back, is the cure. A choice of this tool
 PIECE_M = 0.5  # how far either way of a meeting a line is taken as straight, to see whether one ends short of the other. A choice of this tool
 
@@ -984,12 +986,15 @@ def _no_kind(s: Structure, folder, m: dict, taken: set) -> list:
     if end_line and end_line != other:
         mine = next(e for e in m["between"] if e["line"] == end_line)
         member = lines[end_line]
-        if mine["to_m"] - mine["from_m"] > RUNS_ALONG_SIDES * max(member.width, member.depth):
+        if mine["to_m"] - mine["from_m"] > RUNS_ALONG_SIDES * max(member.width, member.depth) or m["angle_deg"] < RUNNING_DEG or m["word"] == "running_together":
             runs = mine["to_m"] - mine["from_m"]
     if runs is not None:  # an end that runs along the other: cutting it back is not the cure, running them together is
         over = round(max(runs, together_m(m)), 3)
         stated = {"id": "?", "what": "bound", "over_m": over, "joins": [{"line": a["line"], "at_m": a["at_m"]}, {"line": b["line"], "at_m": b["at_m"]}]}
-        if _as_stated(stated, m)[0] != "no":
+        said, why = _as_stated(stated, m)
+        if said == "no":  # in each other's space, it is not yet a binding: laid flank to flank first (the nudge below)
+            why_not.append(f"The end of {end_line} runs along {other} over {runs:.2f} m: cutting it back is not the cure, laying them flank to flank is, and they cannot be bound as drawn ({why.split(': ', 1)[-1]})")
+        else:
             meeting_id = next(f"MT.{n}" for n in range(1, 100_000) if f"MT.{n}" not in taken)
             taken.add(meeting_id)
             command = f"python -m bower.table join {folder} {meeting_id} {a['line']}@{a['at_m']:.4f} {b['line']}@{b['at_m']:.4f} --what=bound --over={over:g}"
@@ -998,6 +1003,9 @@ def _no_kind(s: Structure, folder, m: dict, taken: set) -> list:
                                   f"Run them together, bound over that run: tried, this check takes it. {command}")})
     nudge = _nudges(s, folder, m, "apart")
     if nudge and "command" in nudge[0]:
+        if runs is not None and not out:
+            nudge[0]["words"] = f"The end of {end_line} runs along {other} over {runs:.2f} m, {_mm(-m['gap_m'])} into it: cutting it back is not the cure, laying them flank to flank is. " + nudge[0]["words"]
+            why_not.clear()
         out += nudge
     elif nudge:  # why no nudge passes, kept for the words
         why_not.append(nudge[0]["words"])
@@ -1417,7 +1425,7 @@ def _nudges_tried(s: Structure, folder, m: dict, aim: str, stated_id=None) -> li
                   "layer": f"it then crosses {theirs['line']} on one layer, centre to centre, {_mm(-here['gap_m'])} into it"}[aim]
         words = (f"Nudge anchor {k} of {mine['line']} {_mm(d)} {towards}{' (its copies ' + ', '.join(copies) + ' with it)' if copies else ''}: {result}, "
                  f"so {kinds[0][0]} ({kinds[0][1]}). Tried against this check, the stems' room and the table's own rules. {command}")
-        return [{"do": "nudge", "line": mine["line"], "anchor": k, "by_m": by, "then": kinds[0][0], "found": {key: here[key] for key in ("between", "gap_m", "angle_deg", "word")},
+        return [{"do": "nudge", "line": mine["line"], "anchor": k, "by_m": by, "then": kinds[0][0], "found": {key: here[key] for key in ("between", "gap_m", "angle_deg", "word", "over_m", "ends", "lap") if key in here},
                  "at": m["at"], "command": command, "words": words}]
     aims = {"touch": "brings them face to face", "apart": "parts them", "layer": "brings them onto one layer"}
     return [{"at": m["at"], "words": f"No nudge of one anchor of either timber that {aims[aim]} passes the trial: " + "; ".join(why_not) + "."}] if why_not else []
@@ -1443,18 +1451,29 @@ def _cures(s: Structure, folder, st: dict, m: dict) -> list:
         extra = (f" --over={over:g}" if kind == "bound" else "") + (f" --made={st['made']}" if st.get("made") in ("shop", "site") else "")
         command = f"python -m bower.table join {folder} {sid} {la}@{at_a:.4f} {lb}@{at_b:.4f} --what={kind}{extra}"
         kept = " Its note is not carried by the command: say it again." if st.get("note") else ""
+        if kind == "lap":
+            depth = -m["gap_m"]
+            kept = f" The cut it takes: {a['line']} notched {_mm(LAP_SHARE * depth)} deep and {b['line']} {_mm((1 - LAP_SHARE) * depth)}, so that they lie flush." + kept
         out.append({"do": "join", "meeting": sid, "at": m["at"], "joins": st["joins"], "what": kind, "command": command,
                     "words": f"Restate {sid} as {'a ' if kind in ('lap', 'splice') else ''}{kind}: {why}. Tried: this check takes it.{kept} {command}"})
         break
     else:
         why_not.append(f"no other kind of meeting this check knows fits {a['line']} and {b['line']} as they are drawn there")
-    aim = "apart" if what == "bolted" and m["gap_m"] < -TOUCH_M else "layer" if what == "lap" and m["gap_m"] >= -TOUCH_M and m["angle_deg"] >= RUNNING_DEG else None
+    aim = "apart" if (what == "bolted" and m["gap_m"] < -TOUCH_M) or (what == "bound" and m["gap_m"] < -BOUND_INTO_M) else "layer" if what == "lap" and m["gap_m"] >= -TOUCH_M and m["angle_deg"] >= RUNNING_DEG else None
     if aim:
         nudge = _nudges(s, folder, m, aim, stated_id=sid)
         if nudge and "command" in nudge[0]:
-            if nudge[0]["then"] != what:
-                nudge[0]["words"] = nudge[0]["words"].replace(f"so {nudge[0]['then']} (", f"so {sid} holds as stated {what} (as found, it could also be {nudge[0]['then']}: ", 1)
-            out.append(nudge[0])
+            move, then = nudge[0], nudge[0]["then"]
+            holds = _as_stated(st, move["found"])[0] != "no"
+            if holds and then != what:
+                move["words"] = move["words"].replace(f"so {then} (", f"so {sid} holds as stated {what} (as found, it could also be {then}: ", 1)
+            elif not holds:  # moved, it is still not what it is stated: the restatement to make after it, tried on what the nudge leaves
+                (la, at_a), (lb, at_b) = _ends_of(st)
+                over = round(together_m(move["found"]), 3)
+                restate = f"python -m bower.table join {folder} {sid} {la}@{at_a:.4f} {lb}@{at_b:.4f} --what={then}" + (f" --over={over:g}" if then == "bound" else "")
+                move["words"] += f" {sid} would still not hold as stated {what} once nudged, so restate it then as {then}: {restate}"
+                move["and_then"] = restate
+            out.append(move)
         elif nudge:
             why_not.append(nudge[0]["words"])
     if out:
@@ -1579,10 +1598,14 @@ def _as_stated(stated: dict, m: dict) -> tuple[str, str]:
                          f"so each is notched {_mm(LAP_SHARE * depth)} and {_mm((1 - LAP_SHARE) * depth)} deep if they are to lie flush. This is geometry only: nobody has asked whether what is left of each is enough.")
     if what == "bolted":
         if into:
-            return "no", f"{sid} is stated bolted, but {a['line']} and {b['line']} pass {_mm(-gap)} into each other there, {where}, and a bolt cannot hold two timbers that are in each other's space."
+            return "no", f"{sid} is stated bolted, but {a['line']} and {b['line']} pass {_mm(-gap)} into each other there, {where}, and a bolt cannot hold two timbers that are in each other's space (more than {_mm(TOUCH_M)} in, this tool's own tolerance for touching)."
         held = "face to face, with no gap between them" if gap <= TOUCH_M else f"through the {_mm(gap)} gap between them, which takes a spacer that thick"
         return "costs", f"{sid} is stated bolted: {a['line']} and {b['line']} meet at {_deg(m['angle_deg'])}, {where}, and are bolted {held}. Nothing here says which bolt, or whether it is enough."
     if what == "bound":
+        if gap < -BOUND_INTO_M or m["angle_deg"] > BOUND_DEG:
+            why = (f"they pass {_mm(-gap)} into each other" + (f" at {_deg(m['angle_deg'])} to each other" if m["angle_deg"] > BOUND_DEG else "")) if gap < -BOUND_INTO_M else f"they lie at {_deg(m['angle_deg'])} to each other"
+            return "no", (f"{sid} is stated bound, but {a['line']} and {b['line']} are not side by side there, {where}: {why}. Bound timbers lie flank to flank, passing into each other by no more than "
+                          f"{_mm(BOUND_INTO_M)} and within {BOUND_DEG:g} degrees of each other (both this tool's own choice); otherwise nothing can be glued or strapped without a cut nobody has stated.")
         over = stated.get("over_m")
         length = f"over the {over:g} m stated (they are found together over {together_m(m):.2f} m)" if isinstance(over, (int, float)) and not isinstance(over, bool) else f"over the {together_m(m):.2f} m they are found together"
         gap_words = f"passing {_mm(-gap)} into each other at most" if into else "against each other" if gap <= TOUCH_M else f"{_mm(gap)} apart at the closest"
