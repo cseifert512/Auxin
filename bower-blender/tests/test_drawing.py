@@ -1125,6 +1125,46 @@ def test_the_order_of_putting_up_is_a_voice_of_its_own():
         assert voices._out_of_shape("assembly", answer) == "" and [c["id"] for c in answer["checks"]] == ["site.order"]
 
 
+def test_a_move_says_how_a_lap_is_cut():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        for cut, words in (("half", ", cut half and half"), ("first", ", cut all out of P.1"), ("second", ", cut all out of Q.1"), ("0.3", ", cut 0.3 out of P.1, the rest out of Q.1")):
+            code, said = run("join", str(working), "MT.1", "P.1@2.8474", "Q.1@2.8474", "--what=lap", f"--cut={cut}", "--wait=0")
+            assert code == 0 and words + "." in said.splitlines()[0], said.splitlines()[0]
+
+
+def test_a_line_is_given_a_new_section_on_its_copies():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)  # P, Q, T
+        before = {m.id: [a.co for a in structure.as_filed(m).path.anchors] for m in table.read(working).lines}
+        code, said = run("reshape", str(working), "P.1", "--section=50x120", "--wait=0")
+        assert code == 0 and "P.1 and its copies Q.1, T.1: its section is now 50 x 120 mm" in said, said
+        lines = _lines(working)
+        assert all((round(lines[i].width, 6), round(lines[i].depth, 6)) == (0.05, 0.12) for i in ("P.1", "Q.1", "T.1"))
+        assert all([a.co for a in structure.as_filed(m).path.anchors] == before[m.id] for m in lines.values())  # the curve kept
+        _refused(lambda: table.reshape(working, "P.2", section="60x0"), "above nothing")
+        _refused(lambda: table.reshape(working, "P.2", section="60x80", turn=10), "give it alone")
+
+
+def test_needs_says_only_what_a_designer_reads_between_moves():
+    notes = [N.note(table.WANTS_CHECK, ["W.1"], "no", "W.1: not held."), N.note("c", ["A"], "no", "A is not."), N.note("c", ["B"], "fine", "B is."),
+             N.note("c", ["C"], "unknown", "C is not known.", moves=[{"do": "x", "command": "python -m bower.table stays F C --always", "words": "Say when C is there."}]),
+             N.note("c", ["D"], "unknown", "D is not known either.")]
+    found = {"checks": [{"id": "c", "asks": "Is it?", "lines": {"no": 1, "fine": 1, "unknown": 2}}], "notes": notes}
+    found["offers"] = table._numbered(notes)
+    said = table.needs_words(found, "F").splitlines()
+    assert said[:2] == ["What it is for:", "[no] W.1: W.1: not held."] and "Says no (1):" in said and "[no] A: A is not." in said
+    assert "[unknown] C: C is not known." in said and not any("B is." in line or "D is not" in line for line in said)
+    assert "  Is it?  1 no, 1 fine, 2 unknown  [c]" in said and said[-1] == "  [1] Say when C is there."
+
+
+def test_the_standing_sieve_is_two_voices_and_each_part_is_stamped_as_it_stamps_itself():
+    assert voices.VOICES["standing"]["run"][-1] == "--part=is" and voices.VOICES["standing.would"]["run"][-1] == "--part=would"
+    import hashlib
+    entry = voices.VOICES["standing"]["run"][-2]
+    assert voices.made_by(voices.VOICES["standing.would"]) == hashlib.sha256(Path(entry).read_bytes() + b"would").hexdigest()[:voices.MADE_BY_CHARS]
+
+
 def test_taxa_lists_the_plant_library_or_says_why_not():
     said = table.taxa("clematis")
     if "is not there" in said or "could not be asked" in said:

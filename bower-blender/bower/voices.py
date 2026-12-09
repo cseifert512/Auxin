@@ -72,9 +72,14 @@ def _python_with(module: str) -> list:
 
 
 VOICES = {
-    "standing": {
+    "standing": {  # what it is: the timber, a piece lost, the living structure, the feet, the forces
         "asks": "Does the timber stand by itself, and how far does it move?",
-        "run": [*_python_with("scipy"), str(REPO_ROOT / "bower-blender" / "bower" / "standing.py")],
+        "run": [*_python_with("scipy"), str(REPO_ROOT / "bower-blender" / "bower" / "standing.py"), "--part=is"],
+        "when": lambda s: bool(s.lines),
+    },
+    "standing.would": {  # what would change it (joins, sensors, a spare, bonds): the same sieve, heard after what it is
+        "asks": "What would change how it stands?",
+        "run": [*_python_with("scipy"), str(REPO_ROOT / "bower-blender" / "bower" / "standing.py"), "--part=would"],
         "when": lambda s: bool(s.lines),
     },
     "assembly": {  # the order of putting up (check site.order): it answers as "assembly", so that is its id here
@@ -110,10 +115,13 @@ def made_by_of(path) -> str:
 
 
 def made_by(voice: dict) -> str | None:
-    """The `made_by` a voice's entry file has now (the last word of its command that is a file), or None where it has none to hash."""
-    for word in reversed([str(w) for w in voice.get("run", [])]):
+    """The `made_by` a voice's entry file has now (the last word of its command that is a file), or None where it has none to hash. A voice that is one part of a file (`--part=<name>` in its command) hashes the file's bytes and the part's name after them, as bower/standing.py stamps its parts."""
+    import hashlib
+    words = [str(w) for w in voice.get("run", [])]
+    part = next((w.split("=", 1)[1] for w in words if w.startswith("--part=")), None)
+    for word in reversed(words):
         if word.endswith((".py", ".mjs", ".js")) and Path(word).is_file():
-            return made_by_of(word)
+            return made_by_of(word) if part is None else hashlib.sha256(Path(word).read_bytes() + part.encode()).hexdigest()[:MADE_BY_CHARS]
     return None
 
 

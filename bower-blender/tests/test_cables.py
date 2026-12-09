@@ -505,7 +505,7 @@ def test_a_voice_with_nothing_to_say_is_not_asked():
         working = _started(tmp, s)
         found = table.look(working, a_book(), registry=_registry(tmp, "marker"))
         assert not (working.parent / "ran.txt").exists() and found["voices"] == {}
-        assert set(voices.due(s)) == ({"standing", "assembly", "sun"} if s.places else {"standing", "assembly"}) and set(voices.due(three())) == {"plants", "sun", "gives", "standing", "assembly"}  # the registry the table uses: the plants' voice when there are plants, the sun's when there are plants or places, the standing sieve and the order of putting up whenever there is timber
+        assert set(voices.due(s)) == ({"standing", "standing.would", "assembly", "sun"} if s.places else {"standing", "standing.would", "assembly"}) and set(voices.due(three())) == {"plants", "sun", "gives", "standing", "standing.would", "assembly"}  # the registry the table uses: the plants' voice when there are plants, the sun's when there are plants or places, the standing sieve and the order of putting up whenever there is timber
 
 
 def test_a_voice_that_cannot_be_started_is_told_of():

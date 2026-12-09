@@ -505,6 +505,7 @@ follows it:
 python -m bower.table new work/seat --name="a seat" --latitude=51.5 --north=0   # a table with a site and nothing on it
 python -m bower.table parts work/grove                      # what is there: modules, lines and their faces in words, beds, plants, stems, years (parts <folder> <id> for one thing; --json)
 python -m bower.table look work/grove                       # ask the checks, the plants' too, and print what they say (--about=<id> --check=<check id> --more)
+python -m bower.table look work/grove --needs               # only what needs the designer: what it is for, every no, every unknown a move would answer, a line a question, the moves offered
 python -m bower.table said work/grove                       # print what was last said, asking nothing again
 python -m bower.table nudge work/grove A.E.1 2 0.2 0 0.1    # move one anchor of a line, in metres
 python -m bower.table string work/grove A.E.1 --off=0.08    # a cable along a line and its copies (--side= --off= --diameter= --from= --to= --id=)
@@ -515,6 +516,7 @@ python -m bower.table plant work/grove A.p1 wisteria-sinensis A.bed A.E.1.c1
 python -m bower.table unplant work/grove A.p1                # refused while stems are trained from it, unless --with
 python -m bower.table unstring work/grove A.E.1.c1
 python -m bower.table draw work/grove A.X.1 --like=A.E.1 --anchors='[[0,0,0],[0.4,0,2],[1.2,0,4]]' --module=A   # a new line (--section=60x140 --word=)
+python -m bower.table reshape work/grove A.E.1 --section=60x120   # a new section (width x depth, mm), its curve and facing kept, on its copies too
 python -m bower.table reshape work/grove A.E.1 --turn=77    # turn a line's section about its centre line, the same at every anchor (or --anchors= for a new curve, --depth-towards= for a facing)
 python -m bower.table remove work/grove A.X.1 --with        # a line, and with --with everything that hangs on it
 python -m bower.table join work/grove MT.1 A.E.1@4.86 A.E.2@4.86 --what=bound --over=1   # say what holds two timbers (lap, bolted, bound, splice; --made=shop|site)
@@ -878,6 +880,28 @@ carry that; an engineer and a test decide. The same folder always gives the same
 (a fixed order and a count from the model's size; `python bower/standing.py <folder>
 --spare=all` tries every timber). On a seat designed at the table: "No timber here is one
 the trees could take over: each is either spare without them or needed with them."
+
+**Where a bond would let the trees take part** (`standing.bonds`). The other half of the
+same question. The sieve tries a bond at each place one could be made: where the room
+check finds two stems running into each other (its very command), where a stem lies on
+its own timber with no bond stated, and where a stem comes within 50 mm of another stem or
+timber (a choice of this tool). Each is put in as tested by the last year, its stems
+counting at the thickness asked of them, and ranked by the timbers it lets the trees take
+over, then by how far it cuts the movement. Each offer is a whole `bond` command. On a
+three-post frame: "With BD.5 tested by Year 10, P.3 and P.1 become timbers the trees could
+take over." On a seat designed at the table no bond does, and the note says why: every
+timber there can go with the timber alone still standing, so there is nothing for the
+trees to take over; they could only take over a timber the rest needs. Always unknown: an
+engineer and a test decide.
+
+**Two answers from one sieve.** `python bower/standing.py <folder> --part=is` answers what
+it is (the timber, a piece lost, the living structure, the feet, the forces) and
+`--part=would` what would change it (joins, sensors, a spare timber, bonds). The table
+asks them as two voices side by side, so what it is lands first; with no `--part` the file
+answers both, note for note the same. A foot that states how it holds is held so in every
+case, and only unstated feet are tried both ways. The clock tests hold each answer to a
+multiple of a yardstick of the same kind of work taken at the same moment, so a busy
+laptop neither fails them nor hides a real slowing.
 
 **In what order it can be put up** (`site.order`, bower/assembly.py; a voice of its own
 since it solves as the sieve does: `python bower/assembly.py <folder>`, and
