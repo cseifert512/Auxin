@@ -513,6 +513,7 @@ python -m bower.table remove work/grove A.X.1 --with        # a line, and with -
 python -m bower.table join work/grove MT.1 A.E.1@4.86 A.E.2@4.86 --what=bound --over=1   # say what holds two timbers (lap, bolted, bound, splice)
 python -m bower.table unjoin work/grove MT.1
 python -m bower.table site work/grove --latitude=51.5 --north=0   # where it stands: north in degrees clockwise from +Y
+python -m bower.table take work/grove 3                     # take the third move the checks offered at the last look
 python -m bower.table back work/grove                       # take the last change back, whoever made it
 python -m bower.table phase work/grove y10 10 "Year 10"     # and the moves for a trained tree: see Trees trained along the timber
 python -m bower.table freeze work/grove ../releases/trial-grove-stop2
@@ -535,6 +536,21 @@ drawn in every module of that type, so copies stay copies. `remove` is refused w
 anything hangs on the line (cables, plants climbing it, trained stems, bonds, stated
 joints, its copies), naming them; `--with` takes them all, as one change that `back` puts
 back to the byte.
+
+**Taking an offered move.** A note may offer moves, and where the move is a whole command
+`look` numbers it (`could [3]: ...`) and ends by saying how many are offered. `take <n>`
+makes that move, as the command itself would: journalled the same, taken back by `back`
+the same. It is refused once the folder has changed since the look (the numbers are of
+that look), and `table.take(folder, command)` takes only one table move in this folder:
+another program, another folder, or anything a shell would chain is refused in words, and
+no shell is ever run. An offer with a blank still in it (`--north=<degrees>`) is shown and
+not numbered.
+
+**Paint, one question at a time.** `notes.json` holds the paint of all the checks laid
+over each other (`paint`: the worst word wins at each step along a thing) and each check's
+own paint kept apart (`paint_by_check`, by the check's id, or `voice.<id>` where a voice
+gives one paint for all it asks). A check paints only where it has something to say: a
+line a check says nothing of is not in that check's paint.
 
 **One hand at a time.** Every move holds `table.lock` in the working folder while it reads,
 changes and writes. A second mover waits ten seconds and is then told who holds it. A lock

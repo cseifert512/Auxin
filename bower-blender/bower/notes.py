@@ -42,6 +42,14 @@ thrown away for a better one without anything else changing.
                  (bower/meetings.py `find`), written by the table so that whatever shows the
                  structure, and the voices, need not search again
         green_wood  where a voice sends one, its `green_wood` object, copied unchanged
+        paint_by_check  each check's own paint, kept apart from the merged `paint`: {check id: {thing id:
+                 {"step_m", "says"}}}. A source that runs several checks with one paint is kept under one
+                 name for them all (the making checks under "making"); a voice's paint goes under the
+                 check each painted thing names (its entry's "check"), or, where any entry names none,
+                 under "voice.<id>". Years are not kept apart by check: `paint_by_phase` is merged only
+        offers   every move a note offers with a command, numbered from 1 in the order of the notes:
+                 {"n", "note" (its place in `notes`), "command", "words"}; the move itself carries its
+                 "n" too. `python -m bower.table take <folder> <n>` makes it while these notes are fresh
 
 and, where the structure has phases:
 

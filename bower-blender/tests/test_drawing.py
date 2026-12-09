@@ -387,6 +387,69 @@ def test_a_meeting_joined_in_a_module_is_joined_in_each_copy_and_taken_back():
         found = table.look(again, a_book(), registry={})
         assert any(c["id"] == "timber.meet" for c in found["checks"]) and len(found["meetings"]) > 0
 
+VOICE_PAINTING = r"""
+import hashlib, json, sys
+mode, folder = sys.argv[1], sys.argv[2]
+h = hashlib.sha256()
+for name in ("structure.json", "centrelines.json"):
+    h.update(open(folder + "/" + name, "rb").read())
+paint = {"P.1": {"step_m": 1.0, "says": "fnf"}, "P.2": {"step_m": 1.0, "says": "uu"}}
+if mode == "named":
+    paint["P.1"]["check"], paint["P.2"]["check"] = "plants.reach", "plants.hold"
+print(json.dumps({"schema": "bower.voice/1", "voice": "plants", "of": h.hexdigest(), "took_s": 0.01,
+    "checks": [{"id": "plants.reach", "asks": "Can each plant reach?", "book": None}, {"id": "plants.hold", "asks": "Is each held?", "book": None}],
+    "notes": [], "paint": paint}))
+"""
+
+
+def test_each_check_s_paint_is_kept_apart_as_well_as_merged():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        script = Path(tmp) / "voice.py"
+        script.write_text(VOICE_PAINTING, encoding="utf-8")
+        registry = {"plants": {"asks": "What do the plants say of it?", "run": [sys.executable, str(script), "named"], "when": lambda s: True}}
+        found = table.look(working, a_book(), registry=registry)
+        by_check = json.loads((working / "notes.json").read_text(encoding="utf-8"))["paint_by_check"]
+        assert by_check == found["paint_by_check"]
+        assert set(by_check["making"]) == {m.id for m in table.read(working).lines}  # the making checks share one paint, kept under one name
+        assert by_check["plants.reach"] == {"P.1": {"step_m": 1.0, "says": "fnf"}} and by_check["plants.hold"] == {"P.2": {"step_m": 1.0, "says": "uu"}}
+        assert "check" not in found["paint"]["P.1"]  # the merged paint is as it was
+        registry["plants"]["run"][-1] = "one"
+        table.nudge(working, "P.2", -1, (0.0, 0.0, 0.01))
+        found = table.look(working, a_book(), registry=registry)
+        assert found["paint_by_check"]["voice.plants"]["P.2"] == {"step_m": 1.0, "says": "uu"} and "plants.reach" not in found["paint_by_check"]
+
+
+def test_an_offered_move_is_taken_by_its_number_or_its_command():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = Path(tmp) / "working" / "willows"
+        table.start(REPO.parent / "releases" / "crossed-willows-v1", working)
+        before = _files(working)
+        found = table.look(working, a_book(), registry={})
+        offers = found["offers"]
+        assert [o["n"] for o in offers] == list(range(1, len(offers) + 1)) and all("<" not in o["command"] for o in offers)
+        joined = next(o for o in offers if " join " in o["command"])
+        note = found["notes"][joined["note"]]
+        assert note["check"] == "timber.meet" and any(m.get("n") == joined["n"] for m in note["moves"])
+        words = table.in_words(found, folder=working)
+        assert f"could [{joined['n']}]: " in words and words.splitlines()[-1] == f"{len(offers)} moves are offered: python -m bower.table take {working} <n>"
+        assert table.take(working, joined["n"]) == ["MT.1"] and [m["what"] for m in table.read(working).meetings] == ["lap"]
+        assert table.journal(working)[-1]["did"] == "join"
+        _refused(lambda: table.take(working, joined["n"]), "the folder has changed since its notes were written", "look again")  # the notes are now stale
+        table.back(working)
+        assert _files(working) == before
+        command = joined["command"]
+        other = command.replace(str(working), str(Path(tmp) / "elsewhere"))
+        _refused(lambda: table.take(working, other), "is for", "not for this folder")
+        _refused(lambda: table.take(working, command + " ; rm -rf /"), "would make a shell do more than one table move")
+        _refused(lambda: table.take(working, command + " > out.txt"), "would make a shell do more")
+        _refused(lambda: table.take(working, command.replace("python -m bower.table", "node -e")), "only a table move")
+        _refused(lambda: table.take(working, f"python -m bower.table freeze {working} x"), "'freeze' is not a move that changes the folder")
+        assert _files(working) == before
+        assert table.take(working, command) == ["MT.1"]  # a command, as a note gives it, is taken without a number
+        table.look(working, a_book(), registry={})
+        _refused(lambda: table.take(working, 99), "no move 99 is offered")
+
 
 if __name__ == "__main__":
     tests = [fn for name, fn in sorted(globals().items()) if name.startswith("test_")]
