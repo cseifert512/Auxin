@@ -609,6 +609,11 @@ test('grow.mjs says in plain sentences what the table now shows, and when it wil
   assert.ok(stamped.split(/(?<=\.)\s+(?=[A-Z])/).length <= 3);
   const stale = grow.growSummary(await speak(f, null, { grown: grownBeside(f, '0'.repeat(64)) }));
   assert.match(stale, /does not use the run/);
+  // a run of this very state that grew nothing (no stem-to-stem bond) is said so, not taken for a moved folder
+  const voice = await speak(f, null, { grown: grownBeside(f, '0'.repeat(64)) });
+  const empty = grow.growSummary(voice, { report: { of: voice.of, grown: false, nothingGrown: 'Nothing was grown: the simulator runs a planting here only where it binds stems, and it has no bonds.' } });
+  assert.match(empty, /Nothing was grown/);
+  assert.doesNotMatch(empty, /changed while it grew/);
 });
 
 test('grow.mjs says why npm run bonds stopped, in the simulator\'s own words, not as a stack', () => {

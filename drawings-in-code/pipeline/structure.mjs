@@ -78,6 +78,99 @@ export function bondsOf(structure) {
   });
 }
 
+// ---- leads: a stool's stems led from the bed to the lines they are tied to --------------------------------------
+
+/** The point `s` m along a polyline from its first point (clamped to its ends), and the polyline's length. */
+export function pointAlong(points, s) {
+  let gone = 0;
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1];
+    const b = points[i];
+    const len = Math.hypot(...b.map((c, k) => c - a[k]));
+    if (gone + len >= s && len > 0) return a.map((c, k) => c + ((b[k] - c) * (s - gone)) / len);
+    gone += len;
+  }
+  return points.at(-1);
+}
+
+/**
+ * How long a stem's lead is, m: straight from its bed to the place `fromM` along its first line's centre line, from
+ * the line's first point. The plant library's own measure of a lead's free stretch (Horti-code-ture
+ * packages/core/src/sim/planting.ts `leadFreeM`), so that what the conversion hands the simulator and what the plants'
+ * voice says of a lead are one figure. A figure of the design.
+ */
+export function leadFreeM(bedAt, linePoints, fromM) {
+  const at = pointAlong(linePoints, fromM);
+  return Math.hypot(...at.map((c, k) => c - bedAt[k]));
+}
+
+/**
+ * A living member's chain, root first: the members it grows on from (`after`), then itself. A chain is one stem, led
+ * from the bed to its root member's line and tied on along each member in turn. Null where `after` names no member or
+ * goes round in a ring.
+ */
+export function chainOf(member, byId) {
+  const chain = [member];
+  for (let at = member; at.after; ) {
+    const next = byId.get(at.after);
+    if (!next || chain.includes(next)) return null;
+    chain.unshift(next);
+    at = next;
+  }
+  return chain;
+}
+
+/**
+ * A plant's leads, as the simulator's planting plan takes them (`train.leads`): one for each stem the structure leads
+ * from the bed, that is each living member that grows on from none (`after`), with the lines of its chain in the
+ * stem's order (`along`), and where on its first line it is first tied (`fromM`, the member's `from_m`, which counts
+ * from the line's first point as the simulator's does). Stems led the same way are one lead with `stems` > 1. Each
+ * carries what the conversion's notes and the plants' voice need beside: the members, and the free stretch (`freeM`).
+ */
+export function leadsOf(structure, centrelines, plantId) {
+  const living = structure.living_members ?? [];
+  const byId = new Map(living.map((m) => [m.id, m]));
+  const plant = (structure.plants ?? []).find((p) => p.id === plantId);
+  const bed = (structure.beds ?? []).find((b) => b.id === plant?.bed);
+  const lines = new Map([...(centrelines.members ?? []), ...(structure.cables ?? [])].map((l) => [l.id, l]));
+  const leads = [];
+  for (const m of living.filter((x) => x.plant === plantId && !(x.after && byId.get(x.after)?.plant === plantId))) {
+    // the stems that grow on from this one, in order: each member whose after is the last of the chain so far
+    const chain = [m];
+    for (let next = living.find((x) => x.after === m.id); next && !chain.includes(next); next = living.find((x) => x.after === chain.at(-1).id)) chain.push(next);
+    const along = chain.map((x) => x.along);
+    const fromM = round(m.from_m ?? 0);
+    const line = lines.get(m.along);
+    const freeM = bed?.at_m && line?.points_m ? leadFreeM(bed.at_m, line.points_m, fromM) : null;
+    const same = leads.find((l) => l.along.join() === along.join() && l.fromM === fromM);
+    if (same) {
+      same.stems += 1;
+      same.members.push(...chain.map((x) => x.id));
+    } else leads.push({ along, fromM, stems: 1, members: chain.map((x) => x.id), freeM });
+  }
+  return leads;
+}
+
+/**
+ * A living member's lead, m, as the plants' voice says it: for a stem of a stool led to several lines, the lead the
+ * conversion writes for it (`leadsOf`, the simulator's own measure, to its line's centre); for a plant with one stem,
+ * which the conversion leads up from where its bed meets its line (`train.along`) and gives no lead figure, straight
+ * from the bed to the stem's own first point, as before. Null where the member or its bed has no place.
+ * (A plant with one stem on a line its bed does not lead on to is given a lead by the conversion only where the
+ * simulator's reading of the building is to hand; the voice, which reads without it, keeps the stem's own measure.)
+ */
+export function stemLeadM(structure, centrelines, member) {
+  const byId = new Map((structure.living_members ?? []).map((m) => [m.id, m]));
+  const chain = chainOf(member, byId);
+  if (!chain) return null;
+  const leads = leadsOf(structure, centrelines, member.plant);
+  if (leads.length > 1) return leads.find((l) => l.members.includes(member.id))?.freeM ?? null;
+  const plant = (structure.plants ?? []).find((p) => p.id === member.plant);
+  const bed = (structure.beds ?? []).find((b) => b.id === plant?.bed);
+  const first = chain[0].points_m?.[0];
+  return bed?.at_m && first ? Math.hypot(...first.map((c, k) => c - bed.at_m[k])) : null;
+}
+
 /** The vertical field of view of a lens on a 35 mm frame (24 mm high), degrees: camera geometry, not a plant figure. */
 const fovOf = (lensMm) => round((2 * Math.atan(12 / lensMm) * 180) / Math.PI, 1);
 
@@ -139,7 +232,7 @@ async function plantingDay(horti) {
  * The planting plan. `plantingYear` is the stated assumption the phases are counted from. `horti` is the simulator's
  * planting module, for its planting day; without it, the day it plants perennials on.
  */
-export async function plantingOf(read, { plantingYear = PLANTING_YEAR_ASSUMED, horti = null } = {}) {
+export async function plantingOf(read, { plantingYear = PLANTING_YEAR_ASSUMED, horti = null, entryLines = null } = {}) {
   const { structure, centrelines } = read;
   const living = structure.living_members ?? [];
   const notes = [];
@@ -157,7 +250,7 @@ export async function plantingOf(read, { plantingYear = PLANTING_YEAR_ASSUMED, h
     for (const { m, to } of faces) if (!to) notes.push(`${m.id} lies on the ${m.side} face of ${m.along}, which gives no depth axis to find that face by: the simulator lays it on the face with most room`);
     const sides = [...new Set(faces.filter((f) => f.to).map((f) => f.to.join(',')))];
     const gaps = [...new Set(onLines.map((m) => m.gap_m ?? 0))];
-    if (sides.length > 1) notes.push(`${p.id}'s living members lie on different sides of their lines (${onLines.map((m) => `${m.id} ${m.side}`).join(', ')}); the simulator lays every main stem of a plant on one side, so it is grown on the side of ${onLines[0].id}`);
+    const sidesNote = sides.length > 1 ? (`${p.id}'s living members lie on different sides of their lines (${onLines.map((m) => `${m.id} ${m.side}`).join(', ')}); the simulator lays every main stem of a plant on one side, so it is grown on the side of ${onLines[0].id}`) : null;
     if (gaps.length > 1) notes.push(`${p.id}'s living members stand different gaps off their faces (${onLines.map((m) => `${m.id} ${round((m.gap_m ?? 0) * 1000, 0)} mm`).join(', ')}); the simulator holds every main stem of a plant the same gap off, so it is grown at the gap of ${onLines[0].id}`);
     const faceToward = faces.find((f) => f.to)?.to ?? null;
     const offFaceM = onLines.length ? (onLines[0].gap_m ?? 0) : 0;
@@ -167,11 +260,40 @@ export async function plantingOf(read, { plantingYear = PLANTING_YEAR_ASSUMED, h
     const stockDiameter = diameter && p.stock?.standing?.status === 'given' ? { value: diameter, unit: 'mm', status: 'given', source: p.stock.standing.source ?? 'the structure' } : null;
     if (p.stock?.age_years) notes.push(`${p.id} goes in as stock ${p.stock.age_years} years old: the simulator takes the stock's length and diameter, not its age`);
     if (p.cut && p.cut !== 'not_cut') notes.push(`${p.id} is to be ${p.cut}: the simulator has no such cut yet (Horti-code-ture/docs/LIVING_STRUCTURE_JOINS.md, step 5), so it is grown not cut`);
+    // leads: where the stems are on more than one line, or on a line the bed does not lead on to, each stem is led
+    // from the bed to where it is first tied (train.leads), as a grower leads a stool's rods across open ground
+    const leads = along.length ? leadsOf(structure, centrelines, p.id) : [];
+    const entry = entryLines?.get(p.bed) ?? null;
+    const useLeads = leads.length > 1 || (leads.length === 1 && entry !== null && !entry.has(leads[0].along[0]));
+    if (useLeads) {
+      const inLeads = new Set(leads.flatMap((l) => l.members));
+      const left = own.filter((m) => !inLeads.has(m.id));
+      if (left.length) notes.push(`${left.map((m) => m.id).join(', ')} grow${left.length === 1 ? 's' : ''} on from a member another stem already grows on from: the simulator leads one stem along a chain, so ${left.length === 1 ? 'it is' : 'they are'} not grown`);
+      for (const l of leads) notes.push(`${l.members.join(', ')}: ${l.stems > 1 ? `${l.stems} stems are` : 'a stem is'} led ${round(l.freeM ?? 0, 2)} m from ${p.bed} to ${l.fromM} m along ${l.along[0]}, then tied along ${l.along.join(', ')}: the lead is the stem's own, grown free, and nothing is added to the building for it`);
+    }
+    // with leads, the stems lie on the face that looks most nearly the way of all their faces (the simulator holds
+    // every main stem of a plant to one way); a stem whose own face looks less than 45 degrees that way may be laid on another
+    let leadFace = faceToward;
+    if (useLeads && faces.filter((f) => f.to).length > 1) {
+      const sum = faces.filter((f) => f.to).reduce((s, f) => s.map((c, k) => c + f.to[k]), [0, 0, 0]);
+      const n = Math.hypot(...sum);
+      if (n > 1e-9) {
+        leadFace = sum.map((c) => round(c / n));
+        for (const { m, to } of faces.filter((f) => f.to)) {
+          const dot = to.reduce((s, c, k) => s + c * leadFace[k], 0) / Math.hypot(...to);
+          if (dot < Math.SQRT1_2) notes.push(`${m.id}'s face (${m.side} of ${m.along}) looks ${round((Math.acos(Math.min(1, dot)) * 180) / Math.PI, 0)} degrees off the way all ${p.id}'s stems are laid: the simulator may lay it on another face of ${m.along}`);
+        }
+      }
+    }
+    if (sidesNote && !useLeads) notes.push(sidesNote);
+    const train = useLeads
+      ? { leads: leads.map((l) => ({ along: l.along, fromM: l.fromM, ...(l.stems > 1 ? { stems: l.stems } : {}) })), ...(leadFace ? { faceToward: leadFace } : {}), ...(offFaceM > 0 ? { offFaceM } : {}) }
+      : { along, ...(faceToward ? { faceToward } : {}), ...(offFaceM > 0 ? { offFaceM } : {}) };
     return {
       plantId: p.id,
       taxonId: p.taxon,
       stationId: p.bed,
-      ...(along.length ? { train: { along, ...(faceToward ? { faceToward } : {}), ...(offFaceM > 0 ? { offFaceM } : {}) } } : {}),
+      ...(along.length ? { train } : {}),
       ...(typeof length === 'number' && length > 0 ? { stock: { lengthM: length, ...(stockDiameter ? { diameterMm: stockDiameter } : {}) } } : {}),
     };
   });
@@ -213,6 +335,18 @@ export function sectionNotes({ centrelines }) {
 /** Both of the simulator's inputs for a structure folder. */
 export async function simulatorInputs(folder, options = {}) {
   const read = readStructure(folder);
-  const { plan, notes } = await plantingOf(read, options);
-  return { read, bower: bowerOf(read), plan, notes: [...sectionNotes(read), ...notes], bonds: bondsOf(read.structure) };
+  const bower = bowerOf(read);
+  const entryLines = options.description ? entryLinesOf(options.description, bower) : null;
+  const { plan, notes } = await plantingOf(read, { ...options, entryLines });
+  return { read, bower, plan, notes: [...sectionNotes(read), ...notes], bonds: bondsOf(read.structure) };
+}
+
+/**
+ * For each bed, the lines its station leads on to as the simulator reads the structure (`description`, Horti-code-ture
+ * packages/core/src/bower/description.ts: a station is led on to its nearest joint or member end): a cable by its own
+ * id. A plant whose one stem is on another line is given a lead.
+ */
+export function entryLinesOf(description, bowerJson) {
+  const { bower } = description.readBower(bowerJson, `${bowerJson.id} (converted, to find where each bed leads)`);
+  return new Map(bower.rootStations.map((s) => [s.id, new Set(s.entryNodeIds.flatMap((n) => bower.graph.edgesAt(n).map((e) => e.host.id.replace(/^cable\./, ''))))]));
 }

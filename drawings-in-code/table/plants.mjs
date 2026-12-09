@@ -45,6 +45,8 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { stemLeadM } from '../pipeline/structure.mjs';
+
 export const SCHEMA = 'bower.voice/1';
 export const HOLD = 'plants.hold';
 export const REACH = 'plants.reach';
@@ -838,7 +840,7 @@ function routeWords(mem, byId, place) {
 }
 
 /** Where a member is along its plant's stem from the ground: the lead from the bed to the first member, then each member it grows on from. */
-function placeOf(mem, byId, bed) {
+function placeOf(mem, byId, bed, leadOf = null) {
   const chain = [mem];
   for (let at = mem; at.after; ) {
     const next = byId.get(at.after);
@@ -850,7 +852,8 @@ function placeOf(mem, byId, bed) {
   if (!bed) return { missing: 'its plant has no bed in the structure' };
   if (!isPoint(bed.at_m)) return { missing: `its bed "${bed.id}" has no place` };
   for (const x of chain) if (!Array.isArray(x.points_m) || !x.points_m.length || !x.points_m.every(isPoint) || !isNum(x.length_m)) return { missing: `"${x.id}" has no points or length worked out` };
-  const leadM = dist(bed.at_m, chain[0].points_m[0]);
+  // the lead, by the one function the conversion's notes use too (pipeline/structure.mjs stemLeadM)
+  const leadM = leadOf?.(mem) ?? dist(bed.at_m, chain[0].points_m[0]);
   const nearM = leadM + chain.slice(0, -1).reduce((s, x) => s + x.length_m, 0);
   return { leadM, nearM, farM: nearM + mem.length_m, missing: null };
 }
@@ -1164,6 +1167,7 @@ export async function speak(folder, lib = null, { grown = null, today = null } =
   const day = lastRecorded > askedDay ? lastRecorded : askedDay;
   const dayFrom = lastRecorded > askedDay ? `the last day in the record, which is later than ${today ? 'the day given' : 'the system date'} (${askedDay})` : today ? 'the day given' : 'the system date';
   const timber = JSON.parse(readFileSync(join(folder, 'centrelines.json'), 'utf8'));
+  const leadOf = (mem) => stemLeadM(structure, timber, mem);
   const plants = Array.isArray(structure.plants) ? structure.plants : [];
   const members = Array.isArray(structure.living_members) ? structure.living_members.filter((x) => x && typeof x.id === 'string') : [];
   const bonds = Array.isArray(structure.bonds) ? structure.bonds.filter((x) => x && typeof x.id === 'string') : [];
@@ -1324,7 +1328,7 @@ export async function speak(folder, lib = null, { grown = null, today = null } =
     for (const mem of members) {
       const p = plantOf(mem);
       if (p.absent) continue; // told once, about the plant: nothing is asked of its stems
-      const place = placeOf(mem, byId, p.bed);
+      const place = placeOf(mem, byId, p.bed, leadOf);
       const counts_ = mem.counts && isNum(mem.counts.diameter_mm) ? mem.counts : null;
       const phase = counts_ ? phaseById.get(counts_.by) ?? null : null;
       const said = []; // [check, found] for the paint
@@ -1494,7 +1498,7 @@ export async function speak(folder, lib = null, { grown = null, today = null } =
         for (const id of measured) {
           const mem = byId.get(id);
           const p = plantOf(mem);
-          const place = placeOf(mem, byId, p.bed);
+          const place = placeOf(mem, byId, p.bed, leadOf);
           const counts_ = mem.counts && isNum(mem.counts.diameter_mm) ? mem.counts : null;
           const run = G.run?.members?.find((x) => x.id === id);
           const found = recordStemFound({

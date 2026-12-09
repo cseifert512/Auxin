@@ -49,13 +49,16 @@ export function whyStopped(stderr) {
 const words = { fine: 'fine', costs: 'costs', no: 'no', unknown: 'unknown' };
 
 /** What the table will now show, from the voice's answer after growing: two or three plain sentences. */
-export function growSummary(voice, { seconds = null, out = null } = {}) {
+export function growSummary(voice, { seconds = null, out = null, report = null } = {}) {
   const said = [];
   const took = seconds === null ? '' : ` in ${Math.round(seconds)} s`;
   said.push(`Grown from the folder as it stood (state ${voice.of.slice(0, 12)})${took}${out ? `, written to ${out}` : ''}.`);
   const thick = voice.notes.filter((n) => n.check === 'living.thick');
   const grown = thick.filter((n) => n.figures?.grown);
-  if (!thick.length) {
+  if (report?.grown === false && report.of === voice.of) {
+    // the run is this state's and grew nothing: say why, not that the folder moved
+    said.push(`${report.nothingGrown ?? 'Nothing was grown.'} The table shows nothing new.`);
+  } else if (!thick.length) {
     said.push('Nothing in it is trained to a thickness, so the table shows nothing new.');
   } else if (!grown.length) {
     const why = thick.flatMap((n) => n.more ?? []).find((x) => /grown run/.test(x));
@@ -104,5 +107,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     process.exit(1);
   }
   const voice = await speak(folder);
-  process.stdout.write(`${growSummary(voice, { seconds, out: bondsOut(folder, options) })}\n`);
+  const out = bondsOut(folder, options);
+  const report = existsSync(join(out, 'bonds.json')) ? JSON.parse(readFileSync(join(out, 'bonds.json'), 'utf8')) : null;
+  process.stdout.write(`${growSummary(voice, { seconds, out, report })}\n`);
 }

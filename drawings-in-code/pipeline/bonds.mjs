@@ -26,7 +26,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { PLANTING_YEAR_ASSUMED, phaseYears, simulatorInputs } from './structure.mjs';
+import { PLANTING_YEAR_ASSUMED, entryLinesOf, phaseYears, simulatorInputs } from './structure.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
@@ -162,7 +162,7 @@ const r1 = (x) => Math.round(x * 10) / 10;
 export async function bondsReport(folder, { plantingYear = PLANTING_YEAR_ASSUMED, seed = 7, sim = null, onRun = () => {} } = {}) {
   const of = stateOf(folder); // before anything is read: the state it is grown from
   const S = sim ?? (await openSimulator());
-  const inputs = await simulatorInputs(folder, { plantingYear, horti: S.planting });
+  const inputs = await simulatorInputs(folder, { plantingYear, horti: S.planting, description: S.description });
   const { structure } = inputs.read;
   const cal = phaseCalendar(plantingYear, S.planting.PLANTING_DAY);
   const years = phaseYears(structure);
@@ -188,6 +188,7 @@ export async function bondsReport(folder, { plantingYear = PLANTING_YEAR_ASSUMED
     growth[end] = g.runs[0] ?? null;
   }
   growth.as_modelled = runs.as_modelled ?? null;
+  const nothingGrown = whyNothingGrown(joins.runs.length, bonds);
 
   const plants = new Map((structure.plants ?? []).map((p) => [p.id, p]));
   const taxonName = (id) => {
@@ -269,6 +270,7 @@ export async function bondsReport(folder, { plantingYear = PLANTING_YEAR_ASSUMED
     until,
     simulator: simulatorCommit(S.dir),
     conversionNotes: inputs.notes,
+    ...(nothingGrown ? { grown: false, nothingGrown } : { grown: true }),
     bonds: bondRows,
     members: memberRows,
     names: Object.fromEntries([...plants.values()].map((p) => [p.id, taxonName(p.taxon)])),
@@ -342,8 +344,19 @@ export function partings(report) {
   return out;
 }
 
+/**
+ * Why nothing was grown, or null where something was. The simulator's join runs (joinSensitivity), the only runs this
+ * makes, run nothing where the planting binds no stems (Horti-code-ture packages/core/src/sim/join-sensitivity.ts), and
+ * a stem-to-timber bond is not a bind.
+ */
+export function whyNothingGrown(runs, bonds) {
+  if (runs > 0) return null;
+  return `Nothing was grown: the simulator runs a planting here only where it binds stems, and ${bonds.length ? `none of its ${bonds.length} bond${bonds.length === 1 ? ' is' : 's are'} stem to stem` : 'it has no bonds'}. So no thickness is predicted for any stem; a stem with no figure is not grown, not dead.`;
+}
+
 /** A thickness band in words: one figure where nothing moves it, else low to high with the run as modelled. */
-const mmBand = (b) => {
+const mmBand = (b, grown = true) => {
+  if (!grown) return 'not grown';
   if (!b || b.as_modelled === null) return 'not standing';
   const g = [b.low, b.as_modelled, b.high, ...(b.joinRuns ?? [])].filter((x) => x !== null);
   const lo = r0(Math.min(...g));
@@ -393,6 +406,7 @@ export function formatBonds(r) {
   }
   o.push('');
   o.push('STEMS: how thick, against what the structure counts on');
+  if (r.nothingGrown) o.push(`  ${r.nothingGrown}`);
   o.push('  The structure does not say where along a stem its count is meant, so each is given at the foot (the plant\'s thickest main stem on its own roots) and at each of its bonds. A band runs from the lowest to the highest of the runs at the ends of the growth models\' extension and of the join assumptions; a single figure is one that none of them moves, which says the figures it rests on have no range, not that it is known.');
   for (const m of r.members) {
     o.push(`  ${m.id}: ${m.plant} (${r.names[m.plant]}) along ${m.along}. How a stem thickens is ${status(m.thickeningStanding)} in its growth model, so every predicted thickness is too.`);
@@ -406,14 +420,15 @@ export function formatBonds(r) {
       );
     }
     for (const p of m.phases.filter((x) => x.year > 0)) {
-      const atBonds = p.bonds.map((o2) => `at ${o2.id} ${mmBand(o2)}`).join('; ');
+      const atBonds = p.bonds.map((o2) => `at ${o2.id} ${mmBand(o2, r.grown !== false)}`).join('; ');
       const mark = m.counts && p.year === m.counts.year ? `   <- counts on ${m.counts.mm} mm` : '';
-      o.push(`    year ${p.year}: at the foot ${mmBand(p.foot)}${atBonds ? `; ${atBonds}` : ''}.${mark}`);
+      o.push(`    year ${p.year}: at the foot ${mmBand(p.foot, r.grown !== false)}${atBonds ? `; ${atBonds}` : ''}.${mark}`);
     }
   }
   o.push('');
   o.push('WHERE THE PLAN AND THE PREDICTION PART');
-  if (!r.parting.length) o.push('  Nowhere: every step is on time in every case where the joins take, and every count is met.');
+  if (r.grown === false) o.push('  Not asked: nothing was grown, so nothing is predicted to part from the plan or to meet it.');
+  else if (!r.parting.length) o.push('  Nowhere: every step is on time in every case where the joins take, and every count is met.');
   for (const p of r.parting) o.push(`  ${p.words}`);
   if (r.conversionNotes.length) {
     o.push('');
@@ -446,7 +461,7 @@ const three = ([x, y, z]) => [x, z, -y];
 async function draw(report, inputs, out, S, log) {
   const name = report.structure;
   const viewerYear = viewerPlantingYear(S.dir);
-  const drawnPlan = await (await import('./structure.mjs')).plantingOf(inputs.read, { plantingYear: viewerYear, horti: S.planting });
+  const drawnPlan = await (await import('./structure.mjs')).plantingOf(inputs.read, { plantingYear: viewerYear, horti: S.planting, entryLines: entryLinesOf(S.description, inputs.bower) });
   // the viewer is handed its own copy, planted in its year; the portrait script copies it where the viewer reads examples
   const handed = mkdtempSync(join(tmpdir(), 'bonds-drawn-'));
   const bowerFile = join(handed, `${name}.bower.json`);
