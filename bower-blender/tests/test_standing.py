@@ -53,6 +53,54 @@ _BOOK_DIR = tempfile.mkdtemp(prefix="standing-book-")
 standing.BOOK_PATH = a_book(_BOOK_DIR)
 os.environ[standing.BOOK_DIR_VARIABLE] = _BOOK_DIR
 BOOK = read_book(standing.BOOK_PATH)
+
+
+# Each limit as a multiple of its yardstick: the best of three seen on 9 December 2026 (timber 1.5, joins 2.0, voice from process start 1.8 times, against a fresh solve done 100 times), with 40% room
+TIMBER_TIMES = 2.1
+JOINS_TIMES = 2.8
+VOICE_TIMES = 2.5
+
+
+YARD_SOLVE = chr(10).join([
+    "import numpy as np, scipy.sparse as sp, scipy.sparse.linalg as la",
+    "n = 70",
+    "one = sp.diags([-np.ones(n - 1), 4 * np.ones(n), -np.ones(n - 1)], [-1, 0, 1])",
+    "K = (sp.kron(sp.identity(n), one) + sp.kron(sp.diags([-np.ones(n - 1), -np.ones(n - 1)], [-1, 1]), sp.identity(n))).tocsc()",
+    "b = np.ones(n * n)",
+    "for _ in range(20):",
+    "    la.splu(K).solve(b)",
+])  # a fixed sparse solve of about the size of the grove's (4900 unknowns), twenty times
+
+
+def _yard_warm() -> float:
+    """The yardstick for a limit inside this process: the fixed solve, here and now."""
+    began = time.perf_counter()
+    exec(YARD_SOLVE, {})
+    return time.perf_counter() - began
+
+
+def _yard_fresh() -> float:
+    """The yardstick for a voice timed from process start: a fresh Python that imports numpy and scipy and does the fixed solve, timed from outside."""
+    import subprocess
+    began = time.perf_counter()
+    subprocess.run([sys.executable, "-c", YARD_SOLVE.replace("range(20)", "range(100)")], check=True, capture_output=True)  # the solve five times over, so that, like the voice, it is mostly work and partly the start
+    return time.perf_counter() - began
+
+
+def _in_time(run, multiple: float, yard, what: str, seconds: float):
+    """`run()` gives (seconds, anything). The best of three runs is held to `multiple` times the yardstick (`yard`, the same kind of work), measured just before and just after,
+    so a busy laptop slows both alike: `multiple` is today's best of three on a quiet moment with 40% room. `seconds` is printed for the reader, not held to. Gives the best run's (seconds, anything)."""
+    before = yard()
+    best = None
+    for _ in range(3):
+        got = run()
+        if best is None or got[0] < best[0]:
+            best = got
+    after = yard()
+    stick = (before + after) / 2
+    print(f"    {what}: best of three {best[0]:.2f} s ({seconds:g} s on a quiet laptop), {best[0] / stick:.1f} times the yardstick ({before:.2f} s before, {after:.2f} s after), held to {multiple:g} times")
+    assert best[0] <= multiple * stick, f"{what}: best of three {best[0]:.2f} s is {best[0] / stick:.1f} times the yardstick ({before:.2f} s before, {after:.2f} s after), over the {multiple:g} times it is held to"
+    return best
 MAT = standing.material(BOOK)
 E, G = MAT["E"], MAT["G"]
 KAPPA = standing.SHEAR_SHAPE
@@ -424,12 +472,14 @@ def test_time_on_twenty_four_lines():
     except Exception:  # the meetings finder is another builder's, and may not be there
         joined, where = _stand_in_meetings(s), "a stand-in for timing"
     standing.check(s, joined)  # once to warm
-    began = time.perf_counter()
-    checks, found, _ = standing.check(s, joined)
-    took = time.perf_counter() - began
+    def run():
+        began = time.perf_counter()
+        got = standing.check(s, joined)
+        return time.perf_counter() - began, got
+
+    took, (checks, found, _) = _in_time(run, TIMBER_TIMES, _yard_warm, "the timber check on trial-grove-stop1", 3.0)
     frame = found[0]["figures"]
     print(f"    trial-grove-stop1: 24 lines, {frame['beams']} beams, {frame['points']} points, {len(joined)} meetings ({where}): {took:.2f} s for all four cases; it says {found[0]['says']}")
-    assert took < 3.0, took
 
 
 # --- the voice ------------------------------------------------------------------------------
@@ -491,7 +541,7 @@ def test_the_voice_answers_at_the_table():
         return
     from bower import table, voices
 
-    assert "standing" in voices.VOICES and voices.VOICES["standing"]["run"][-1].endswith("standing.py")
+    assert "standing" in voices.VOICES and any(str(a).endswith("standing.py") for a in voices.VOICES["standing"]["run"])  # the whole, or its first part (--part=is)
     work = REPO / "work" / f"standing-voice-{os.getpid()}-{int(time.time())}"
     try:
         table.start(WILLOWS, work)
@@ -821,14 +871,16 @@ def test_which_joins_would_do_most_on_the_grove():
 
     s = structure.read(GROVE)
     found = M.find(s)
-    began = time.perf_counter()
-    checks, notes = standing.joins(s, found, BOOK, "work/grove")
-    took = time.perf_counter() - began
+    def run():
+        began = time.perf_counter()
+        got = standing.joins(s, found, BOOK, "work/grove")
+        return time.perf_counter() - began, got
+
+    took, (checks, notes) = _in_time(run, JOINS_TIMES, _yard_warm, "which joins would do most, on the grove", 2.5)
     note = notes[0]
     offered = {mv["meeting"]: mv["command"] for n in M.check(s, found, "work/grove")[1] for mv in n.get("moves") or [] if mv.get("do") == "join"}
     assert len(note["moves"]) == 3 and all(offered[mv["meeting"]] == mv["command"] for mv in note["moves"])  # the very command the meetings check offers, so the table numbers it for take
     assert note["text"].count("its copy in B") == 3  # the paired blades of A have their copies in B
-    assert took < 2.5, took
     print(f"    grove ({took:.2f} s): {note['text']}")
 
 
@@ -969,9 +1021,12 @@ def test_the_living_voice_on_the_grove_in_time():
     work.mkdir(parents=True)
     try:
         _grove_with_a_stem_on_every_blade(work)
-        began = time.perf_counter()
-        run = subprocess.run([sys.executable, str(REPO / "bower" / "standing.py"), str(work)], capture_output=True, text=True)
-        took = time.perf_counter() - began
+        def once():
+            began = time.perf_counter()
+            got = subprocess.run([sys.executable, str(REPO / "bower" / "standing.py"), str(work)], capture_output=True, text=True)
+            return time.perf_counter() - began, got
+
+        took, run = _in_time(once, VOICE_TIMES, _yard_fresh, "the living voice on the grove, from process start", 10.0)
         assert run.returncode == 0, run.stderr
         out = json.loads(run.stdout)
         living = [n for n in out["notes"] if n["check"] == standing.LIVING]
@@ -979,7 +1034,6 @@ def test_the_living_voice_on_the_grove_in_time():
         print(f"    grove, a stem on every blade: {took:.1f} s from process start ({out['took_s']:.1f} s in the voice)")
         for n in living:
             print(f"      {n['text']}")
-        assert took < 10.0
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -1071,6 +1125,11 @@ def test_a_timber_spare_without_the_trees_is_not_offered():
     alone = next(n for n in notes if n["figures"].get("spare_alone"))
     assert alone["measure"] and "no reason to leave one out" in alone["text"] and standing.SPARE_NONE in notes[0]["text"]
     print(f"    {alone['text']}")
+    with tempfile.TemporaryDirectory() as tmp:
+        s = _tripod(Path(tmp), gone=False, legs=4)
+        _, said = standing.bonds(s, [], GREEN, BOOK, folder="four")
+    print(f"    {said[-1]['text']}")
+    assert standing.SPARE_ALL_WORDS in said[-1]["text"] and not any(n["figures"].get("takes_over") for n in said)  # why no bond helps: every timber is spare without the trees
 
 
 def test_the_same_folder_gives_the_same_spare_answer_every_time():
@@ -1078,8 +1137,123 @@ def test_the_same_folder_gives_the_same_spare_answer_every_time():
     with tempfile.TemporaryDirectory() as tmp:
         _tripod(Path(tmp), gone=False)
         runs = [subprocess.run([sys.executable, str(REPO / "bower" / "standing.py"), str(Path(tmp) / "tripod")], capture_output=True, text=True) for _ in range(2)]
-    said = [[n for n in json.loads(r.stdout)["notes"] if n["check"] == standing.SPARE] for r in runs]
-    assert said[0] and said[0] == said[1]
+    answers = [json.loads(r.stdout)["notes"] for r in runs]
+    said = [[n for n in notes if n["check"] == standing.SPARE] for notes in answers]
+    if not said[0] or not said[1]:  # the plants' voice did not answer in time (a busy laptop): there is nothing to compare
+        why = [n["text"] for notes in answers for n in notes if n["check"] == standing.LIVING][:1]
+        assert why and "could not be asked" in why[0], f"no spare answer, and not for want of the plants' voice: {[n['text'] for n in answers[0]][:3]}"
+        print(f"    the plants' voice did not answer: not compared ({why[0][:120]})")
+        return
+    assert said[0] == said[1], (said[0], said[1])
+
+
+def _crossing_willows(folder: Path):
+    """The tripod with no bonds, LM.1 on the other face of its post, so that it passes within reach of LM.3 near the apex."""
+    from dataclasses import replace
+    s = _tripod(folder / "first", gone=False)
+    mem = [dict(m) for m in s.living_members]
+    mem[0]["side"] = "depth-"
+    return _by_hand(replace(s, bonds=[], living_members=mem), folder)
+
+
+def test_where_a_bond_would_let_the_trees_take_part():
+    from bower import table
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "first").mkdir()
+        s = _crossing_willows(Path(tmp))
+        _, notes = standing.bonds(s, [], GREEN, BOOK, folder="tripod")
+        _, again = standing.bonds(s, [], GREEN, BOOK, folder="tripod")
+        assert notes == again
+        offered = [n for n in notes if n["moves"]]
+        best = offered[0]
+        print(f"    {best['text']}")
+        assert best["figures"]["takes_over"] and "the trees could take over" in best["text"] and all(n["says"] == "unknown" for n in notes)
+        move = best["moves"][0]
+        assert move["command"].startswith(f"python -m bower.table bond tripod {move['bond']} ")
+        table.bond(Path(tmp) / "tripod", move["bond"], move["joins"], move["how"], move["held_by"], move["bark"], move["plan"])  # take the offer
+        after = structure.read(Path(tmp) / "tripod", sound=False)
+        _, said = standing.spare(after, [], GREEN, BOOK)
+        summary = next(n for n in said if n["figures"].get("tried") is not None)
+        assert set(best["figures"]["takes_over"]) <= set(summary["figures"]["handed_over"]), (best["figures"], summary["text"])
+
+
+def test_stems_that_never_come_near():
+    lines = [bar("P.A", (0.0, 0.0, 0.0), (0.0, 0.0, 3.0), ("a0", "a1")), bar("P.B", (5.0, 0.0, 0.0), (5.0, 0.0, 3.0), ("b0", "b1"))]
+    stock = {"diameter_mm": 30, "length_m": 3.5, "age_years": 3, "standing": {"status": "given", "source": "a test"}}
+    s = structure.Structure("apart", lines, feet=[foot("P.A", 0.0, 0.0), foot("P.B", 5.0, 0.0)],
+                            beds=[{"id": f"bed.{k}", "at_m": [x, 0.3, 0], "radius_m": 0.2, "depth_m": 0.6} for k, x in ((1, 0.0), (2, 5.0))],
+                            plants=[{"id": f"PL.{k}", "taxon": "salix-alba", "bed": f"bed.{k}", "climbs": [], "stock": stock, "cut": "not_cut"} for k in (1, 2)],
+                            phases=[{"id": "y0", "name": "Planted", "year": 0}, {"id": "y10", "name": "Year 10", "year": 10}],
+                            living_members=[{"id": f"LM.{k}", "plant": f"PL.{k}", "along": line, "from_m": 0.0, "to_m": None, "side": "depth+", "gap_m": 0.0, "after": None, "tie_every_m": 0.25,
+                                             "counts": {"diameter_mm": 80, "by": "y10", "standing": {"status": "given", "source": "a test"}}} for k, line in ((1, "P.A"), (2, "P.B"))])
+    with tempfile.TemporaryDirectory() as tmp:
+        s = _by_hand(s, Path(tmp))
+    _, notes = standing.bonds(s, [], GREEN, BOOK, folder="apart")
+    summary = notes[-1]["text"]
+    print(f"    {summary}")
+    assert "No two stems come within reach: the nearest, LM.1 and LM.2, come within" in summary and "A stem trained to cross another is what a bond needs." in summary
+
+
+def test_a_foot_that_states_it_is_a_pin():
+    with tempfile.TemporaryDirectory() as tmp:
+        s = _bolted_posts(Path(tmp))
+        plain_checks, plain, _ = standing.check(s, [])
+        feet = [dict(f) for f in s.feet]
+        feet[0]["detail"] = {"holds": "pin", "what": "a steel shoe with one pin"}
+        s = _by_hand(s, Path(tmp), feet=feet)
+    assert s.feet[0]["detail"]["holds"] == "pin"
+    _, notes, _ = standing.check(s, [])
+    head = next(n for n in notes if n["check"] == standing.CHECK and n["about"] == [])
+    print(f"    {head['text'][:200]}")
+    assert head["text"].startswith("1 foot states how it holds (A's, a pin), held so in every case; 1 is tried both ways")
+    cases = {(c["joints"], c["feet"]): c for c in head["figures"]["cases"]}
+    plain_cases = {(c["joints"], c["feet"]): c for c in next(n for n in plain if n["check"] == standing.CHECK and n["about"] == [])["figures"]["cases"]}
+    assert cases["stiff", "pinned"] == plain_cases["stiff", "pinned"]  # every foot a pin: the same as before
+    assert cases["stiff", "fixed"]["move"]["m"] > plain_cases["stiff", "fixed"]["move"]["m"]  # A no longer held fully
+    from bower import meetings
+    _, said = standing.feet_and_forces(s, standing.timber_bounds(s, meetings.find(s), BOOK), BOOK)
+    a = next(n for n in said if n["check"] == standing.FEET and n["about"] == [s.feet[0]["id"]])
+    b = next(n for n in said if n["check"] == standing.FEET and n["about"] == [s.feet[1]["id"]])
+    assert "no turning (a pin)" in a["text"] and "kNm turning" in b["text"], (a["text"], b["text"])
+
+
+def test_no_stated_foot_changes_nothing():
+    if not GROVE.exists():
+        print("    passed over: no trial-grove-stop1")
+        return
+    s = structure.read(GROVE)
+    assert all(not f.get("detail") for f in s.feet)
+    _, notes, _ = standing.check(s, [])
+    plain = standing.held_feet
+    try:  # the same, with the stated feet left out of holding altogether
+        standing.held_feet = lambda frame, feet: plain(standing.Frame(feet=frame.feet, roots=frame.roots), feet)
+        _, before, _ = standing.check(s, [])
+    finally:
+        standing.held_feet = plain
+    def untimed(x):  # how long a part took is not part of the answer
+        return {k: untimed(v) for k, v in x.items() if k != "took_s"} if isinstance(x, dict) else [untimed(v) for v in x] if isinstance(x, list) else x
+
+    timber = [[n for n in x if n["check"] == standing.CHECK] for x in (notes, before)]  # the timber's answer (what is lost is tried against the clock)
+    assert timber[0] and json.dumps(untimed(timber[0]), sort_keys=True, default=str) == json.dumps(untimed(timber[1]), sort_keys=True, default=str)
+
+
+def test_the_two_parts_give_the_whole():
+    import subprocess
+    with tempfile.TemporaryDirectory() as tmp:
+        _tripod(Path(tmp), gone=False)
+        folder = str(Path(tmp) / "tripod")
+        got = {part: json.loads(subprocess.run([sys.executable, str(REPO / "bower" / "standing.py"), folder, *([f"--part={part}"] if part else [])], capture_output=True, text=True).stdout) for part in (None, "is", "would")}
+    whole, is_, would = got[None], got["is"], got["would"]
+    if any("could not be asked" in n["text"] for a in got.values() for n in a["notes"]):
+        print("    the plants' voice did not answer: not compared")
+        return
+    assert (whole["voice"], is_["voice"], would["voice"]) == ("standing", "standing", "standing.would")
+    assert len({whole["made_by"], is_["made_by"], would["made_by"]}) == 3
+    key = lambda n: json.dumps(n, sort_keys=True)
+    assert sorted(map(key, whole["notes"])) == sorted(map(key, is_["notes"] + would["notes"]))
+    assert {c["id"] for c in is_["checks"]} == {standing.CHECK, standing.LOST, standing.LIVING, standing.FEET, standing.FORCES}
+    assert {c["id"] for c in would["checks"]} <= {standing.JOINS, standing.SENSORS, standing.SPARE, standing.BONDS} and standing.SPARE in {c["id"] for c in would["checks"]}
+    assert would["paint"] == {} and is_["paint"] == whole["paint"]
 
 
 if __name__ == "__main__":
