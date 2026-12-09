@@ -41,7 +41,7 @@
 // checked here. With node_modules, the library's own readers check them.
 
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -54,11 +54,13 @@ export const BEND = 'living.bend';
 export const THICK = 'living.thick';
 export const CARRIES = 'living.carries';
 export const JOIN = 'bond.join';
+export const TAXON = 'plants.taxon';
 export const RSTEMS = 'record.stems';
 export const RBONDS = 'record.bonds';
 export const WOOD = 'living.wood';
 const LIVING = [HELD, LREACH, BEND, THICK, CARRIES, WOOD];
 const ASKS = {
+  [TAXON]: 'Does the plant library hold each plant?',
   [HOLD]: 'Can each plant hold on to what it is given to climb?',
   [REACH]: 'Can each plant get to the end of what it is given, and how soon?',
   [HELD]: 'How is each trained stem held?',
@@ -150,6 +152,27 @@ export async function openLibrary(dir = process.env.HORTI_DIR ?? resolve(here, '
   }
   const readWith = readers ? "the library's own readers (taxon.ts, sim/model.ts)" : 'plain JSON, the fields used checked here';
 
+  /** The names the library holds (its species folders with a taxon file), nearest first to a name it does not: by edit distance, at most three. */
+  let held = null;
+  function nearest(name) {
+    held ??= existsSync(join(dir, 'species')) ? readdirSync(join(dir, 'species')).filter((n) => existsSync(join(dir, 'species', n, 'taxon.json'))) : [];
+    const far = (a, b) => {
+      const row = Array.from({ length: b.length + 1 }, (_, j) => j);
+      for (let i = 1; i <= a.length; i++) {
+        let diag = row[0];
+        row[0] = i;
+        for (let j = 1; j <= b.length; j++) {
+          const up = row[j];
+          row[j] = Math.min(row[j] + 1, row[j - 1] + 1, diag + (a[i - 1] === b[j - 1] ? 0 : 1));
+          diag = up;
+        }
+      }
+      return row[b.length];
+    };
+    // near enough to be a slip of the keys: within a third of the name's letters (a reading aid, not a figure about plants)
+    return held.map((n) => [n, far(name, n)]).filter(([, d]) => d <= Math.max(2, Math.ceil(name.length / 3))).sort((a, b) => a[1] - b[1] || (a[0] < b[0] ? -1 : 1)).slice(0, 3).map(([n]) => n);
+  }
+
   const isSourced = (s) => s !== null && typeof s === 'object' && 'value' in s && EVIDENCE_STATUS.includes(s.status);
   const taxa = new Map();
 
@@ -161,7 +184,8 @@ export async function openLibrary(dir = process.env.HORTI_DIR ?? resolve(here, '
     const taxonFile = join(folder, 'taxon.json');
     const modelFile = join(folder, 'model.json');
     if (typeof id !== 'string' || !/^[a-z0-9][a-z0-9-]*$/.test(id) || !existsSync(taxonFile)) {
-      out = { missing: `The plant library holds no taxon called "${id}".` };
+      const near = nearest(String(id ?? ''));
+      out = { missing: `The plant library holds no plant called "${id}".${near.length ? ` The nearest names it holds: ${list(near)}.` : ''}`, absent: true, nearest: near };
     } else {
       try {
         let profile = JSON.parse(readFileSync(taxonFile, 'utf8'));
@@ -712,7 +736,7 @@ export function thickFound(c) {
 }
 
 /** living.held: a tree does not hold on; it is tied, and the ties are let out as it thickens. Upkeep, not a judgement of the shape. */
-function heldFound(mem, standing) {
+function heldFound(mem, standing, onLine = null) {
   const len = isNum(mem.length_m) ? mem.length_m : null;
   const tie = isNum(mem.tie_every_m) && mem.tie_every_m > 0 ? mem.tie_every_m : null;
   const figures = { length_m: len, tie_every_m: tie };
@@ -720,11 +744,15 @@ function heldFound(mem, standing) {
   if (tie === null) {
     return { says: 'costs', text: 'Tied in, ties let out as it thickens; the structure does not say how often.', more, figures, rests_on: [], moves: [{ words: 'Say how often it is tied (tie_every_m).' }] };
   }
-  const ties = len === null ? null : upTo(len / tie);
-  figures.ties = ties;
-  if (len !== null) more.push(`${ties} ties is its ${m(len)} run over one tie every ${tie} m, rounded up.`);
+  // a tie's spacing is a distance along what the stem follows (bower-blender README: distances along a member are
+  // measured along what it follows), so the ties are counted along that stretch of the line or cable
+  const run = isNum(onLine) ? onLine : len;
+  const ties = run === null ? null : upTo(run / tie);
+  Object.assign(figures, { ties, run_on_line_m: isNum(onLine) ? r3(onLine) : null });
+  if (run !== null) more.push(`${ties} ties is the ${r3(run)} m it is tied along ${mem.along}${isNum(onLine) ? '' : " (taken as the stem's own length: the stretch of the line is not known)"}, over one tie every ${tie} m, rounded up.`);
+  if (isNum(onLine) && len !== null) more.push(`The stem itself is ${r3(len)} m long along its own centre at the stock's thickness, which lies off the face of ${mem.along}; that is the length the reach note counts.`);
   const rests = [ourFigure({ id: `${mem.id}.tie_every_m`, value: tie, unit: 'm', standing })];
-  return { says: 'costs', text: `Tied in: ${ties === null ? 'a tie' : `${ties} ties,`} one every ${tie} m, let out as it thickens.`, more, figures, rests_on: rests, moves: [] };
+  return { says: 'costs', text: `Tied in: ${ties === null ? 'a tie' : `${ties} ties,`} one every ${tie} m${run === null ? '' : ` along the ${m(run)} of ${mem.along} it is tied to`}, let out as it thickens.`, more, figures, rests_on: rests, moves: [] };
 }
 
 /** living.reach: the stock's length against the run, then how far a tied leader is led in a season. */
@@ -733,10 +761,10 @@ function reachFound(q, c) {
   if (!isNum(place.farM)) return { says: 'unknown', text: 'How far its run ends along the stem cannot be worked out.', more: [`${name}: how far the end of its run is along the stem from the ground cannot be worked out: ${place.missing}.`], figures: {}, rests_on: [], moves: [] };
   const D = place.farM;
   const figures = { to_end_m: r3(D), lead_m: r3(place.leadM), stock_m: stockLen };
-  const more = [`${name}: the end of its run is ${m(D)} along the stem from the ground, ${m(place.leadM)} of it the lead from its bed to the rib.`];
-  if (!isNum(stockLen)) return { says: 'unknown', text: `Its run ends ${m(D)} along the stem, and the structure does not give the stock's length.`, more, figures, rests_on: [], moves: [{ words: 'Give the stock its length (stock.length_m).' }] };
+  const more = [`${name}: the end of its run is ${m(D)} along the stem from its bed: ${c.route ?? `${m(place.leadM)} of it the lead from its bed`}. Every length here is along the stem's own centre at the stock's thickness, and the lead is straight from the bed to where it is first tied.`];
+  if (!isNum(stockLen)) return { says: 'unknown', text: `Its run ends ${m(D)} along the stem from its bed (${c.route ?? `${m(place.leadM)} of lead first`}), and the structure does not give the stock's length.`, more, figures, rests_on: [], moves: [{ words: 'Give the stock its length (stock.length_m).' }] };
   const rests = [...ours];
-  if (stockLen >= D) return { says: 'fine', text: `The stock is ${stockLen} m and its run ends ${m(D)} along the stem: it is there the day it goes in.`, more, figures, rests_on: rests, moves: [] };
+  if (stockLen >= D) return { says: 'fine', text: `The stock is ${stockLen} m and its run ends ${m(D)} along the stem from its bed (${c.route ?? `${m(place.leadM)} of lead first`}): it is there the day it goes in.`, more, figures, rests_on: rests, moves: [] };
   const short = D - stockLen;
   figures.to_grow_m = r3(short);
   more.push(`The stock is ${stockLen} m long, so it has ${m(short)} to grow.`);
@@ -746,7 +774,7 @@ function reachFound(q, c) {
     more.push(led.why);
     if (problem) more.push(problem);
     moves.push({ words: `A measured season's growth of a tied leader of ${name} in the plant library would answer this.` });
-    return { says: 'unknown', text: `Its run ends ${m(D)} along the stem and the stock is ${stockLen} m; how fast a tied leader of this kind grows is not known.`, more, figures, rests_on: rests, moves };
+    return { says: 'unknown', text: `Its run ends ${m(D)} along the stem from its bed (${c.route ?? `${m(place.leadM)} of lead first`}) and the stock is ${stockLen} m; how fast a tied leader of this kind grows is not known.`, more, figures, rests_on: rests, moves };
   }
   addFigures(rests, spanFigures(led, 'm'));
   const [lo, hi] = [led.value.low.value, led.value.high.value];
@@ -758,12 +786,12 @@ function reachFound(q, c) {
   const when = `there by season ${fast ?? 'never'} to ${slow ?? 'never'}`;
   if (!counts || !phase) {
     more.push('The structure gives no phase by which it must be there, so nothing is set against that.');
-    return { says: 'unknown', text: `Its run ends ${m(D)} along the stem and the stock is ${stockLen} m: ${when}, and no phase says by when it must be.`, more, figures, rests_on: rests, moves };
+    return { says: 'unknown', text: `Its run ends ${m(D)} along the stem from its bed (${c.route ?? `${m(place.leadM)} of lead first`}) and the stock is ${stockLen} m: ${when}, and no phase says by when it must be.`, more, figures, rests_on: rests, moves };
   }
   const Y = phase.year;
   const says = slow !== null && slow <= Y ? 'fine' : fast === null || fast > Y ? 'no' : 'unknown';
   const against = says === 'fine' ? `in time for year ${Y} even at the slow end` : says === 'no' ? `too late for year ${Y} even at the fast end` : `in time for year ${Y} only at the fast end`;
-  return { says, text: `Its run ends ${m(D)} along the stem and the stock is ${stockLen} m: ${when}, ${against}.`, more, figures, rests_on: rests, moves };
+  return { says, text: `Its run ends ${m(D)} along the stem from its bed (${c.route ?? `${m(place.leadM)} of lead first`}) and the stock is ${stockLen} m: ${when}, ${against}.`, more, figures, rests_on: rests, moves };
 }
 
 /** living.bend: the run's tightest bend against how tightly a young stem of the stock's thickness bends. */
@@ -789,6 +817,24 @@ function bendFound(q, c) {
   if (a.grownDifferently) more.push('What was measured was grown otherwise than asked, so those figures are taken as guesses.');
   const then = says === 'fine' ? 'gentler than any stem measured needed' : says === 'no' ? 'tighter than any stem measured was bent without harm' : 'tight enough for some stems measured and not others';
   return { says, text: `Its tightest bend is ${R} m in radius, ${then} (${lo} to ${hi} m at ${mm(stockMm)}).`, more, figures, rests_on: rests, moves: says === 'fine' ? [] : [{ words: `A bend no tighter than ${hi} m.` }] };
+}
+
+/** How far along what it follows a member is tied: from from_m to to_m (the end where none is given), along the line or cable. */
+function runOnLine(mem, things) {
+  const s = things.get(mem.along);
+  if (!s?.points || s.points.length < 2) return null;
+  const full = along(s.points).at(-1);
+  const from = isNum(mem.from_m) ? mem.from_m : 0;
+  const to = isNum(mem.to_m) ? mem.to_m : full;
+  return to > from ? to - from : null;
+}
+
+/** A stem's length from its bed, in its parts: the lead, then each member along what it is tied to. */
+function routeWords(mem, byId, place) {
+  if (place.missing) return null;
+  const chain = [mem];
+  for (let at = mem; at.after && byId.get(at.after) && !chain.includes(byId.get(at.after)); at = byId.get(at.after)) chain.unshift(byId.get(at.after));
+  return `${m(place.leadM)} of lead, then ${list(chain.map((x) => `${m(x.length_m)} tied to ${x.along}`))}`;
 }
 
 /** Where a member is along its plant's stem from the ground: the lead from the bed to the first member, then each member it grows on from. */
@@ -1132,6 +1178,12 @@ export async function speak(folder, lib = null, { grown = null, today = null } =
   const step = isNum(timber.sample_spacing_m) ? timber.sample_spacing_m : 0;
 
   let asked = 0; // plants asked the climber's two questions
+  const taxonCounts = zero();
+  /** A plant whose name the library does not hold. */
+  const notHeld = (plant, taxonId, t) => {
+    tell(TAXON, [plant.id], { says: 'no', text: t.missing, figures: { taxon: taxonId ?? null, nearest: t.nearest }, rests_on: [], moves: t.nearest.length ? t.nearest.map((n) => ({ words: `Name it ${n}.`, taxon: n })) : [{ words: 'Name a plant the library holds, or add this one to it.' }] });
+    taxonCounts.no += 1;
+  };
   const tell = (check, about, found) => {
     const key = `${check}\u0000${found.phase ?? ''}\u0000${found.says}\u0000${found.text}\u0000${JSON.stringify(found.more ?? [])}`;
     const note = grouped.get(key);
@@ -1153,12 +1205,16 @@ export async function speak(folder, lib = null, { grown = null, today = null } =
     const beds = new Map((structure.beds ?? []).map((b) => [b.id, b]));
     const cableSizes = (structure.cables ?? []).map((c) => c.diameter_mm).filter(isNum);
     for (const plant of plants) {
+      const taxonId = plant.taxon ?? plant.species;
+      const t = lib.taxon(taxonId);
+      if (t.absent) { // a name the library does not hold: no, about the plant, and nothing else is asked of it
+        notHeld(plant, taxonId, t);
+        continue;
+      }
       if (trained.has(plant.id)) continue; // a tree trained along the timber: its living members are asked instead
       asked += 1;
-      const taxonId = plant.taxon ?? plant.species;
       const climbs = Array.isArray(plant.climbs) ? plant.climbs : Array.isArray(plant.route) ? plant.route : [];
       const given = climbs.map((id) => ({ id, s: things.get(id) ?? null }));
-      const t = lib.taxon(taxonId);
 
       if (t.missing) {
         const found = { says: 'unknown', text: t.missing, figures: { taxon: taxonId ?? null }, rests_on: [], moves: [{ words: 'Name a taxon the plant library holds, or add this one to it.' }] };
@@ -1248,6 +1304,7 @@ export async function speak(folder, lib = null, { grown = null, today = null } =
       const stock = plant?.stock && typeof plant.stock === 'object' ? plant.stock : {};
       const stockStanding = stock.standing ?? standing;
       return {
+        absent: !!t.absent,
         plant, taxonId, name: t.missing ? String(taxonId ?? mem.plant) : t.profile.names.label,
         obs: o.list, problem: [t.missing, o.problem].filter(Boolean).join(' ') || null,
         stock: { diameterMm: isNum(stock.diameter_mm) ? stock.diameter_mm : null, ageYears: isNum(stock.age_years) ? stock.age_years : null },
@@ -1266,15 +1323,16 @@ export async function speak(folder, lib = null, { grown = null, today = null } =
 
     for (const mem of members) {
       const p = plantOf(mem);
+      if (p.absent) continue; // told once, about the plant: nothing is asked of its stems
       const place = placeOf(mem, byId, p.bed);
       const counts_ = mem.counts && isNum(mem.counts.diameter_mm) ? mem.counts : null;
       const phase = counts_ ? phaseById.get(counts_.by) ?? null : null;
       const said = []; // [check, found] for the paint
 
-      const held = heldFound(mem, standing);
+      const held = heldFound(mem, standing, runOnLine(mem, things));
       said.push([HELD, held]);
 
-      const reach = reachFound(q, { taxonId: p.taxonId, name: p.name, place, stockLen: p.stockLen, counts: counts_, phase, obs: p.obs, problem: p.problem, ours: p.stockFigures });
+      const reach = reachFound(q, { taxonId: p.taxonId, name: p.name, place, route: routeWords(mem, byId, place), stockLen: p.stockLen, counts: counts_, phase, obs: p.obs, problem: p.problem, ours: p.stockFigures });
       said.push([LREACH, reach]);
 
       const bend = bendFound(q, { mem, taxonId: p.taxonId, name: p.name, stockMm: p.stock.diameterMm, obs: p.obs, problem: p.problem, standing });
@@ -1294,8 +1352,8 @@ export async function speak(folder, lib = null, { grown = null, today = null } =
         thick = { says: 'unknown', text: `It must reach ${mm(counts_.diameter_mm)} by "${counts_.by}", which is not a phase of the structure.`, more: [], figures: { target_mm: counts_.diameter_mm }, rests_on: [], moves: [{ words: `Add a phase "${counts_.by}", or name one the structure has.` }] };
       } else {
         const ends = [
-          { where: place.missing ? 'at the near end of its run' : `at the near end of its run, ${m(place.nearM)} along the stem from the ground`, short: isNum(place.nearM) && place.nearM <= q.FOOT_M ? 'at the foot' : 'at the near end', alongM: place.nearM ?? null, missing: place.missing },
-          { where: place.missing ? 'at the far end of its run' : `at the far end of its run, ${m(place.farM)} along the stem from the ground`, short: 'at the far end', alongM: place.farM ?? null, missing: place.missing },
+          { where: place.missing ? 'at the near end of its run' : `at the near end of its run, ${m(place.nearM)} along the stem from its bed`, short: isNum(place.nearM) && place.nearM <= q.FOOT_M ? 'at the foot' : 'at the near end', alongM: place.nearM ?? null, missing: place.missing },
+          { where: place.missing ? 'at the far end of its run' : `at the far end of its run, ${m(place.farM)} along the stem from its bed`, short: 'at the far end', alongM: place.farM ?? null, missing: place.missing },
         ];
         const target = ourFigure({ id: `${mem.id}.counts.diameter_mm`, value: counts_.diameter_mm, unit: 'mm', standing: counts_.standing ?? standing });
         const found = thickFound({ questions: q, taxonId: p.taxonId, name: p.name, observations: p.obs, problem: p.problem, stock: p.stock, grown: p.grown, phase, targetMm: counts_.diameter_mm, ends, ours: [target, ...p.thickFigures] });
@@ -1379,6 +1437,7 @@ export async function speak(folder, lib = null, { grown = null, today = null } =
         const mem = byId.get(j.living);
         if (!mem) return { missing: `"${j.living}" is not a living member of the structure` };
         const p = plantOf(mem);
+        if (p.absent) return { missing: `"${mem.id}" is a stem of ${mem.plant}, whose plant the library does not hold` };
         return { id: mem.id, taxonId: p.taxonId, name: p.name, obs: p.obs, problem: p.problem };
       });
       const found = joinFound(q, b, ends, standing);
@@ -1388,7 +1447,7 @@ export async function speak(folder, lib = null, { grown = null, today = null } =
     }
 
     if (members.length) {
-      const taxa = [...new Set(members.map((x) => plantOf(x)).filter((p) => p.plant).map((p) => p.taxonId))];
+      const taxa = [...new Set(members.map((x) => plantOf(x)).filter((p) => p.plant && !p.absent).map((p) => p.taxonId))];
       const wood = {};
       const words = [];
       for (const id of taxa) {
@@ -1412,7 +1471,7 @@ export async function speak(folder, lib = null, { grown = null, today = null } =
         rests_on: [],
         moves: [{ words: 'A test of a grown join and of a living stem, loaded until they give, entered in the record.' }],
       };
-      tell(CARRIES, members.map((x) => x.id), found);
+      tell(CARRIES, members.filter((x) => !plantOf(x).absent).map((x) => x.id), found);
     }
 
     // --- the record: what was measured and seen on this building, against what it must reach and its plan
@@ -1474,6 +1533,7 @@ export async function speak(folder, lib = null, { grown = null, today = null } =
   Object.assign(painted, livingPaint, bondPaint);
   // The climber's two questions are listed where a plant was asked them, or where there are no plants at all.
   const checks = plants.length && !asked ? [] : [HOLD, REACH].map((id) => ({ id, asks: ASKS[id], book, plants: counts[id] }));
+  if (taxonCounts.no) checks.unshift({ id: TAXON, asks: ASKS[TAXON], book, plants: taxonCounts });
   if (members.length) for (const id of LIVING) checks.push({ id, asks: ASKS[id], book, stems: livingCounts[id] });
   if (bonds.length) checks.push({ id: JOIN, asks: ASKS[JOIN], book, bonds: bondCounts });
   const recordBook = `the record (${RECORD_FILE}) beside the structure, read against ${cal ? `planting on ${cal.plantedOn}` : 'no planting date'}, judged as of ${day}, ${dayFrom}`;

@@ -128,11 +128,10 @@ function climbers(name, base, at, skip) {
       assert.equal(out.schema, 'bower.voice/1');
       assert.equal(out.voice, 'plants');
       assert.equal(typeof out.took_s, 'number');
-      assert.deepEqual(out.checks.map((c) => c.id), ['plants.hold', 'plants.reach']);
-      for (const c of out.checks) {
-        assert.deepEqual(Object.keys(c.plants).sort(), ['costs', 'fine', 'no', 'unknown']);
-        assert.equal(Object.values(c.plants).reduce((a, b) => a + b, 0), PLANTS.length, 'every plant counted once');
-      }
+      assert.deepEqual(out.checks.map((c) => c.id), ['plants.taxon', 'plants.hold', 'plants.reach']);
+      for (const c of out.checks) assert.deepEqual(Object.keys(c.plants).sort(), ['costs', 'fine', 'no', 'unknown']);
+      assert.deepEqual(out.checks[0].plants, { fine: 0, costs: 0, no: 1, unknown: 0 }, 'the one name the library does not hold');
+      for (const c of out.checks.slice(1)) assert.equal(Object.values(c.plants).reduce((a, b) => a + b, 0), PLANTS.length - 1, 'every plant the library holds counted once');
       const order = ['no', 'costs', 'unknown', 'fine'];
       for (let i = 1; i < out.notes.length; i++) assert.ok(order.indexOf(out.notes[i - 1].says) <= order.indexOf(out.notes[i].says), 'most pressing first');
       for (const n of out.notes) {
@@ -168,12 +167,12 @@ function climbers(name, base, at, skip) {
       assert.equal(noteFor(out, 'plants.hold', 'A.p3', at.bare2).says, OURS[direct.outcome]);
     });
 
-    each('a taxon the library does not hold is unknown, and says why', () => {
-      for (const check of ['plants.hold', 'plants.reach']) {
-        const n = noteFor(out, check, 'A.p4');
-        assert.equal(n.says, 'unknown');
-        assert.match(n.text, /no taxon called "no-such-plant"/);
-      }
+    each('a name the library does not hold is no, about the plant, and nothing else is asked of it', () => {
+      const n = noteFor(out, 'plants.taxon', 'A.p4');
+      assert.equal(n.says, 'no');
+      assert.deepEqual(n.about, ['A.p4']);
+      assert.match(n.text, /holds no plant called "no-such-plant"/);
+      for (const check of ['plants.hold', 'plants.reach']) assert.ok(!out.notes.some((x) => x.check === check && x.about.includes('A.p4')), check);
     });
 
     each('where no finish is said the rule is run each way: one answer if they agree, unknown if not', () => {
@@ -666,4 +665,33 @@ test('a record later than today is judged as of its last day: nothing can be rec
   // and once a later step's day has passed by the record's last day, it is judged against it
   const g = withRecord([{ on: '2032-06-12', about: 'BD.1', state: 'held', by: 'seen' }], '2027-03-12');
   assert.equal(one(await speak(g, null, { today: '2026-12-09' }), 'record.bonds', 'BD.1').says, 'no');
+});
+
+// --- one length for one thing, and a name the library does not hold ---------------------------------------------
+
+test('the tie note and the reach note name what each length measures, and agree on the stem\'s own length', () => {
+  const s = json(join(release, 'structure.json'));
+  const mem = s.living_members.find((x) => x.id === 'LM.A');
+  const line = json(join(release, 'centrelines.json')).members.find((l) => l.id === mem.along);
+  const held = one(willowsOut, 'living.held', 'LM.A');
+  assert.equal(held.figures.ties, Math.ceil(line.length_m / mem.tie_every_m - 1e-9), 'ties counted along what it follows');
+  assert.match(held.text, new RegExp(`along the ${line.length_m.toFixed(1)} m of ${mem.along} it is tied to`));
+  assert.ok(held.more.some((x) => x.includes(`The stem itself is ${mem.length_m} m long along its own centre`)));
+  const reach = one(willowsOut, 'living.reach', 'LM.A');
+  const lead = reach.figures.lead_m;
+  assert.ok(Math.abs(reach.figures.to_end_m - (lead + mem.length_m)) < 1e-3, 'the reach is the lead and then the stem\'s own length');
+  assert.ok(reach.text.includes(`from its bed (${lead.toFixed(1)} m of lead, then ${mem.length_m.toFixed(1)} m tied to ${mem.along})`), reach.text);
+});
+
+test('a mistyped name is no, about the plant, with the nearest names the library holds, and nothing else is asked of it', () => {
+  const f = copyOfRelease((s) => ({ ...s, plants: s.plants.map((p) => (p.id === 'PL.A' ? { ...p, taxon: 'salix-albaa' } : p)) }));
+  made.push(f);
+  const out2 = run(f);
+  const n = one(out2, 'plants.taxon', 'PL.A');
+  assert.equal(n.says, 'no');
+  assert.match(n.text, /the plant library holds no plant called "salix-albaa"\. The nearest names it holds: salix-alba/i);
+  assert.ok(n.moves.some((mv) => mv.taxon === 'salix-alba'));
+  assert.ok(!out2.notes.some((x) => x.check !== 'plants.taxon' && x.about.includes('LM.A') && x.check !== 'bond.join'), 'nothing asked of its stem');
+  assert.equal(one(out2, 'bond.join', 'BD.1').says, 'unknown');
+  assert.ok(!('LM.A' in out2.stems) && 'LM.B' in out2.stems);
 });
