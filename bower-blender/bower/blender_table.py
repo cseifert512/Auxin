@@ -74,11 +74,12 @@ from bpy.types import Operator, Panel
 from mathutils import Matrix, Vector
 
 from . import blender_scene as bs
+from . import blocks as B
 from . import notes as N
 from . import structure
 from . import table
 from . import voices
-from .blender_structure import draw_sensors, BOND_BAND, SAMPLING, STEM_UNSIZED_MM,_living, _stem_at, bond_places, cable_radius_m, draw, draw_bond, draw_cable, draw_plant, draw_stem, line_tags, plant_places, stem_run
+from .blender_structure import draw_blocks, draw_sensors, PLACE_WIRE, BOND_BAND, SAMPLING, STEM_UNSIZED_MM,_living, _stem_at, bond_places, cable_radius_m, draw, draw_bond, draw_cable, draw_plant, draw_stem, line_tags, plant_places, stem_run
 from .centreline import Anchor
 from .structure import STRUCTURE_FILE, TIMBER_FILE, StructureError
 
@@ -358,6 +359,8 @@ def _draw_all(scene, s) -> None:
     _STATE["s"] = s
     runs, places, diameters, unknown, year = _stems_and_bonds(s)
     draw(scene, s, checks=False, cable_least_radius_m=LEAST_RADIUS_M, stems=diameters)
+    _STATE["blocks"] = None
+    _draw_neighbours(scene, s)
     for line in s.lines:
         timber = bpy.data.objects.get(f"TM_{line.id}")
         if timber is not None:
@@ -456,6 +459,7 @@ def show_year(scene, phase_id: str) -> dict:
     stems, bonds = _sync_stems_and_bonds(scene, _STATE["s"])
     if _STATE["notes"] is not None:
         _paint(_STATE["notes"])
+        _paint_places(_STATE["notes"])
     _ghosts(_STATE["s"])
     _build_overlay()
     if not bpy.app.background:
@@ -625,6 +629,77 @@ def _paint(found: dict) -> int:
     return done
 
 
+# --- places and neighbours -------------------------------------------------------------------
+
+PLACE_CHECK = "place.clear"  # bower/places.py: is each place clear to its headroom
+BLOCK_CHECK = B.CHECK  # bower/blocks.py: does anything pass through a neighbour
+
+
+def blocks_of(s=None) -> list:
+    """The neighbouring blocks of the folder open at the table."""
+    s = _STATE["s"] if s is None else s
+    return B.of(s, _STATE["folder"]) if s is not None else []
+
+
+def _draw_neighbours(scene, s) -> list:
+    """Draw the neighbouring blocks again where they have changed. Gives back their ids."""
+    blocks = blocks_of(s)
+    if blocks != _STATE.get("blocks") or any(bpy.data.objects.get(f"BLK_{b.get('id')}") is None for b in blocks):
+        draw_blocks(scene, s, blocks, B.box)
+        _STATE["blocks"] = blocks
+        _STATE["block_notes"] = None
+    return [b.get("id") for b in blocks]
+
+
+def block_notes(found: dict | None) -> list:
+    """What is said of the neighbours: the notes of the table's look where it ran the neighbours' check, else that check run here, once for each state of the folder."""
+    told = [n for n in (found or {}).get("notes", []) if n.get("check") == BLOCK_CHECK]
+    if told or not blocks_of():
+        return told
+    of = (found or {}).get("of")
+    kept = _STATE.get("block_notes")
+    if kept is None or kept[0] != of:
+        try:
+            kept = (of, B.check(_STATE["s"], _STATE["folder"])[1])
+        except Exception as e:  # the neighbours' check is not the table's: what it cannot answer is said in words
+            kept = (of, [N.note(BLOCK_CHECK, [], "unknown", f"The neighbours could not be looked at: {e}")])
+        _STATE["block_notes"] = kept
+    return kept[1]
+
+
+def said_of(found: dict | None, thing_id: str, year: str | None = None) -> list:
+    """What each check says of one place or block, for the year shown: [(check, worst word, [its notes' words])], the worst first. A note given for another year is left out."""
+    year = chosen_year() if year is None else year
+    notes = list((found or {}).get("notes", [])) + [n for n in block_notes(found) if n not in (found or {}).get("notes", [])]
+    by = {}
+    for note in notes:
+        if thing_id not in note.get("about", []) or (note.get("phase") and year and note["phase"] != year):
+            continue
+        word, texts = by.get(note["check"], ("fine", []))
+        by[note["check"]] = (N.worst([word, note["says"]]), texts + [note["text"]])
+    order = {word: k for k, word in enumerate(N.PRESSING)} if hasattr(N, "PRESSING") else {"no": 0, "costs": 1, "unknown": 2, "fine": 3}
+    return sorted(((check, word, texts) for check, (word, texts) in by.items()), key=lambda c: (order.get(c[1], 9), c[0]))
+
+
+def place_word(found: dict | None, place_id: str, year: str | None = None) -> str | None:
+    """What the places' own check says of a place, worst first, or nothing."""
+    return next((word for check, word, _ in said_of(found, place_id, year) if check == PLACE_CHECK), None)
+
+
+def _paint_places(found: dict | None) -> list:
+    """Colour each place's wire box with what the places' check says of it: a quiet grey where it is clear or nothing is said, the colour of costs, no or unknown where it is not. Gives back the places painted a colour."""
+    coloured = []
+    for place in (_STATE["s"].places if _STATE["s"] is not None else []):
+        obj = bpy.data.objects.get(f"PL_{place.get('id')}")
+        if obj is None:
+            continue
+        word = place_word(found, place["id"])
+        obj.color = SAID[word] if word in SAID else PLACE_WIRE
+        if word in SAID:
+            coloured.append(place["id"])
+    return coloured
+
+
 def _look_and_paint() -> dict:
     """Gather what every check has said of the folder as it stands, voices included where they have answered for it, without asking any voice; and paint it."""
     found = table.look(_STATE["folder"], ask=False)
@@ -632,6 +707,7 @@ def _look_and_paint() -> dict:
     if _STATE["s"] is not None:
         _sync_stems_and_bonds(_scene(), _STATE["s"])  # the notes may say a stem is a different thickness this year now
     _paint(found)
+    _paint_places(found)
     heard = found.get("voices") or {}
     if heard and all(said.get("answered") for said in heard.values()) and found["of"] != _STATE["heard_of"]:
         _STATE["heard_of"] = found["of"]
@@ -827,6 +903,7 @@ def _sync(scene, hand: str | None = None) -> dict:
     _STATE["state"], _STATE["stamp"] = state, stamp
     _STATE["record_stamp"], _STATE["record_of"] = _record_stamp(_STATE["folder"]), N.record_state(_STATE["folder"])  # the look that follows a sync gathers what the record says as it now stands
     draw_sensors(scene, s)
+    _draw_neighbours(scene, s)
     _ghosts(s)
     _build_overlay()
     return changed
@@ -1075,6 +1152,7 @@ def set_up_views() -> None:
                 continue
             space = area.spaces.active
             space.shading.type, space.shading.light, space.shading.color_type = "SOLID", "STUDIO", "MATERIAL"
+            space.shading.wireframe_color_type = "OBJECT"  # a place's wire box shows what is said of it in its own colour
             space.show_object_viewport_camera = False  # in this view only: the cameras are still there for rendering the structure's views
             space.show_region_ui = True
     show_table_tab()
@@ -1732,6 +1810,7 @@ class BOWER_PT_table(Panel):
                 box.label(text=line, icon="ERROR")
         self.draw_years(context, layout)
         self.draw_paint_by(context, layout)
+        self.draw_places_and_blocks(context, layout)
         self.draw_moves(context, layout.box())
         column = layout.column(align=True)
         for check in found["checks"]:
@@ -1833,6 +1912,39 @@ class BOWER_PT_table(Panel):
             column = box.column(align=True)
             for n, line in enumerate(_lines(text, _fits(context, 34))):
                 column.label(text=line, icon="QUESTION" if n == 0 else "BLANK1")
+
+    @staticmethod
+    def draw_places_and_blocks(context, layout) -> None:
+        """The places people use and the neighbours round about, each under its own heading, with what each check says of it."""
+        found, s = _STATE["notes"], _STATE["s"]
+        places = [p for p in s.places if isinstance(p, dict) and "size" in p]
+        blocks = blocks_of(s)
+        for heading, icon, things, words in (
+                ("Places", "MOD_WIREFRAME", places, lambda p: f"{p['id']}  {p['size'][0]:g} by {p['size'][1]:g} m, {p.get('headroom_m') or structure.PLACE_HEADROOM_M:g} m of headroom"),
+                ("Neighbours", "HOME", blocks, lambda b: f"{b['id']}  {b['size'][0]:g} by {b['size'][1]:g} m, {b['height_m']:g} m high")):
+            if not things:
+                continue
+            box = layout.box()
+            box.label(text=heading, icon=icon)
+            column = box.column(align=True)
+            for thing in things:
+                try:
+                    head = words(thing)
+                except (KeyError, TypeError, ValueError, IndexError):
+                    head = f"{thing.get('id')}  (does not hold together as a box)"
+                column.label(text=head, icon="DOT")
+                if thing.get("note"):
+                    for line in _lines(str(thing["note"]), _fits(context, 34)):
+                        column.label(text=line, icon="BLANK1")
+                said = said_of(found, thing.get("id"))
+                if not said:
+                    column.label(text="No check says anything of it yet", icon="BLANK1")
+                for check, word, texts in said:
+                    column.label(text=f"{check}: {word}", icon=ICON.get(word, "DOT"))
+                    for line in _lines(texts[0], _fits(context, 40))[:3]:
+                        column.label(text=line, icon="BLANK1")
+                    if len(texts) > 1:
+                        column.label(text=f"and {len(texts) - 1} more", icon="BLANK1")
 
     @staticmethod
     def draw_paint_by(context, layout) -> None:

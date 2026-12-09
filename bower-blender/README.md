@@ -1038,6 +1038,19 @@ them.
 --out=<png> [--view=<id>] [--phase=<id>] [--about=<id>] [--paint=needs|all|none|<check id>]
 [--marks] [--note=<n>]`, four to nine seconds with Blender's start. The scale figure is
 left out of these.
+`--years` makes one picture per year from one camera and one framing and joins them as a
+sheet, each named as the sketch names it.
+
+The window also draws what the structure has gained: a span as a straight taut line at its
+diameter, named and pickable; a place as a faint wire box to its headroom, not picked by a
+stray click, coloured where `place.clear` says something comes into it; a neighbour as a
+plain pale solid, named, never painted and not editable from the panel, casting its shadow
+in a picture. The panel lists places and neighbours under their own headings. The
+windowless check (`scripts/table.py --check=<folder> --screen=<folder> --seat=<folder>`)
+has a step for each: 42 of its 44 steps hold. The two that do not: taking a place back
+left the screen without its wall, which was the table dropping a kind it did not read
+(being mended there); and the plants' voice answering a plant set from the panel without
+the panel waiting.
 
 Not there yet: a stem's gap is one figure for its whole run, so a stem cannot be bowed over
 another only where they cross; a grown run (`npm run bonds`) answers only for the very

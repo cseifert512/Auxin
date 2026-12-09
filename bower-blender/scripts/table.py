@@ -27,6 +27,10 @@ hand's move is made in it and another program changes the folder, strings cables
 on them. Both plant from ../Horti-code-ture/species and need Node for the plants' voice, and
 say so and do not pass where either is missing. Use a working folder made for the purpose:
 the check changes it, and takes its changes back where it can.
+
+With --screen=<folder> --seat=<folder> (working copies of a screen with a neighbouring wall and
+of a seat with stems over years) the windowless check also steps the neighbours, a span, two
+places and the years of each on one sheet in <check folder>; --only=site steps those alone.
 """
 import json
 import subprocess
@@ -234,7 +238,7 @@ def settle(looks, within_s: float = 30.0) -> float:
     return round(time.perf_counter() - began, 2)
 
 
-def check_windowless(working: Path, out: Path, opened: dict, willows: Path = WILLOWS) -> dict:
+def check_windowless(working: Path, out: Path, opened: dict, willows: Path = WILLOWS, site: dict | None = None, only: str = "") -> dict:
     import bpy
 
     from bower import blender_scene as bs
@@ -256,6 +260,11 @@ def check_windowless(working: Path, out: Path, opened: dict, willows: Path = WIL
     def line(line_id: str):
         return next(m for m in table.read(working).lines if m.id == line_id)
 
+    if only == "site":  # the site's steps alone: neighbours, spans, places and the years on one sheet
+        check_site(site, out, held)
+        found["pictures"] = site.get("pictures", [])
+        found["held"] = all(step["held"] for step in found["steps"])
+        return found
     began = {name: (working / name).read_bytes() for name in ("structure.json", "centrelines.json")}
     s = table.read(working)
     first, pairs = s.lines[0].id, s.made["table"]["copies"]
@@ -357,6 +366,9 @@ def check_windowless(working: Path, out: Path, opened: dict, willows: Path = WIL
         says_what_it_said=_tally(N.read(working)) == found["opened"],
     )
     check_willows_windowless(working, willows, out, found, held, clock)
+    if site:
+        check_site(site, out, held)
+        found["pictures"] = site.get("pictures", [])
     found["longest_follow_s"] = round(T._STATE["longest_s"], 3)
     found["held"] = all(step["held"] for step in found["steps"])
     return found
@@ -980,6 +992,112 @@ def check_years_and_sensors(willows: Path, found: dict, held, looks) -> None:
     held("sensors: taken back, its mark goes", gone=bpy.data.objects.get("SN_S.1") is None)
 
 
+def check_site(site: dict, out: Path, held) -> None:
+    """Windowless: the screen's neighbour (a wall) is a plain pale solid, named, unpicked, unpainted, and its check speaks of it; a span between two lines is a straight taut cable at its diameter, named and pickable; a place is a faint wire box to its headroom, quiet where it is clear and in the colour of what is said where a timber comes into it; then the screen's years, and the seat's, each on one sheet from one camera, worded as the sketch words a year. Each change is taken back."""
+    import bpy
+    import numpy as np
+
+    from bower import blocks as B
+    from bower import blender_structure as BS
+    from bower import blender_table as T
+    from bower import structure, table
+
+    sys.path.insert(0, str(REPO / "scripts"))
+    import table_picture as TP
+
+    screen, seat, scene = site["screen"], site["seat"], bpy.context.scene
+    began = {name: (screen / name).read_bytes() for name in ("structure.json", "centrelines.json")}
+    clock = [5000.0]
+
+    def looks(wait: float = 0.5) -> dict:
+        clock[0] += wait
+        return T.follow(scene, now=clock[0])
+
+    T.open_table(scene, screen, ask=False)
+    s = T._STATE["s"]
+    blocks = T.blocks_of(s)
+    wall = bpy.data.objects.get("BLK_WALL")
+    corners = B.box(s, blocks[0]) if blocks else []
+    said = T.said_of(T._STATE["notes"], "WALL")
+    held(
+        "neighbours: the screen's wall is a plain pale solid, named, not picked by a click, never painted, and its check speaks of it",
+        listed=[b.get("id") for b in blocks] == ["WALL"],
+        drawn=wall is not None and wall.get("bower_kind") == "block" and wall.display_type != "WIRE" and wall.show_name,
+        where_it_stands=wall is not None and np.allclose(sorted(tuple(v.co) for v in wall.data.vertices), sorted(tuple(c) for c in corners), atol=1e-5),
+        not_picked=wall is not None and wall.hide_select,
+        pale=wall is not None and tuple(wall.data.materials[0].diffuse_color)[:3] == tuple(round(c, 6) for c in BS.BLOCK_COLOUR) or (wall is not None and np.allclose(tuple(wall.data.materials[0].diffuse_color)[:3], BS.BLOCK_COLOUR, atol=1e-4)),
+        never_painted="WALL" not in T._STATE["painted"] and wall is not None and len(wall.data.materials) == 1,
+        its_check_speaks=any(check == T.BLOCK_CHECK for check, _, _ in said),
+    )
+
+    for folder in (screen, seat):  # before any move: a move by bower/table.py may not yet carry a structure's blocks through
+        said = TP.years(folder, site["sheets"] / f"{folder.name}_years.png")
+        phases = [p for p, _ in sorted(structure.phase_years(table.read(folder)).items(), key=lambda kv: kv[1])]
+        s = table.read(folder)
+        site.setdefault("pictures", []).append(said.get("sheet") or said.get("unjoined"))
+        held(
+            f"years: {folder.name}'s years on one sheet from one camera, each named as the sketch names it",
+            sheet=said["sheet"] is not None and Path(said["sheet"]).exists(),
+            one_picture_a_year=[y["phase"] for y in said["years"]] == phases and all(Path(y["picture"]).exists() for y in said["years"]),
+            one_camera=said["one_camera"],
+            worded_as_the_sketch=said["labels"] == [TP.year_label(s, p, phases[k - 1] if k else None) for k, p in enumerate(phases)] and said["labels"][0].startswith("year "),
+            neighbours_drawn=(folder != screen) or said["blocks"] == ["BLK_WALL"],
+        )
+        (out / f"years_{folder.name}.json").write_text(json.dumps(said, indent=1), encoding="utf-8")
+    T.open_table(scene, screen, ask=False)
+
+    made = table.span(screen, "P1", 1.5, "P2", 1.5, by="agent")
+    took = looks()
+    s = table.read(screen)
+    cable = next((c for c in s.cables if c.get("kind") == "span"), None)
+    obj = bpy.data.objects.get(f"CB_{cable['id']}") if cable else None
+    if cable is not None:
+        a, b = (np.asarray(next(m for m in s.lines if m.id == end["line"]).path.station_at(end["at_m"]).point) for end in cable["ends"])
+        verts = np.asarray([obj.matrix_world @ v.co for v in obj.data.vertices]) if obj else np.zeros((0, 3))
+        ab = b - a
+        t_ = np.clip(((verts - a) @ ab) / float(ab @ ab), 0.0, 1.0)
+        off = np.linalg.norm(verts - (a + t_[:, None] * ab), axis=1) if len(verts) else np.zeros(1)
+        r = float(cable["diameter_mm"]) / 2000.0
+    held(
+        "spans: a cable between two points on two lines is a straight taut line at its diameter, named and pickable",
+        made=bool(made) and cable is not None and took.get("took") == "folder",
+        drawn=obj is not None and obj.get("bower_cable_kind") == "span" and obj.show_name,
+        straight_between_its_ends=cable is not None and obj is not None and bool(np.all(np.abs(off - r) < HAIR_M + 1e-6)),
+        pickable=obj is not None and not obj.hide_select,
+        says_its_ends=obj is not None and obj.get("bower_ends", "").startswith("P1@"),
+    )
+    table.back(screen, by="hand")
+    looks()
+    held("spans: taken back, it goes", gone=cable is None or bpy.data.objects.get(f"CB_{cable['id']}") is None)
+
+    table.place(screen, "SEAT.1", "3.0,-1.2", "1.2x0.6", headroom_m=2.2, note="a bench before the screen", by="agent")
+    looks()
+    table.place(screen, "PATH.1", "1.45,0.0", "0.6x0.6", note="a way through the screen", by="agent")
+    took = looks()
+    s, found = table.read(screen), T._STATE["notes"]
+    seat_box, path_box = bpy.data.objects.get("PL_SEAT.1"), bpy.data.objects.get("PL_PATH.1")
+    clear, blocked = T.place_word(found, "SEAT.1"), T.place_word(found, "PATH.1")
+    held(
+        "places: a place is a faint wire box to its headroom, not picked by a click, quiet where it is clear and coloured where a timber comes into it",
+        drawn=seat_box is not None and path_box is not None and seat_box.display_type == "WIRE" and seat_box.show_name,
+        to_its_headroom=seat_box is not None and np.allclose(sorted(tuple(v.co) for v in seat_box.data.vertices), sorted(tuple(c) for c in structure.place_box(s, next(p for p in s.places if p["id"] == "SEAT.1"))), atol=1e-5),
+        not_picked=seat_box is not None and seat_box.hide_select and path_box is not None and path_box.hide_select,
+        never_solid_in_a_picture=seat_box is not None and not seat_box.visible_shadow,
+        clear_is_quiet=clear in (None, "fine") and seat_box is not None and np.allclose(tuple(seat_box.color), BS.PLACE_WIRE, atol=1e-4),
+        blocked_is_coloured=blocked in T.SAID and path_box is not None and np.allclose(tuple(path_box.color), T.SAID[blocked], atol=1e-4),
+        listed_with_what_is_said=any(check == T.PLACE_CHECK for check, _, _ in T.said_of(found, "PATH.1")),
+        taken=took.get("took") == "folder",
+    )
+    table.back(screen, by="hand")
+    table.back(screen, by="hand")
+    looks()
+    held(
+        "places: taken back, their boxes go and the screen is as begun (its neighbours kept)",
+        gone=bpy.data.objects.get("PL_SEAT.1") is None and bpy.data.objects.get("PL_PATH.1") is None,
+        as_begun=all((screen / name).read_bytes() == data for name, data in began.items()),
+    )
+
+
 def hand_drawn_curve(name: str, points) -> object:
     """A curve drawn by hand, as a person adds one (Add > Curve > Bezier) and puts its points: one Bezier spline through `points`, its handles a third of the way to each neighbour."""
     import bpy
@@ -1496,7 +1614,8 @@ if __name__ == "__main__":
             out.mkdir(parents=True, exist_ok=True)
             willows = Path(named["willows"]).resolve() if "willows" in named else WILLOWS
             if bpy.app.background:
-                found = check_windowless(working, out, opened, willows)
+                site = {"screen": Path(named["screen"]).resolve(), "seat": Path(named["seat"]).resolve(), "sheets": out} if "screen" in named and "seat" in named else None
+                found = check_windowless(working, out, opened, willows, site, named.get("only", ""))
                 (out / "table_check.json").write_text(json.dumps(found, indent=1), encoding="utf-8")
                 print("TABLE " + json.dumps({"held": found["held"], "steps": found["steps"], "longest_follow_s": found.get("longest_follow_s")}))
                 sys.exit(0 if found["held"] else 1)

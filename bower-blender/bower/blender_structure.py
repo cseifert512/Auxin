@@ -101,6 +101,10 @@ def draw(scene, s: Structure, sampling: dict = SAMPLING, checks: bool = True, ca
             mesh = ring_mesh(f"{place['id']}.{part}", solid["centre_m"], solid["inner_m"], solid["outer_m"], solid["from_m"], solid["to_m"])
             mesh.materials.append(bs._material("place"))
             built.add(bs._place(f"PL_{place['id']}.{part}", mesh, places, tags(place["id"], "place")).name)
+        if "size" in place and "at" in place:  # a place given as a box: where people are, drawn faint
+            obj = draw_place_box(scene, s, place, homes)
+            if obj is not None:
+                built.add(obj.name)
     bs._remove_stale(built, bower_kind="place", bower_structure=s.name)
 
     beds, built = bs._collection(scene, BEDS), set()
@@ -192,7 +196,10 @@ def draw_cable(scene, s: Structure, cable: dict, least_radius_m: float = 0.0, ho
     tags = {"bower_kind": "cable", "bower_id": cable["id"], "bower_structure": s.name, "bower_module": homes[cable["id"]]["id"] if cable["id"] in homes else "", "bower_cable_kind": cable["kind"], "bower_diameter_mm": float(cable["diameter_mm"])}
     if cable["kind"] == "along":
         tags["bower_line"] = cable["line"]
+    else:  # a span between two lines: what each end is on
+        tags["bower_ends"] = ",".join(f"{end.get('line')}@{end.get('at_m')}" for end in cable.get("ends") or [] if isinstance(end, dict))
     obj = bs._place(f"CB_{cable['id']}", mesh, bs._collection(scene, CABLES), tags)
+    obj.show_name = cable["kind"] != "along"  # a span stands by itself in the air: named where it is
     if radius > float(cable["diameter_mm"]) / 2000.0:
         obj["bower_drawn_diameter_mm"] = round(radius * 2000.0, 3)
     elif "bower_drawn_diameter_mm" in obj:
@@ -357,6 +364,58 @@ def draw_stems_and_bonds(scene, s: Structure, diameters: dict | None = None, hom
     bonds = {b["id"]: b for b in s.bonds if isinstance(b, dict) and isinstance(b.get("id"), str)}
     built = {draw_bond(scene, s, bonds[bond_id], place, homes).name for bond_id, place in bond_places(s, diameters).items()}
     bs._remove_stale(built, bower_kind="bond", bower_structure=s.name)
+
+
+PLACE_WIRE = (0.35, 0.38, 0.42, 1.0)  # a place's box where nothing is said against it: a faint grey wire
+BLOCK_COLOUR = (0.86, 0.85, 0.82)  # a neighbour: a plain pale solid, never painted
+BLOCKS = "54_BLOCKS"
+
+
+def _box_mesh(name: str, corners: list, faces: bool = True):
+    """A closed box from eight corners (four on the ground anticlockwise from above, then the four above them), or its twelve edges alone."""
+    edges = [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4), (0, 4), (1, 5), (2, 6), (3, 7)]
+    sides = [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata([tuple(c) for c in corners], [] if faces else edges, sides if faces else [])
+    mesh.update()
+    return mesh
+
+
+def draw_place_box(scene, s: Structure, place: dict, homes: dict | None = None):
+    """Draw a place given as a box (PL_<id>) as a faint wire box from the ground to its headroom, named, not picked by a stray click, and never a solid in a picture. Gives back its object, or nothing where it does not hold together."""
+    try:
+        corners = structure.place_box(s, place)
+    except (KeyError, TypeError, ValueError):
+        return None
+    homes = home(s) if homes is None else homes
+    tags = {"bower_kind": "place", "bower_id": place["id"], "bower_structure": s.name, "bower_module": homes[place["id"]]["id"] if place["id"] in homes else "", "bower_place_box": True}
+    obj = bs._place(f"PL_{place['id']}", _box_mesh(f"{place['id']}.place", corners, faces=True), bs._collection(scene, PLACES), tags)
+    obj.display_type = "WIRE"
+    obj.show_name, obj.hide_select = True, True
+    obj.color = PLACE_WIRE
+    obj.visible_shadow = False
+    return obj
+
+
+def draw_blocks(scene, s: Structure, blocks: list, box) -> list:
+    """Draw each neighbouring block (BLK_<id>) as a plain pale solid, named, never painted and not picked by a click; take away those an earlier drawing left. `box(s, block)` gives a block's eight corners (bower/blocks.py). Gives back the names drawn."""
+    built = []
+    for block in blocks or []:
+        if not isinstance(block, dict) or not isinstance(block.get("id"), str):
+            continue
+        try:
+            corners = box(s, block)
+        except (KeyError, TypeError, ValueError):
+            continue
+        mesh = _box_mesh(f"{block['id']}.block", corners)
+        material = bs._material("block")
+        material.diffuse_color = (*BLOCK_COLOUR, 1.0)
+        mesh.materials.append(material)
+        obj = bs._place(f"BLK_{block['id']}", mesh, bs._collection(scene, BLOCKS), {"bower_kind": "block", "bower_id": block["id"], "bower_structure": s.name})
+        obj.show_name, obj.hide_select = True, True
+        built.append(obj.name)
+    bs._remove_stale(set(built), bower_kind="block", bower_structure=s.name)
+    return built
 
 
 def draw_sensors(scene, s: Structure, homes: dict | None = None) -> list:

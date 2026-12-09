@@ -55,7 +55,8 @@ if __name__ == "__main__":
         print("STRUCTURE_FAILED give a structure folder and a folder for the pictures")
         sys.exit(1)
     try:
-        print("STRUCTURE " + json.dumps(main(Path(plain[0]), Path(plain[1]), named.get("prefix", ""), Path(named["blend"]) if "blend" in named else None)))
+        # made whole first: Blender reads a path that is not whole from the top of the drive, not from here
+        print("STRUCTURE " + json.dumps(main(Path(plain[0]).resolve(), Path(plain[1]).resolve(), named.get("prefix", ""), Path(named["blend"]).resolve() if "blend" in named else None)))
     except Exception as error:  # a windowless Blender would otherwise end with a clean exit code
         import traceback
 

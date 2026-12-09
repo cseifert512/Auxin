@@ -3,6 +3,7 @@
     blender --background --factory-startup --python scripts/table_picture.py -- <working folder> --out=<png>
             [--view=<a view id from the structure>] [--phase=<phase id>] [--about=<a thing's id>] [--width=1400]
             [--paint=needs|all|none|<check id>] [--marks] [--note=<n>]
+    ... -- <working folder> --years --out=<png> [--view=] [--width=] [--paint=]
 
 Windowless. The folder is drawn and painted as the table in a window draws and paints it
 (bower/blender_table.py: the same drawing, the same paint, at the year chosen), without asking
@@ -21,6 +22,17 @@ numbered mark at the place of each note that has one (`at`, or the middle of `fr
 those about --about where given, coloured with what the note says (blue for a measure, which
 does not judge); the line PICTURE prints says what each number is.
 
+--years renders one picture for each phase, in order of year, from one camera framed once on
+everything that is ever there (every line, ghosts too, and the stems at their last year), and
+joins them on one sheet, each with its year's name and what changes in it under it: the words
+and the sheet of bower/sketch.py (`--years --sheet`), so the two say a year alike. The sheet is
+<out>; each year is beside it as <out stem>_<phase>.png. The sheet is joined by the machine's
+own Python, which has Pillow (Blender's has none); where it cannot be, the pictures are left
+and PICTURE says so.
+
+Neighbouring blocks are plain pale solids and cast shadows; a place is a faint wire box to its
+headroom, in the colour of what the places' check says of it where it is not clear.
+
 A view that names a year (`"year": 10`) is shown at the phase of that year unless --phase says
 otherwise. The scale figure is left out of a close picture.
 
@@ -34,6 +46,7 @@ in the folder but the notes beside it, which the table writes whenever it looks.
 """
 import json
 import math
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -47,6 +60,7 @@ LINE_PX = 2.2  # how wide the lines laid over cables and stems are in the pictur
 MARK_PX = 24.0  # how wide a note's mark is in the picture, in pixels
 MEASURE_COLOUR = (0.30, 0.55, 0.85)  # a note that measures and does not judge: never green
 NOTE_REACH_M = 0.3  # how much round a note's place a picture of that note takes in
+SHADOW = 0.35  # how dark a shadow is, where there are neighbours to cast them on
 WAY = (0.45, -1.0, 0.30)  # from what is pictured towards the camera, where nothing better is known: a quarter turned, a little above, from the south
 
 
@@ -161,16 +175,19 @@ def _said_lines(scene, camera, width: int) -> int:
 
 
 def _render(scene, camera, out: Path, width: int) -> None:
-    """Render one still with the Workbench engine, in the flat colours the window shows, and write it."""
+    """Render one still with the Workbench engine, in the flat colours the window shows, and write it. Where there are neighbouring blocks, everything casts a shadow, so the blocks stand on the ground and the structure stands before them."""
     import bpy
 
     render, shading = scene.render, scene.display.shading
+    blocks = any(obj.get("bower_kind") == "block" and not obj.hide_render for obj in scene.objects)
     render.engine = "BLENDER_WORKBENCH"
     render.resolution_x, render.resolution_y, render.resolution_percentage = width, round(width * ASPECT), 100
     render.film_transparent = False
     shading.light, shading.color_type = "STUDIO", "MATERIAL"
     shading.show_cavity = shading.show_object_outline = True
-    shading.show_shadows = False
+    shading.show_shadows = blocks
+    shading.shadow_intensity = SHADOW
+    shading.wireframe_color_type = "OBJECT"  # a place's wire box in the colour of what is said of it
     scene.display.render_aa = "8"
     if scene.world is None:
         scene.world = bpy.data.worlds.new("table_picture")
@@ -227,6 +244,117 @@ def _marks(scene, camera, width: int, notes: list, numbers: list) -> list:
     return told
 
 
+def _open(folder: Path, paint: str):
+    """Draw and paint the folder as the table does, windowless, in a scene cleared for it. Gives back the scene and the structure."""
+    import bpy
+
+    sys.path.insert(0, str(REPO))
+    from bower import blender_structure, blender_table as T
+
+    blender_structure.clear_factory_scene()
+    for obj in list(bpy.data.objects):  # nothing of another structure drawn earlier in this Blender (the table's own check opens several) comes into the picture
+        bpy.data.objects.remove(obj)
+    try:
+        T.register()
+    except ValueError:  # already registered: a Blender that has the table open already, such as the table's own check
+        pass
+    scene = bpy.context.scene
+    T.open_table(scene, folder, ask=False)
+    choices = ["needs", "all", "none"] + [key for key, _ in T.paint_choices(T._STATE["notes"])]
+    if paint not in choices:
+        raise SystemExit(f"--paint={paint} is not one of {', '.join(choices)}")
+    T.paint_by(scene, paint)
+    return scene, T._STATE["s"]
+
+
+def _clear_said_lines() -> None:
+    import bpy
+
+    for obj in [o for o in bpy.data.objects if o.get("bower_kind") in ("picture_line", "picture_mark")]:
+        data = obj.data
+        bpy.data.objects.remove(obj)
+        if data is not None and data.users == 0:
+            (bpy.data.meshes if isinstance(data, bpy.types.Mesh) else bpy.data.curves).remove(data)
+
+
+def year_label(s, phase: str, before: str | None) -> str:
+    """A year's words under its picture: bower/sketch.py's own, so the sketch and the table say a year alike."""
+    from bower import sketch, structure
+
+    if hasattr(sketch, "year_label"):
+        return sketch.year_label(s, phase, before)
+    name = next((p.get("name") for p in s.phases if isinstance(p, dict) and p.get("id") == phase), phase)
+    return f"year {structure.phase_years(s)[phase]} ({name}): {sketch.changes(s, phase, before)}"  # as sketch.years words it
+
+
+def join_sheet(pictures: list, out: Path) -> str | None:
+    """Join [(label, png path)] on one sheet with bower/sketch.py's sheet, run by the machine's own Python (it has Pillow; Blender's has none). Gives back nothing where it is joined, else why not."""
+    import shutil
+
+    python = shutil.which("python") or shutil.which("py")
+    if python is None:
+        return "no Python of the machine's own was found to join the sheet (it needs Pillow)"
+    listed = out.with_suffix(".json")
+    listed.write_text(json.dumps([[label, str(path)] for label, path in pictures]), encoding="utf-8")
+    code = ("import json, sys; sys.path.insert(0, sys.argv[1]); from PIL import Image; from bower import sketch; "
+            "pics = json.loads(open(sys.argv[2], encoding='utf-8').read()); "
+            "sketch.sheet([(label, Image.open(path).convert('RGB')) for label, path in pics]).save(sys.argv[3])")
+    try:
+        done = subprocess.run([python, "-c", code, str(REPO), str(listed), str(out)], capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError) as error:
+        return f"the sheet could not be joined: {error}"
+    finally:
+        listed.unlink(missing_ok=True)
+    return None if done.returncode == 0 and out.exists() else f"the sheet could not be joined: {(done.stderr or done.stdout).strip()[-300:]}"
+
+
+def years(folder: Path, out: Path, view: str | None = None, width: int = WIDTH_PX, paint: str = "needs") -> dict:
+    """One picture for each phase from one camera, framed once on everything ever there, and the sheet that joins them. Gives back what PICTURE prints."""
+    import bpy
+    import numpy as np
+
+    sys.path.insert(0, str(REPO))
+    from bower import blender_table as T
+    from bower import structure
+
+    began = time.perf_counter()
+    scene, s = _open(folder, paint)
+    order = sorted(structure.phase_years(s).items(), key=lambda kv: kv[1])
+    if not order:
+        raise SystemExit(f"{s.name} has no phases, so it has no years to show")
+    views = {v.get("id"): v for v in s.views if isinstance(v, dict)}
+    if view is not None and view not in views:
+        raise SystemExit(f"{view!r} is not a view of {s.name}: its views are {', '.join(map(str, views)) or 'none'}")
+    T.show_year(scene, order[-1][0])  # the stems at their last year, the thickest they are shown
+    if view is not None:
+        camera = bpy.data.objects[f"CAM_{view}"]
+    else:
+        points = [a.co for m in s.lines for a in m.path.anchors] or [(0.0, 0.0, 0.0)]
+        points += [p for kind in ("cables", "stems") for run in T._STATE[kind].values() for p in np.asarray(run[0]).reshape(-1, 3)]
+        middle, reach, _ = _spread(points)
+        distance = _fit_distance(max(reach * 0.95, 0.5), LENS_MM, ASPECT)  # roomier than one picture: what comes and goes across the years stays in
+        camera = _camera(scene, "table_years", tuple(middle + distance * np.asarray(WAY) / np.linalg.norm(WAY)), tuple(middle))
+    bpy.context.view_layer.update()
+    seen_from = [list(map(float, camera.matrix_world.translation))]
+    pictures, before, each = [], None, []
+    out.parent.mkdir(parents=True, exist_ok=True)
+    for phase, year in order:
+        T.show_year(scene, phase)
+        _clear_said_lines()
+        bpy.context.view_layer.update()
+        _said_lines(scene, camera, width)
+        path = out.parent / f"{out.stem}_{phase}.png"
+        t0 = time.perf_counter()
+        _render(scene, camera, path, width)
+        each.append({"phase": phase, "year": year, "picture": str(path), "rendered_s": round(time.perf_counter() - t0, 2), "ghosts": T._ghosts(s), "camera": list(map(float, camera.matrix_world.translation))})
+        pictures.append((year_label(s, phase, before), path))
+        before = phase
+    unjoined = join_sheet(pictures, out)
+    done = time.perf_counter()
+    return {"sheet": None if unjoined else str(out), "unjoined": unjoined, "structure": s.name, "paint": paint, "years": each, "labels": [label for label, _ in pictures],
+            "one_camera": all(y["camera"] == seen_from[0] for y in each), "blocks": [o.name for o in scene.objects if o.get("bower_kind") == "block"], "took_s": round(done - began, 2)}
+
+
 def picture(folder: Path, out: Path, view: str | None = None, phase: str | None = None, about: str | None = None, width: int = WIDTH_PX, paint: str = "needs", marks: bool = False, note: int | None = None) -> dict:
     import bpy
     import numpy as np
@@ -235,15 +363,7 @@ def picture(folder: Path, out: Path, view: str | None = None, phase: str | None 
     from bower import blender_structure, blender_table as T
 
     began = time.perf_counter()
-    blender_structure.clear_factory_scene()
-    T.register()
-    scene = bpy.context.scene
-    T.open_table(scene, folder, ask=False)
-    s = T._STATE["s"]
-    choices = ["needs", "all", "none"] + [key for key, _ in T.paint_choices(T._STATE["notes"])]
-    if paint not in choices:
-        raise SystemExit(f"--paint={paint} is not one of {', '.join(choices)}")
-    T.paint_by(scene, paint)
+    scene, s = _open(folder, paint)
     views = {v.get("id"): v for v in s.views if isinstance(v, dict)}
     if view is not None and view not in views:
         raise SystemExit(f"{view!r} is not a view of {s.name}: its views are {', '.join(map(str, views)) or 'none'}")
@@ -313,6 +433,9 @@ if __name__ == "__main__":
     try:
         folder, named = _args(sys.argv)
         marks = "--marks" in sys.argv[sys.argv.index("--") + 1 :]
+        if "--years" in sys.argv[sys.argv.index("--") + 1 :]:
+            print("PICTURE " + json.dumps(years(folder, Path(named["out"]).resolve(), named.get("view"), int(named.get("width", WIDTH_PX)), named.get("paint", "needs"))))
+            sys.exit(0)
         said = picture(folder, Path(named["out"]).resolve(), named.get("view"), named.get("phase"), named.get("about"), int(named.get("width", WIDTH_PX)), named.get("paint", "needs"), marks, int(named["note"]) if "note" in named else None)
         print("PICTURE " + json.dumps(said))
     except SystemExit as stop:
