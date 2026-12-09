@@ -6,7 +6,7 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { after, test } from 'node:test';
@@ -23,6 +23,12 @@ const core = join(horti, 'packages', 'core', 'src');
 const { readLight, sunClassOf } = await import(pathToFileURL(join(core, 'light/tolerance.ts')).href);
 const { LIGHT_MODEL } = await import(pathToFileURL(join(core, 'light/model.ts')).href);
 const { SUN_CLASS } = await import(pathToFileURL(join(core, 'vocab.ts')).href);
+
+// Whether the library's packages are installed (npm install in Horti-code-ture): its light model needs zod. Point
+// HORTI_DIR at a copy with no node_modules to see how a checkout without them runs.
+const installed = await import(pathToFileURL(join(core, 'light/site.ts')).href).then(() => true, () => false);
+const NOT_INSTALLED = 'skipped: the plant library is not installed (run npm install in Horti-code-ture)';
+const needs = installed ? {} : { skip: NOT_INSTALLED };
 
 const json = (file) => JSON.parse(readFileSync(file, 'utf8'));
 const taxon = (id) => json(join(horti, 'species', id, 'taxon.json'));
@@ -105,7 +111,7 @@ test('sun.light: with no latitude, one unknown note says nothing says where on e
   assert.deepEqual(out.checks[0].plants, { fine: 0, costs: 0, no: 0, unknown: 2 });
 });
 
-test('sun.light: at a latitude each willow gets the library\'s word for its hours, and every assumption it rests on is cited with its standing', () => {
+test('sun.light: at a latitude each willow gets the library\'s word for its hours, and every assumption it rests on is cited with its standing', needs, () => {
   const out = run(placed());
   for (const [plant, member] of [['PL.A', 'LM.A'], ['PL.B', 'LM.B']]) {
     const n = noteOf(out, plant);
@@ -141,7 +147,7 @@ test('sun.light: at a latitude each willow gets the library\'s word for its hour
   assert.equal(out.checks[0].plants.fine + out.checks[0].plants.costs + out.checks[0].plants.unknown + out.checks[0].plants.no, 2);
 });
 
-test('sun.light: a rib put in the way of one willow takes light from it, and timber close round them both makes it cost', async () => {
+test('sun.light: a rib put in the way of one willow takes light from it, and timber close round them both makes it cost', needs, async () => {
   const base = await speak(placed());
   const ribbed = await speak(placed((s, t) => ribSouth(s, t)));
   assert.ok(noteOf(ribbed, 'PL.A').figures.along.hours < noteOf(base, 'PL.A').figures.along.hours, 'fewer hours along LM.A behind the new rib');
@@ -159,7 +165,7 @@ test('sun.light: a rib put in the way of one willow takes light from it, and tim
   assert.match(caged.paint['LM.A'].says, /c/);
 });
 
-test('sun.light: turning the north turns the sun, and the answer with it', async () => {
+test('sun.light: turning the north turns the sun, and the answer with it', needs, async () => {
   const base = await speak(placed());
   const turned = await speak(placed((s) => { s.site.north_deg = 180; }));
   assert.notEqual(noteOf(turned, 'PL.A').figures.along.hours, noteOf(base, 'PL.A').figures.along.hours);
@@ -171,7 +177,7 @@ test('sun.light: turning the north turns the sun, and the answer with it', async
   assert.ok(noteOf(quarter, 'PL.A').rests_on.some((f) => f.id === 'site.north_deg' && f.value === 90), 'the north it rests on is cited');
 });
 
-test('sun.light: a plant whose profile accepts only partial shade, in full sun, is unknown: the library does not act on too much sun', async () => {
+test('sun.light: a plant whose profile accepts only partial shade, in full sun, is unknown: the library does not act on too much sun', needs, async () => {
   const out = await speak(placed((s) => { s.plants.find((p) => p.id === 'PL.A').taxon = 'hydrangea-anomala-subsp-petiolaris'; }));
   const n = noteOf(out, 'PL.A');
   assert.equal(ruled('hydrangea-anomala-subsp-petiolaris', n.figures.along.hours), 'unknown');
@@ -179,12 +185,12 @@ test('sun.light: a plant whose profile accepts only partial shade, in full sun, 
   assert.match(n.text, /sunnier than its profile accepts/);
 });
 
-test('sun.light: with no phases, the note is marked with none', async () => {
+test('sun.light: with no phases, the note is marked with none', needs, async () => {
   const out = await speak(placed((s) => { s.phases = []; }));
   assert.equal(noteOf(out, 'PL.A').phase, undefined);
 });
 
-test('sun.light: the copy of the library\'s rule agrees with the library\'s own report (sim/light-report.ts) on made-up cases', async () => {
+test('sun.light: the copy of the library\'s rule agrees with the library\'s own report (sim/light-report.ts) on made-up cases', needs, async () => {
   // lightReport reads a run only through sim.light and sim.plants: a run is stood in for by one that has each plant's
   // midsummer hours made up, so that the report's own rule is asked, not a copy of it
   const { lightReport } = await import(pathToFileURL(join(core, 'sim/light-report.ts')).href);
@@ -249,4 +255,22 @@ test('sun.light: no number about plants is written in the voice; every numeric l
   const allowed = new Set(['0', '1', '2', '3', '10', '100', '360', '1000', '0.1', '1e-3', '1e-9']);
   const stray = [...found].filter((x) => !allowed.has(x));
   assert.deepEqual(stray, [], `numeric literals in sun.mjs: ${[...found].join(', ')}`);
+});
+
+test("sun.light: without the library's packages installed, the voice says so in words, about the structure, and exits clean", () => {
+  // a copy of the library's own files with no node_modules beside them: what a checkout looks like before npm install
+  const copy = mkdtempSync(join(tmpdir(), 'horti-uninstalled-'));
+  made.push(copy);
+  mkdirSync(join(copy, 'packages', 'core'), { recursive: true });
+  cpSync(join(core), join(copy, 'packages', 'core', 'src'), { recursive: true });
+  cpSync(join(horti, 'packages', 'core', 'package.json'), join(copy, 'packages', 'core', 'package.json'));
+  cpSync(join(horti, 'package.json'), join(copy, 'package.json'));
+  cpSync(join(horti, 'species'), join(copy, 'species'), { recursive: true });
+  const r = spawnSync(process.execPath, [voice, placed()], { encoding: 'utf8', env: { ...process.env, HORTI_DIR: copy } });
+  assert.equal(r.status, 0, r.stderr);
+  const out = JSON.parse(r.stdout);
+  const n = out.notes.find((x) => x.check === LIGHT);
+  assert.equal(n.says, 'unknown');
+  assert.equal(n.text, 'The plant library is not installed (run npm install in Horti-code-ture), so nothing is said about light.');
+  assert.match(out.checks[0].book, /not installed/);
 });

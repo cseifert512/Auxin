@@ -92,7 +92,9 @@ export async function openLight(dir = process.env.HORTI_DIR ?? resolve(here, '..
     const { SUN_CLASS } = await load('vocab.ts');
     return { dir, ...exposure, LIGHT_MODEL, ...tolerance, MID_MONTH_DOY, Polyline, SUN_CLASS };
   } catch (error) {
-    return { dir, missing: `The plant library's light model at ${core} would not load (${error.message.split('\n')[0]}). Run npm install in Horti-code-ture.` };
+    // a package the library needs is not there: Horti-code-ture's npm install has not been run. Said in words, not as a stack
+    const notInstalled = error.code === 'ERR_MODULE_NOT_FOUND' && /Cannot find package/.test(error.message);
+    return { dir, notInstalled, missing: `The plant library's light model at ${core} would not load (${error.message.split('\n')[0]}). Run npm install in Horti-code-ture.` };
   }
 }
 
@@ -281,8 +283,8 @@ export async function speak(folder, { light = null, library = null, every = READ
   light ??= await openLight();
   if (light.missing) {
     counts.unknown = plants.length;
-    notes.push({ check: LIGHT, about: plants.map((p) => p.id), says: 'unknown', text: 'The plant library\'s light model could not be opened, so nothing is said about light.', more: [light.missing], figures: {}, rests_on: [], moves: [{ words: 'Run npm install in Horti-code-ture.' }] });
-    return done('the light model of the plant library (could not be opened)');
+    notes.push({ check: LIGHT, about: plants.map((p) => p.id), says: 'unknown', text: light.notInstalled ? 'The plant library is not installed (run npm install in Horti-code-ture), so nothing is said about light.' : 'The plant library\'s light model could not be opened, so nothing is said about light.', more: [light.missing], figures: {}, rests_on: [], moves: [{ words: 'Run npm install in Horti-code-ture.' }] });
+    return done(light.notInstalled ? 'the light model of the plant library (not installed: run npm install in Horti-code-ture)' : 'the light model of the plant library (could not be opened)');
   }
   library ??= await openLibrary(light.dir);
   const M = light.LIGHT_MODEL;
