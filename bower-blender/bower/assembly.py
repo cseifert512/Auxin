@@ -349,8 +349,10 @@ def _case_words(st: dict, case: str, n: int, steps_total: int, most_mm) -> str:
     return said
 
 
-def _bound_words(b: dict) -> str:
+def _bound_words(b: dict, as_stated: bool = False) -> str:
     f, p = b["fixed"], b["pinned"]
+    if as_stated:  # every foot stated: the two cases are one
+        return f"stands, moves {_mm(f['moves_mm'])}, on the feet as stated" if f["stands"] else "falls, on the feet as stated"
     if f["stands"] and p["stands"]:
         return f"stands, moves {_mm(f['moves_mm'])} if the feet hold stiff, {_mm(p['moves_mm'])} on feet that only pin"
     if f["stands"]:
@@ -358,16 +360,30 @@ def _bound_words(b: dict) -> str:
     return "falls even if the feet hold stiff"
 
 
-def step_words(n: int, st: dict, most_mm, steps_total: int = 0) -> str:
+HOLDS_WORDS = {"fixed": "stiff", "pinned": "pin"}
+
+
+def step_words(n: int, st: dict, most_mm, steps_total: int = 0, stated: dict | None = None) -> str:
+    """One step in words. `stated` is how each foot holds, by line (from `stated_feet`), where every foot of the structure states it:
+    the two cases are then one, and the step says the one that is stated."""
     who = _names(st["pieces"]) + (f" as one lift (joined in the shop: {_names(st['shop'])})" if len(st["pieces"]) > 1 and st.get("shop") else "")
     when = f" in year {st['year']}" if st.get("year") is not None else ""
     if st["taken_away"]:
-        trees = _bound_words(st["trees"]) if st.get("trees") else f"not asked: {st.get('trees_why')}"
-        return f"{n}. {who} taken away{when}: timber alone {_bound_words(st['cases'])}; with the trees at their most, {trees}."
+        trees = _bound_words(st["trees"], stated is not None) if st.get("trees") else f"not asked: {st.get('trees_why')}"
+        return f"{n}. {who} taken away{when}: timber alone {_bound_words(st['cases'], stated is not None)}; with the trees at their most, {trees}."
     bears = []
     if st.get("feet"):
-        bears.append("on its foot" if len(st["pieces"]) == 1 else f"on the feet of {_names(st['feet'])}")
+        footed = st["feet"] if isinstance(st["feet"], list) else st["pieces"]
+        holds = sorted({HOLDS_WORDS[stated[x]] for x in footed if x in stated}, key=lambda w: w != "stiff") if stated is not None else []
+        how = f", stated {' and '.join(holds)}" if holds else ""
+        bears.append(f"on its foot{how}" if len(st["pieces"]) == 1 else f"on the feet of {_names(footed)}{how}")
     bears += [f"{JOINED.get(j['what'], 'joined to')} {j['with']} ({j['meeting']})" for j in st["joins_made"]]
+    if stated is not None:
+        c = st["cases"]["fixed"]
+        said = f"stands ({'alone, ' if n == 1 else ''}moves {_mm(c['moves_mm'])}" + (f", more than the book's {most_mm:g} mm" if most_mm is not None and c["moves_mm"] > most_mm else "") + ")" if c["stands"] else "falls"
+        if c.get("propped"):
+            said += ": prop it " + (f"until step {c['prop_until']}" if c["prop_until"] else "to the end")
+        return f"{n}. {who}{when} {', '.join(bears)}: {said}."
     return f"{n}. {who}{when} {', '.join(bears)}: {_case_words(st, 'fixed', n, steps_total, most_mm)}; {_case_words(st, 'pinned', n, steps_total, most_mm)}."
 
 
@@ -394,15 +410,17 @@ def check(s: Structure, book: Book | None, folder=None, *, most_mm, plants=None)
     found = order(s, book, most_mm, plants)
     rests = [book.get(f) for f in S.FIGURES if f in book] + ([book.get(S.PUSH_FIGURE)] if S.PUSH_FIGURE in book else []) + ([book.get(PROP_FIGURE)] if PROP_FIGURE in book else [])
     total = len(found["steps"])
-    lines = [step_words(k + 1, st, most_mm, total) for k, st in enumerate(found["steps"])]
     n_feet, n_stated = found["feet"], found["feet_stated"]
+    all_stated = {line: holds for (line, _), holds in stated_feet(s).items()} if n_feet and n_stated == n_feet else None
+    lines = [step_words(k + 1, st, most_mm, total, all_stated) for k, st in enumerate(found["steps"])]
     head = (("Its one foot does not state how it holds, so it is tried stiff and as a pin." if n_feet == 1 else f"Of the {n_feet} feet, none states how it holds, so each is tried stiff and as a pin.") if not n_stated else
-            ("Its one foot states how it holds, and is held so in both cases." if n_feet == 1 else f"All {n_feet} feet state how they hold, and each is held so in both cases.") if n_stated == n_feet else
+            ("Its one foot states how it holds, and is held as stated." if n_feet == 1 else f"All {n_feet} feet state how they hold, and each is held as stated.") if n_stated == n_feet else
             f"Of the {n_feet} feet, {n_stated} state{'s' if n_stated == 1 else ''} how {'it holds and is' if n_stated == 1 else 'they hold and are'} held so in both cases; the rest are tried stiff and as pins.")
     tail = []
     if most_mm is None:
         tail.append("The book has no figure for how far a part-built piece may move, so every piece that leans is listed with how far, and only a fall calls for a prop.")
-    tail.append("Every step is solved twice, with every joint stiff: feet holding stiff, and feet that only pin. A prop holds a piece's two ends as pins.")
+    tail.append("Every foot states how it holds, so each step is said once, on the feet as stated, with every joint stiff. A prop holds a piece's two ends as pins." if all_stated is not None else
+                "Every step is solved twice, with every joint stiff: feet holding stiff, and feet that only pin. A prop holds a piece's two ends as pins.")
     tail.append("The order is chosen to need the fewest props with pinned feet, step by step, ties broken by the fixed order (most to bear on, then a module's first copy, then by name).")
     if any(st["taken_away"] for st in found["steps"]):
         tail.append("A piece taken away is asked in that year's two bounds, as standing.living asks them, with no prop standing.")
@@ -437,7 +455,8 @@ def check(s: Structure, book: Book | None, folder=None, *, most_mm, plants=None)
         more = f" and {len(items) - 4} more" if len(items) > 4 else ""
         return f"{lead} {len(items)} {'does' if len(items) == 1 else 'do'}: {', '.join(said)}{more}"
 
-    text = f"{total} step{'s' if total != 1 else ''}; " + case_said("fixed", "with feet holding stiff") + "; " + case_said("pinned", "on pins") + "."
+    text = (f"{total} step{'s' if total != 1 else ''}; " + case_said("fixed", "on the feet as stated") + "." if all_stated is not None else
+            f"{total} step{'s' if total != 1 else ''}; " + case_said("fixed", "with feet holding stiff") + "; " + case_said("pinned", "on pins") + ".")
     gone_falls = [st for st in found["steps"] if st["taken_away"] and not st["cases"]["fixed"]["stands"]]
     if gone_falls:
         text = text[:-1] + f"; taking {_names([st['pieces'][0] for st in gone_falls])} away, what is left falls even on stiff feet."

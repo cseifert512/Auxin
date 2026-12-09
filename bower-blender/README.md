@@ -827,8 +827,7 @@ holds, unless stated). A hole then has its diameter, depth and direction; a bolt
 meeting's holes are laid out and held to the catalogue's edge distance, a no where they do
 not fit; the schedule counts hardware by id; an id the catalogue does not hold is said so
 and never guessed. A stretch bound in the shop is scheduled as shop work with its glued
-area. Known fault: where a timber's end is bolted to another's side the holes are laid
-out past the end, and the verdict says no; being mended.
+area.
 
 The moves that name hardware: `join ... --with=<bolt id> --count=<n>`, `string`, `span`
 or `restring ... --fixing=<id>`, `foot ... --shoe=<id>`; `details <folder>` lists what the
@@ -841,6 +840,25 @@ as `foot --holds` does for a foot: the standing check reads it, and where it is 
 stated goes on answering both ways. Stating it is a promise that a detail and an engineer
 must keep, not a finding. `--why="<words>"` on join, foot, string, span and restring keeps
 the reason for a choice with the thing, and `parts` shows it.
+
+**Could a maker make it? asked at the table.** The schedule's verdict had been a separate
+output, so the table could say "Nothing says no" of a design the schedule called "Not fit
+to send". `making.send` ("Could a maker make each piece from what is stated?") is now a
+check like any other: a no for each thing that does not fit, an unknown for each thing not
+stated, about the meeting, cable or foot it is of, with the move that mends or states it.
+What it holds a design to:
+- Bolt holes are laid out inside the stretch where the two timbers truly face each other,
+  seen along the bolt, each held to the catalogue's edge and end distances in both
+  timbers. Where the stretch cannot take the count asked it says what it can take and what
+  would ("the two face each other over 9 mm: room for 0 M12, not 2; a facing stretch of
+  192 mm would fit"). A branch that only butts a post by its end has no such stretch.
+- Features on one piece are held clear of each other and of its ends: a hole inside a
+  notch, or nearer than four diameters (this tool's own figure) to a notch, another hole
+  or an end, is a no naming both and how far to move one. A cable strung from the very end
+  of a timber puts its fixing's hole at the end, and is offered the `restring` that moves
+  it in.
+- A span's hole has its axis, the face it enters by and its angle from square, from the
+  span's own direction.
 
 **One piece, as a machine is told to make it.** `python -m bower.sketch <folder>
 --piece=<id>` draws the piece alone from the pieces output and nothing else: its solid,

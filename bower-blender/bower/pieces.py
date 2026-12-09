@@ -80,8 +80,9 @@ DETAIL_KINDS = {"bolts": ("hole_mm", "washer_mm"), "fixings": ("what", "hole_mm"
 def read_details(path) -> dict:
     """The catalogue of hardware a design may name: {"name", "bolts": {id: entry}, "fixings": {...}, "shoes": {...}}. Refused, with every fault named, where an entry lacks what it must say.
 
-    bolts    hole_mm, washer_mm, and edge_mm (the least distance from a hole's centre to an edge or
-             end of the timber) where the source gives one
+    bolts    hole_mm, washer_mm, and edge_mm (the least distance from a hole's centre to a side of
+             the timber) where the source gives one; end_mm (to an end of the timber: edge_mm where not
+             given) and spacing_mm (between two bolts' centres: twice edge_mm where not given)
     fixings  what it is, hole_mm, through (true) or blind (false, with depth_mm)
     shoes    what it is, holds (stiff or pin), holes: [{"hole_mm", "count", "through"}]
     Each entry carries its status and source, as every figure in a book does.
@@ -574,19 +575,68 @@ def bolt_holes(s: Structure, meeting: dict, details: dict | None) -> dict:
     sa, sb = la.path.station_at(at_a), lb.path.station_at(at_b)
     pa, pb, ta, tb = (np.asarray(x, dtype=float) for x in (sa.point, sb.point, sa.tangent, sb.tangent))
     crossing = np.linalg.norm(np.cross(ta, tb)) >= math.sin(math.radians(M.RUNNING_DEG))
+    edge = bolt.get("edge_mm")
     if crossing:
         axis = _unit(np.cross(ta, tb))
         if float(np.dot(pb - pa, axis)) < 0:
             axis = -axis
         c0 = _closest_mid(pa, ta, pb, tb)
-        ta_, tb_ = _unit(ta - np.dot(ta, axis) * axis), _unit(tb - np.dot(tb, axis) * axis)
-        na, nb = np.cross(axis, ta_), np.cross(axis, tb_)
-        ha, hb = _extent(sa, (la.width, la.depth), na), _extent(sb, (lb.width, lb.depth), nb)
-        diags = [_unit(ta_ + tb_), _unit(ta_ - tb_)]
-        reach = [min(ha / max(1e-9, abs(float(np.dot(d, na)))), hb / max(1e-9, abs(float(np.dot(d, nb))))) for d in diags]
-        k = int(np.argmax(reach))
-        row, half = diags[k], reach[k]
-        sides = [(na, ha), (nb, hb)]
+        out["axis"] = axis
+        if edge is None:
+            out["fits"] = None
+            out["points"] = [c0]
+            return out
+        at_end = [x for x, (line, at) in enumerate(((la, at_a), (lb, at_b))) if min(at, line.path.length - at) <= END_MEETING_M]
+        face = _facing(la, lb, at_a, at_b, axis, c0)
+        end_line = (la, lb)[at_end[0]] if at_end else None
+        if end_line is not None:  # measured along the timber that ends here, from its end
+            k = at_end[0]
+            from_end = face["s"][k] if (at_a, at_b)[k] <= end_line.path.length / 2.0 else end_line.path.length - face["s"][k]
+        else:
+            k, from_end = None, None
+        inside = face["inside"]
+        out["face_m"] = float(from_end[inside].max() - from_end[inside].min()) if (end_line is not None and inside.any()) else (_spread(face["q"][inside]) if inside.any() else 0.0)
+        out["end_line"] = None if end_line is None else end_line.id
+
+        def pick(b_: dict, n: int) -> tuple[list, float]:
+            e_, en_, sp_ = b_["edge_mm"] / 1000.0, b_.get("end_mm", b_["edge_mm"]) / 1000.0, b_.get("spacing_mm", 2.0 * b_["edge_mm"]) / 1000.0
+            ok = inside & (face["side"] >= e_ - 1e-9) & (face["end"] >= en_ - 1e-9)
+            idx = np.flatnonzero(ok)
+            if not len(idx):
+                return [], 0.0
+            if from_end is not None:  # an end meeting: from the end inward, each as near the middle of the stretch across as it can be
+                order = idx[np.lexsort((-face["side"][idx], np.round(from_end[idx] / FACE_STEP_M)))]
+            else:  # a crossing in the run of both: from the middle of the patch outward
+                mid = face["q"][idx].mean(axis=0)
+                order = idx[np.argsort(np.linalg.norm(face["q"][idx] - mid, axis=1) - 1e-3 * face["side"][idx])]
+            chosen = []
+            if from_end is None and n > 1:  # in the run of both: first try a row through the middle of the room, along its longest way, evenly spaced
+                q_ok = face["q"][idx]
+                mid = q_ok.mean(axis=0)
+                _, _, vt = np.linalg.svd(q_ok - mid, full_matrices=False)
+                row = [mid + vt[0] * (sp_ + 2.0 * FACE_STEP_M) * (j - (n - 1) / 2.0) for j in range(n)]  # a grid step over the spacing each side, so the nearest looks keep it
+                near = [int(idx[np.argmin(np.linalg.norm(q_ok - x, axis=1))]) for x in row]
+                if all(np.linalg.norm(face["q"][i] - x) <= FACE_STEP_M for i, x in zip(near, row)) and all(np.linalg.norm(face["q"][i] - face["q"][j]) >= sp_ - 1e-9 for i in near for j in near if i != j):
+                    chosen = near
+            for i in ([] if chosen else order):
+                q = face["q"][i]
+                if all(np.linalg.norm(q - face["q"][j]) >= sp_ - 1e-9 for j in chosen):
+                    chosen.append(i)
+                    if len(chosen) == n:
+                        break
+            least = min([float(min(face["side"][i], face["end"][i])) for i in chosen] + ([min(np.linalg.norm(face["q"][i] - face["q"][j]) for i in chosen for j in chosen if i != j) / 2.0] if len(chosen) > 1 else []))
+            return [face["q"][i] for i in chosen], least
+
+        pts, least = pick(bolt, count)
+        out["points"], out["edge_mm"] = pts, round(least * 1000.0, 1)
+        out["room"] = len(pts)
+        out["fits"] = len(pts) == count
+        if not out["fits"]:
+            smaller = sorted((b_ for b_ in details["bolts"].values() if b_.get("edge_mm") is not None and b_["hole_mm"] < bolt["hole_mm"] and len(pick(b_, count)[0]) == count), key=lambda b_: -b_["hole_mm"])
+            sp = bolt.get("spacing_mm", 2.0 * edge)
+            need = (bolt.get("end_mm", edge) if end_line is not None else edge) + (count - 1) * sp + edge
+            out["would"] = {"count": len(pts) or None, "bolt": smaller[0]["id"] if smaller else None, "face_mm": round(need, 0)}
+        return out
     else:
         d = pb - pa
         axis = d - np.dot(d, ta) * ta
@@ -620,13 +670,153 @@ def bolt_holes(s: Structure, meeting: dict, details: dict | None) -> dict:
 
     pts, least = lay(count)
     out["points"], out["edge_mm"] = pts, round(least * 1000.0, 1)
-    edge = bolt.get("edge_mm")
     out["fits"] = None if edge is None else least * 1000.0 >= edge - 1e-6
     if out["fits"] is False:
         fewer = next((n for n in range(count - 1, 0, -1) if lay(n)[1] * 1000.0 >= edge - 1e-6), None)
         smaller = sorted((b for b in details["bolts"].values() if b.get("edge_mm") is not None and b["edge_mm"] <= least * 1000.0 and b["hole_mm"] < bolt["hole_mm"]), key=lambda b: -b["hole_mm"])
         out["would"] = {"count": fewer, "bolt": smaller[0]["id"] if smaller else None}
     return out
+
+
+FIXING_EDGE_D = 4.0  # a fixing's hole whose catalogue entry gives no edge distance is kept this many diameters from an edge, an end or another hole: this tool's own figure
+
+
+def _keeps(f: dict, details: dict | None) -> dict | None:
+    """How far a hole asks to be kept from a side or notch ("edge"), an end ("end") and another hole ("spacing"), m; None for a hole with no place on the piece."""
+    if f["kind"] != "hole" or f.get("centre_mm") is None:
+        return None
+    if f["through"] == "a bolt":
+        b = ((details or {}).get("bolts") or {}).get(f.get("bolt")) or {}
+        if b.get("edge_mm") is None:
+            return None
+        return {"edge": b["edge_mm"] / 1000.0, "end": b.get("end_mm", b["edge_mm"]) / 1000.0, "spacing": b.get("spacing_mm", 2.0 * b["edge_mm"]) / 1000.0, "why": f"the catalogue's {b['id']}"}
+    entry = ((details or {}).get("fixings") or {}).get(f.get("fixing")) or {}
+    if entry.get("edge_mm") is not None:
+        e = entry["edge_mm"] / 1000.0
+        return {"edge": e, "end": entry.get("end_mm", entry["edge_mm"]) / 1000.0, "spacing": entry.get("spacing_mm", 2.0 * entry["edge_mm"]) / 1000.0, "why": f"the catalogue's {entry['id']}"}
+    if f.get("diameter_mm") is None:  # its size not stated: only a place inside another feature is in the way
+        return {"edge": 0.0, "end": 0.0, "spacing": 0.0, "why": "its size not stated, so only being inside counts"}
+    e = FIXING_EDGE_D * f["diameter_mm"] / 1000.0
+    return {"edge": e, "end": e, "spacing": e, "why": f"{FIXING_EDGE_D:g} diameters, this tool's own figure"}
+
+
+def clashes(lid: str, length: float, feats: list, details: dict | None) -> list:
+    """Features of one piece that are in each other's way, or too near its ends: a hole inside or within its edge distance of a notch,
+    within its spacing of another hole or its end distance of an end; two notches overlapping. Each a no, naming both and how far to move one."""
+    out = []
+
+    def name(f):
+        return f"the {f['kind']} for {f['for']} at {f['at_m']:.3f} m"
+
+    def say(a, b_words, gap, need, b_for=None, end=False, b_at=None):
+        move = need - gap
+        away = (1.0 if a["at_m"] < length / 2.0 else -1.0) if end else (1.0 if b_at is None or a["at_m"] >= b_at else -1.0)
+        out.append({"for": a["for"], "with": b_for, "says": "no", "clash": True, "move_mm": round(move * 1000.0, 0), "piece": lid, "at_m": a["at_m"], "away": away,
+                    "text": f"{lid}: {name(a)} " + (f"is inside {b_words}" if gap < 0 else f"is {gap * 1000.0:.0f} mm from {b_words}") + f", where {need * 1000.0:.0f} mm is asked ({keeps[id(a)]['why']}): "
+                    + (f"move it {move * 1000.0:.0f} mm in from the end" if end else f"move one {move * 1000.0:.0f} mm along {lid}")})
+
+    notches = [(f, f["at_m"] - f["length_mm"] / 2000.0, f["at_m"] + f["length_mm"] / 2000.0) for f in feats if f["kind"] == "notch"]
+    holes = [f for f in feats if _keeps(f, details) is not None]
+    keeps = {id(f): _keeps(f, details) for f in holes}
+    for i, h in enumerate(holes):
+        k = keeps[id(h)]
+        for f, a, b in notches:
+            if f["for"] == h["for"]:
+                continue
+            gap = (a - h["at_m"]) if h["at_m"] < a else (h["at_m"] - b) if h["at_m"] > b else -min(h["at_m"] - a, b - h["at_m"])
+            if gap < k["edge"] - 1e-6:
+                say(h, f"{name(f)} ({a:.3f} to {b:.3f} m)", gap, k["edge"], f["for"], b_at=f["at_m"])
+        for h2 in holes[i + 1:]:
+            if h2["for"] == h["for"]:
+                continue
+            need = max(k["spacing"], keeps[id(h2)]["spacing"])
+            gap = abs(h2["at_m"] - h["at_m"])
+            if gap < need - 1e-6:
+                say(h, name(h2), gap, need, h2["for"], b_at=h2["at_m"])
+        to_end = max(0.0, min(h["at_m"], length - h["at_m"]))  # at_m is rounded to 0.1 mm
+        if to_end < k["end"] - 1e-6:
+            say(h, "its start" if h["at_m"] < length / 2.0 else "its end", to_end, k["end"], end=True)
+    for i, (f, a, b) in enumerate(notches):
+        for g, a2, b2 in notches[i + 1:]:
+            over = min(b, b2) - max(a, a2)
+            if over > 1e-6:
+                out.append({"for": f["for"], "with": g["for"], "says": "no", "clash": True, "move_mm": round(over * 1000.0, 0), "piece": lid, "at_m": f["at_m"], "away": -1.0,
+                            "text": f"{lid}: {name(f)} ({a:.3f} to {b:.3f} m) and {name(g)} ({a2:.3f} to {b2:.3f} m) overlap by {over * 1000.0:.0f} mm: move one {over * 1000.0:.0f} mm along {lid}"})
+    return out
+
+
+def _span_leaves(s: Structure, cable: dict, k: int):
+    """The direction a span leaves its end k by: toward its next point, or toward its other end where it has no points."""
+    pts = cable.get("points_m")
+    if isinstance(pts, list) and len(pts) >= 2:
+        a, b = (pts[0], pts[1]) if k == 0 else (pts[-1], pts[-2])
+        return np.asarray(b, dtype=float) - np.asarray(a, dtype=float)
+    ends = cable.get("ends") or []
+    if len(ends) != 2:
+        return None
+    lines = {m.id: m for m in s.lines}
+    try:
+        here, there = (np.asarray(lines[e["line"]].path.station_at(float(e["at_m"])).point, dtype=float) if isinstance(e, dict) and e.get("line") in lines else np.asarray(e, dtype=float) for e in (ends[k], ends[1 - k]))
+    except (KeyError, TypeError, ValueError):
+        return None
+    return there - here
+
+
+END_MEETING_M = 0.01  # a meeting this near a timber's end is that timber's end meeting the other
+FACE_STEP_M = 0.002  # where two crossing timbers face each other, seen along a bolt, is looked at on a grid this fine
+FACE_REACH_M = 0.5  # and over this much of each timber either side of the meeting
+
+
+def _spread(q: np.ndarray) -> float:
+    if len(q) < 2:
+        return 0.0
+    c = q - q.mean(axis=0)
+    _, _, vt = np.linalg.svd(c, full_matrices=False)
+    t = c @ vt[0]
+    return float(t.max() - t.min())
+
+
+def _facing(la, lb, at_a, at_b, axis, c0) -> dict:
+    """Where two timbers face each other seen along `axis`: a grid of points in the plane through c0 square to it, each with how far it is
+    inside both timbers' sides ("side", least of the two), from either's ends ("end", least), along each ("s": [along a, along b]) and whether it is in both ("inside")."""
+    axis = np.asarray(axis, dtype=float)
+    u1 = _unit(np.cross(axis, [1.0, 0.0, 0.0] if abs(axis[0]) < 0.9 else [0.0, 1.0, 0.0]))
+    u2 = np.cross(axis, u1)
+    bands = []
+    for line, at in ((la, at_a), (lb, at_b)):
+        lo, hi = max(0.0, at - FACE_REACH_M), min(line.path.length, at + FACE_REACH_M)
+        ss = np.linspace(lo, hi, max(2, int(math.ceil((hi - lo) / FACE_STEP_M)) + 1))
+        sts = [line.path.station_at(float(x)) for x in ss]
+        P = np.array([st.point for st in sts]) - c0
+        P2 = np.stack([P @ u1, P @ u2], axis=1)
+        T = np.array([st.tangent for st in sts])
+        T2 = np.stack([T @ u1, T @ u2], axis=1)
+        T2 = T2 / np.maximum(1e-12, np.linalg.norm(T2, axis=1))[:, None]
+        N2 = np.stack([-T2[:, 1], T2[:, 0]], axis=1)
+        h = np.array([_extent(st, (line.width, line.depth), _unit(n_[0] * u1 + n_[1] * u2)) for st, n_ in zip(sts, N2)])
+        bands.append((line, ss, P2, T2, N2, h))
+    boxes = [(b[2] - b[5].max()).min(axis=0) for b in bands], [(b[2] + b[5].max()).max(axis=0) for b in bands]
+    lo2, hi2 = np.maximum(*boxes[0]), np.minimum(*boxes[1])
+    if np.any(hi2 <= lo2):
+        return {"q": np.zeros((0, 3)), "side": np.zeros(0), "end": np.zeros(0), "s": [np.zeros(0), np.zeros(0)], "inside": np.zeros(0, dtype=bool)}
+    g1, g2 = np.arange(lo2[0], hi2[0] + FACE_STEP_M, FACE_STEP_M), np.arange(lo2[1], hi2[1] + FACE_STEP_M, FACE_STEP_M)
+    G = np.stack(np.meshgrid(g1, g2, indexing="ij"), axis=-1).reshape(-1, 2)
+    side, end, s_, inside = np.full(len(G), np.inf), np.full(len(G), np.inf), [], np.ones(len(G), dtype=bool)
+    for line, ss, P2, T2, N2, h in bands:
+        k = np.empty(len(G), dtype=int)
+        for i0 in range(0, len(G), 4096):  # the nearest station, in pieces to spare memory
+            d2 = ((G[i0:i0 + 4096, None, :] - P2[None, :, :]) ** 2).sum(axis=2)
+            k[i0:i0 + 4096] = d2.argmin(axis=1)
+        d = G - P2[k]
+        across = np.abs((d * N2[k]).sum(axis=1))
+        along = ss[k] + (d * T2[k]).sum(axis=1)
+        m_side = h[k] - across
+        m_end = np.minimum(along, line.path.length - along)
+        side, end = np.minimum(side, m_side), np.minimum(end, m_end)
+        inside &= (m_side >= 0.0) & (m_end >= 0.0)
+        s_.append(along)
+    q = c0 + G[:, :1] * u1 + G[:, 1:] * u2
+    return {"q": q, "side": side, "end": end, "s": s_, "inside": inside}
 
 
 def _hardware_words(what: str, entry: dict) -> str:
@@ -684,7 +874,13 @@ def machine_features(s: Structure, line, origin=None, rot=None, details: dict | 
                               "diameter_mm": bolt["hole_mm"], "depth_mm": round(through * 1000.0, 1), "goes_through": True, "washer_mm": bolt["washer_mm"],
                               "centre_mm": _in_frame(origin, rot, p=centre), "axis": _in_frame(origin, rot, v=axis), "edge_mm": holes["edge_mm"], "edge_least_mm": holes["edge_least_mm"],
                               "stated": [f"bolt {bolt['id']}, {len(holes['points'])} of them"], "not_stated": [] if bolt.get("edge_mm") is not None else ["the least edge distance (the catalogue's bolt gives none)"]})
-            if holes["fits"] is False:
+            if holes["fits"] is False and "room" in holes:
+                would = holes["would"]
+                face_mm = holes["face_m"] * 1000.0
+                where = (f"the two face each other over {face_mm:.0f} mm" + (f" of {holes['end_line']} from its end" if holes["end_line"] else "")) if face_mm > 0 else "the two do not face each other at all, seen along the bolt"
+                cures = ([f"{would['count']} {bolt['id']}"] if would["count"] else []) + [f"a facing stretch of {would['face_mm']:.0f} mm (a longer overlap)"] + ([f"{st['count']} {would['bolt']}"] if would["bolt"] else [])
+                faults.append({"for": st["id"], "says": "no", "text": f"{st['id']}: {where}: room for {holes['room']} {bolt['id']} at the catalogue's distances, not {st['count']}; would fit: " + ", or ".join(cures), "would": would})
+            elif holes["fits"] is False:
                 would = holes["would"]
                 cure = " or ".join(x for x in ([f"{would['count']} bolt{'s' if would['count'] != 1 else ''}"] if would and would["count"] else []) + ([f"bolt {would['bolt']}"] if would and would["bolt"] else [])) or "a wider meeting"
                 faults.append({"for": st["id"], "says": "no", "text": f"{st['id']}: {st['count']} bolt{'s' if st['count'] != 1 else ''} {bolt['id']} keep{'' if st['count'] != 1 else 's'} only {holes['edge_mm']:.0f} mm from an edge, end or each other, where the catalogue asks {bolt['edge_mm']:g} mm: {cure} would fit", "would": would})
@@ -696,23 +892,35 @@ def machine_features(s: Structure, line, origin=None, rot=None, details: dict | 
             not_here.append(f"{st['id']}: a {st['what']} joint with {other[0]}: what to cut for it is not stated")
     fixings = (details or {}).get("fixings", {})
 
-    def fixing_hole(cable: dict, at: float, side, through_what: str) -> None:
+    def fixing_hole(cable: dict, at: float, side, through_what: str, leaves=None) -> None:
         st_ = filed.path.station_at(at)
         entry = fixings.get(cable.get("fixing")) if cable.get("fixing") else None
         axis = face_point = None
-        if side in structure.SIDES:
+        square_deg = chord = None
+        if side not in structure.SIDES and leaves is not None:  # a span: the hole runs along the span where it leaves, entering by the face it leaves from
+            out = _unit(leaves)
+            faces = {"width+": np.asarray(st_.width_axis), "width-": -np.asarray(st_.width_axis), "depth+": np.asarray(st_.depth_axis), "depth-": -np.asarray(st_.depth_axis)}
+            side = max(faces, key=lambda f: float(np.dot(faces[f], out)))
+            square_deg = math.degrees(math.acos(max(-1.0, min(1.0, float(np.dot(faces[side], out))))))
+            hw, hd = line.width / 2.0, line.depth / 2.0
+            chord = min(hw / max(1e-9, abs(float(np.dot(out, st_.width_axis)))), hd / max(1e-9, abs(float(np.dot(out, st_.depth_axis)))))  # from the middle to where the line leaves the section
+            face_point = np.asarray(st_.point) + out * chord
+            axis = -out
+        elif side in structure.SIDES:
             which, sign = structure.SIDES[side]
             out = np.asarray(tuple(sign * x for x in (st_.depth_axis if which == "depth" else st_.width_axis)), dtype=float)
             face_point = np.asarray(st_.point) + out * _extent(st_, size, out)
             axis = -out  # into the piece from its face
-        f = {"kind": "hole", "for": cable["id"], "at_m": round(at, 4), "through": through_what, "face": side if side in structure.SIDES else None,
+        f = {"kind": "hole", "for": cable["id"], "at_m": round(at, 4), "through": through_what, "face": side if side in structure.SIDES else None, "from_square_deg": None if square_deg is None else round(square_deg, 1),
              "centre_mm": _in_frame(origin, rot, p=st_.point), "entry_mm": None if face_point is None else _in_frame(origin, rot, p=face_point), "axis": None if axis is None else _in_frame(origin, rot, v=axis),
-             "fixing": cable.get("fixing"), "diameter_mm": None, "depth_mm": None, "goes_through": None, "stated": ["where it is"] + (["the face it is on"] if axis is not None else []), "not_stated": []}
+             "fixing": cable.get("fixing"), "diameter_mm": None, "depth_mm": None, "goes_through": None,
+             "stated": ["where it is"] + (["the face it is on, from the span's own direction where it leaves"] if square_deg is not None else ["the face it is on"] if axis is not None else []), "not_stated": []}
         if axis is None:
             f["not_stated"].append("the face it is on")
         if entry is not None:
             f.update(diameter_mm=entry["hole_mm"], goes_through=bool(entry["through"]), what=entry["what"])
-            f["depth_mm"] = round(2.0 * _extent(st_, size, axis) * 1000.0, 1) if entry["through"] and axis is not None else (entry.get("depth_mm") if not entry["through"] else None)
+            through_m = 2.0 * (chord if chord is not None else _extent(st_, size, axis)) if axis is not None else None
+            f["depth_mm"] = round(through_m * 1000.0, 1) if entry["through"] and axis is not None else (entry.get("depth_mm") if not entry["through"] else None)
             f["stated"].append(f"fixing {entry['id']}")
             if entry["through"] and axis is None:
                 f["not_stated"].append("how deep it goes (it goes through, and the face is not stated)")
@@ -729,9 +937,9 @@ def machine_features(s: Structure, line, origin=None, rot=None, details: dict | 
             for at in (a, b):
                 fixing_hole(cable, at, cable.get("side"), "a cable's fixing")
         elif cable.get("kind") == "span":
-            for end in cable.get("ends") or []:
+            for k_end, end in enumerate(cable.get("ends") or []):
                 if isinstance(end, dict) and end.get("line") == lid and isinstance(end.get("at_m"), (int, float)):
-                    fixing_hole(cable, float(end["at_m"]), end.get("side"), "a span's end")
+                    fixing_hole(cable, float(end["at_m"]), end.get("side"), "a span's end", _span_leaves(s, cable, k_end))
     for f in feats:
         if f["kind"] == "hole" and f["through"] != "a bolt" and f["not_stated"]:
             not_here.append(f"{f['for']} at {f['at_m']:.2f} m: " + ", ".join(f["not_stated"]) + " not stated")
@@ -761,6 +969,7 @@ def machine_features(s: Structure, line, origin=None, rot=None, details: dict | 
                 if entry.get("holes"):
                     not_here.append(f"{foot.get('id')}: where shoe {entry['id']}'s holes fall on the piece is the shoe's own drawing, not held here")
     feats.sort(key=lambda f: (f["at_m"], f["kind"]))
+    faults += clashes(lid, length, feats, details)
     return {"schema": FEATURES_SCHEMA, "frame": "the piece's own: origin at its start, x along the chord, z the normal of its best plane; points in mm, directions as unit vectors", "features": feats, "not_here": not_here, "faults": faults}
 
 
@@ -779,7 +988,8 @@ def features_words(piece: dict) -> str:
         elif f["kind"] == "hole":
             size = "" if f.get("diameter_mm") is None else f", {f['diameter_mm']:g} mm" + (" through" if f.get("goes_through") else f" blind, {f['depth_mm']:g} mm deep" if f.get("depth_mm") is not None else "")
             which = f" {f['of'][0]} of {f['of'][1]}" if f.get("of") else (f" x{f['count']}" if f.get("count") else "")
-            out.append(f"  {f['at_m']:.3f} m: hole{which} for {f['through']} ({f['for']})" + (f" in its {f['face']} face" if f.get("face") else "") + size
+            out.append(f"  {f['at_m']:.3f} m: hole{which} for {f['through']} ({f['for']})" + (f" in its {f['face']} face" if f.get("face") else "")
+                       + (f", {f['from_square_deg']:.1f} degrees from square to it, along the span" if f.get("from_square_deg") is not None else "") + size
                        + (f"; not stated: {', '.join(f['not_stated'])}" if f.get("not_stated") else ""))
         elif f["kind"] == "end_cut":
             out.append(f"  its {f['end']}: cut {f['in_plane_deg']:+.1f} degrees in its plane and {f['out_of_plane_deg']:+.1f} out of it from square")

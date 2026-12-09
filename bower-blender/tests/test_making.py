@@ -657,17 +657,17 @@ def test_every_bolt_hole_rebuilt_in_space_is_one_line_through_both_timbers_and_t
                     entry = r @ (np.asarray(f["entry_mm"]) / 1000.0) + o
                     assert abs(float(np.dot(entry - np.asarray(st.point), -ax)) - pieces._extent(st, (line.width, line.depth), ax)) <= 0.0005
                     assert f["diameter_mm"] == (11 if f["fixing"] == "eye-10" else 5) and f["depth_mm"] == (50 if f["fixing"] == "screw-eye" else f["depth_mm"])
-        assert sorted({k[0] for k in holes}) == sorted(bolted) and len(holes) == 6
+        assert sorted({k[0] for k in holes}) == sorted(bolted) and len(holes) == 2 + 1 + 1  # three M12 have room for one in MT.7: only the bolts that fit are laid out
         for (mid, k), both in holes.items():
             (ca, aa, fa), (cb, ab, fb) = both.values()
             assert math.degrees(math.acos(min(1.0, abs(float(np.dot(aa, ab)))))) <= 1.0, (mid, k)
             off = (cb - ca) - float(np.dot(cb - ca, aa)) * aa
             assert float(np.linalg.norm(off)) <= 0.0005, (mid, k, float(np.linalg.norm(off)))  # one line through both timbers
             assert fa["edge_mm"] > 0
-        # three M12 in MT.7 do not keep the catalogue's edge distance: a no, with what would fit
+        # three M12 in MT.7 do not keep the catalogue's distances: a no, with what would fit
         sc = pieces.schedule(s, pieces.of(s, details=cat), folder, cat)
         said = pieces.schedule_words(sc)
-        assert sc["verdict"] == "not fit to send" and any(x.startswith("MT.7: 3 bolts M12 keep only") and "would fit" in x for x in sc["in_the_way"])
+        assert sc["verdict"] == "not fit to send" and any(re.match(r"MT\.7: the two face each other over \d+ mm: room for 1 M12 at the catalogue's distances, not 3; would fit: 1 M12, or a facing stretch of \d+ mm", x) for x in sc["in_the_way"]), sc["in_the_way"]
         assert {h["id"]: h["count"] for h in sc["hardware"]} == {"M12": 5, "M8": 1, "eye-10": 14, "screw-eye": 2, "pin-shoe": 1}
         assert "M12 bolt x 5" in said and sc["unknown"]["hardware the catalogue does not hold"] == ["P2.start.foot names shoe 'a shoe nobody has', which the catalogue does not hold"]
         p1 = next(p for p in pieces.of(s, details=cat) if p["id"] == "P1")
@@ -747,6 +747,174 @@ def test_a_stopped_housing_holds_the_other_timber_to_its_end():
     (f,) = [f for f in a_piece["making"]["features"]["features"] if f["kind"] == "notch"]
     assert not f["through"] and abs(abs(f["ends_at_mm"]) - 12.0) < 0.1 and abs(f["play_mm"]) < 0.01
     assert abs(f["slot_mm"] - 60.0) < 0.05 and sorted(round(x, 1) for x in f["stops_mm"]) == [18.0, 42.0], f  # from its end to A's near edge, and to the far one
+
+
+HEDGESCREEN = Path(__file__).resolve().parents[1] / "work" / "finish-1" / "hedgescreen"
+
+
+def a_hedgescreen_catalogue():
+    return a_catalogue(fixings=[{"id": x, "what": "an eye bolt", "hole_mm": 11, "through": True, "status": "guess", "source": MADE_UP} for x in ("eye-bolt-10", "eye-10")])
+
+
+def _hedgescreen_copy(tmp, change=None):
+    """A copy of the designer's finish-1 hedgescreen, its structure.json changed by `change(record)` where given, read back."""
+    import shutil
+
+    from bower import structure
+
+    folder = Path(tmp) / HEDGESCREEN.name
+    shutil.copytree(HEDGESCREEN, folder)
+    if change is not None:
+        record = json.loads((folder / "structure.json").read_text(encoding="utf-8"))
+        change(record)
+        (folder / "structure.json").write_text(json.dumps(record), encoding="utf-8")
+    return folder, structure.read(folder, sound=False)
+
+
+def _wide(name, start, end, width, depth):
+    third = tuple((y - x) / 3.0 for x, y in zip(start, end))
+    a = Anchor(start, tuple(p - t for p, t in zip(start, third)), tuple(p + t for p, t in zip(start, third)), (0.0, 0.0, 1.0))
+    b = Anchor(end, tuple(p - t for p, t in zip(end, third)), tuple(p + t for p, t in zip(end, third)), (0.0, 0.0, 1.0))
+    return Member(name, "primary", width, depth, BezierPath((a, b)), family="rib")
+
+
+def _branch_on_a_post(count):
+    """A 200 mm wide timber, and a 160 mm wide branch starting on top of it, face to face, leaving at 30 degrees, bolted with `count` M12."""
+    a = _wide("A", (0.0, 0.0, 0.0), (2.0, 0.0, 0.0), 0.2, 0.1)
+    b = _wide("B", (1.0, 0.0, 0.1), (1.0 + 1.5 * math.cos(math.radians(30)), 1.5 * math.sin(math.radians(30)), 0.1), 0.16, 0.1)
+    s = Structure("branch", [a, b])
+    s.meetings = [{"id": "MT.1", "what": "bolted", "with": "M12", "count": count, "joins": [{"line": "A", "at_m": 1.0}, {"line": "B", "at_m": 0.0}]}]
+    return s
+
+
+def test_a_branch_bolted_by_its_end_has_its_bolts_where_the_two_face_each_other_held_to_the_catalogue_in_both():
+    cat = a_catalogue(bolts=[{"id": "M12", "hole_mm": 13, "washer_mm": 36, "edge_mm": 30, "end_mm": 60, "spacing_mm": 50, "status": "guess", "source": MADE_UP},
+                             {"id": "M8", "hole_mm": 9, "washer_mm": 24, "edge_mm": 20, "end_mm": 40, "spacing_mm": 35, "status": "guess", "source": MADE_UP}])
+    s = _branch_on_a_post(2)
+    lines = {m.id: m for m in s.lines}
+    holes = pieces.bolt_holes(s, s.meetings[0], cat)
+    assert holes["fits"] and len(holes["points"]) == 2
+    for q in holes["points"]:
+        for line in lines.values():  # inside both, seen along the bolt, and held to the catalogue's distances
+            ss = np.linspace(0.0, line.path.length, 4001)
+            pts = np.array([line.path.station_at(float(x)).point for x in ss])
+            d = pts - q
+            d -= np.outer(d @ holes["axis"], holes["axis"])
+            k = int(np.argmin(np.linalg.norm(d, axis=1)))
+            st = line.path.station_at(float(ss[k]))
+            assert line.width / 2.0 - abs(float(np.dot(q - np.asarray(st.point), st.width_axis))) >= 0.030 - 1e-3
+            assert min(ss[k], line.path.length - ss[k]) >= 0.060 - 1e-3
+    assert np.linalg.norm(holes["points"][0] - holes["points"][1]) >= 0.050 - 1e-6
+    for p in pieces.of(s, details=cat):
+        assert all(0.0 <= f["at_m"] <= p["length_m"] for f in p["making"]["features"]["features"] if f["kind"] == "hole")
+    s = _branch_on_a_post(8)
+    a = next(p for p in pieces.of(s, details=cat) if p["id"] == "A")
+    (no,) = [x for x in a["making"]["features"]["faults"] if x["for"] == "MT.1"]
+    assert no["text"] == "MT.1: the two face each other over 334 mm of B from its end: room for 7 M12 at the catalogue's distances, not 8; would fit: 7 M12, or a facing stretch of 440 mm (a longer overlap), or 8 M8", no["text"]
+    assert 440 == 60 + 7 * 50 + 30  # the end distance, seven spacings and an edge distance
+
+
+def test_on_the_hedgescreen_no_bolt_hole_falls_past_a_branch_s_end_and_each_end_meeting_says_what_it_has_room_for():
+    if not HEDGESCREEN.exists():
+        print("    passed over: no finish-1/hedgescreen on this machine")
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        _, s = _hedgescreen_copy(tmp)
+        ps = pieces.of(s, details=a_hedgescreen_catalogue())
+        for p in ps:
+            assert all(0.0 <= f["at_m"] <= p["length_m"] for f in p["making"]["features"]["features"] if f["kind"] == "hole"), p["id"]
+        b2 = next(p for p in ps if p["id"] == "B2")
+        assert any(x["text"].startswith("MT.3: the two do not face each other at all, seen along the bolt: room for 0 M12 at the catalogue's distances, not 2") for x in b2["making"]["features"]["faults"])
+        assert not any("-310" in x["text"] or "keep only -" in x["text"] for p in ps for x in p["making"]["features"]["faults"])
+
+
+def test_a_span_s_hole_too_near_a_notch_is_a_no_naming_both_and_how_far_to_move():
+    if not HEDGESCREEN.exists():
+        print("    passed over: no finish-1/hedgescreen on this machine")
+        return
+
+    def s9_at_the_notch(record):
+        for c in record["cables"]:
+            if c["id"] == "S9":
+                c["ends"][0]["at_m"] = 2.65
+                c.pop("points_m", None)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        _, s = _hedgescreen_copy(tmp, s9_at_the_notch)
+        p2 = next(p for p in pieces.of(s, details=a_hedgescreen_catalogue()) if p["id"] == "P2")
+        (no,) = [x for x in p2["making"]["features"]["faults"] if x["for"] == "S9" and x.get("with") == "MT.7"]
+        assert no["says"] == "no" and re.match(r"P2: the hole for S9 at 2\.650 m is inside the notch for MT\.7 at 2\.651 m \(2\.\d+ to 2\.\d+ m\), where 44 mm is asked \(4 diameters, this tool's own figure\): move one \d+ mm along P2", no["text"]), no["text"]
+        assert no["move_mm"] > 44  # out of the notch, and its edge distance past it
+
+
+def test_two_notches_that_overlap_and_a_hole_at_an_end_are_noes():
+    a = _straight_for_shop("A", (0.0, 0.0, 0.0), (2.0, 0.0, 0.0))
+    b = _straight_for_shop("B", (1.0, -1.0, 0.07), (1.0, 1.0, 0.07))
+    c = _straight_for_shop("C", (1.05, -1.0, 0.07), (1.05, 1.0, 0.07))
+    s = Structure("two-notches", [a, b, c])
+    s.meetings = [{"id": "L.1", "what": "lap", "cut_share": 0.5, "joins": [{"line": "A", "at_m": 1.0}, {"line": "B", "at_m": 1.0}]},
+                  {"id": "L.2", "what": "lap", "cut_share": 0.5, "joins": [{"line": "A", "at_m": 1.05}, {"line": "C", "at_m": 1.0}]}]
+    s.cables = [{"id": "C.1", "kind": "along", "line": "A", "from_m": 0.0, "to_m": 1.5, "side": "width+", "fixing": "eye-10"}]
+    pa = next(p for p in pieces.of(s, details=a_hedgescreen_catalogue()) if p["id"] == "A")
+    texts = [x["text"] for x in pa["making"]["features"]["faults"]]
+    assert "A: the notch for L.1 at 1.000 m (0.970 to 1.030 m) and the notch for L.2 at 1.050 m (1.020 to 1.080 m) overlap by 10 mm: move one 10 mm along A" in texts, texts
+    assert "A: the hole for C.1 at 0.000 m is 0 mm from its start, where 44 mm is asked (4 diameters, this tool's own figure): move it 44 mm in from the end" in texts, texts
+
+
+def test_a_span_s_hole_runs_along_the_span_and_enters_by_the_face_it_leaves_from():
+    if not HEDGESCREEN.exists():
+        print("    passed over: no finish-1/hedgescreen on this machine")
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        _, s = _hedgescreen_copy(tmp)
+        s9 = next(c for c in s.cables if c["id"] == "S9")
+        for p in pieces.of(s, details=a_hedgescreen_catalogue()):
+            if p["id"] not in ("P2", "P3"):
+                continue
+            place = next(pl for pl in p["places"] if pl["line"] == p["id"])
+            r = np.asarray(place["rotation"])
+            (f,) = [f for f in p["making"]["features"]["features"] if f["for"] == "S9"]
+            k = [e["line"] for e in s9["ends"]].index(p["id"])
+            ends = [np.asarray(next(m for m in s.lines if m.id == e["line"]).path.station_at(e["at_m"]).point) for e in s9["ends"]]
+            leaves = ends[1 - k] - ends[k]  # the record read back keeps no cable points: the span runs end to end
+            axis = r @ np.asarray(f["axis"])
+            assert float(np.dot(axis, -leaves / np.linalg.norm(leaves))) > 0.9999  # into the piece, against the span
+            line = next(m for m in s.lines if m.id == p["id"])
+            st = line.path.station_at(f["at_m"])
+            normal = {"width+": st.width_axis, "width-": tuple(-x for x in st.width_axis), "depth+": st.depth_axis, "depth-": tuple(-x for x in st.depth_axis)}[f["face"]]
+            assert abs(math.degrees(math.acos(float(np.dot(-axis, normal)))) - f["from_square_deg"]) < 0.1 and f["from_square_deg"] < 45.0
+            assert "the face it is on" not in " ".join(f["not_stated"]) and f["depth_mm"] is not None
+            assert f"degrees from square to it, along the span" in pieces.features_words(p)
+
+
+def test_the_maker_s_verdict_is_a_check_at_the_table_with_a_no_for_what_does_not_fit_and_an_unknown_for_what_is_not_stated():
+    if not HEDGESCREEN.exists():
+        print("    passed over: no finish-1/hedgescreen on this machine")
+        return
+
+    def unstate(record):
+        for m in record["meetings"]:
+            if m["id"] == "MT.6":
+                m.pop("cut_share")
+        record["feet"][0].pop("detail")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        folder, s = _hedgescreen_copy(tmp, unstate)
+        cat = a_hedgescreen_catalogue() | {"shoes": {**a_hedgescreen_catalogue()["shoes"], "flitch-shoe-12": {"id": "flitch-shoe-12", "what": "a flitch", "holds": "stiff", "holes": [], "status": "guess", "source": MADE_UP}}}
+        checks, notes, paint = making.send_check(s, None, folder, details=cat)
+        assert making.send_check.asked and checks[0]["id"] == making.SEND and checks[0]["asks"] == "Could a maker make each piece from what is stated?" and paint == {}
+        assert checks[0]["things"]["no"] >= 5 and checks[0]["things"]["fine"] == 0
+        by = {tuple(n["about"]): n for n in notes}
+        bolt = by["MT.3",]
+        assert bolt["says"] == "no" and "room for 0 M12" in bolt["text"] and any("longer overlap" in m["words"] for m in bolt["moves"])
+        clash = by["S10", "MT.8"]  # the span's hole 2 mm from a notch on P4: a commanded move of the span's end
+        assert clash["says"] == "no" and clash["moves"][0]["command"].startswith(f"python -m bower.table restring {folder} S10 --from=P4@2.50")
+        lap = by["MT.6",]
+        assert lap["says"] == "unknown" and lap["moves"][0]["command"] == f"python -m bower.table join {folder} MT.6 B3@1.1063 B4@1.5704 --what=lap --cut=half"
+        foot = by["P1.start.foot",]
+        assert foot["says"] == "unknown" and foot["moves"][0]["words"] == f"Choose its shoe: python -m bower.table foot {folder} P1.start.foot --shoe=<flitch-shoe-12|pin-shoe>"
+        assert by["MT.1",]["says"] == "unknown"  # a bound joint made on site: what to cut is not stated
+        assert making.send_check(s, None, folder, details=cat)[1] == notes and not making.send_check.asked  # kept between looks
 
 
 def _straight_for_shop(name, start, end):

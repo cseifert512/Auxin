@@ -165,7 +165,7 @@ def _book_path(name: str, variable: str) -> Path:
     folder = os.environ.get(variable)
     return (Path(folder) if folder else BOOKS) / name
 JOURNAL_FILE = "journal.jsonl"
-MORE_MAKING = ()  # checks on making beyond making.check, run in the look beside it and kept with it: the place making.send is registered, as (lambda s, book, folder: making.send_check(s, book, folder),) or its own name
+MORE_MAKING = (lambda s, book, folder: making.send_check(s, book, folder),)  # checks on making beyond making.check, run in the look beside it and kept with it: making.send, the maker's verdict as a check at the table
 KEPT_FILES = (making.KEPT_FILE, "meetings.kept.json", "travel.kept.json")  # the checks' kept answers in a working folder (each written through a .part): cleared by start, carried by a try
 SOUND = "file.sound"
 ASKS_SOUND = "Does the description hold together?"

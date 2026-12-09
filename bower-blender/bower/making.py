@@ -896,3 +896,144 @@ def plan_words(p: dict) -> list:
         out.append(f"  {f['says']}")
     out.append("  not here: " + "; ".join(p["not_here"]))
     return out
+
+
+# --- could a maker make each piece from what is stated -----------------------------------
+
+SEND = "making.send"
+ASKS_SEND = "Could a maker make each piece from what is stated?"
+
+
+def send_check(s: Structure, book: Book | None = None, folder=None, details: dict | None = None) -> tuple[list, list, dict]:
+    """The maker's verdict as a check at the table (making.send): a no for each thing that does not fit (bolts with no room, features in each
+    other's way), a cost where a fit is poor, an unknown for each thing a maker needs and is not stated, each about the meeting, cable or foot
+    it is of, with what could change it: a command where the move is a conventional one, words naming the catalogue's ids where the designer
+    must choose. The same contract as `check`: (checks, notes, paint)."""
+    from . import pieces as P
+    from .structure import as_filed
+
+    details = P.details_book() if details is None else details
+    path = _kept_path(folder)
+    path = None if path is None else path.with_name(SEND_KEPT_FILE)
+    import hashlib
+
+    key = hashlib.sha256(json.dumps([_code_hash(), str(folder), [repr(as_filed(m)) for m in s.lines], s.meetings, s.cables, s.feet, details], sort_keys=True, default=repr).encode()).hexdigest()
+    if path is not None and path.exists():
+        try:
+            kept = json.loads(path.read_text(encoding="utf-8"))
+            if kept.get("schema") == SEND_KEPT_SCHEMA and kept.get("key") == key:
+                send_check.asked = False
+                return kept["checks"], kept["notes"], {}
+        except (OSError, ValueError):
+            pass
+    send_check.asked = True  # whether the last call was worked out afresh (not served from what was kept): for the tests
+    checks, notes = _send(s, folder, details)
+    if path is not None:
+        import os
+
+        part = path.with_name(path.name + ".part")
+        try:
+            part.write_text(json.dumps({"schema": SEND_KEPT_SCHEMA, "key": key, "checks": checks, "notes": notes}), encoding="utf-8")
+            os.replace(part, path)
+        except OSError:
+            pass
+    return checks, notes, {}
+
+
+SEND_KEPT_FILE = "making.send.kept.json"  # the maker's verdict, kept beside the making answers, keyed by everything it reads
+SEND_KEPT_SCHEMA = "bower.making-send-kept/1"
+
+
+def _send(s: Structure, folder, details) -> tuple[list, list]:
+    from . import pieces as P
+    from .structure import SIDES, meeting_faults, as_filed
+
+    folder_word = s.name if folder is None else str(folder)
+    table = "python -m bower.table"
+    cat = details or {}
+    ids = {k: sorted((cat.get(k) or {}).keys()) for k in ("bolts", "fixings", "shoes")}
+    one_of = {k: ("<" + "|".join(v) + ">") if v else "<an id of the book of details: there is none>" for k, v in ids.items()}
+    notes, seen = [], set()
+    meetings = {m.get("id"): m for m in s.meetings}
+    cables = {c.get("id"): c for c in s.cables if isinstance(c, dict)}
+
+    def add(about, says, text, figures=None, moves=()):
+        key = (says, text)
+        if key not in seen:
+            seen.add(key)
+            notes.append(N.note(SEND, about, says, text, figures or {}, (), list(moves)))
+
+    def joined(m, **flags):
+        ends = " ".join(f"{e['line']}@{float(e['at_m']):.4f}" for e in m["joins"])
+        more = " ".join(f"--{k}={v}" for k, v in flags.items())
+        return f"{table} join {folder_word} {m['id']} {ends} --what={m['what']} {more}".strip()
+
+    def moved_cable(cable, line_id, at, to):
+        if cable.get("kind") == "span":
+            ends = [dict(e) for e in cable.get("ends") or []]
+            for e in ends:
+                if isinstance(e, dict) and e.get("line") == line_id and abs(float(e.get("at_m", -1)) - at) < 1e-3:
+                    e["at_m"] = to
+            if all(isinstance(e, dict) for e in ends) and len(ends) == 2:
+                return f"{table} restring {folder_word} {cable['id']} --from={ends[0]['line']}@{float(ends[0]['at_m']):.4f} --to={ends[1]['line']}@{float(ends[1]['at_m']):.4f}"
+            return None
+        which = "from" if abs(float(cable.get("from_m") or 0.0) - at) < 1e-3 else "to"
+        return f"{table} restring {folder_word} {cable['id']} --{which}={to:.4f}"
+
+    # what does not fit, and what fits poorly: from each piece's features
+    for piece in P.of(s, details=details):
+        for x in ((piece.get("making") or {}).get("features") or {}).get("faults") or []:
+            about = [a for a in (x.get("for"), x.get("with")) if a]
+            moves = []
+            if x.get("clash"):
+                to = round(x["at_m"] + x["away"] * x["move_mm"] / 1000.0, 4)
+                command = moved_cable(cables[x["for"]], x["piece"], x["at_m"], to) if x["for"] in cables else None
+                words = f"Move {x['for']}" + (f" or {x['with']}" if x.get("with") else "") + f" {x['move_mm']:.0f} mm along {x['piece']}."
+                moves.append({"do": "move", "words": words} | ({"command": command} if command else {}))
+            elif x.get("would") is not None and x["for"] in meetings:
+                m, w = meetings[x["for"]], x["would"]
+                if w.get("count"):
+                    moves.append({"do": "join", "words": f"Bolt it with {w['count']} {m.get('with')}.", "command": joined(m, **{"with": m.get("with"), "count": w["count"]})})
+                if w.get("bolt"):
+                    moves.append({"do": "join", "words": f"Bolt it with {m.get('count')} {w['bolt']}.", "command": joined(m, **{"with": w["bolt"], "count": m.get("count")})})
+                if w.get("face_mm"):
+                    moves.append({"do": "draw", "words": f"Give the two a longer overlap: {w['face_mm']:.0f} mm where they face each other, seen along the bolt."})
+            add(about, x["says"], x["text"], {k: x[k] for k in ("move_mm", "would") if k in x}, moves)
+    # what is not stated, of each meeting, cable and foot
+    filed = {m.id: as_filed(m) for m in s.lines}
+    for m in s.meetings:
+        mid = m.get("id")
+        if meeting_faults(m, filed):
+            continue
+        if m.get("what") == "lap" and not isinstance(m.get("cut_share"), (int, float)):
+            add([mid], "unknown", f"{mid}: how the lap's pass is shared between the two timbers is not stated, so neither notch's depth is known",
+                moves=[{"do": "join", "words": "State the lap's cut: half from each, or a share.", "command": joined(m, cut="half")}])
+        elif m.get("what") == "bolted" or m.get("with") is not None:
+            if m.get("with") is None or not isinstance(m.get("count"), int):
+                add([mid], "unknown", f"{mid}: which bolt and how many are not stated",
+                    moves=[{"do": "join", "words": f"Name the bolt and how many: {table} join {folder_word} {mid} ... --with={one_of['bolts']} --count=<n>"}])
+            elif m.get("with") not in (cat.get("bolts") or {}):
+                add([mid], "unknown", f"{mid}: the bolt {m.get('with')!r} is not in the book of details",
+                    moves=[{"do": "join", "words": f"Name a bolt the book holds: --with={one_of['bolts']}"}])
+        elif m.get("what") not in ("lap", "bolted") and not (m.get("what") == "bound" and m.get("made") == "shop"):
+            add([mid], "unknown", f"{mid}: a {m.get('what')} joint: what to cut for it is not stated",
+                moves=[{"do": "join", "words": f"State it as a lap (--what=lap --cut=half) or bolted (--what=bolted --with={one_of['bolts']} --count=<n>)."}])
+    for c in cables.values():
+        if not c.get("fixing") or c["fixing"] not in (cat.get("fixings") or {}):
+            what = "its fixing is not stated" if not c.get("fixing") else f"its fixing {c['fixing']!r} is not in the book of details"
+            add([c["id"]], "unknown", f"{c['id']}: {what}", moves=[{"do": "restring", "words": f"Name its fixing: {table} restring {folder_word} {c['id']} --fixing={one_of['fixings']}"}])
+        if c.get("kind") == "along" and c.get("side") not in SIDES:
+            add([c["id"]], "unknown", f"{c['id']}: the face it runs on is not stated", moves=[{"do": "restring", "words": f"Name its face: {table} restring {folder_word} {c['id']} --side=<{'|'.join(SIDES)}>"}])
+    for f in s.feet:
+        if isinstance(f, dict) and not P.foot_stated(f, details):
+            add([f.get("id")], "unknown", f"{f.get('id')}: how the foot holds and what holds it are not stated",
+                moves=[{"do": "foot", "words": f"Choose its shoe: {table} foot {folder_word} {f.get('id')} --shoe={one_of['shoes']}"}])
+        elif isinstance(f, dict) and isinstance(f.get("detail"), dict) and f["detail"].get("shoe") and f["detail"]["shoe"] not in (cat.get("shoes") or {}):
+            add([f.get("id")], "unknown", f"{f.get('id')}: the shoe {f['detail']['shoe']!r} is not in the book of details",
+                moves=[{"do": "foot", "words": f"Choose a shoe the book holds: {table} foot {folder_word} {f.get('id')} --shoe={one_of['shoes']}"}])
+    if details is None:
+        add([], "unknown", "There is no book of details (book/details.json), so no bolt, fixing or shoe can be sized", moves=[{"do": "book", "words": "Give the book of details."}])
+    if not notes:
+        add([], "fine", "Every piece can be made from what is stated: nothing is in another's way, and every meeting, cable and foot is stated.")
+    counts = {w: sum(1 for n in notes if n["says"] == w) for w in N.SAYS}
+    return [{"id": SEND, "asks": ASKS_SEND, "book": (details or {}).get("name"), "things": counts}], json.loads(json.dumps(notes))

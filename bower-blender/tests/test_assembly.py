@@ -89,7 +89,23 @@ def test_an_upright_post_on_a_pin_falls_and_on_a_stated_stiff_foot_stands():
     s.feet[0]["detail"] = {"holds": "stiff", "what": "a steel flitch cast in"}  # a foot that states how it holds is held so in both cases
     (st,) = A.order(s, a_book(), None)["steps"]
     assert st["cases"]["pinned"]["stands"] and not st["cases"]["pinned"]["propped"]
-    assert A.check(s, a_book(), most_mm=None)[1][0]["more"][0] == "Its one foot states how it holds, and is held so in both cases."
+    assert A.check(s, a_book(), most_mm=None)[1][0]["more"][0] == "Its one foot states how it holds, and is held as stated."
+
+
+def test_where_every_foot_is_stated_each_step_says_the_one_case_that_is():
+    s = two_posts_and_a_beam()
+    s.feet[0]["detail"] = {"holds": "stiff", "what": "a flitch cast in"}
+    s.feet[1]["detail"] = {"holds": "pin", "what": "a pin shoe"}
+    order = A.check(s, a_book(), most_mm=None)[1][0]
+    steps = [x for x in order["more"] if x[:1].isdigit()]
+    assert steps[0].startswith("1. P.1 on its foot, stated stiff: stands (alone, moves ") and steps[0].endswith(").")
+    assert any("on its foot, stated pin" in x for x in steps)
+    assert not any(w in x for x in steps for w in ("if its foot holds it stiff", "on a foot that only pins it", "if the feet hold stiff", "on feet that only pin"))
+    assert order["text"].startswith("3 steps; on the feet as stated ") and "on pins" not in order["text"]
+    assert "Every foot states how it holds, so each step is said once, on the feet as stated, with every joint stiff. A prop holds a piece's two ends as pins." in order["more"]
+    s.feet[1].pop("detail")  # one foot not stated: both cases again
+    steps = [x for x in A.check(s, a_book(), most_mm=None)[1][0]["more"] if x[:1].isdigit()]
+    assert any("if its foot holds it stiff" in x for x in steps) and not any("stated stiff" in x for x in steps)
 
 
 def tripod() -> Structure:
