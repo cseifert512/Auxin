@@ -292,7 +292,7 @@ def _union(spans: list) -> float:
 def _cover(s, want, mine):
     thing, by = want["of"], want["by"]
     spans = {"slow": [], "fast": []}
-    runs, guess, stopped = [], False, []
+    runs, guess, stopped, rests = [], False, [], []
     for n in mine:
         f = n.get("figures") or {}
         route = f.get("route") if isinstance(f.get("route"), list) else []
@@ -311,6 +311,7 @@ def _cover(s, want, mine):
             return f"{n['about'][0] if n.get('about') else 'a plant'}'s route runs along {thing}, but plants.cover gives no figure for it{_year(s, by)}"
         runs.append(n["about"][0] if n.get("about") else "?")
         guess = guess or _guessed(n)
+        rests += [r for r in n.get("rests_on") or [] if isinstance(r, dict) and r.get("status") == "guess" and r.get("id")]
         if _num(f.get("stops_at_m")):
             stopped.append(runs[-1])
         for end, reach in (("slow", b["slow_m"]), ("fast", b["fast_m"])):
@@ -330,7 +331,10 @@ def _cover(s, want, mine):
     if stopped:
         caveat += f"; by those figures {', '.join(stopped)} {'does' if len(stopped) == 1 else 'do'} not get across the air from {'its bed' if len(stopped) == 1 else 'their beds'}, so {'it stops' if len(stopped) == 1 else 'they stop'} there"
     whose = f"the route of {runs[0]}" if len(runs) == 1 else f"the routes of {', '.join(runs)}"
-    return {"lo": 0.0, "hi": fast, "band": (slow, fast), "words": f"{_year(s, by).strip() or 'in time'} {whose} {'covers' if len(runs) == 1 else 'cover'} {got} of {thing}{long}", "caveat": caveat, "at": at, "ceiling": True, "length": length}
+    cable = next((c for c in s.cables if isinstance(c, dict) and c.get("id") == thing), None)
+    on = [thing] + ([cable["line"]] if cable and isinstance(cable.get("line"), str) else []) + runs  # what the want rests on: the thing, the line it hangs on, the plants on it
+    return {"lo": 0.0, "hi": fast, "band": (slow, fast), "words": f"{_year(s, by).strip() or 'in time'} {whose} {'covers' if len(runs) == 1 else 'cover'} {got} of {thing}{long}", "caveat": caveat, "at": at, "ceiling": True, "length": length,
+            "on": on, "rests": rests}
 
 
 def _as_share(want: dict, reading):
@@ -595,6 +599,7 @@ def offered(want: dict, reading, notes: list) -> tuple[str, list]:
         unit, scale = "share", 1.0 / reading["length"]
     if not way:
         return "", []
+    own = set(reading.get("on") or [])  # where a reading names what it rests on, only offers about those are its own; else (a figure of the whole) every feeding check's
     ranked, plain, seen, against = [], [], set(), 0
     for n in notes:
         if not isinstance(n, dict) or n.get("check") == CHECK:
@@ -602,9 +607,15 @@ def offered(want: dict, reading, notes: list) -> tuple[str, list]:
         for move in n.get("moves") or []:
             if not isinstance(move, dict) or move.get("do") == "want" or " want " in str(move.get("command") or ""):
                 continue
-            key = move.get("command") or move.get("words")
-            if not key or key in seen:
+            subject = {str(x) for x in (n.get("about") or [])[:1]} | {str(move.get(x)) for x in ("line", "thing", "cable") if move.get(x)}  # what the note or move is of: its first about
+            if own and not own & subject:
                 continue
+            key = move.get("command") or move.get("words")
+            said = (move.get("words"), tuple(sorted(subject)))  # the same words of the same thing are said once, whichever note offers them
+            if not key or key in seen or (move.get("words") and said in seen):
+                continue
+            seen.add(key)
+            seen.add(said)
             would = move.get("would") if isinstance(move.get("would"), dict) else {}
             v = would.get(what)
             if _num(v):
@@ -650,6 +661,21 @@ def offered(want: dict, reading, notes: list) -> tuple[str, list]:
         listed = "; ".join(_short(m, n.get("about") or []) for m, n in best)
         text = f"Offered moves of the checks that feed it, not ranked, since none says what it would do to {what}: {listed}."
         return text, [{**{x: y for x, y in m.items() if x not in ("n", "copy_of", "copies")}, "from_check": n.get("check")} for m, n in best]
+    if own:
+        text = f"No offered move is about {want['of']} or what is on it ({', '.join(x for x in reading['on'] if x != want['of'])})."
+        rests = reading.get("rests") or []
+        if rests:
+            by_kind = {}
+            for r in rests:
+                kind_of, cut, figure = str(r["id"]).partition(".model.")
+                kind_of = kind_of if cut else ""
+                said = f"{figure or r['id']} {_fmt(r['value'], str(r.get('unit') or ''))}" if _num(r.get("value")) else (figure or r["id"])
+                if said not in by_kind.setdefault(kind_of, []):
+                    by_kind[kind_of].append(said)
+            text += " It rests on these guessed figures, as the plants' notes give them: " + "; ".join(f"{k}: {', '.join(v)}" if k else ", ".join(v) for k, v in by_kind.items()) + "."
+        elif "guesses" in str(reading.get("caveat") or ""):
+            text += f" It rests on guesses, and {WHAT[what]['check']} names no figure: ask the plants' voice note for which."
+        return text, []
     if against:
         said = "the one offered move that says what it would do to {w} moves it" if against == 1 else f"the {against} offered moves that say what they would do to {{w}} all move it"
         return f"Nothing offered would {down}: {said.format(w=what)} the wrong way.", []

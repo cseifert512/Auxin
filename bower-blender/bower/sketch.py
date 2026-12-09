@@ -1064,21 +1064,23 @@ def draw(scene: _Scene, cam: Camera, s: Structure, ground: bool = True, plan: bo
                 mp.polygon(corners, fill=int(255 * GHOST_ALPHA))
             img = Image.composite(layer, img, mask)
             pen = ImageDraw.Draw(img)
-        items = [(depth[i], 0, i) for i in np.nonzero(keep & ~ghost)[0]]
+        # every face and line through one depth buffer, a pixel at a time, so whatever is nearest at a pixel is what shows there whatever the size of the faces
+        # (a painter's sort by each face's middle puts a wide wall in front of a post standing before it)
+        canvas = _DepthCanvas(img, big)
+        for i in np.nonzero(keep & ~ghost)[0]:
+            canvas.face(xy[i], z[i], tuple(f255[i]))
+        for i in np.nonzero(keep & ~ghost)[0]:
+            if edged[i] == 1 or (edged[i] == RIM and rim[i]):
+                colour = tuple(e255[i]) if edged[i] == 1 else (40, 28, 18)
+                for a, b in ((0, 1), (2, 3)):
+                    canvas.line(xy[i][a], xy[i][b], z[i][a], z[i][b], colour, 2, EDGE_LIFT_M)
         if scene.segments:
             sxy, sz = big.project(np.asarray([[a, b] for a, b, *_ in scene.segments], dtype=float))
-            items += [(sz[i].mean(), 1, i) for i in range(len(scene.segments)) if np.all(sz[i] > 0.05)]
-        items.sort(key=lambda it: -it[0])
-        for _, kind, i in items:
-            if kind == 0:
-                corners = [tuple(p) for p in xy[i]]
-                pen.polygon(corners, fill=tuple(f255[i]))
-                if edged[i] == 1 or (edged[i] == RIM and rim[i]):
-                    pen.line([corners[0], corners[1]], fill=tuple(e255[i]) if edged[i] == 1 else (40, 28, 18), width=2)
-                    pen.line([corners[2], corners[3]], fill=tuple(e255[i]) if edged[i] == 1 else (40, 28, 18), width=2)
-            else:
-                seg = scene.segments[i]
-                pen.line([tuple(sxy[i][0]), tuple(sxy[i][1])], fill=_rgb(seg[2]), width=seg[4] if len(seg) > 4 else 3)
+            for i, seg in enumerate(scene.segments):
+                if np.all(sz[i] > 0.05):
+                    canvas.line(sxy[i][0], sxy[i][1], sz[i][0], sz[i][1], _rgb(seg[2]), seg[4] if len(seg) > 4 else 3, LINE_LIFT_M)
+        img = canvas.image()
+        pen = ImageDraw.Draw(img)
     if scene.over:
         oxy, oz = big.project(np.asarray([[a, b] for a, b, _, _ in scene.over], dtype=float))
         for i, (_, _, colour, _) in enumerate(scene.over):
@@ -1098,6 +1100,74 @@ def draw(scene: _Scene, cam: Camera, s: Structure, ground: bool = True, plan: bo
         if pz > 0.05:
             pen.text(tuple(pxy), pid, fill=_rgb(tuple(c * 0.7 for c in PLACE_EDGE)), font=_font(26), anchor="mb" if not plan else "mm")
     return img.resize((w, h), Image.LANCZOS)
+
+
+EDGE_LIFT_M = 0.01  # a face's drawn edge wins over a face this much behind it at the same pixel (its own face, a neighbour sharing the edge). A choice of this tool
+LINE_LIFT_M = 0.03  # a cable or route wins over a face this much behind it: a cable laid on a post shows. Under any timber's thickness. A choice of this tool
+
+
+class _DepthCanvas:
+    """A picture with a depth for every pixel: a face or line is laid only where it is nearer the eye than what is there. Depth is metres in front of the camera; across a
+    flat face it is found where the corners put it (its inverse varies evenly across the picture in perspective, itself in an ortho view), kept within the corners' own."""
+
+    def __init__(self, img, cam: Camera):
+        self.rgb = np.array(img.convert("RGB"), dtype=np.uint8)
+        self.depth = np.full(self.rgb.shape[:2], np.inf)
+        self.ortho = cam.ortho_m is not None
+        self.h, self.w = self.depth.shape
+
+    def _box(self, xy, pad: int):
+        x0, y0 = np.floor(xy.min(axis=0)).astype(int) - pad
+        x1, y1 = np.ceil(xy.max(axis=0)).astype(int) + pad + 1
+        x0, y0, x1, y1 = max(x0, 0), max(y0, 0), min(x1, self.w), min(y1, self.h)
+        return (x0, y0, x1, y1) if x1 > x0 and y1 > y0 else None
+
+    def _lay(self, box, mask, d, colour):
+        x0, y0, x1, y1 = box
+        here = self.depth[y0:y1, x0:x1]
+        win = mask & (d < here)
+        here[win] = d[win]
+        self.rgb[y0:y1, x0:x1][win] = colour
+
+    def face(self, xy, z, colour):
+        xy, z = np.asarray(xy, dtype=float), np.asarray(z, dtype=float)
+        box = self._box(xy, 1)
+        if box is None:
+            return
+        x0, y0, x1, y1 = box
+        m = Image.new("L", (x1 - x0, y1 - y0), 0)
+        ImageDraw.Draw(m).polygon([(p[0] - x0, p[1] - y0) for p in xy], fill=1)
+        mask = np.asarray(m, dtype=bool)
+        if not mask.any():
+            return
+        v = z if self.ortho else 1.0 / z
+        A = np.column_stack([xy, np.ones(len(xy))])
+        coef = np.linalg.lstsq(A, v, rcond=None)[0]
+        gy, gx = np.mgrid[y0:y1, x0:x1]
+        got = coef[0] * (gx + 0.5) + coef[1] * (gy + 0.5) + coef[2]
+        got = np.clip(got, v.min(), v.max())
+        d = got if self.ortho else 1.0 / got
+        self._lay(box, mask, d, colour)
+
+    def line(self, a, b, za, zb, colour, width: int, lift: float):
+        a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
+        box = self._box(np.stack([a, b]), width)
+        if box is None:
+            return
+        x0, y0, x1, y1 = box
+        m = Image.new("L", (x1 - x0, y1 - y0), 0)
+        ImageDraw.Draw(m).line([tuple(a - (x0, y0)), tuple(b - (x0, y0))], fill=1, width=int(width))
+        mask = np.asarray(m, dtype=bool)
+        if not mask.any():
+            return
+        gy, gx = np.mgrid[y0:y1, x0:x1]
+        ab = b - a
+        t = np.clip(((gx + 0.5 - a[0]) * ab[0] + (gy + 0.5 - a[1]) * ab[1]) / max(float(ab @ ab), 1e-12), 0.0, 1.0)
+        d = za + (zb - za) * t if self.ortho else 1.0 / (1.0 / za + (1.0 / zb - 1.0 / za) * t)
+        self._lay(box, mask, d - lift, colour)
+
+    def image(self):
+        return Image.fromarray(self.rgb, "RGB")
 
 
 def _outlined(img, big: Camera, scene: _Scene, keep) -> "Image.Image":

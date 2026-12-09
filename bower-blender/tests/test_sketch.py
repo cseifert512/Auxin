@@ -3,6 +3,7 @@
 The snapshots are read from ../releases; the grove is ignored by git and is passed over where it is not on this machine.
 """
 import json
+import math
 import shutil
 import sys
 import tempfile
@@ -12,6 +13,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
+import numpy as np  # noqa: E402
 from bower import sketch  # noqa: E402
 from bower import structure  # noqa: E402
 
@@ -573,6 +575,89 @@ def test_the_order_of_putting_up_is_a_panel_a_step_from_one_view_with_props_fall
             continue
         raise AssertionError(wrong)
     assert sketch._steps_range("3-6", 12) == [3, 4, 5, 6] and sketch._steps_range(None, 2) == [1, 2]
+
+
+def _box(scene, centre, axes, half, colour, owner):
+    """A box as six quads, each with its outward normal; axes are three unit vectors, half its half sizes along them."""
+    c, ax, hf = np.asarray(centre, float), [np.asarray(x, float) for x in axes], half
+    for k in range(3):
+        u, v = ax[(k + 1) % 3] * hf[(k + 1) % 3], ax[(k + 2) % 3] * hf[(k + 2) % 3]
+        for sign in (1, -1):
+            mid = c + sign * ax[k] * hf[k]
+            scene.quad([mid - u - v, mid + u - v, mid + u + v, mid - u + v], colour, sign * ax[k], owner=owner)
+    return c, ax, hf
+
+
+def _hits(eye, point, box, grow):
+    """Whether the straight line from the eye to a point passes through a box grown by `grow` m."""
+    c, ax, hf = box
+    a = np.array([(eye - c) @ x for x in ax])
+    d = np.array([(point - c) @ x for x in ax]) - a
+    lo, hi = -np.asarray(hf) - grow, np.asarray(hf) + grow
+    with np.errstate(divide="ignore", invalid="ignore"):
+        t0, t1 = (lo - a) / d, (hi - a) / d
+    near, far = np.nanmax(np.minimum(t0, t1)), np.nanmin(np.maximum(t0, t1))
+    return bool(near <= far and far > 0 and near < 0.999)
+
+
+def _faces_show(scene, boxes, colours_of, s, size=(600, 450)):
+    """From eight bearings and two heights, every sampled point of each box's near faces shows its own colour wherever no other box stands between it and the eye,
+    and does not where one plainly does. Points within 3 cm of being hidden or not are left out. Returns (points checked, hidden ones among them)."""
+    centre = np.mean([b[0] for b in boxes.values()], axis=0)
+    checked = hidden = 0
+    for height in (12.0, 40.0):
+        for bearing in range(0, 360, 45):
+            cam = sketch._orbit(centre, 2.6, bearing, height, size)
+            img = np.asarray(sketch.draw(scene, cam, s, ground=False), dtype=int)
+            for name, (c, ax, hf) in boxes.items():
+                for k in range(3):
+                    for sign in (1, -1):
+                        normal = sign * ax[k]
+                        mid = c + normal * hf[k]
+                        if normal @ sketch._unit(mid - cam.location) > -0.3:  # behind, or seen so nearly edge on that it is a pixel or two wide
+                            continue
+                        u, v = ax[(k + 1) % 3] * hf[(k + 1) % 3], ax[(k + 2) % 3] * hf[(k + 2) % 3]
+                        for i in np.linspace(-0.5, 0.5, 9):
+                            for j in np.linspace(-0.5, 0.5, 5):
+                                pt = mid + u * i + v * j
+                                others = [b for n, b in boxes.items() if n != name]
+                                wide, tight = any(_hits(cam.location, pt, b, 0.03) for b in others), any(_hits(cam.location, pt, b, -0.03) for b in others)
+                                if wide != tight:
+                                    continue
+                                (xy,), _ = cam.project([pt])
+                                x, y = int(xy[0]), int(xy[1])
+                                if not (0 <= x < size[0] and 0 <= y < size[1]):
+                                    continue
+                                checked += 1
+                                hidden += wide
+                                assert colours_of[name](img[y, x]) != wide, (name, bearing, height, (round(i, 2), round(j, 2)), img[y, x].tolist(), "hidden" if wide else "in view")
+    return checked, hidden
+
+
+RED = lambda px: px[0] > px[1] + 60 and px[0] > px[2] + 60  # noqa: E731
+BLUE = lambda px: px[2] > px[0] + 60 and px[2] > px[1] + 30  # noqa: E731
+
+
+def test_a_post_in_front_of_a_wide_wall_is_drawn_whole_from_every_side():
+    s, _ = sketch._read(WILLOWS)
+    scene = sketch._Scene()  # the post near the wall's end, as the hedgescreen's P5 is, where the wall's middle can be nearer the eye than the post's
+    boxes = {"post": _box(scene, (2.2, 0.0, 1.0), ((1, 0, 0), (0, 1, 0), (0, 0, 1)), (0.1, 0.1, 1.0), (0.85, 0.15, 0.15), "post"),
+             "wall": _box(scene, (0.0, 0.7, 1.0), ((1, 0, 0), (0, 1, 0), (0, 0, 1)), (3.5, 0.1, 1.1), (0.6, 0.6, 0.6), "wall")}  # its near face half a metre behind the post
+    checked, hidden = _faces_show(scene, boxes, {"post": RED, "wall": lambda px: not RED(px)}, s)
+    assert checked > 300 and hidden > 20  # seen from in front and hidden from behind
+    print(f"    post and wall: {checked} points, {hidden} rightly hidden")
+
+
+def test_a_timber_passing_in_front_of_another_at_a_shallow_angle_is_drawn_in_front_where_it_is():
+    s, _ = sketch._read(WILLOWS)
+    scene = sketch._Scene()
+    a = math.radians(8.0)  # B lies behind A from the south, and its middle well off to one side, where a sort by middles goes wrong
+    along = (math.cos(a), math.sin(a), 0.0)
+    boxes = {"A": _box(scene, (0.0, 0.0, 1.0), ((1, 0, 0), (0, 1, 0), (0, 0, 1)), (2.0, 0.08, 0.08), (0.85, 0.15, 0.15), "A"),
+             "B": _box(scene, (1.6, 0.3, 1.02), (along, (-math.sin(a), math.cos(a), 0.0), (0, 0, 1)), (2.0, 0.08, 0.08), (0.15, 0.25, 0.85), "B")}
+    checked, hidden = _faces_show(scene, boxes, {"A": RED, "B": BLUE}, s)
+    assert checked > 300 and hidden > 10
+    print(f"    two timbers at 8 degrees: {checked} points, {hidden} rightly hidden")
 
 
 def test_a_picture_into_a_folder_not_there_makes_the_folder():

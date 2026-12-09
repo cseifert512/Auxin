@@ -197,6 +197,22 @@ def test_until_offers_say_what_they_would_do_the_feeding_check_s_are_gathered_un
     assert one(frame(want("glue", "glue-lines", "structure", most=1000)), [MAKING, laminate("R3", -281)])["glue"]["moves"] == []  # held: nothing gathered
 
 
+def test_a_want_of_cover_carries_only_offers_about_its_own_cable_and_what_is_on_it_each_once_else_names_what_it_rests_on():
+    s = frame(want("end", "cover", "B", "y2", least=4.0))
+    lead = lambda plant, on, words: {"check": "plants.lead", "about": [plant, on], "says": "unknown", "text": "Words.", "moves": [{"words": words}]}  # noqa: E731
+    elsewhere = "A figure for how far a shoot of Lonicera henryi stands out unsupported would answer this."
+    other_cable = {"check": "plants.cover", "about": ["C.9", "P.1"], "says": "fine", "text": "Words.", "moves": [{"words": "Or end P.1's route on C.9."}]}
+    got = one(s, [COVER, lead("Q.1", "C.2", elsewhere), lead("Q.3", "C.4", elsewhere), other_cable])["end"]
+    assert "Lonicera" not in got["text"] and "C.9" not in got["text"] and got["moves"] == [], got["text"]  # another plant's, another cable's: not this want's
+    assert "No offered move is about B or what is on it (P.1)." in got["text"] and "It rests on these guessed figures, as the plants' notes give them: x." in got["text"], got["text"]
+    mine = "A figure for how far a shoot of the climber stands out unsupported would answer this."
+    got = one(s, [COVER, lead("P.1", "B", mine), lead("P.1", "B", mine), lead("Q.1", "C.2", elsewhere)])["end"]
+    assert len(got["moves"]) == 1 and got["moves"][0]["words"] == mine and got["text"].count("the climber") == 1, got["text"]  # its own plant's, said once
+    bare = dict(COVER, rests_on=[])
+    got = one(s, [dict(bare, guess=True)])["end"]
+    assert got["text"].endswith("It rests on guesses, and plants.cover names no figure: ask the plants' voice note for which."), got["text"]
+
+
 def test_cover_as_a_share_is_held_against_the_cable_s_own_length():
     s = frame(dict(want("end", "cover", "B", "y2", least=1.0), **{"as": "share"}), dict(want("half", "cover", "B", "y10", least=0.5), **{"as": "share"}))
     got = one(s, [COVER])
