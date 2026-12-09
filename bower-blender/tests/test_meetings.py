@@ -217,7 +217,7 @@ def answers(found) -> str:
     return hashlib.sha256(json.dumps(found, sort_keys=True).encode()).hexdigest()[:16]
 
 
-WAS = {"crossed-willows-v1": "9936fd1bb638d873", "trial-grove-stop1": "74b5e27cef274957"}  # meetings.at_table's checks, notes and paint, taken before lines could come and go
+WAS = {"crossed-willows-v1": "9936fd1bb638d873", "trial-grove-stop1": "2aa23bac0b12a12c"}  # meetings.at_table's checks, notes and paint, taken before lines could come and go; the grove's retaken when offers came to be tried against the check (only its offered joins changed)
 
 
 def test_with_no_line_phases_the_answer_is_as_it_was():
@@ -304,6 +304,56 @@ def test_the_grove_search_has_not_become_slow_by_an_order():
     print(f"    {len(found)} meetings among 24 lines in {min(took):.3f} s at best of three")
     assert min(took) < 3.0, took
     assert all(m["word"] in ("crossing", "touching", "running_together", "near") for m in found)
+
+
+def end_into_side(into=0.06):
+    """A post whose top end runs `into` metres into the side of a beam crossing over it."""
+    up, east = (0.0, 0.0, 1.0), (1.0, 0.0, 0.0)
+    beam = straight("B", (-1.0, 0.0, 2.0), (1.0, 0.0, 2.0), up)
+    post = straight("P", (0.0, 0.0, 0.0), (0.0, 0.0, 2.0 - SIDE / 2.0 + into), east)
+    return Structure("tee", [beam, post])
+
+
+def test_no_offered_join_is_refused_when_taken():
+    """Every join a note offers, stated as offered, is told as costs, never no; and the offer does not come back."""
+    up = (0.0, 0.0, 1.0)
+    side = Structure("side", [straight("P", (0.0, 0.0, 0.0), (2.0, 0.0, 0.0), up), straight("Q", (0.5, SIDE, 0.0), (2.5, SIDE, 0.0), up)])
+    for s in (crossed(), crossed(lift=SIDE + 0.03), side, end_into_side(0.0005)):
+        _, notes, _ = M.check(s, folder="work")
+        offers = [mv for n in notes for mv in n["moves"] if mv.get("do") == "join"]
+        assert offers, s.name
+        s.meetings = [{"id": mv["meeting"], "what": mv["what"], "joins": mv["joins"], **({"over_m": mv["over_m"]} if "over_m" in mv else {})} for mv in offers]
+        _, again, _ = M.check(s, folder="work")
+        told = [n for n in again if n["about"][0] in {mv["meeting"] for mv in offers}]
+        assert told and all(n["says"] == "costs" for n in told), [(n["says"], n["text"]) for n in told]
+        assert not [mv for n in again for mv in n["moves"] if mv.get("do") == "join"]
+
+
+def test_an_end_run_into_the_side_of_another_is_offered_the_cut_that_lets_a_bolt_hold_it():
+    s = end_into_side(0.06)
+    (m,) = M.find(s)
+    assert m["word"] == "crossing" and m["ends"] == ["P"], m
+    _, notes, _ = M.check(s, folder="work")
+    (note,) = [n for n in notes if "P" in n["about"] and "B" in n["about"]]
+    assert not [mv for mv in note["moves"] if mv.get("do") == "join"]  # a bolt would be refused, and a lap does not fit an end
+    (cut,) = [mv for mv in note["moves"] if mv.get("do") == "reshape"]
+    assert cut["line"] == "P" and 60 <= cut["short_mm"] <= 62, cut
+    assert f"Stop the end of P {cut['short_mm']} mm short" in cut["words"] and cut["command"].startswith("python -m bower.table reshape work P --anchors='[[")
+    import json
+    anchors = json.loads(cut["command"].split("--anchors='")[1].rstrip("'"))
+    assert abs(anchors[-1][0][2] - (2.0 - SIDE / 2.0 + 0.06 - cut["short_mm"] / 1000.0)) < 1.5e-3 and anchors[0][0] == [0.0, 0.0, 0.0]  # the top end lowered by the cut, the foot left
+    shorter = end_into_side(0.06 - cut["short_mm"] / 1000.0)  # cut as offered: now it meets face to face, and bolted is offered and holds
+    _, notes, _ = M.check(shorter, folder="work")
+    (bolt,) = [mv for n in notes for mv in n["moves"] if mv.get("do") == "join"]
+    assert bolt["what"] == "bolted"
+
+
+def test_a_stated_meeting_says_its_place_without_brackets():
+    s = crossed(lift=SIDE + 0.003)
+    s.meetings = [{"id": "MT.1", "what": "bolted", "joins": [{"line": "X", "at_m": 1.0}, {"line": "Y", "at_m": 1.0}]}]
+    _, notes, _ = M.check(s)
+    (note,) = [n for n in notes if n["about"][0] == "MT.1"]
+    assert "(" not in note["text"].split("bolted through")[0] and ", 1.00 m along X and 1.00 m along Y," in note["text"], note["text"]
 
 
 if __name__ == "__main__":

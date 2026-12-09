@@ -19,6 +19,9 @@ has a shape of its own.
 
     places     where people are: a bench, a table, a floor. `level_m` is the surface they use,
                `clear_above_m` the height that must stay clear above it, `solids` what is built
+               Or, what the design is for, as a box on the ground: `at` (x, y), `size` (width,
+               depth, metres), `turned` (degrees anticlockwise from above), `headroom_m`, `note`
+               (see place_box)
     feet       where a line meets the ground: which line, which end, where. `detail` is what
                holds it there, and is null until something is drawn
     beds       soil in the ground that a plant roots in: where, how wide, how deep
@@ -149,6 +152,7 @@ LATER_KINDS = ("phases", "living_members", "bonds", "meetings", "sensors")  # wr
 TO_COME = ("features", "containers", "routes", "temporaries")
 SENSOR_READS = ("movement", "strain", "moisture", "sap", "temperature", "light")  # what a sensor on the structure reads
 MEETING_WHATS = ("lap", "bolted", "bound", "splice")  # what the designer says holds two timbers together
+MEETING_MADE = ("shop", "site")  # where a stated meeting is made: in the shop, so the two travel as one piece, or on site
 MEETING_DERIVED = ("ends_m", "gap_mm", "gap_unknown", "angle_deg")  # written for a reader with no curves, never read back
 STATUSES = ("measured", "book", "given", "guess")
 # The plant library's own words (Horti-code-ture/packages/core/src/living): how a stem is cut, and how two are joined
@@ -385,6 +389,9 @@ def faults(s: Structure) -> list[str]:
 
     for place in s.places:
         pid = place.get("id")
+        if "size" in place:  # where people are, as a box on the ground (see place_box)
+            out += [f"{pid}: {fault}" for fault in _place_box_faults(place)]
+            continue
         if not isinstance(place.get("word"), str) or not _number(place.get("level_m")):
             out.append(f"{pid}: a place has a word for what it is and the level of the surface people use")
         if place.get("clear_above_m") is not None and not (_number(place["clear_above_m"]) and place["clear_above_m"] > 0):
@@ -1056,6 +1063,8 @@ def meeting_faults(meeting: dict, filed: dict) -> list[str]:
         out.append(f"what holds it is one of {', '.join(MEETING_WHATS)}, not {meeting.get('what')!r}")
     if meeting.get("over_m") is not None and not (_number(meeting["over_m"]) and meeting["over_m"] > 0):
         out.append("over_m is a length along each timber, or is left out")
+    if meeting.get("made") is not None and meeting["made"] not in MEETING_MADE:
+        out.append(f"where it is made is one of {', '.join(MEETING_MADE)}, or left out, not {meeting['made']!r}")
     return out
 
 
@@ -1387,6 +1396,33 @@ def _word_of(normal, ways) -> str:
     return max(FACE_WORDS, key=lambda w: sum(a * b for a, b in zip(normal, ways[w])))
 
 
+COMPASS = ("north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west")
+COMPASS_LEVEL = 0.5  # a face whose normal is more up than this (its sine) faces up or down, not a compass point. A choice of this tool
+
+
+def north_deg(s: Structure) -> float:
+    """Where true north lies, degrees clockwise from +Y seen from above: the site's, or 0 (+Y) where none is given."""
+    north = s.site.get("north_deg") if isinstance(s.site, dict) else None
+    return float(north) if _number(north) else 0.0
+
+
+def bearing_of(s: Structure, way) -> float | None:
+    """A direction's compass bearing, degrees clockwise from true north seen from above; None where it is upright."""
+    if math.hypot(way[0], way[1]) < 1e-9:
+        return None
+    return (math.degrees(math.atan2(way[0], way[1])) - north_deg(s)) % 360.0
+
+
+def compass_of(s: Structure, normal) -> str:
+    """The compass point a face looks towards (one of COMPASS), or up or down where it looks more up or down than level."""
+    size = math.sqrt(sum(c * c for c in normal)) or 1.0
+    if normal[2] / size > COMPASS_LEVEL:
+        return "up"
+    if normal[2] / size < -COMPASS_LEVEL:
+        return "down"
+    return COMPASS[int(((bearing_of(s, normal) or 0.0) + 22.5) // 45.0) % 8]
+
+
 def faces(s: Structure, line, at_m: float | None = None) -> dict:
     """A line's four faces in words, at `at_m` along it (its middle where not said), from the frame its solid is drawn with.
 
@@ -1411,7 +1447,7 @@ def faces(s: Structure, line, at_m: float | None = None) -> dict:
 
     def told(st) -> dict:
         ways = _ways(st.point, middle, centre)
-        return {face: {"normal": [round(c, 4) + 0.0 for c in normal], "word": _word_of(normal, ways)} for face, normal in _face_normals(st).items()}
+        return {face: {"normal": [round(c, 4) + 0.0 for c in normal], "word": _word_of(normal, ways), "compass": compass_of(s, normal)} for face, normal in _face_normals(st).items()}
 
     here = m.path.station_at(at)
     said = told(here)
@@ -1425,7 +1461,7 @@ def faces(s: Structure, line, at_m: float | None = None) -> dict:
         cos = sum(a * b for a, b in zip(start[face]["normal"], end[face]["normal"])) / max(1e-12, math.hypot(*start[face]["normal"]) * math.hypot(*end[face]["normal"]))
         deg = math.degrees(math.acos(max(-1.0, min(1.0, cos))))
         if deg > FACE_TURNS_DEG:
-            out["turns"][face] = {"deg": round(deg, 1), "start": start[face]["word"], "end": end[face]["word"]}
+            out["turns"][face] = {"deg": round(deg, 1), "start": start[face]["word"], "end": end[face]["word"], "start_compass": start[face]["compass"], "end_compass": end[face]["compass"]}
     return out
 
 
@@ -1438,17 +1474,64 @@ def face_named(s: Structure, line_id: str, word: str, from_m: float | None = Non
              "away": "away from the middle", "away-from-middle": "away from the middle", "out": "away from the middle", "outward": "away from the middle",
              "clockwise": "clockwise", "anticlockwise": "anticlockwise"}
     key = words.get(str(word).strip().lower().replace(" ", "-").replace("towards-the-middle", "towards-middle").replace("away-from-the-middle", "away-from-middle"))
-    if key is None:
+    compass = str(word).strip().lower() if str(word).strip().lower() in COMPASS[::2] else None
+    if key is None and compass is None:
         return None
     line = next(m for m in s.lines if m.id == line_id)
     length = as_filed(line).path.length
     start = 0.0 if from_m is None else float(from_m)
     end = length if to_m is None else float(to_m)
     told = faces(s, line, (start + end) / 2.0)
+    if compass is not None:  # within 45 degrees of the compass point, or none: "" then, for the caller to say where each faces
+        want = COMPASS.index(compass) * 45.0
+        best = None
+        for face, said in told["faces"].items():
+            bearing = bearing_of(s, said["normal"])
+            if bearing is None or abs(said["normal"][2]) > COMPASS_LEVEL:  # a face said up or down is not taken by a compass word
+                continue
+            off = abs((bearing - want + 180.0) % 360.0 - 180.0)
+            if off <= 45.0 and (best is None or off < best[0]):
+                best = (off, face)
+        return best[1] if best else ""
     if key in told:
         return told[key]
     ways = _ways(as_filed(line).path.station_at((start + end) / 2.0).point, middle_of(s, line_id), as_filed(line).path.station_at(length / 2.0).point)
     return max(told["faces"], key=lambda face: sum(a * b for a, b in zip(told["faces"][face]["normal"], ways[key])))
+
+
+PLACE_KEYS = ("id", "at", "size", "turned", "headroom_m", "note")
+
+
+def _place_box_faults(place: dict) -> list:
+    out = []
+    at, size = place.get("at"), place.get("size")
+    if not (isinstance(at, list) and len(at) == 2 and all(_number(v) for v in at)):
+        out.append("a place is at x,y on the ground (at)")
+    if not (isinstance(size, list) and len(size) == 2 and all(_number(v) and v > 0 for v in size)):
+        out.append("a place has a size, its width and depth in metres, each above nothing")
+    if place.get("turned") is not None and not _number(place["turned"]):
+        out.append("turned is degrees, anticlockwise from above")
+    if place.get("headroom_m") is not None and not (_number(place["headroom_m"]) and place["headroom_m"] > 0):
+        out.append("headroom_m is a height above the ground, or left out")
+    if place.get("note") is not None and not isinstance(place["note"], str):
+        out.append("its note is words")
+    if set(place) - set(PLACE_KEYS):
+        out.append(f"holds {', '.join(sorted(set(place) - set(PLACE_KEYS)))}, which a place has no room for")
+    return out
+
+
+PLACE_HEADROOM_M = 2.2  # the headroom of a place that says none. A choice of this tool, not a rule
+
+
+def place_box(s: Structure, place: dict) -> list:
+    """A place's eight corners, [x, y, z], from the ground up to its headroom: the four on the ground first, anticlockwise from above, then the four above them. Only for a place given as a box (at, size)."""
+    level = s.site.get("ground", {}).get("level_m", 0.0) if isinstance(s.site, dict) else 0.0
+    (x, y), (w, d) = place["at"], place["size"]
+    turn = math.radians(place.get("turned") or 0.0)
+    c, si = math.cos(turn), math.sin(turn)
+    top = level + (place.get("headroom_m") or PLACE_HEADROOM_M)
+    ground = [(x + c * u - si * v, y + si * u + c * v) for u, v in ((-w / 2, -d / 2), (w / 2, -d / 2), (w / 2, d / 2), (-w / 2, d / 2))]
+    return [[round(px, 6), round(py, 6), level] for px, py in ground] + [[round(px, 6), round(py, 6), top] for px, py in ground]
 
 
 def summary(s: Structure) -> dict:

@@ -36,7 +36,9 @@ Pure Python (no bpy).
 """
 from __future__ import annotations
 
+import json
 import math
+from dataclasses import replace
 from functools import lru_cache
 
 from . import meetings
@@ -308,6 +310,117 @@ def offered_bond(s: Structure, folder, a: dict, at_a: float, b: dict, at_b: floa
             "plan": [{"state": "held", "by": planned[0]}, {"state": "tested", "by": planned[1], "test": {"what": TEST_WHAT}}], "angle_deg": round(angle, 1), "command": command, "words": words}
 
 
+CROSSING_SLACK = 2.0  # two stems in each other over no more than this many times what a crossing at their angle covers are said to cross; over more they run together. A choice of this tool
+
+
+def _together_m(runs: dict, sizes: dict, a: str, b: str) -> float:
+    """How far along stem a it is in stem b, at the thicknesses they are checked at."""
+    within = (sizes[a] + sizes[b]) / 2000.0 - TOUCH_M
+    run, stretches = runs[a], _run_stretches(runs[b])
+    inside, seed = [], None
+    for at, p in run:
+        dist, _, seed = _nearest_within(p, stretches, within, seed)
+        if dist < within:
+            inside.append(at)
+    if not inside:
+        return 0.0
+    step = run[1][0] - run[0][0] if len(run) > 1 else STEP_M
+    return len(inside) * step
+
+
+def _crossing_m(sizes: dict, a: str, b: str, angle: float) -> float:
+    """About how far along one of two stems a plain crossing at an angle has them in each other."""
+    return (sizes[a] + sizes[b]) / 1000.0 / max(math.sin(math.radians(angle)), 0.1)
+
+
+TRY_MEMO = True  # an offer once tried is not tried again while nothing it rests on has changed. Off only to test that it changes no answer
+_TRIED = {}  # what a trial structure rests on -> what room says no of in it
+TRIED_MOST = 4096
+
+
+def _trial_key(s: Structure, ids) -> tuple | None:
+    """All a trial of some stems alone rests on: each line's own path and section, its stay, and the stems, bonds, cables, plants, phases and spacing as written; None where some of it cannot be written."""
+    try:
+        said = json.dumps([s.living_members, s.bonds, s.cables, s.plants, s.phases, {m.id: s.line_phases.get(m.id) for m in s.lines}, s.sample_spacing_m, sorted(ids)], sort_keys=True, default=str)
+    except (TypeError, ValueError):
+        return None
+    return (said, tuple((m.id, m.path, m.width, m.depth) for m in s.lines))
+
+
+def _no_keys(s: Structure, ids) -> set:
+    """What room says no of, for some stems alone with the timber: (stem, what it runs into) for each clash, and ("bond", ...) for a bond whose stems would pass into each other the day they go in.
+    Remembered in this process by all it rests on (`_trial_key`), so that a move elsewhere does not try again the offers of pairs it did not touch."""
+    key = _trial_key(s, ids) if TRY_MEMO else None
+    if key is not None:
+        try:
+            hit = _TRIED.get(key)
+        except TypeError:
+            key, hit = None, None
+        if hit is not None:
+            return set(hit)
+    worked = _clashes(s)
+    out = {(mid, what) for mid in ids for what, *_ in (worked["found"].get(mid) or [])}
+    out |= {("bond",) + tuple(n["about"]) for n in worked["notes"] if n["says"] == "no"}
+    if key is not None:
+        if len(_TRIED) > TRIED_MOST:
+            _TRIED.clear()
+        _TRIED[key] = frozenset(out)
+    return out
+
+
+@lru_cache(maxsize=4096)
+def _line_box(path, width: float, depth: float) -> tuple:
+    return _box([st[0] for chunk in _sampled(path, width, depth, STEP_M)[0] for st in chunk])
+
+
+def _kept_keys(worked: dict, members: dict, a: str, b: str) -> set:
+    """What `_no_keys` says of two stems alone, read off the whole check already worked out: the same, since nothing but the other stems is taken away."""
+    out = {(mid, what) for mid in (a, b) for what, _, _, kind, _ in (worked["found"].get(mid) or []) if kind != "stem" or what in (a, b)}
+    return out | {("bond",) + tuple(n["about"]) for n in worked["notes"] if n["says"] == "no" and {x for x in n["about"][1:] if x in members} <= {a, b}}
+
+
+NEAR_LINE_M = 1.0  # a timber further than this from both of two stems is left out when a change to them is tried: further than a stem moves going to another face of its line, with its thickness. A choice of this tool
+
+
+def _alone(s: Structure, ids, members: dict, bond: dict | None = None, runs: dict | None = None) -> Structure:
+    """The structure with only some stems, as given, the bonds between them (and one more), and a year to plan a bond in where it has none."""
+    keep = set(ids)
+    bonds = [b for b in s.bonds if isinstance(b, dict) and all(j.get("living") in keep for j in b.get("joins", []) if isinstance(j, dict) and "living" in j)]
+    phases = s.phases if any(isinstance(p, dict) and isinstance(p.get("year"), int) for p in s.phases) else [{"id": "y0", "name": "Planted", "year": 0}]
+    lines = s.lines
+    if runs is not None and all(i in runs for i in ids):  # only the timber within reach of the two: no other can touch either, on any face
+        box = _box([p for i in ids for _, p in runs[i]])
+        along = {members[i].get("along") for i in ids}
+        lines = [m for m in s.lines if m.id in along or _boxes_apart(box, _line_box(m.path, m.width, m.depth)) < NEAR_LINE_M]
+    return replace(s, lines=lines, living_members=[members[i] for i in ids], bonds=bonds + ([bond] if bond else []), phases=phases)
+
+
+def _clears(s: Structure, members: dict, a: str, b: str, changed: dict | None = None, bond: dict | None = None, was: set | None = None, runs: dict | None = None) -> bool:
+    """Whether a change, tried with this check, clears the two stems of each other and says no new no of either: one stem changed (`changed`), or a bond put in. `was` is what it says of the two as they are, where already worked out."""
+    was = _no_keys(_alone(s, (a, b), members), (a, b)) if was is None else was
+    now = _no_keys(_alone(s, (a, b), {**members, **(changed or {})}, bond, runs), (a, b))
+    return not ({(a, b), (b, a)} & now) and now <= was
+
+
+def _other_faces(s: Structure, folder, members: dict, a: str, b: str, was: set | None = None, runs: dict | None = None) -> list:
+    """For each of two stems that lies on a face of a line, each other face that this check finds clears it of the other and says no new no: a retrain move for each."""
+    lines = {x.id for x in s.lines}
+    out = []
+    for mid in (a, b):
+        member = members[mid]
+        if member.get("along") not in lines or member.get("side") not in structure.SIDES:
+            continue
+        for side in structure.SIDES:
+            if side == member["side"]:
+                continue
+            if _clears(s, members, a, b, changed={mid: {**member, "side": side}}, was=was, runs=runs):
+                command = f"python -m bower.table retrain {folder} {mid} --side={side}"
+                out.append({"do": "retrain", "living": mid, "side": side, "command": command,
+                            "words": f"Train {mid} on the {side} face of {member['along']} instead of {member['side']}: tried, it then clears {b if mid == a else a} and runs into nothing new. {command}"})
+                break  # one face for each stem is enough to offer
+    return out
+
+
 def _copies_of(s: Structure) -> dict:
     """Which thing is whose copy, as the table keeps it, or read off the structure where it keeps none."""
     kept = s.made.get("table", {}).get("copies") if isinstance(s.made, dict) else None
@@ -434,7 +547,7 @@ def _clashes(s: Structure, folder=None) -> dict:
             if worst[0] > TOUCH_M:
                 clashes.append((other, worst[1], worst[0] * 1000.0, "stem", worst[2]))
         found[mid] = clashes
-    return {"members": members, "meets": meets, "notes": notes, "found": found}
+    return {"members": members, "meets": meets, "notes": notes, "found": found, "runs": runs, "sizes": sizes}
 
 
 def _there(s: Structure, line_id: str, phase_id) -> bool:
@@ -451,7 +564,7 @@ def _and(words: list) -> str:
     return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
 
 
-def check(s: Structure, folder=None) -> tuple[list, list, dict]:
+def check(s: Structure, folder=None, tried: bool = True) -> tuple[list, list, dict]:
     """Every living member's room at the thickness asked of it: the check run, its notes, and no paint (a stem is not a line).
 
     A note is about the stem; what it runs into is named in its text and kept in its figures. Two
@@ -459,6 +572,11 @@ def check(s: Structure, folder=None) -> tuple[list, list, dict]:
     them where they meet (once, and not again for the pair's copies in other modules, which the
     bond command makes itself). `folder` is the working folder as it is to be named in a move's
     command (the structure's name where none is given).
+
+    Every offer for two stems is tried with this check before it is given (a bond only where it
+    clears them, another face only where it clears them and runs into nothing new). A trial is
+    remembered in this process by all it rests on, so a move tries again only the pairs it
+    touched. With `tried` False none is tried and none offered: the note says a look offers them.
     """
     folder = s.name if folder is None else folder
     worked = _clashes(s, folder)
@@ -551,11 +669,37 @@ def check(s: Structure, folder=None) -> tuple[list, list, dict]:
     taken = set(structure.things(s))
     no_phases = not any(isinstance(y, int) for y in years.values())
     for first, second, text, figures, moves, later, offer, copied, same_module in sorted(pair_notes, key=lambda n: (n[0], n[1])):
+        if offer is not None and not tried:  # offers are tried only when asked for: none is offered untried
+            moves.append({"words": "A look (python -m bower.table look) tries a bond and each other face against this check, and offers those that clear the two."})
+            note = N.note(CHECK, [first, second], "no", text, figures, moves=moves, phase=later)
+            note["at"] = stem_point(s, members[first], first_at[(first, second)], figures["diameter_mm"][0])
+            notes.append(note)
+            continue
         if offer is not None:
-            bond_id = next(f"BD.{n}" for n in range(1, 100_000) if f"BD.{n}" not in taken)
-            taken.add(bond_id)
             a, at_a, b, at_b = offer
+            angle = _angle_deg(s, members[a], at_a, members[b], at_b)
+            run_m = _together_m(worked["runs"], worked["sizes"], a, b)
+            crossing = run_m <= CROSSING_SLACK * _crossing_m(worked["sizes"], a, b, angle) + 2 * STEP_M
+            figures["together_m"] = round(run_m, 2)
+            bond_id = next(f"BD.{n}" for n in range(1, 100_000) if f"BD.{n}" not in taken)
             move = offered_bond(s, folder, members[a], at_a, members[b], at_b, bond_id)
+            trial = {"id": bond_id, **{k: move[k] for k in ("joins", "how", "plan")}, "held_by": move["held_by"], "bark": move["bark"]}
+            was = _kept_keys(worked, members, a, b)
+            if not crossing or not _clears(s, members, a, b, bond=trial, was=was, runs=worked["runs"]):  # a bond is for a crossing, and only where, tried, it clears them
+                moves[0] = {"words": "Move one of them to another face, stand it further off (gap_m), or move what it follows: a bond, tried here, does not clear them."}
+                faces = _other_faces(s, folder, members, a, b, was, worked["runs"])
+                if faces:
+                    moves.extend(faces)
+                else:
+                    how = "cross" if angle >= SIDE_BY_SIDE_DEG else f"run together over {run_m:.2f} m"
+                    moves.append({"words": f"{a} and {b} {how}, and neither a bond where they meet nor another face for either clears them, tried with this check. "
+                                           + ("If they are meant to grow as one bundle along it, nothing in the structure can say so yet: a bond states one place, not a run, and the table has no way to state a bundle over a length." if angle < SIDE_BY_SIDE_DEG
+                                              else "Move one of them, or stand it further off its face (gap_m).")})
+                note = N.note(CHECK, [first, second], "no", text, figures, moves=moves, phase=later)
+                note["at"] = stem_point(s, members[first], first_at[(first, second)], figures["diameter_mm"][0])
+                notes.append(note)
+                continue
+            taken.add(bond_id)
             move["at"] = stem_point(s, members[a], at_a, _diameter(members[a]))
             if copied:
                 move["words"] += f" The bond command makes its copies itself, between {_and([f'{c1} and {c2}' for c1, c2 in copied])}, since the two are in one module and have copies in the others."

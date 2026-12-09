@@ -133,7 +133,7 @@ def answers(found) -> str:
 WAS = {  # room.check's checks, notes and paint, taken before lines could come and go
     REPO.parent / "releases" / "crossed-willows-v1": "bba188213524b4ec",
     REPO.parent / "releases" / "trial-grove-stop1": "f8898481b7116f14",
-    REPO / "work" / "room-slow" / "grove-trees-1": "9c9f0375ad17f798",  # the grove with a stem on each line: a working folder, not in git, passed over where absent
+    REPO / "work" / "room-slow" / "grove-trees-1": "54ed6bafe1d1bb51",  # retaken when offers came to be tried against the check (only the offers and a together_m figure changed). The grove with a stem on each line: a working folder, not in git, passed over where absent
 }
 
 
@@ -157,6 +157,109 @@ def test_room_is_asked_against_the_timber_there_in_its_year_and_a_stem_whose_tim
     assert [n["about"] for n in gone] == [["LM.B"]] and gone[0]["text"].startswith("From year 10 LM.B has no timber along it: R.B is taken away then.") and gone[0]["phase"] == "y10"
     s.line_phases = {"R.B": {"from": None, "until": None}, "R.A": {"from": "y5", "until": None}}  # there in year 10: the clash stands, and nothing is named
     assert [n["about"] for n in room.check(s)[1] if n["says"] != "fine"] == [["LM.A"]]
+
+
+def side_by_side():
+    """Two ribs 3 m long 0.2 m apart, side by side, with a stem on the facing side of each: they run into each other all along."""
+    from bower.structure import Structure
+    up = (0.0, 0.0, 1.0)
+
+    def rib(line_id, y):
+        a = Anchor((0.0, y, 1.0), (-1.0, y, 1.0), (1.0, y, 1.0), up)
+        b = Anchor((3.0, y, 1.0), (2.0, y, 1.0), (4.0, y, 1.0), up)
+        return Member(line_id, "primary", 0.06, 0.14, BezierPath((a, b)), family="rib")
+    counts = {"diameter_mm": 80, "by": "y10", "standing": {"status": "given", "source": "a target made up for a test"}}
+    s = Structure(name="beside", lines=[rib("R.A", 0.0), rib("R.B", 0.2)],
+                  phases=[{"id": "y0", "name": "Planted", "year": 0}, {"id": "y10", "name": "Year 10", "year": 10}],
+                  living_members=[{"id": "LM.A", "plant": "PL.A", "along": "R.A", "from_m": 0.0, "to_m": None, "side": "width+", "gap_m": 0.0, "after": None, "tie_every_m": None, "counts": dict(counts)},
+                                  {"id": "LM.B", "plant": "PL.B", "along": "R.B", "from_m": 0.0, "to_m": None, "side": "width-", "gap_m": 0.0, "after": None, "tie_every_m": None, "counts": dict(counts)}])
+    faces = structure.faces(s, "R.A", 1.5)["faces"]  # which width face of R.A looks at R.B, along +y
+    if faces["width-"]["normal"][1] > faces["width+"]["normal"][1]:
+        s.living_members[0]["side"], s.living_members[1]["side"] = "width-", "width+"
+    return s
+
+
+def pair_note(s):
+    return [n for n in room.check(s, "here")[1] if n["says"] == "no" and len(n["about"]) == 2]
+
+
+def test_two_stems_run_together_are_offered_another_face_not_a_bond_and_the_face_clears_them():
+    s = side_by_side()
+    (note,) = pair_note(s)
+    assert note["figures"]["together_m"] > 2.0, note["figures"]
+    assert not [mv for mv in note["moves"] if mv.get("do") == "bond"]  # a bond holds one place, not a run
+    faces = [mv for mv in note["moves"] if mv.get("do") == "retrain"]
+    assert faces and all(mv["command"] == f"python -m bower.table retrain here {mv['living']} --side={mv['side']}" for mv in faces)
+    for mv in faces:  # each taken, as offered: the two no longer run into each other, and nothing new is said no of
+        moved = side_by_side()
+        for m in moved.living_members:
+            if m["id"] == mv["living"]:
+                m["side"] = mv["side"]
+        assert not pair_note(moved) and not [n for n in room.check(moved, "here")[1] if n["says"] == "no"], mv
+
+
+def test_where_no_face_clears_a_run_together_it_says_so_and_offers_no_bond():
+    s = side_by_side()
+    up = (0.0, 0.0, 1.0)
+
+    def blocker(line_id, y, z):  # a rib in the way of a stem on one face
+        return Member(line_id, "primary", 0.06, 0.14, BezierPath((Anchor((0.0, y, z), (-1.0, y, z), (1.0, y, z), up), Anchor((3.0, y, z), (2.0, y, z), (4.0, y, z), up))), family="rib")
+    s.lines = s.lines + [blocker(f"K.{n}", y, z) for n, (y, z) in enumerate(((0.0, 1.2), (0.0, 0.8), (0.2, 1.2), (0.2, 0.8), (-0.12, 1.0), (0.32, 1.0)))]
+    assert not [n for n in room.check(s, "here")[1] if n["says"] == "no" and len(n["about"]) == 1]  # as drawn, only the two stems are in each other's way
+    (note,) = pair_note(s)
+    assert not [mv for mv in note["moves"] if mv.get("do") in ("bond", "retrain")], note["moves"]
+    assert any("bundle" in mv["words"] and "run together over" in mv["words"] for mv in note["moves"])
+
+
+def test_a_bond_is_offered_for_a_crossing_and_taken_it_clears_them():
+    sys.path.insert(0, str(REPO / "tests"))
+    from test_table import crossed
+
+    s = crossed()
+    s.bonds = []
+    (note,) = pair_note(s)
+    (bond,) = [mv for mv in note["moves"] if mv.get("do") == "bond"]
+    s.bonds = [{"id": bond["bond"], "joins": bond["joins"], "how": bond["how"], "held_by": bond["held_by"], "bark": bond["bark"], "plan": bond["plan"]}]
+    assert not pair_note(s) and not [n for n in room.check(s, "here")[1] if n["says"] == "no"]
+
+
+def test_the_memo_of_tried_offers_changes_no_answer_and_a_move_tries_again_only_what_it_touched():
+    import time
+    folder = REPO / "work" / "room-slow" / "grove-trees-1"
+    cases = [side_by_side()]
+    if folder.exists():
+        cases.append(structure.read(folder, sound=False))
+    for s in cases:
+        room._TRIED.clear()
+        room.TRY_MEMO = False
+        try:
+            plain = room.check(s, "here")
+        finally:
+            room.TRY_MEMO = True
+        assert room.check(s, "here") == plain and room.check(s, "here") == plain  # the first look fills the memo, the second reads it
+        moved = structure.read(folder, sound=False) if s is not cases[0] else side_by_side()
+        moved.living_members[0] = dict(moved.living_members[0], gap_m=0.01)
+        room.TRY_MEMO = False
+        try:
+            want = room.check(moved, "here")
+        finally:
+            room.TRY_MEMO = True
+        assert room.check(moved, "here") == want
+    if folder.exists():
+        s = structure.read(folder, sound=False)
+        room.check(s, "here")
+        took = []
+        for _ in range(3):
+            began = time.perf_counter()
+            room.check(s, "here")
+            took.append(time.perf_counter() - began)
+        print(f"    room on the grove looked at again: {min(took):.3f} s at best of three")
+        assert min(took) < 0.8, took
+
+
+def test_untried_offers_are_not_offered():
+    (note,) = [n for n in room.check(side_by_side(), "here", tried=False)[1] if len(n["about"]) == 2]
+    assert not [mv for mv in note["moves"] if "command" in mv] and "A look" in note["moves"][-1]["words"]
 
 
 if __name__ == "__main__":

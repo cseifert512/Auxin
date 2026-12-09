@@ -85,7 +85,7 @@ VOICES = {
     "sun": {
         "asks": "Does each plant get the light its kind needs, where it is put?",
         "run": ["node", str(REPO_ROOT / "drawings-in-code" / "table" / "sun.mjs")],
-        "when": lambda s: bool(s.plants),
+        "when": lambda s: bool(s.plants) or bool(s.places),  # the light on each plant, and the sun on each place
     },
     "gives": {
         "asks": "What does the planting give back, year by year?",
@@ -93,6 +93,32 @@ VOICES = {
         "when": lambda s: bool(s.plants),
     },
 }
+
+
+MADE_BY_CHARS = 12  # how much of the sha256 of a voice's entry file its answer carries as `made_by`
+
+
+def made_by_of(path) -> str:
+    """The short hash a voice puts in its answer as `made_by`: the first MADE_BY_CHARS hex digits of the sha256 of its entry file's bytes (for a voice in Python, `made_by_of(__file__)`)."""
+    import hashlib
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()[:MADE_BY_CHARS]
+
+
+def made_by(voice: dict) -> str | None:
+    """The `made_by` a voice's entry file has now (the last word of its command that is a file), or None where it has none to hash."""
+    for word in reversed([str(w) for w in voice.get("run", [])]):
+        if word.endswith((".py", ".mjs", ".js")) and Path(word).is_file():
+            return made_by_of(word)
+    return None
+
+
+def changed_since(answer: dict | None, voice: dict) -> bool:
+    """Whether a voice's code has changed since this answer: only where the answer says what made it."""
+    said = (answer or {}).get("made_by")
+    if not isinstance(said, str):
+        return False
+    now = made_by(voice)
+    return now is not None and now != said
 
 
 def file_of(folder, voice_id: str) -> Path:

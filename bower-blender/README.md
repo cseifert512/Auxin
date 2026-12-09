@@ -508,12 +508,16 @@ python -m bower.table look work/grove                       # ask the checks, th
 python -m bower.table said work/grove                       # print what was last said, asking nothing again
 python -m bower.table nudge work/grove A.E.1 2 0.2 0 0.1    # move one anchor of a line, in metres
 python -m bower.table string work/grove A.E.1 --off=0.08    # a cable along a line and its copies (--side= --off= --diameter= --from= --to= --id=)
+python -m bower.table span work/screen SP.1 P2@2.4 P3@2.5   # a straight cable across a gap, from a point on one line to a point on another (--diameter=<mm, 1 to 60>)
+python -m bower.table restring work/grove A.E.1.c1 --off=0.1 # change a cable in place
+python -m bower.table taxa willow                           # the plants the library holds, with that word in their names
 python -m bower.table plant work/grove A.p1 wisteria-sinensis A.bed A.E.1.c1
-python -m bower.table unplant work/grove A.p1
+python -m bower.table unplant work/grove A.p1                # refused while stems are trained from it, unless --with
 python -m bower.table unstring work/grove A.E.1.c1
 python -m bower.table draw work/grove A.X.1 --like=A.E.1 --anchors='[[0,0,0],[0.4,0,2],[1.2,0,4]]' --module=A   # a new line (--section=60x140 --word=)
+python -m bower.table reshape work/grove A.E.1 --turn=77    # turn a line's section about its centre line, the same at every anchor (or --anchors= for a new curve, --depth-towards= for a facing)
 python -m bower.table remove work/grove A.X.1 --with        # a line, and with --with everything that hangs on it
-python -m bower.table join work/grove MT.1 A.E.1@4.86 A.E.2@4.86 --what=bound --over=1   # say what holds two timbers (lap, bolted, bound, splice)
+python -m bower.table join work/grove MT.1 A.E.1@4.86 A.E.2@4.86 --what=bound --over=1   # say what holds two timbers (lap, bolted, bound, splice; --made=shop|site)
 python -m bower.table unjoin work/grove MT.1
 python -m bower.table site work/grove --latitude=51.5 --north=0   # where it stands: north in degrees clockwise from +Y
 python -m bower.table bed work/grove C.bed --at=1.2,0 --radius=0.3   # a bed (unbed takes it away, refused while a plant is in it)
@@ -521,7 +525,8 @@ python -m bower.table view work/grove south --from=0,-7,1.6 --to=0,0,1.5 --lens=
 python -m bower.table module work/grove tree A.X.1,A.X.2 --copies='[{"id":"B","at":[5.4,0,0],"turned":180}]'   # make lines one module type and place its copies
 python -m bower.table stays work/grove A.X.1 --until=y10    # timber there only for some years (--from= --until=, --always clears it)
 python -m bower.table sense work/grove SN.1 A.E.1 --at=4.2 --reads=movement   # a sensor on a line, a stem or a bond (unsense)
-python -m bower.table take work/grove 3                     # take the third move the checks offered at the last look (several numbers, or --check=<check id> for all of one check's)
+python -m bower.table place work/seat bench --at=0,0.4 --size=1.6x0.5 --headroom=2.2   # what the design is for: a box people are in (unplace)
+python -m bower.table take work/grove 3                     # take the third move the checks offered at the last look (several numbers, or --check=<check id> for all of one check's; --keep)
 python -m bower.table back work/grove                       # take the last change back, whoever made it
 python -m bower.table phase work/grove y10 10 "Year 10"     # and the moves for a trained tree: see Trees trained along the timber
 python -m bower.table freeze work/grove ../releases/trial-grove-stop2
@@ -561,7 +566,10 @@ middle from the frame the solids are drawn with: up, down, towards or away from 
 upright axis through its module's origin, clockwise or anticlockwise round it; and where a
 face turns more than 30 degrees along the line it says so with the word at each end.
 `train` and `string` take a face by word as well as by name (`--side=towards`), and the
-move's line says which face that came to.
+move's line says which face that came to. Each face is also named by compass at the line's
+middle, and `--side=north|south|east|west|up|down` picks the face that looks most that
+way: on a straight screen there is no middle to face towards, and "the south face" is what
+a person means. `parts <folder> <line>` says how near that line comes to every other.
 
 **Taking an offered move.** A note may offer moves, and where the move is a whole command
 `look` numbers it (`could [3]: ...`) and ends by saying how many are offered. `take <n>`
@@ -570,8 +578,22 @@ the same. It is refused once the folder has changed since the look (the numbers 
 that look), and `table.take(folder, command)` takes only one table move in this folder:
 another program, another folder, or anything a shell would chain is refused in words, and
 no shell is ever run. An offer with a blank still in it (`--north=<degrees>`) is shown and
-not numbered. Several numbers, or `--check=`, are taken in order with one look at the end,
-each journalled by itself; if one is refused the rest are not made.
+not numbered, and neither is one whose own words say it is refused. A command offered by
+two checks, or for a line and its copy, is numbered once. Several numbers, or `--check=`,
+are taken in order with one look at the end, each journalled by itself; if one is refused
+the rest are not made.
+
+A taken move is guarded, because an offer is one check's and the others have not seen it.
+It is taken back at once, and the notes put back as they were, if it leaves a fault in the
+file, or if after it any check says a new no of anything the move touched: "move 2 was
+taken back: after it, a check says no of what it touched, where it did not before: MT.4 is
+stated bolted, but N.1 and E.1 pass 8.1 mm into each other there". `--keep` keeps it all the
+same. A move typed by hand is the person's own and is not guarded.
+
+On a seat designed at the table, the seven turns the making check offers, made by hand,
+take its glue lines from 1027 to 453 and its ribs bending two ways from six to one with no
+curve touched; four meetings and two trained stems then have to be stated again, which is
+what the guard is saying.
 
 **Paint, one question at a time.** `notes.json` holds the paint of all the checks laid
 over each other (`paint`: the worst word wins at each step along a thing) and each check's
@@ -590,6 +612,20 @@ away at another (`stays`; held as `"lines": {"P.X": {"phases": {"from": null, "u
 then asks year by year over the timber that is there, the meetings and room checks know
 which timbers are ever there together, and a phase a line's stay names cannot be taken
 away.
+
+**What it is for: a place.** A place is a box on the ground that people are in, with
+headroom (`place`; held as `"places": [{"id", "at": [x, y], "size": [w, d], "turned",
+"headroom_m", "note"}]`). `place.clear` asks year by year whether timber, a cable or a stem
+at its planned thickness comes into it, and the sun's voice says how much sun reaches it
+(`sun.place`: hours on a clear midsummer day, and the share of the afternoon the timber
+alone shades; nothing of leaves, which the plant library cannot give).
+
+**Neighbours.** A solid that is not ours, a wall, a building, a kerb, is a block: held as
+`"blocks": [{"id", "at", "size", "turned", "height_m", "base_m", "note"}]` in
+`structure.json`. `site.blocks` (bower/blocks.py) says no where timber, a cable or a stem
+passes through one, and gives the nearest the structure comes to each as a measure; the
+sketch draws them pale, named and never painted. There is no move for one yet (put it in
+the file by hand), and the sun's voice does not yet read them.
 
 **Starting from nothing.** `new` makes a table with a site, flat ground and nothing on it.
 The first line has no other to be like, so `draw` then needs `--section=` and `--word=`,
@@ -632,6 +668,24 @@ shared. On the grove as frozen: 24 blades are 12 pieces made twice; the 4 reach 
 flat and do not twist; the 8 arch and branch pieces leave their own plane by 130.6 mm and
 twist. "One flat bed" means within 2 mm, this tool's choice and no making line's figure.
 Not here: tolerances, any machine's format, the make of a fixing.
+
+Each piece carries a making plan (`making.plan`, schema `bower.making-plan/1`, under
+`making.plan` in `--json`): the stack (how many lamellae of what thickness through its
+depth, how many layers in its width, and each lamella's developed length along its own
+middle, the outer longer than the inner), and the form as stations every 250 mm in the
+piece's own frame: the inside and outside faces and the tangent for a piece that lies in
+one plane, the same in three dimensions with the section's turn for one that does not,
+with a plain line that a flat bed cannot form it. What the book has no figure for is
+listed, never guessed: end trim, springback, glue, open time, press pressure, a machine's
+format.
+
+**The years on one sheet.** `python -m bower.sketch <folder> --years --sheet` draws one
+picture per phase from one camera and one framing, with the year under each and what the
+structure says changes in it ("T.1 is taken away; BD.1 is to be tested; three stems are
+first to be 60 mm thick"): timber that comes and goes, stems at each year's thickness, and
+each plant's route coloured as far as the plants' voice says it has got by then. `--plain`
+paints nothing, so the look can be judged; `--plan` looks straight down over a one-metre
+grid with north marked.
 
 **Seeing it without Blender.** `python -m bower.sketch <folder> --out=<file.png>` draws the
 folder in about a second from its files alone: every line as its real swept section,

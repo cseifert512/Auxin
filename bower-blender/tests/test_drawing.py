@@ -262,7 +262,7 @@ def test_the_commands_say_what_they_did_in_words():
         assert code == 1 and "P.3 cannot be removed while things hang on it: it is in module P" in said and "Traceback" not in said, said
         code, said = run("remove", str(working), "P.3", "--with")
         assert code == 0 and said.startswith("Took away P.3, Q.3, T.3, with their feet (P.3.start.foot, Q.3.start.foot, T.3.start.foot)."), said
-        assert " -> " in said and "notes went away" in said and said.rstrip().endswith("makes one.") and "[costs]" not in said  # only what changed
+        assert "went: P.1, P.3 (Where do the timbers meet" in said and said.rstrip().endswith("to take.") and "could" not in said, said  # only what changed, a line a note
         code, said = run("site", str(working), "--latitude=52.2", "--north=12")
         assert code == 0 and said.startswith("Said where it stands: latitude_deg 52.2, north_deg 12.0.") and table.read(working).site["north_deg"] == 12.0, said
         code, said = run("draw", str(working), "P.3", "--like=P.1")
@@ -316,7 +316,7 @@ def test_a_check_may_say_once_what_all_its_answers_rest_on():
         assert filed["checks"] == found["checks"] and filed["green_wood"] == {"P.1": {"held_by": "a test", "years": [1, 2]}}  # copied unchanged
         plain, more = table.in_words(found).splitlines(), table.in_words(found, more=True).splitlines()
         assert "one trial of six stems" not in "\n".join(plain)
-        at = more.index("Can each plant reach what it is given?")
+        at = next(k for k, line in enumerate(more) if line.startswith("Can each plant reach what it is given?"))
         assert more[at + 1 : at + 3] == ["      Every answer here rests on one trial of six stems.", "      None of them was cut open."]
         registry["plants"]["run"][-1] = "bad"
         found = table.look(working, a_book(), registry=registry)  # a check's more out of shape: the voice is told as failed, never heard
@@ -445,7 +445,7 @@ def test_an_offered_move_is_taken_by_its_number_or_its_command():
         assert f"could [{joined['n']}]: " in words and words.splitlines()[-1] == f"{len(offers)} {many} offered: python -m bower.table take {working} <n>"
         assert table.take(working, joined["n"]) == ["MT.1"] and [m["what"] for m in table.read(working).meetings] == ["lap"]
         assert table.journal(working)[-1]["did"] == "join"
-        _refused(lambda: table.take(working, joined["n"]), "the folder has changed since its notes were written", "look again")  # the notes are now stale
+        _refused(lambda: table.take(working, joined["n"]), "the folder has changed since the look whose numbers these are", "look again")  # the notes are now stale
         table.back(working)
         assert _files(working) == before
         command = joined["command"]
@@ -492,13 +492,13 @@ def test_a_move_says_only_what_changed_and_all_says_everything():
         working = _started(tmp)
         _cli("look", working, "--wait=all")  # the voices answer, as they will after the move
         code, quiet = _cli("phase", working, "PH.1", "2030", "first")
-        assert code == 0 and quiet.splitlines()[0] == "Added the phase PH.1 (first, year 2030)." and quiet.rstrip().endswith("makes one.") and len(quiet.splitlines()) < 12, quiet
+        assert code == 0 and quiet.splitlines()[0] == "Added the phase PH.1 (first, year 2030)." and quiet.rstrip().endswith("numbered, to take.") and len(quiet.splitlines()) < 12, quiet
         code, loud = _cli("back", working, "--all")
         assert code == 0 and loud.startswith("Took back the last change: added the phase PH.1") and "[costs]" in loud and len(loud.splitlines()) > 12, loud
         before, after = {"checks": [{"id": "c", "asks": "Is it?", "lines": {"fine": 1}}], "notes": [N.note("c", ["X"], "fine", "fine as it is")]}, None
         after = {"checks": [{"id": "c", "asks": "Is it?", "lines": {"no": 1}}], "notes": [N.note("c", ["X"], "no", "it is not"), N.note("c", ["Y"], "unknown", "new")], "offers": []}
         said = table.changes_in_words(before, after, "F").splitlines()
-        assert said[0] == "Is it?  1 fine -> 1 no" and said[1] == "[no] X: it is not  (was fine)" and said[2] == "[unknown] Y: new" and said[-1].startswith("2 notes and 0 offered moves in all")
+        assert said[0] == "Is it?  1 fine -> 1 no, 1 unknown under them" and said[1] == "changed: X (Is it?): [fine] fine as it is -> [no] it is not" and said[2] == "came: Y (Is it?): [unknown] new" and said[-1].startswith("2 notes and 0 offered moves in all")
 
 
 def test_a_measure_is_shown_and_counted_apart_and_paints_nothing():
@@ -508,7 +508,7 @@ def test_a_measure_is_shown_and_counted_apart_and_paints_nothing():
     words = table.in_words(found)
     assert "When is it in leaf?  1 measured, 1 unknown" in words and "[measure] P.1: In leaf" in words and "[fine]" not in words
     later = {**found, "notes": [{**measured, "text": "In leaf from May to October."}, found["notes"][1]]}
-    assert "[measure] P.1: In leaf from May" in table.changes_in_words(found, later)
+    assert "-> [measure] In leaf from May to October." in table.changes_in_words(found, later)  # a measure whose text changed is changed
     assert table.changes_in_words(found, found).splitlines()[0] == "Nothing the checks say has changed."
 
 
@@ -533,7 +533,7 @@ def test_several_offers_are_taken_from_one_look_and_taken_back_one_at_a_time():
         written = json.loads((working / N.NOTES_FILE).read_text(encoding="utf-8"))
         written["offers"].append({"n": 99, "note": 0, "command": f"python -m bower.table train {working} T.oak.S9 T.oak no.such.line"})  # an offer that will be refused
         (working / N.NOTES_FILE).write_text(json.dumps(written), encoding="utf-8")
-        _refused(lambda: table.take_offers(working, [firsts[0], 99, joins[0]]), "move 99 was refused, and the rest not made", f"Made before it: {firsts[0]}")
+        _refused(lambda: table.take_offers(working, [firsts[0], 99, joins[0]]), "move 99 was refused", "The rest were not made", f"Made before it: {firsts[0]}")
         assert len(table.journal(working)) == 2  # the first was made, and stays
         table.back(working)
         found = table.look(working, a_book(), registry={})
@@ -559,7 +559,7 @@ def test_parts_says_what_is_there_and_a_face_is_taken_by_its_word():
         assert planted == {"P.vine": "P.bed", "P.willow": "P.bed", "Q.willow": "Q.bed", "T.willow": "T.bed"}, planted  # a tree is copied at once
         code, said = _cli("train", working, "P.LM1", "P.willow", "P.1", "--side=towards-middle")
         side = structure.face_named(table.read(working), "P.1", "towards-middle")
-        assert code == 0 and "changed" not in said.splitlines()[0] and said.startswith(f"Trained P.LM1 along P.1 on its {side} face (towards the middle at ") and "and its copies Q.LM1 along Q.1, T.LM1 along T.1" in said, said
+        assert code == 0 and "changed" not in said.splitlines()[0] and said.startswith(f"Trained P.LM1 along P.1 on its {side} face (towards the middle, ") and "and its copies Q.LM1 along Q.1, T.LM1 along T.1" in said, said
         assert next(m for m in table.read(working).living_members if m["id"] == "P.LM1")["side"] == side
         _refused(lambda: table.train(working, "P.LM2", "P.willow", "P.1", side="sideways"), "'sideways' is not a face")
         climbed = table.plant(working, "P.ivy", "hedera-helix", "P.bed", "P.1")
@@ -576,7 +576,7 @@ def test_how_a_module_travels_is_asked_in_the_look_and_a_calendar_is_printed_as_
     calendar = {**N.note("gives.calendar", ["P.1"], "fine", "In flower in May."), "measure": True, "rows": ["        J F M", "leaf    . L L", "flower  . . F"], "more": ["        J F M", "leaf    . L L", "flower  . . F", "L in leaf."]}
     found = {"checks": [{"id": "gives.calendar", "asks": "When?", "plants": {"fine": 1}}], "notes": [calendar], "offers": []}
     words = table.in_words(found).splitlines()
-    assert words[1] == "[measure] P.1: In flower in May." and words[2:5] == ["              J F M", "      leaf    . L L", "      flower  . . F"]
+    assert words[1] == table.LEGEND and words[2] == "[measure] P.1: In flower in May." and words[3:6] == ["              J F M", "      leaf    . L L", "      flower  . . F"]
     assert table.in_words(found, more=True).count("leaf    . L L") == 1  # with more, the rows are in the evidence once
     assert "gives" in voices.VOICES and voices.VOICES["gives"]["run"][-1].endswith("gives.mjs")
 
@@ -719,6 +719,200 @@ def test_lines_are_made_a_module_with_what_hangs_on_them_and_its_copies_placed()
         table.back(working)
         table.back(working)
         assert _files(working) == before
+
+
+# --- round 7: take leaves nothing worse unsaid, spans, what changed, check ids, compass, places, changing what is drawn ---------
+
+
+def run(*args):
+    """The table's command line, as a person runs it: its exit code and all it printed."""
+    done = subprocess.run([sys.executable, "-m", "bower.table", *args], cwd=REPO, capture_output=True, text=True, encoding="utf-8", env={**os.environ, "PYTHONPATH": str(REPO)})
+    return done.returncode, done.stdout + done.stderr
+
+
+def _posts(tmp):
+    import test_table
+    return test_table._started(tmp)  # P.1, P.2 and their copies Q.1, Q.2; P.2 bends two ways
+
+
+def _note(check, about, says, text, *commands):
+    return N.note(check, about, says, text, moves=[{"do": "x", "command": c, "words": f"do {c}"} for c in commands])
+
+
+def test_offers_are_numbered_once_and_a_blank_or_refused_one_only_said():
+    notes = [_note("c.one", ["P.1"], "costs", "a", "python -m bower.table untrain F P.1"),
+             _note("c.two", ["P.1"], "no", "b", "python -m bower.table untrain F P.1"),  # the same command from a second check: one number
+             _note("c.one", ["Q.1"], "costs", "c", "python -m bower.table untrain F Q.1"),  # the copy's own: not numbered
+             _note("c.one", ["P.2"], "costs", "d", "python -m bower.table bond F <bond id> P.2@1 P.1@1"),
+             N.note("c.one", ["P.2"], "costs", "e", moves=[{"do": "x", "command": "python -m bower.table untrain F P.2", "words": "this is refused: it would leave a fault"}])]
+    offers = table._numbered(notes, {"P.1": [["Q.1", 1]]})
+    numbered = [o for o in offers if o.get("n")]
+    assert [o["n"] for o in numbered] == [1] and numbered[0]["notes"] == [0, 1] and {notes[i]["check"] for i in numbered[0]["notes"]} == {"c.one", "c.two"}
+    assert not any("<" in o["command"] for o in numbered) and not any("refused" in o["words"] for o in numbered)
+    words = table.in_words({"checks": [], "notes": notes, "offers": offers, "of": ""})
+    assert "could [1]:" in words and "its copy" in words and "<bond id>" in words
+
+
+def test_take_is_refused_after_a_move_and_a_move_that_leaves_a_fault_or_a_new_no_is_taken_back():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        found = table.look(working, a_book(), registry={})
+        assert found["offers"]
+        table.sense(working, "SN.1", "P.1", at_m=round(_lines(working)["P.1"].path.length - 0.01, 3), reads="movement")
+        table.look(working, a_book(), registry={}, numbered=False)  # a move's own look prints no numbers
+        _refused(lambda: table.take(working, 1), "look whose numbers these are", "look again")
+        before = _files(working)
+        a, b = (structure.as_filed(_lines(working)["P.1"]).path.anchors[i].co for i in (-1, -2))
+        by = " ".join(f"{(q - p) * 0.3:.4f}" for p, q in zip(a, b))
+        _refused(lambda: table.take(working, f"python -m bower.table nudge {working} P.1 -1 {by}"), "taken back at once", "faulty", "SN.1")
+        assert _files(working) == before
+        table.take(working, "sensors", "SN.1")
+        before = _files(working)
+        table.look(working, a_book(), registry={})
+        tight = f"python -m bower.table nudge {working} P.1 1 0 0 -1"  # a bend the laminate check says no of
+        _refused(lambda: table.take(working, tight, book=a_book()), "was taken back", "[no] P.1", "--keep")
+        assert _files(working) == before and N.read(working).get("offers")  # the numbered notes are put back with it
+        table.take(working, tight, keep=True, book=a_book())
+        assert _files(working) != before
+
+
+def test_a_span_is_strung_across_a_gap_restrung_and_its_diameter_is_millimetres():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        code, said = run("string", str(working), "P.1", "--to=P.2")
+        assert code == 1 and "is a span: python -m bower.table span" in said, said
+        code, said = run("span", str(working), "SP.1", "P.1@2.5", "P.2@2.0", "--diameter=80")
+        assert code == 1 and "from 1 to 60" in said, said
+        code, said = run("span", str(working), "SP.1", "P.1@2.5", "P.2@2.0", "--diameter=5", "--wait=0")
+        assert code == 0 and said.startswith("Strung SP.1 between P.1 and P.2"), said
+        cable = next(c for c in table.read(working).cables if c["id"] == "SP.1")
+        assert cable["kind"] == "span" and cable["diameter_mm"] == 5
+        code, said = run("restring", str(working), "SP.1", "--diameter=0.5")
+        assert code == 1 and "from 1 to 60" in said
+        assert table.journal(working)[-1]["did"] == "span" and "SP.1" in run("parts", str(working))[1]
+
+
+def test_what_changed_is_said_a_line_a_note_and_at_most_eight():
+    before = {"checks": [{"id": "c", "asks": "Is it?", "lines": {"fine": 1}}], "notes": []}
+    after = {"checks": [{"id": "c", "asks": "Is it?", "lines": {"no": 12}}], "notes": [N.note("c", [f"X{k}"], "no", f"no {k}. More.") for k in range(12)], "offers": []}
+    said = table.changes_in_words(before, after, "F").splitlines()
+    assert said[0] == "Is it?  1 fine -> 12 no" and sum(line.startswith("came: ") for line in said) == table.CHANGED_LINES and "and 4 more" in said[-2]
+    assert "came: X0 (Is it?): [no] no 0." in said
+
+
+def test_a_check_is_named_by_its_id_or_a_unique_ending():
+    found = {"checks": [{"id": "make.travel"}, {"id": "making.laminate"}, {"id": "making.twist"}]}
+    assert table._check_id(found, "travel") == "make.travel" and table._check_id(found, "making.twist") == "making.twist"
+    _refused(lambda: table._check_id(found, "making"), "make.travel", "making.laminate")
+    _refused(lambda: table._check_id(found, "nothing"), "make.travel, making.laminate, making.twist")
+
+
+def test_faces_are_said_by_the_compass_and_taken_by_it():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        s = table.read(working)
+        told = structure.faces(s, "P.1")
+        assert all(f["compass"] in structure.COMPASS + ("up", "down") for f in told["faces"].values())
+        level = [side for side, f in told["faces"].items() if f["compass"] not in ("up", "down")]
+        word = told["faces"][level[0]]["compass"]
+        if word in ("north", "south", "east", "west"):
+            assert structure.face_named(s, "P.1", word) == level[0]
+        table.site(working, north=90.0)
+        turned = structure.faces(table.read(working), "P.1")["faces"][level[0]]["compass"]
+        assert turned != word  # the same face, said against another north
+        missing = next(w for w in ("north", "south", "east", "west") if not structure.face_named(table.read(working), "P.1", w))
+        _refused(lambda: table.string(working, "P.1", side=missing), "no face", "within 45")
+
+
+def test_a_place_is_a_box_from_the_ground_to_its_headroom():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        code, said = run("place", str(working), "SEAT", "--at=1,2", "--size=2x1", "--turned=90", "--headroom=2.4", "--wait=0")
+        assert code == 0, said
+        (seat,) = [x for x in table.read(working).places if x["id"] == "SEAT"]
+        assert seat == {"id": "SEAT", "at": [1.0, 2.0], "size": [2.0, 1.0], "turned": 90.0, "headroom_m": 2.4}
+        box = structure.place_box(table.read(working), seat)
+        assert len(box) == 8 and all(abs(c[2] - box[0][2]) < 1e-9 for c in box[:4]) and all(abs(c[2] - box[0][2] - 2.4) < 1e-9 for c in box[4:])
+        assert max(abs(c[0] - 1.0) for c in box) == 0.5 and max(abs(c[1] - 2.0) for c in box) == 1.0  # turned, its width runs along y
+        assert "SEAT  2 by 1 m at (1, 2), turned 90 deg, 2.4 m of headroom" in run("parts", str(working))[1]
+        _refused(lambda: table.place(working, "P.1", "0,0", "1x1"), "already the name")
+        assert table.unplace(working, "SEAT") and [x["id"] for x in table.read(working).places] == ["P.bench"]
+
+
+def test_a_turn_the_making_check_offers_does_what_it_tried():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        table.nudge(working, "P.2", -1, (0.3, 0.0, 0.0))
+        found = table.look(working, a_book(), registry={})
+        offer = next(o for o in found["offers"] if o.get("n") and "--turn=" in o["command"])
+        move = next(m for n in found["notes"] for m in n["moves"] if m.get("command") == offer["command"])
+        made = table.take(working, offer["n"], keep=True, book=a_book())
+        assert "P.2" in made
+        after = making.check(table.read(working), a_book())[1]
+        (note,) = [n for n in after if n["check"] == making.LAMINATE and move["line"] in n["about"]]
+        assert note["figures"]["glue_lines"] == move["then"]["glue_lines"], (note["figures"], move["then"])
+        said = table.journal(working)[-1]
+        assert "turned" in said["facing"] and "looks" in said["faces"]
+        _refused(lambda: table.reshape(working, "P.2", turn=10, depth_towards="up"), "give it alone")
+
+
+def test_reshape_turns_a_section_alone_and_keeps_what_is_on_its_faces():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        table.string(working, "P.1", side="depth+")
+        code, said = run("reshape", str(working), "P.1", "--depth-towards=up", "--wait=0")
+        assert code == 0 and "stays on its depth+ face, which now looks" in said, said
+        assert [a.co for a in _lines(working)["P.1"].path.anchors] == [a.co for a in table.read(Path(tmp) / "frozen" / "two-posts").lines[0].path.anchors]  # the curve is the same
+
+
+def test_a_stem_is_retrained_in_place_and_a_bond_off_its_new_run_goes():
+    from test_cables import _with_willow
+
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _with_willow(tmp)
+        table.train(working, "P.LM1", "P.willow", "P.1")
+        table.bond(working, "P.BD1", [{"living": "P.LM1", "at_m": 2.0}, {"line": "P.1", "at_m": 2.0}], "crossed", "tied", "left", [{"state": "held", "by": "y0"}])
+        assert table.retrain(working, "P.LM1", gap_m=0.01)  # its bond still lies on it
+        assert {b["id"] for b in table.read(working).bonds} >= {"P.BD1"}
+        table.retrain(working, "P.LM1", to_m=1.0)
+        said = table.journal(working)[-1]
+        assert "P.BD1" in said["words"] and "went" in said["words"] and not any(b["id"] == "P.BD1" for b in table.read(working).bonds)
+        members = {m["id"]: m for m in table.read(working).living_members}
+        assert members["P.LM1"]["to_m"] == 1.0 and members["Q.LM1"]["to_m"] == 1.0  # its copies too
+        _refused(lambda: table.retrain(working, "P.LM1", plant="x"), "not plant")
+        _refused(lambda: table.retrain(working, "nothing", side="up"), "is not a living member")
+        _refused(lambda: table.unplant(working, "P.willow"), "while stems are trained from it", "P.LM1")
+
+
+def test_a_meeting_says_where_it_is_made_and_parts_says_how_near_each_line_comes():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        table.join(working, "MT.1", [{"line": "P.1", "at_m": 2.8474}, {"line": "Q.1", "at_m": 2.8474}], "lap", made="shop")
+        assert table.read(working).meetings[0]["made"] == "shop"
+        _refused(lambda: table.join(working, "MT.2", [{"line": "P.2", "at_m": 2.7}, {"line": "Q.2", "at_m": 2.7}], "lap", made="factory"), "shop, site")
+        told = table.parts(working, "P.1")
+        assert [x["line"] for x in told["nearest"]][0] == "Q.1" and told["nearest"][0]["gap_m"] < 0 and {x["line"] for x in told["nearest"]} == {"P.2", "Q.1", "Q.2"}
+        assert "How near it comes to each other line" in run("parts", str(working), "P.1")[1]
+
+
+def test_a_voice_whose_code_has_changed_since_it_answered_is_asked_again():
+    with tempfile.TemporaryDirectory() as tmp:
+        entry = Path(tmp) / "voice.py"
+        entry.write_text("print('one')\n")
+        voice = {"run": [sys.executable, str(entry)], "asks": "?"}
+        answer = {"of": "x", "made_by": voices.made_by_of(entry)}
+        assert not voices.changed_since(answer, voice) and not voices.changed_since({"of": "x"}, voice)  # no made_by: as before
+        entry.write_text("print('two')\n")
+        assert voices.changed_since(answer, voice)
+    with tempfile.TemporaryDirectory() as tmp:  # in a look: an answer of this very state, made by older code, is asked again and said so
+        working = _posts(tmp)
+        entry = Path(tmp) / "voice.py"
+        entry.write_text("import time\ntime.sleep(5)\n")
+        registry = {"plain": {"asks": "Is it plain?", "run": [sys.executable, str(entry)], "when": lambda s: True}}
+        (working / "voice.plain.json").write_text(json.dumps({"of": N.state(working), "made_by": "0" * voices.MADE_BY_CHARS, "checks": [], "notes": []}))
+        found = table.look(working, a_book(), registry=registry, wait_s=0.0)
+        assert "changed since it answered: asked again" in found["voices"]["plain"]["why"], found["voices"]
+        assert "The plain voice has changed since it answered: asked again." in table.changes_in_words({"checks": [], "notes": []}, found, working)
 
 
 if __name__ == "__main__":

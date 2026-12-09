@@ -201,6 +201,17 @@ def _figures(book: Book | None) -> tuple[dict | None, str]:
     return figs, ""
 
 
+def _heights_used(figs: dict) -> list:
+    """The heights the bands are drawn at, each with its status in the book, as short sentences."""
+    said = lambda f: f"{figs[f].value:g} m ({figs[f].status})"  # noqa: E731
+    out = [f"The heights used, from the book of care: by hand from the ground up to {said('reach.ground_m')}; from steps up to {said('reach.steps_m')}; "
+           f"from a tower or a lift up to {said('reach.tower_or_lift_m')}; beyond reach above {said('reach.planned_limit_m')}."]
+    guesses = [f for f in FIGURES if figs[f].status == "guess"]
+    if guesses:
+        out.append(f"{'All four are' if len(guesses) == len(FIGURES) else f'{len(guesses)} of them are'} guesses: this tool's stand-ins, not read from a source, so a place's band can move when they are.")
+    return out
+
+
 def band(height: float, figs: dict | None) -> str:
     """Which band a height above the ground is in, by the book's figures (or unknown where there are none)."""
     if figs is None:
@@ -483,7 +494,7 @@ def check(s: Structure, book: Book | None, folder=None) -> tuple[list, list, dic
     for p in places:
         counts[p["says"]] += 1
     counts["unknown"] += len(skipped)
-    check_ = {"id": CHECK, "asks": ASKS, "book": book.name if book is not None and figs is not None else None, "places": counts, "bands": tally, "more": NOT_LOOKED_AT + ([why] if why else [])}
+    check_ = {"id": CHECK, "asks": ASKS, "book": book.name if book is not None and figs is not None else None, "places": counts, "bands": tally, "more": NOT_LOOKED_AT + ([why] if why else _heights_used(figs))}
     return [check_], notes, paint
 
 

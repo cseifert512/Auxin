@@ -141,6 +141,158 @@ def test_two_stems_told_apart_are_drawn_dark_and_light_and_the_caption_says_whic
     assert sketch.LIGHT_BARK != sketch.BARK and sum(sketch.LIGHT_BARK) > sum(sketch.BARK) * 1.4  # clearly lighter
 
 
+def with_notes(tmp, found, more=None):
+    """A copy of the willows with made-up notes beside it (and other files, by name)."""
+    folder = Path(tmp) / WILLOWS.name
+    shutil.copytree(WILLOWS, folder)
+    (folder / "notes.json").write_text(json.dumps(found), encoding="utf-8")
+    for name, content in (more or {}).items():
+        (folder / name).write_text(json.dumps(content), encoding="utf-8")
+    return folder
+
+
+PAINTED_NO = {"paint": {"R.A": {"step_m": 0.1, "says": "n" * 40}}, "notes": [{"check": "timber.meet", "about": ["R.A"], "says": "no", "text": "made up", "at": [1.2, 0.0, 2.2096]},
+                                                                            {"check": "timber.meet", "about": ["R.B"], "says": "unknown", "text": "It touches no other timber, made up."},
+                                                                            {"check": "timber.meet", "about": ["LM.A"], "says": "fine", "text": "made up"}]}
+
+
+def test_plain_paints_nothing_and_outlines_nothing():
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = with_notes(tmp, PAINTED_NO)
+        img, _, _ = sketch.sketch(folder, (700, 450), view="front", plain=True)
+        assert img.size == (700, 450)  # no legend under it
+        assert not any(reddish(img.getpixel((x, y))) for x in range(0, 700, 2) for y in range(20, 450, 2))
+
+
+def test_a_thing_whose_word_is_no_has_a_red_outline_outside_it():
+    s, _ = sketch._read(WILLOWS)
+    scene = sketch.build(s, {"notes": [{"check": "room.stems", "about": ["LM.A"], "says": "no", "text": "made up"}]}, "y10")
+    assert scene.alarm == {"LM.A"}  # a stem no paint reaches, named no by a note
+    cam = sketch._fitted(scene, sketch._orbit(*sketch._middle(scene), 200.0, 22.0, (700, 450)))
+    img = sketch.draw(scene, cam, s)
+    assert sum(reddish(img.getpixel((x, y))) for x in range(0, 700) for y in range(0, 450)) > 200  # a ring of red, though the stem itself is brown
+    quiet = sketch.build(s, None, "y10")
+    assert not quiet.alarm
+
+
+def test_a_plan_is_straight_down_with_north_and_a_grid():
+    img, cam, said = sketch.sketch(WILLOWS, (700, 450), plan=True)
+    assert cam.ortho_m is not None and cam.forward[2] < -0.999 and "plan" in said
+    assert abs(cam.right[0] - 1.0) < 1e-9 and abs(cam.up[1] - 1.0) < 1e-9  # east to the right, north up
+    s, found = sketch._read(WILLOWS)
+    scene = sketch.build(s, found, "y0")
+    bare, gridded = sketch.draw(scene, cam, s), sketch.draw(scene, cam, s, plan=True)  # the same, with and without the grid and the north arrow
+    differ = sum(bare.getpixel((x, y)) != gridded.getpixel((x, y)) for x in range(0, 700, 2) for y in range(0, 450, 2))
+    assert differ > 300, differ
+
+
+def test_places_are_drawn_faint_and_named_in_every_view():
+    s, found = sketch._read(WILLOWS)
+    s.places = [{"id": "PL.1", "at": [1.2, -1.5], "size": [1.6, 0.8], "turned": 0, "headroom_m": 2.2, "note": ""}]
+    scene = sketch.build(s, found, "y0")
+    (pid, corners), = scene.places
+    assert pid == "PL.1" and len(corners) == 8 and abs(corners[4][2] - corners[0][2] - 2.2) < 1e-9
+    assert sum(1 for seg in scene.segments if seg[3] == "PL.1") == 12
+    for cam in (sketch._fitted(scene, sketch._orbit(*sketch._middle(scene), 200.0, 22.0, (700, 450))), None):
+        if cam is None:  # the plan
+            img, cam, _ = sketch.sketch(WILLOWS, (700, 450), plan=True, s=s, found=found)
+        else:
+            img = sketch.draw(scene, cam, s)
+        (xy,), _ = cam.project([corners[0]])
+        x0, y0 = round(xy[0]), round(xy[1])
+        near = [img.getpixel((x, y)) for x in range(max(0, x0 - 4), min(700, x0 + 5)) for y in range(max(0, y0 - 4), min(450, y0 + 5))]
+        assert any(abs(p[2] - p[0]) > 15 for p in near), near  # the box's blue-grey edge, where the timber is grey
+
+
+def test_cables_are_at_least_two_pixels_wide_in_their_own_colour_and_off_their_face():
+    s, found = sketch._read(WILLOWS)
+    s.cables = [{"id": "C.1", "kind": "along", "line": "R.A", "from_m": 0.5, "to_m": 3.0, "side": "depth+", "off_m": 0.004, "diameter_mm": 4, "surface": "smooth", "standing": {"status": "given", "source": "made up"}}]
+    scene = sketch.build(s, None, "y0", plain=True)
+    segs = [seg for seg in scene.segments if seg[3] == "C.1"]
+    assert segs and all(seg[4] / 2 >= 2 for seg in segs) and all(seg[2] == sketch.CABLE for seg in segs)
+    on_face = sketch.structure.cable_points(s, s.cables[0], sketch.STEP_M)
+    assert abs(sketch.np.linalg.norm(sketch.np.asarray(segs[0][0]) - sketch.np.asarray(on_face[0])) - sketch.CABLE_OFF_M) < 1e-6
+    seen = 0
+    for bearing in (0.0, 90.0, 180.0, 270.0):  # from whichever side the face it is on looks to
+        cam = sketch._fitted(scene, sketch._orbit(*sketch._middle(scene), bearing, 22.0, (700, 450)))
+        img = sketch.draw(scene, cam, s)
+        seen = max(seen, sum(1 for x in range(0, 700) for y in range(0, 450) for p in (img.getpixel((x, y)),) if p[2] > p[0] + 40 and p[1] > p[0] + 30))
+    assert seen > 40, seen
+
+
+def test_notes_with_no_place_are_listed_with_no_dot_and_fine_ones_counted():
+    s, _ = sketch._read(WILLOWS)
+    rows = sketch._placeless(s, PAINTED_NO, None, None)
+    assert rows[0] == (None, "unknown", "whole line R.B: It touches no other timber, made up.") and rows[-1] == (None, "fine", "and 1 note with no place that says fine")
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = with_notes(tmp, PAINTED_NO)
+        img, _, _ = sketch.sketch(folder, (700, 450), view="front", marks=True)
+        assert img.size[1] > 450 + 26  # the legend, then a strip with three rows
+
+
+def test_stems_are_drawn_as_the_panel_says_and_the_caption_says_where_that_comes_from():
+    s, _ = sketch._read(WILLOWS)
+    found = {"stems": {"LM.A": {"y10": {"low_mm": 92, "high_mm": 98, "from": "observed"}}, "LM.B": {"y10": {"low_mm": None, "from": "stock"}}}}
+    out, unknown, sources = sketch.thickness(s, found, "y10")
+    assert out == {"LM.A": 92.0, "LM.B": None} and unknown == [] and sources == {"LM.A": "measured on stems of this kind", "LM.B": "as bought"}
+    scene = sketch.build(s, found, "y10")
+    caption = sketch._caption_text(s, WILLOWS, found, "y10", None, False, scene, True)
+    assert "LM.A drawn 92 mm: measured on stems of this kind" in caption, caption
+
+
+def test_each_plant_s_route_is_drawn_green_slow_then_paler_to_fast_and_nothing_without_the_answer():
+    s, _ = sketch._read(WILLOWS)
+    cover = {"checks": [{"id": "plants.cover"}], "notes": [{"check": "plants.cover", "about": ["PL.A"], "says": "unknown", "text": "made up",
+                                                           "figures": {"route": [{"on": "R.A", "from_m": 0.0, "to_m": 2.0}, {"on": "R.B", "from_m": 1.0, "to_m": 3.0}], "by_phase": {"y5": {"slow_m": 1.0, "fast_m": 2.5}}}}]}
+    scene = sketch.build(s, None, "y5", cover=cover)
+    slow = [r for r in scene.routes if r[2] == sketch.GREEN_SLOW]
+    fast = [r for r in scene.routes if r[2] == sketch.GREEN_FAST]
+    length = lambda rs: sum(float(sketch.np.linalg.norm(b - a)) for a, b, _ in rs)  # noqa: E731
+    assert abs(length(slow) - 1.0) <= 0.11 and abs(length(fast) - 1.5) <= 0.11, (length(slow), length(fast))
+    assert sketch.build(s, None, "y10", cover=cover).routes == []  # no figure for that year
+    assert sketch.build(s, None, "y5", cover={"checks": [], "notes": cover["notes"]}).routes == [] and sketch.build(s, None, "y5").routes == []
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = with_notes(tmp, {}, {"voice.plants.json": cover})
+        img, _, _ = sketch.sketch(folder, (700, 450), view="front", phase="y5")
+        green = [p for x in range(0, 700, 2) for y in range(0, 450, 2) for p in (img.getpixel((x, y)),) if p[1] > p[0] + 50 and p[1] > p[2] + 50]
+        assert green
+
+
+def test_a_place_taken_out_of_brackets_leaves_no_empty_brackets():
+    led = sketch._lead("MT.4 is stated bolted: N.1 and E.1 meet at 88 degrees (4.12 m along N.1 and 4.39 m along E.1) and are bolted", "MT.4")
+    assert "()" not in led and led.startswith("4.12 and 4.39 m along: MT.4 is stated bolted: N.1 and E.1 meet at 88 degrees and are bolted"), led
+
+
+def test_years_are_framed_alike_and_a_line_taken_away_is_a_ghost_from_that_year():
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp) / WILLOWS.name
+        shutil.copytree(WILLOWS, folder)
+        (folder / "notes.json").unlink(missing_ok=True)
+        record = json.loads((folder / "structure.json").read_text(encoding="utf-8"))
+        record["lines"] = {"R.B": {"phases": {"from": None, "until": "y5"}}}  # R.B taken away in year 5
+        (folder / "structure.json").write_text(json.dumps(record), encoding="utf-8")
+        seen, real = [], sketch.draw
+
+        def watched(scene, cam, s, **kw):
+            ghost = {o[0] for g, o in zip(scene.ghost, scene.owners) if len(o) and g.all()}
+            seen.append((tuple(cam.location), tuple(cam.target), cam.lens_mm, cam.ortho_m, "R.B" in ghost))
+            return real(scene, cam, s, **kw)
+        sketch.draw = watched
+        try:
+            for choices in ({"plain": True}, {"plan": True}, {"about": "R.B"}):
+                seen.clear()
+                pictures = sketch.years(folder, (500, 320), **choices)
+                assert [label.split(":")[0] for label, _ in pictures] == ["year 0 (Planted)", "year 3 (Year 3)", "year 5 (Year 5)", "year 10 (Year 10)"], [p[0] for p in pictures]
+                frames = seen[1:]  # the first draw only chose the framing
+                assert len(frames) == 4 and len({f[:4] for f in frames}) == 1, choices  # one camera for every year
+                assert [f[4] for f in frames] == [False, False, True, True], frames
+                assert "R.B is taken away" in pictures[2][0] and "nothing in the structure changes" in pictures[1][0]
+        finally:
+            sketch.draw = real
+        sheet = sketch.sheet(pictures)
+        assert sheet.size[0] > 500
+
+
 if __name__ == "__main__":
     tests = [fn for name, fn in sorted(globals().items()) if name.startswith("test_")]
     for fn in tests:

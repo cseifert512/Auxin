@@ -155,10 +155,10 @@ def answers(found) -> str:
     return hashlib.sha256(json.dumps(found, sort_keys=True).encode()).hexdigest()[:16]
 
 
-WAS = {  # reach.check's checks, notes and paint with the real book of care, taken before lines could come and go
-    REPO.parent / "releases" / "crossed-willows-v1": "597177b73f51dce9",
+WAS = {  # reach.check's checks, notes and paint with the real book of care, taken before lines could come and go; retaken when the check came to say the heights it used (its more only)
+    REPO.parent / "releases" / "crossed-willows-v1": "a51c3fc27c0d0d71",
     REPO.parent / "releases" / "trial-grove-stop1": "f8898481b7116f14",
-    REPO / "work" / "room-slow" / "grove-trees-1": "fad697fbb953ed85",  # a working folder, not in git, passed over where absent
+    REPO / "work" / "room-slow" / "grove-trees-1": "b10854b2a945dd2c",  # a working folder, not in git, passed over where absent
 }
 
 
@@ -250,6 +250,17 @@ def test_the_real_book_is_well_formed_where_there_is_one():
     print(f"    {_the_real_book()}")
     with tempfile.TemporaryDirectory() as tmp:  # and with no book there, it passes and says so
         assert _the_real_book(Path(tmp) / "care.json") == "skipped: no book in this checkout"
+
+
+def test_the_check_says_the_heights_it_used_and_their_status():
+    if not WILLOWS.exists():
+        return
+    bk = book()
+    (check,) = reach.check(structure.read(WILLOWS, sound=False), bk)[0]
+    (line,) = [x for x in check["more"] if x.startswith("The heights used")]
+    for f in reach.FIGURES:
+        assert f"{bk.get(f).value:g} m ({bk.get(f).status})" in line, line
+    assert "from the ground" in line and "from steps" in line and "beyond reach" in line
 
 
 if __name__ == "__main__":

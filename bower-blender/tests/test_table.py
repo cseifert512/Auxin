@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import sys
 import tempfile
 from dataclasses import replace
@@ -126,7 +127,7 @@ def test_a_check_says_what_it_rests_on_and_what_would_change_its_answer():
     assert (note["check"], note["about"], note["says"]) == (making.LAMINATE, ["a"], "costs")
     assert "2.40 m" in note["text"] and "13 of them" in note["text"] and "6 of 23 mm" in note["text"]
     assert {f["id"] for f in note["rests_on"]} >= {"bend.fine_ratio", "bend.least_ratio", "lamella.standard_mm"} and all(f["status"] == "guess" for f in note["rests_on"])
-    (move,) = note["moves"]
+    move = next(m for m in note["moves"] if m["do"] == "ease")  # the making check may offer to turn the section too
     assert (move["do"], move["line"], move["way"]) == ("ease", "a", "deep") and abs(move["radius_m"] - (200 * 0.14 / 6 + 0.07)) < 1e-3
     # eased to the radius the move names, the answer changes
     assert making.check(_alone(_arc(move["radius_m"] + 0.01)), a_book())[1] == []
@@ -210,7 +211,7 @@ def test_notes_are_about_one_state_of_the_structure():
         second = table.look(working, a_book(), registry={})
         assert N.fresh(working) and second["of"] != first["of"] and second["notes"] != first["notes"]
         words = table.in_words(second)
-        assert "Can our line laminate each rib" in words and "[costs] " in words and "    could: Ease the bend" in words
+        assert "Can our line laminate each rib" in words and "[costs] " in words and re.search(r"    could( \[\d+\])?: Ease the bend", words)
         assert [n["says"] for n in second["notes"]] == sorted((n["says"] for n in second["notes"]), key=N.PRESSING.index)
 
 
@@ -325,9 +326,11 @@ def test_where_two_stems_meet_unbonded_the_table_offers_the_bond_that_joins_them
     s = crossed()  # a third stem laid along the first: they run side by side
     s.bonds = []
     s.living_members.append({"id": "LM.C", "plant": "PL.B", "along": "R.A", "from_m": 0.4, "to_m": 1.4, "side": "depth-", "gap_m": 0.02, "after": None, "tie_every_m": 0.5, "counts": dict(s.living_members[0]["counts"])})
-    offers = [m for n in room.check(s)[1] if set(n["about"]) == {"LM.A", "LM.C"} for m in n["moves"] if m.get("do") == "bond"]
-    (beside,) = offers
-    assert beside["how"] == "side_by_side" and beside["angle_deg"] < 1.0 and "so side_by_side" in beside["words"]
+    moves = [m for n in room.check(s)[1] if set(n["about"]) == {"LM.A", "LM.C"} for m in n["moves"]]
+    assert not any(m.get("do") == "bond" for m in moves)  # a bond does not clear two stems that run together over a length
+    retrains = [m for m in moves if m.get("do") == "retrain"]
+    assert {m["living"] for m in retrains} == {"LM.A", "LM.C"} and all(m["side"] == "depth+" and m["command"].endswith(f"retrain crossed {m['living']} --side=depth+") for m in retrains)
+    assert any("does not clear" in m.get("words", "") for m in moves)
 
 
 def test_a_trained_tree_is_put_at_the_table_and_its_bond_follows_its_rib():
@@ -444,9 +447,14 @@ def test_room_tells_and_offers_each_meeting_of_two_stems_once():
         notes = room.check(structure.read(folder, sound=False), folder)[1]
         offers = _offers(notes)
         pairs = [frozenset(n["about"]) for n in notes if len(n["about"]) == 2]
-        assert len(pairs) == len(set(pairs)) == len(offers) and [o["bond"] for o in offers] == [f"BD.{k}" for k in range(1, len(offers) + 1)]
+        bonded = [n for n in notes if len(n["about"]) == 2 and _offers([n])]
+        assert len(pairs) == len(set(pairs)) and len(bonded) == len(offers) and [o["bond"] for o in offers] == [f"BD.{k}" for k in range(1, len(offers) + 1)]
+        # a pair that runs together over a length is offered a retrain to a face that clears, or only words: never a bond
+        for n in notes:
+            if len(n["about"]) == 2 and not _offers([n]):
+                assert all(m.get("do") in (None, "retrain") for m in n["moves"]) and n["moves"], n["about"]
         assert not any(frozenset(c) in pairs for n in notes for c in n["figures"].get("copies", []))
-        copied = next(n for n in notes if n["figures"].get("copies"))
+        copied = next(n for n in notes if n["figures"].get("copies") and _offers([n]))
         assert "makes its copies itself" in _offers([copied])[0]["words"]
 
 

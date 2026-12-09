@@ -63,9 +63,11 @@ def held(lines: list, what: str) -> list:
     return [{"id": f"MT.{k}", "joins": [{"line": lines[k].id, "at_m": lines[k].path.length - SIDE / 2.0}, {"line": lines[(k + 1) % 4].id, "at_m": SIDE / 2.0}], "what": what} for k in range(4)]
 
 
-def stated(lines: list, what: str = "lap", **more) -> Structure:
+def stated(lines: list, what: str = "lap", made: str | None = None, **more) -> Structure:
     s = Structure("frame", lines, **more)
     s.meetings = held(lines, what) if len(lines) == 4 else [m for k in range(0, len(lines), 4) for m in held(lines[k:k + 4], what)]
+    for m in s.meetings if made else ():
+        m["made"] = made
     return s
 
 
@@ -93,8 +95,34 @@ def test_a_frame_wider_than_the_bed_goes_as_a_wide_or_high_load():
 
 
 def test_a_frame_too_big_for_any_lorry_says_no_and_what_is_over():
-    (note,) = travel.check(stated(frame(7.0)), a_book())[1]  # glued at its corners: one piece
+    s = stated(frame(7.0))
+    for m in s.meetings:
+        m["made"] = "shop"  # glued at its corners in the shop: one piece
+    (note,) = travel.check(s, a_book())[1]
     assert note["says"] == "no" and "fits no lorry in the book" in said(note) and "over the" in said(note)
+
+
+def test_meetings_made_on_site_hold_nothing_on_the_lorry_and_unsaid_both_are_given():
+    s = stated(frame(7.0))
+    for m in s.meetings:
+        m["made"] = "site"
+    (note,) = travel.check(s, a_book())[1]
+    assert note["says"] == "costs" and "4 pieces" in note["text"] and len(note["figures"]["pieces"]) == 4
+    s = stated(frame(7.0))  # nothing said of where they are made: both answers, and the word unknown where they differ
+    (note,) = travel.check(s, a_book())[1]
+    assert note["says"] == "unknown" and "Made in the shop" in note["text"] and "made on site" in note["text"], note["text"]
+    assert note["figures"]["unmade"] == ["MT.0", "MT.1", "MT.2", "MT.3"] and note["figures"]["if_made_on_site"]["says"] == "costs"
+    assert any("--made=shop" in line for line in note["more"]) and len(note["text"].split(". ")) <= 2
+
+
+def test_the_largest_piece_is_the_largest_by_size_not_by_length_and_says_how_it_is_laid():
+    s = stated(frame(3.2))
+    for m in s.meetings:
+        m["made"] = "shop"
+    s.lines.append(straight("LONG", (10.0, 0.0, 0.0), (13.4, 0.0, 0.0), (0.0, 0.0, 1.0)))  # a loose timber longer than the frame's sides, and far smaller than the frame
+    (note,) = travel.check(s, a_book())[1]
+    (big,) = [p for p in note["figures"]["pieces"] if len(p["lines"]) == 4]
+    assert "The largest is " + f"{big['box_m'][0]:.2f} m long" in note["text"] and "as it travels, " in note["text"], note["text"]
 
 
 def test_timbers_that_meet_with_nothing_stated_are_not_taken_to_be_one_piece():
@@ -106,7 +134,7 @@ def test_timbers_that_meet_with_nothing_stated_are_not_taken_to_be_one_piece():
 def test_opening_stated_bolted_meetings_says_whether_the_pieces_fit():
     (note,) = travel.check(stated(frame(7.0), "bolted"), a_book())[1]
     assert note["says"] == "costs" and "opened for the road, the structure travels as 4 pieces" in said(note), said(note)
-    (note,) = travel.check(stated(frame(7.0), "lap"), a_book())[1]  # glued laps stay together
+    (note,) = travel.check(stated(frame(7.0), "lap", made="shop"), a_book())[1]  # laps glued in the shop stay together
     assert note["says"] == "no" and "opened" not in said(note)
 
 
@@ -136,7 +164,7 @@ def answers(found) -> str:
     return hashlib.sha256(json.dumps(found, sort_keys=True).encode()).hexdigest()[:16]
 
 
-WAS = {"crossed-willows-v1": "19df1ce845726dd1", "trial-grove-stop1": "a76210ab58735440"}  # travel.check's whole answer with the real book, taken before lines could come and go
+WAS = {"crossed-willows-v1": "388fe8291d406626", "trial-grove-stop1": "23d1eda2fa9a82b0"}  # travel.check's whole answer with the real book, taken before lines could come and go; retaken when the largest piece came to say how it is laid (its words only)
 
 
 def test_with_no_line_phases_the_answer_is_as_it_was():

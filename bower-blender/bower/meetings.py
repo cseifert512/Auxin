@@ -48,10 +48,13 @@ Pure Python (no bpy).
 from __future__ import annotations
 
 import copy
+import json
 import math
+from dataclasses import replace
 
 from . import notes as N
 from . import structure
+from .centreline import Anchor, BezierPath
 from .structure import Structure
 
 CHECK = "timber.meet"
@@ -659,27 +662,107 @@ def _placed(note: dict, m: dict) -> dict:
     return note
 
 
-def _offer(s: Structure, folder, m: dict, taken: set) -> dict:
-    """A move that would state a found meeting: the exact join command, with what it is chosen from what was found."""
-    meeting_id = next(f"MT.{n}" for n in range(1, 100_000) if f"MT.{n}" not in taken)
-    taken.add(meeting_id)
+def _stop_short(s: Structure, m: dict, line_id: str) -> float | None:
+    """How far the end of a line in a meeting must be cut back, along the line, for it no longer to pass into the other timber there: found by the same box test the search uses. None where it cannot be said."""
     (a, b) = m["between"]
-    over = None
-    if m["word"] == "crossing" and not m["ends"]:
-        what, why = "lap", "they cross through each other, so a lap"
-    elif m["angle_deg"] < RUNNING_DEG:
-        what = "bound"
-        over = round(max(m["over_m"]) or max(a["to_m"] - a["from_m"], b["to_m"] - b["from_m"]), 3)
-        why = f"they run alongside within {RUNNING_DEG:g} degrees of each other, so bound over the {over:.2f} m found"
-    else:
-        what, why = "bolted", "they meet at an angle without crossing through each other" if m["word"] != "crossing" else "an end runs into the other, which a lap does not fit"
-        why += ", so bolted"
-    command = f"python -m bower.table join {folder} {meeting_id} {a['line']}@{a['at_m']:.4f} {b['line']}@{b['at_m']:.4f} --what={what}" + (f" --over={over:g}" if over is not None else "")
-    words = f"State what this meeting is, {a['at_m']:.3f} m along {a['line']} and {b['at_m']:.3f} m along {b['line']}: {why}. The choice is the designer's to change. {command}"
-    move = {"do": "join", "meeting": meeting_id, "at": m["at"], "joins": [{"line": a["line"], "at_m": a["at_m"]}, {"line": b["line"], "at_m": b["at_m"]}], "what": what, "command": command, "words": words}
-    if over is not None:
-        move["over_m"] = over
-    return move
+    mine, other = (a, b) if a["line"] == line_id else (b, a)
+    lines = {x.id: x for x in s.lines}
+    if mine["line"] not in lines or other["line"] not in lines or mine["line"] == other["line"]:
+        return None
+    la, lb = _line(lines[mine["line"]]), _line(lines[other["line"]])
+    at_end = mine["to_m"] >= la.length - END_REACH_M  # the far end; otherwise the start
+    sb = lb.path.station_at(other["at_m"])
+    back, ahead = min(PIECE_M, other["at_m"]), min(PIECE_M, lb.length - other["at_m"])
+    sb = lb.path.station_at(other["at_m"] + (ahead - back) / 2.0)
+    long_b = ahead + back
+
+    def gap(cut: float) -> float:
+        piece = min(PIECE_M, la.length - cut)
+        if piece <= FINE_STEP_M:
+            return math.inf
+        mid = la.length - cut - piece / 2.0 if at_end else cut + piece / 2.0
+        return _box_gap(la, la.path.station_at(mid), lb, sb, long_a=piece, long_b=long_b)
+
+    if gap(0.0) > TOUCH_M:
+        return 0.0
+    lo, hi = 0.0, la.diag + lb.diag
+    if gap(hi) <= TOUCH_M:
+        hi = min(la.length - FINE_STEP_M, 4 * hi)
+        if gap(hi) <= TOUCH_M:
+            return None
+    for _ in range(30):
+        mid = (lo + hi) / 2.0
+        lo, hi = (mid, hi) if gap(mid) <= TOUCH_M else (lo, mid)
+    return hi
+
+
+def _offer(s: Structure, folder, m: dict, taken: set) -> dict:
+    """A move that would state a found meeting: the exact join command, with a kind this check accepts for what was found, tried against it first.
+    Where no kind fits (an end run into the side of another timber), the move says so and gives the cut that would make one fit, in words, since the table has no command for it yet."""
+    (a, b) = m["between"]
+    over = round(max(m["over_m"]) or max(a["to_m"] - a["from_m"], b["to_m"] - b["from_m"]), 3)
+    ends, into = set(m["ends"]), m["gap_m"] < -TOUCH_M
+    tries = []
+    if m["word"] == "crossing" and not ends:
+        tries.append(("lap", "they cross through each other, so a lap"))
+    if m["angle_deg"] < RUNNING_DEG or m["word"] == "running_together":
+        tries.append(("bound", f"they run alongside each other, so bound over the {over:.2f} m found"))
+    if a["line"] != b["line"] and a["line"] in ends and b["line"] in ends:
+        tries.append(("splice", "an end of each meets the other there, so a splice"))
+    if not into:
+        tries.append(("bolted", "they meet at an angle without passing into each other, so bolted"))
+    for what, why in tries:
+        stated = {"id": "?", "what": what, "joins": [{"line": a["line"], "at_m": a["at_m"]}, {"line": b["line"], "at_m": b["at_m"]}]}
+        if what == "bound":
+            stated["over_m"] = over
+        if _as_stated(stated, m)[0] == "no":  # never offered where this check would then refuse it
+            continue
+        meeting_id = next(f"MT.{n}" for n in range(1, 100_000) if f"MT.{n}" not in taken)
+        taken.add(meeting_id)
+        command = f"python -m bower.table join {folder} {meeting_id} {a['line']}@{a['at_m']:.4f} {b['line']}@{b['at_m']:.4f} --what={what}" + (f" --over={over:g}" if what == "bound" else "")
+        words = f"State what this meeting is, {a['at_m']:.3f} m along {a['line']} and {b['at_m']:.3f} m along {b['line']}: {why}. The choice is the designer's to change. {command}"
+        move = {"do": "join", "meeting": meeting_id, "at": m["at"], "joins": [{"line": a["line"], "at_m": a["at_m"]}, {"line": b["line"], "at_m": b["at_m"]}], "what": what, "command": command, "words": words}
+        if what == "bound":
+            move["over_m"] = over
+        return move
+    # no kind fits as drawn: the cut that would let a bolt hold them, tried against this check before it is offered
+    end_line = next((x for x in (a["line"], b["line"]) if x in ends), None)
+    other = b["line"] if end_line == a["line"] else a["line"]
+    cut = _stop_short(s, m, end_line) if end_line and end_line != other else None
+    shortened = _shortened(s, m, end_line, other, cut) if cut is not None else None
+    if shortened is None:
+        words = (f"No kind of meeting this check knows fits here as drawn: {a['line']} and {b['line']} pass {_mm(-m['gap_m'])} into each other at {_deg(m['angle_deg'])}, "
+                 f"which is neither a lap (an end is in it), a splice, a binding (they do not run alongside) nor a bolt (a bolt cannot hold timbers in each other's space). Draw them apart, then state how they are held.")
+        return {"at": m["at"], "words": words}
+    cut, anchors = shortened
+    mm = math.ceil(cut * 1000.0)
+    command = f"python -m bower.table reshape {folder} {end_line} --anchors='{json.dumps(anchors, separators=(',', ':'))}'"
+    words = (f"No kind of meeting this check knows fits here as drawn: the end of {end_line} runs {_mm(-m['gap_m'])} into {other} at {_deg(m['angle_deg'])}, which a lap does not fit (an end is in it) "
+             f"and a bolt cannot hold (they are in each other's space). Stop the end of {end_line} {mm} mm short, along it, and it meets {other} face to face: then it can be stated bolted. {command}")
+    return {"do": "reshape", "line": end_line, "short_mm": mm, "at": m["at"], "command": command, "words": words}
+
+
+def _shortened(s: Structure, m: dict, end_line: str, other: str, cut: float):
+    """The end of a line moved back along it by a cut, as anchors the table's reshape takes (each [point, left handle, right handle, the way the section faces]),
+    with the cut grown until this check finds the two no longer in each other's space there: (cut, anchors), or None where no cut up to a section's width does it."""
+    lines = {x.id: x for x in s.lines}
+    member, there = lines[end_line], lines[other]
+    (mine,) = [e for e in m["between"] if e["line"] == end_line][:1]
+    at_end = mine["to_m"] >= member.path.length - END_REACH_M
+    k = len(member.path.anchors) - 1 if at_end else 0
+    for _ in range(8):
+        st = member.path.station_at(member.path.length if at_end else 0.0)
+        way = tuple(-c * cut if at_end else c * cut for c in st.tangent)
+        anchors = list(member.path.anchors)
+        old = anchors[k]
+        anchors[k] = Anchor(*(tuple(p + w for p, w in zip(v, way)) for v in (old.co, old.handle_left, old.handle_right)), old.depth_axis)
+        trial = replace(member, path=BezierPath(anchors))
+        found = [x for x in _between(_Line(trial), _line(there), NEAR_M, TOUCH_M) if math.dist(x["at"], m["at"]) < PIECE_M + cut]
+        if all(x["gap_m"] >= -TOUCH_M for x in found):
+            filed = [[[round(c, 6) + 0.0 for c in v] for v in (a.co, a.handle_left, a.handle_right)] + ([[round(c, 6) + 0.0 for c in a.depth_axis]] if a.depth_axis is not None else []) for a in anchors]
+            return cut, filed
+        cut += FINE_STEP_M / 4.0
+    return None
 
 
 def _as_stated(stated: dict, m: dict) -> tuple[str, str]:
@@ -690,18 +773,18 @@ def _as_stated(stated: dict, m: dict) -> tuple[str, str]:
     into = gap < -TOUCH_M
     if what == "lap":
         if not into:
-            return "no", f"{sid} is stated a lap, but {a['line']} and {b['line']} do not pass into each other there ({where}): {'they touch' if gap <= TOUCH_M else f'they are {_mm(gap)} apart'}, so there is nothing to lap."
+            return "no", f"{sid} is stated a lap, but {a['line']} and {b['line']} do not pass into each other there, {where}: {'they touch' if gap <= TOUCH_M else f'they are {_mm(gap)} apart'}, so there is nothing to lap."
         if m["word"] == "crossing" and "lap" in m:
             _, text, _ = _say({**m, "ends": []})
             return "costs", f"{sid} is stated a lap. " + text
         depth = -gap
-        return "costs", (f"{sid} is stated a lap: {a['line']} and {b['line']} pass {_mm(depth)} into each other there ({where}), at {_deg(m['angle_deg'])}, "
+        return "costs", (f"{sid} is stated a lap: {a['line']} and {b['line']} pass {_mm(depth)} into each other there, {where}, at {_deg(m['angle_deg'])}, "
                          f"so each is notched {_mm(LAP_SHARE * depth)} and {_mm((1 - LAP_SHARE) * depth)} deep if they are to lie flush. This is geometry only: nobody has asked whether what is left of each is enough.")
     if what == "bolted":
         if into:
-            return "no", f"{sid} is stated bolted, but {a['line']} and {b['line']} pass {_mm(-gap)} into each other there ({where}), and a bolt cannot hold two timbers that are in each other's space."
+            return "no", f"{sid} is stated bolted, but {a['line']} and {b['line']} pass {_mm(-gap)} into each other there, {where}, and a bolt cannot hold two timbers that are in each other's space."
         held = "face to face, with no gap between them" if gap <= TOUCH_M else f"through the {_mm(gap)} gap between them, which takes a spacer that thick"
-        return "costs", f"{sid} is stated bolted: {a['line']} and {b['line']} meet at {_deg(m['angle_deg'])} ({where}) and are bolted {held}. Nothing here says which bolt, or whether it is enough."
+        return "costs", f"{sid} is stated bolted: {a['line']} and {b['line']} meet at {_deg(m['angle_deg'])}, {where}, and are bolted {held}. Nothing here says which bolt, or whether it is enough."
     if what == "bound":
         over = stated.get("over_m")
         length = f"over the {over:g} m stated (they are found together over {max(m['over_m']):.2f} m)" if isinstance(over, (int, float)) and not isinstance(over, bool) else f"over the {max(m['over_m']):.2f} m they are found together"
@@ -710,8 +793,8 @@ def _as_stated(stated: dict, m: dict) -> tuple[str, str]:
     if what == "splice":
         ends = set(m["ends"])
         if a["line"] in ends and b["line"] in ends and a["line"] != b["line"]:
-            return "costs", f"{sid} is stated a splice: an end of {a['line']} and an end of {b['line']} meet there ({where}), at {_deg(m['angle_deg'])}, over {max(m['over_m']):.2f} m. Nothing here says how the splice is cut or held."
-        return "no", f"{sid} is stated a splice, but a splice is where two ends meet, and {' and '.join(sorted({a['line'], b['line']} - ends)) or 'neither'} has no end there ({where})."
+            return "costs", f"{sid} is stated a splice: an end of {a['line']} and an end of {b['line']} meet there, {where}, at {_deg(m['angle_deg'])}, over {max(m['over_m']):.2f} m. Nothing here says how the splice is cut or held."
+        return "no", f"{sid} is stated a splice, but a splice is where two ends meet, and {' and '.join(sorted({a['line'], b['line']} - ends)) or 'neither'} has no end there, {where}."
     return "no", f"{sid} says it is {what!r}, which is none of lap, bolted, bound or splice."
 
 

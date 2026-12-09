@@ -505,7 +505,7 @@ def test_a_voice_with_nothing_to_say_is_not_asked():
         working = _started(tmp, s)
         found = table.look(working, a_book(), registry=_registry(tmp, "marker"))
         assert not (working.parent / "ran.txt").exists() and found["voices"] == {}
-        assert set(voices.due(s)) == {"standing"} and set(voices.due(three())) == {"plants", "sun", "gives", "standing"}  # the registry the table uses: the plants' voice and the sun's when there are plants, the standing sieve whenever there is timber
+        assert set(voices.due(s)) == ({"standing", "sun"} if s.places else {"standing"}) and set(voices.due(three())) == {"plants", "sun", "gives", "standing"}  # the registry the table uses: the plants' voice when there are plants, the sun's when there are plants or places, the standing sieve whenever there is timber
 
 
 def test_a_voice_that_cannot_be_started_is_told_of():
@@ -665,8 +665,9 @@ def test_a_tree_trained_on_a_line_is_trained_on_its_copies():
         assert table.read(working).bonds == []
         table.back(working)
         assert _files(working) == bonded
-        table.unplant(working, "P.willow")
-        assert [p["id"] for p in table.read(working).plants] == ["P.vine"]
+        _refused(lambda: table.unplant(working, "P.willow"), "while stems are trained from it", "P.LM1")
+        table.unplant(working, "P.willow", take_with=True)
+        assert [p["id"] for p in table.read(working).plants] == ["P.vine"] and table.read(working).living_members == [] and table.read(working).bonds == []
         table.back(working)
         assert _files(working) == bonded
         for undo in range(3):  # the bond, the second member, the first
