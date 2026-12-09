@@ -433,6 +433,47 @@ def test_an_unknown_is_painted_only_where_a_move_at_the_table_would_answer_it_an
     assert items[-1][1].startswith("unknown with nothing to do at the table: 2 notes")
 
 
+def test_an_answerable_unknown_paints_only_its_own_check_s_stretch():
+    found = {"checks": [{"id": "making.twist", "book": "making"}, {"id": "timber.meet", "book": None}],
+             "paint": {"R.B": {"step_m": 0.1, "says": "u" * 40}},
+             "paint_by_check": {"making": {"R.B": {"step_m": 0.1, "says": "f" * 20 + "u" * 20}}, "timber.meet": {"R.B": {"step_m": 0.1, "says": "u" * 20 + "f" * 20}}},
+             "notes": [{"check": "making.twist", "about": ["R.B"], "says": "unknown", "text": "Only the maker's figures settle it."},
+                       {"check": "timber.meet", "about": ["R.B"], "says": "unknown", "text": "made up", "moves": [{"command": "python -m bower.table meet x MT.1 bolted", "words": "State it."}]}]}
+    assert sketch._paint(found, None, None, False, False)["R.B"]["says"] == "u" * 20 + "f" * 20  # the twist's stretch is not painted
+    assert sketch._paint(found, None, None, False, True)["R.B"]["says"] == "u" * 40
+    assert sketch._paint(found, None, "making.twist", False, False)["R.B"]["says"] == "f" * 20 + "." * 20
+
+
+def test_a_near_miss_is_seen_square_to_the_gap_with_its_figure_from_the_meetings_measure():
+    s, _ = sketch._read(WILLOWS)
+    got = sketch.nearest(s, "R.A", "R.B")
+    from bower import meetings
+    said = meetings.how_near(s, "R.A", "R.B")
+    assert abs(got["clear_m"] - said["clear_m"]) < 1e-9 and "as the meetings check measures it" in got["how"]
+    across = sketch._across(got)
+    assert abs(float(sketch.np.linalg.norm(across)) - 1.0) < 1e-9 and abs(across @ got["ta"]) < 0.2  # square to the first line where they pass
+    img = sketch.near(WILLOWS, "R.A", "R.B", (500, 320))
+    assert img.size == (500, 320)
+    for pair in (("R.A", "R.Z"), ("R.A", "R.A")):
+        try:
+            sketch.nearest(s, *pair)
+        except sketch.SketchError:
+            pass
+        else:
+            raise AssertionError(pair)
+    with tempfile.TemporaryDirectory() as tmp:
+        assert sketch.main([str(WILLOWS), "--near=R.A", f"--out={Path(tmp) / 'n.png'}"]) == 1  # one line is refused in words
+
+
+def test_one_sheet_for_a_look_has_the_picture_the_plan_the_years_and_the_moves_under_them():
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "needs.png"
+        assert sketch.main([str(WILLOWS), "--needs", "--sheet", f"--out={out}", "--size=300x200"]) == 0
+        with sketch.Image.open(out) as img:
+            s, _ = sketch._read(WILLOWS)
+            assert img.width >= 2000 and img.height > 200 * 2  # two rows at the least: the picture, the plan and each year
+
+
 def test_a_picture_into_a_folder_not_there_makes_the_folder():
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "not" / "yet" / "there.png"

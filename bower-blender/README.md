@@ -800,6 +800,17 @@ each trained stem is drawn at that year's thickness where the plants' voice give
 (the low figure, with its status in the caption) and as bought where it does not, with
 what is missing said.
 
+**Where two timbers nearly meet.** `--near=<line>,<line>` draws a close picture of where
+two timbers come nearest, seen square to the gap, with the gap as a dimension in
+millimetres ("52 mm clear") and a small view from above; the two are drawn full and the
+rest faint, and the caption says where along each and which way the other lies. The
+distance is the meetings check's own, surface to surface. A designer once made ten blind
+nudges to get two ribs to meet; this is the picture that was missing.
+
+**Where a design stands, on one sheet.** `--needs --sheet` puts the painted picture with
+its numbered marks, the plan and each year side by side, with the moves offered listed
+beneath by the numbers `take` uses.
+
 **A picture of a tried move.** `python -m bower.sketch <folder> --try=<n>[,<n>...]` (or
 `--try='<command>'`) draws the structure as it would be after those moves, with what it is
 now as a faint ghost and what the moves change drawn full; `--sheet` puts now and after

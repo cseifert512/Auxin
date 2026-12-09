@@ -5,6 +5,8 @@
         [--plain] [--plan] [--costs] [--unknown]
     python -m bower.sketch <folder> --turn=<n> --out=<stem> [--sheet] [the same choices]
     python -m bower.sketch <folder> --years --out=<stem> [--sheet] [the same choices]   one picture for each year, framed alike
+    python -m bower.sketch <folder> --near=<line>,<line> --out=<file.png>   where two lines come nearest, the gap as a dimension in mm, with a view from above
+    python -m bower.sketch <folder> --needs --sheet --out=<file.png>   where the design stands on one sheet: the painted picture with its marks, the plan, the years, the moves offered
     python -m bower.sketch <folder> --try=<n>[,<n>...] | --try='<command>' [--try=...] --out=<file or stem> [--sheet] [--years] [--wait=<s>|all] [the same choices]
         the structure as those moves would leave it, made on a scratch copy and thrown away (the folder is not touched): how it is
         now as the faint ghost, what the moves change drawn full and the rest quiet (with --plain only the ghost tells them apart),
@@ -332,10 +334,46 @@ def _quiet_unknowns(paint: dict, keep: set) -> dict:
     return {thing: (entry if thing in keep else {**entry, "says": entry["says"].replace("u", QUIET_LETTER)}) for thing, entry in paint.items() if isinstance(entry, dict) and isinstance(entry.get("says"), str)}
 
 
+VOICE_CHECKS = {"voice.plants": ("plants.", "living.", "bond.", "grown."), "voice.standing": ("standing.", "site."), "voice.standing.would": ("standing.",)}  # the checks whose paint a voice's key in paint_by_check holds; else those named after the voice
+
+
+def _of_key(found: dict, key: str | None, check_id: str) -> bool:
+    """Whether a check's notes are painted under a key of paint_by_check: its own id, its book, or the voice it speaks in. None is any."""
+    if key is None or check_id == key:
+        return True
+    if key.startswith("voice."):
+        return check_id.startswith(VOICE_CHECKS.get(key, (key[len("voice."):] + ".",)))
+    return any(isinstance(c, dict) and c.get("id") == check_id and c.get("book") == key for c in found.get("checks", []))
+
+
+def _answerable_under(found: dict, key: str | None, check: str | None = None) -> set:
+    """The things an unknown note offering a move with a command is about, of the checks painted under `key` (and of `check` where given)."""
+    return {x for n in found.get("notes", []) if isinstance(n, dict) and n.get("says") == "unknown" and _commanded(n) and (check is None or n.get("check") == check)
+            and _of_key(found, key, str(n.get("check"))) for x in n.get("about", []) if isinstance(x, str)}
+
+
 def _paint(found: dict | None, phase: str | None, check: str | None, costs: bool = True, unknown: bool = True) -> dict:
-    """What is painted: `_paint_all`, with an unknown painted only on a thing an unknown note offering a move with a command is about, unless `unknown`. A no always paints."""
-    paint = _paint_all(found, phase, check, costs)
-    return paint if unknown else _quiet_unknowns(paint, _answerable(found, check))
+    """What is painted: `_paint_all`; unless `unknown`, an unknown is painted only where the check that paints it has an unknown note offering a move with a command
+    about that thing, so a rib with one answerable unknown paints only that check's unknowns on it, not every check's. A no always paints."""
+    found = found or {}
+    if unknown:
+        return _paint_all(found, phase, check, costs)
+    by_check = found.get("paint_by_check") if isinstance(found.get("paint_by_check"), dict) else {}
+    if not by_check:  # no paint kept by check: by thing
+        return _quiet_unknowns(_paint_all(found, phase, check, costs), _answerable(found, check))
+    if check is not None:
+        _paint_all(found, phase, check, costs)  # refuses, in words, a check the notes say nothing of
+        key = _book(found, check)
+        paint = _quiet_unknowns(by_check.get(key, {}), _answerable_under(found, key, check))
+        return paint if costs else _quiet_costs(paint)
+    by_phase = found.get("paint_by_phase") if isinstance(found.get("paint_by_phase"), dict) else {}
+    more = by_phase.get(phase) if phase and isinstance(by_phase.get(phase), dict) else {}
+    out = {}
+    for key, source in list(by_check.items()) + ([(None, more)] if more else []):
+        if isinstance(source, dict):
+            mine = _quiet_unknowns({t: e for t, e in source.items() if isinstance(e, dict) and isinstance(e.get("says"), str) and e["says"]}, _answerable_under(found, key))
+            out = _merged(out, mine, RANK_ALL if costs else RANK_NEEDS)
+    return out if costs else _quiet_costs(out)
 
 
 def _paint_all(found: dict | None, phase: str | None, check: str | None, costs: bool = True) -> dict:
@@ -1474,13 +1512,12 @@ def _offer_marks(scene: _Scene, folder, found: dict | None, check: str | None, c
     if not found.get("offers") or found.get("unnumbered") or (folder is not None and (Path(folder) / N.NOTES_FILE).exists() and not N.fresh(folder, found)):
         return []
     notes = found.get("notes", [])
-    keep = _answerable(found, check)
 
     def painted(n: dict) -> bool:
         if check is not None and n.get("check") != check:
             return False
         says = n.get("says")
-        return says == "no" or (says == "unknown" and (unknown or any(x in keep for x in n.get("about", [])))) or (says == "costs" and costs)
+        return says == "no" or (says == "unknown" and (unknown or _commanded(n))) or (says == "costs" and costs)
     out = []
     for offer in found["offers"]:
         if not isinstance(offer, dict) or not offer.get("n"):
@@ -1504,7 +1541,7 @@ def sketch(folder, size=(1400, 900), view: str | None = None, bearing: tuple | N
            phase: str | None = None, check: str | None = None, marks: bool = False, note: int | None = None,
            s: Structure | None = None, found: dict | None = None, nth: int = 0, stems: str | None = None, plain: bool = False, plan: bool = False,
            keep: dict | None = None, cover: dict | None = None, ghost: Structure | None = None, moved: set | None = None, also: str = "", costs: bool = False,
-           unknown: bool = False):
+           unknown: bool = False, offered: bool = True):
     """One picture of a folder, as the command draws it: (the image, its camera, what was said of the camera). `nth` picks the next least hidden bearing for --about.
 
     `keep`, where given, holds the camera, the figure and the ghosting chosen: given back filled where empty, and used as they are where filled, so that several
@@ -1543,7 +1580,7 @@ def sketch(folder, size=(1400, 900), view: str | None = None, bearing: tuple | N
     needs_none = painted and not any(set(str(e.get("says", ""))) & set("nu" + ("c" if costs else "")) for e in shown_paint.values() if isinstance(e, dict))
     costs_left = 0 if costs or plain else costs_noted(found, check)
     unknowns_left = 0 if unknown or plain else unknowns_unanswerable(found, check)
-    offers = [] if plain or marks or note is not None else _offer_marks(scene, folder, found, check, costs, unknown)
+    offers = [] if plain or marks or note is not None or not offered else _offer_marks(scene, folder, found, check, costs, unknown)
     abouts = about.split(",") if about else []
     for one in abouts:
         if one not in scene.points:
@@ -1838,6 +1875,126 @@ def try_pictures(folder, what: list, size=(1400, 900), view: str | None = None, 
         return [("now, before the moves tried", now), ("after the moves tried" + moved_most, img)]
 
 
+# --- a near miss, seen: where two timbers come nearest, and the gap between them -----------------
+
+DIMENSION = (0.10, 0.10, 0.12)  # the gap's dimension line and its figure
+INSET = 0.34  # the view from above, as a share of the picture's width. A choice of this tool
+
+
+def nearest(s: Structure, a: str, b: str) -> dict:
+    """Where two lines come nearest: {"at_a", "at_b" (m along each), "pa", "pb" (their centre-line points), "clear_m" (surface to surface, less than nought where they pass into each other),
+    "how" (in words: where the figure comes from), "lies" (meetings' words for which way b lies, or None)}. From the table's own meetings measure (meetings.how_near) where it has one;
+    else the nearest points of the two centre lines, less the half sections, which the words say."""
+    lines = {m.id: m for m in s.lines}
+    for x in (a, b):
+        if x not in lines:
+            raise SketchError(f"There is no line {x!r} in this structure: --near is two of its lines, such as --near={s.lines[0].id},{s.lines[-1].id}" if s.lines else "This structure has no lines.")
+    if a == b:
+        raise SketchError("--near is two different lines")
+    pa_path, pb_path = structure.as_filed(lines[a]).path, structure.as_filed(lines[b]).path
+    try:
+        from . import meetings
+        said = meetings.how_near(s, a, b) if hasattr(meetings, "how_near") else None
+    except Exception:  # noqa: BLE001 - the measure could not say: the centre lines are used, and the words say so
+        said = None
+    if said:
+        at_a, at_b = float(said["at_m"]), float(said["other_at_m"])
+        how = "surface to surface, as the meetings check measures it" + (" (between straight pieces of section: a little under the truth)" if said.get("measured") == "boxes" else "")
+        clear, lies = float(said["clear_m"]), said.get("lies")
+    else:
+        sa = [st for st in pa_path.stations(STEP_M / 2)]
+        sb = [st for st in pb_path.stations(STEP_M / 2)]
+        A, B = np.array([x.point for x in sa]), np.array([x.point for x in sb])
+        d = np.linalg.norm(A[:, None, :] - B[None, :, :], axis=2)
+        i, j = np.unravel_index(int(np.argmin(d)), d.shape)
+        at_a, at_b = sa[i].s, sb[j].s
+        clear = float(d[i, j]) - (lines[a].depth + lines[b].depth) / 4.0 - (lines[a].width + lines[b].width) / 4.0
+        how, lies = "centre line to centre line, less the half sections: a rough figure, since the meetings measure gave none", None
+    pa, pb = np.asarray(pa_path.station_at(at_a).point, dtype=float), np.asarray(pb_path.station_at(at_b).point, dtype=float)
+    return {"at_a": at_a, "at_b": at_b, "pa": pa, "pb": pb, "clear_m": clear, "how": how, "lies": lies,
+            "ta": np.asarray(pa_path.station_at(at_a).tangent, dtype=float), "tb": np.asarray(pb_path.station_at(at_b).tangent, dtype=float)}
+
+
+def _across(got: dict) -> np.ndarray:
+    """The way across the gap: square to both lines where they cross at an angle, along what joins the two points where they run side by side."""
+    n = np.cross(got["ta"], got["tb"])
+    d = got["pb"] - got["pa"]
+    if np.linalg.norm(n) > 0.05:
+        n = _unit(n)
+        return n if n @ d >= 0 else -n
+    flat = d - (d @ got["ta"]) * got["ta"]
+    return _unit(flat) if np.linalg.norm(flat) > 1e-9 else _unit(np.cross(got["ta"], [0.0, 0.0, 1.0]))
+
+
+def _dimension(img, cam: Camera, p, q, label: str) -> None:
+    """A dimension between two points: a line with a tick at each end and its figure beside it, on a pale ground so it reads over anything."""
+    (a, b), z = cam.project(np.asarray([p, q], dtype=float))
+    if np.any(z <= 0.05):
+        return
+    pen, font = ImageDraw.Draw(img, "RGBA"), _font(14)
+    d = b - a
+    length = float(np.linalg.norm(d))
+    u = d / length if length > 1e-6 else np.array([1.0, 0.0])
+    side = np.array([-u[1], u[0]])
+    if length < 14:  # too short to draw between: arrows from outside, pointing in
+        for end, way in ((a, -u), (b, u)):
+            pen.line([tuple(end), tuple(end + way * 22)], fill=_rgb(DIMENSION), width=2)
+    pen.line([tuple(a), tuple(b)], fill=_rgb(DIMENSION), width=2)
+    for end in (a, b):
+        pen.line([tuple(end - side * 7), tuple(end + side * 7)], fill=_rgb(DIMENSION), width=2)
+    at = (a + b) / 2.0 + side * 18
+    w = pen.textlength(label, font=font)
+    pen.rectangle([at[0] - w / 2 - 4, at[1] - 10, at[0] + w / 2 + 4, at[1] + 10], fill=(255, 255, 255, 225))
+    pen.text(tuple(at), label, fill=_rgb(DIMENSION), font=font, anchor="mm")
+
+
+def near(folder, a: str, b: str, size=(1400, 900), phase: str | None = None, **choices) -> "Image.Image":
+    """A close picture of where two lines come nearest: seen square to the gap (both lines across the picture, the gap between them in it), both full and the rest faint,
+    the gap drawn as a dimension in mm, and a small view from above in a corner. The caption says where along each, how the figure was had, and which way the second lies."""
+    if Image is None:
+        raise SketchError("bower.sketch needs Pillow, which this Python does not have: pip install pillow")
+    s, found = _read(folder)
+    got = nearest(s, a, b)
+    year = _phase(s, phase, None)
+    scene = build(s, found, year, None, choices.get("stems") or "known", plain=choices.get("plain", False), cover=_cover(folder), costs=choices.get("costs", False), unknown=choices.get("unknown", False))
+    scene.fade_all_but({a, b})
+    across = _across(got)
+    sides = [got["ta"] + got["tb"], got["ta"] - got["tb"]]
+    look = max(sides, key=lambda v: float(np.linalg.norm(v)))  # both lines seen across the picture
+    look = look - (look @ across) * across  # square to the gap, so the gap is seen at its length
+    look = _unit(look) if np.linalg.norm(look) > 1e-9 else _unit(np.cross(across, [0.0, 0.0, 1.0]))
+    middle = (got["pa"] + got["pb"]) / 2.0
+    reach = max(0.5, 8.0 * abs(got["clear_m"]), max(m.depth for m in s.lines if m.id in (a, b)) * 5.0)
+    around = np.array([p for x in (a, b) for p in scene.points.get(x, []) if np.linalg.norm(np.asarray(p) - middle) <= reach] + [middle], dtype=float)
+    cams = []
+    for way in (look, -look):  # from the side with less of the rest in the way
+        cam = _fitted(scene, Camera(middle - way * reach * 4.0, middle, size, 50.0), 0.8, around)
+        cams.append((_in_the_way(scene, cam, around, {a, b}), cam))
+    cam = min(cams, key=lambda c: c[0])[1]
+    img = draw(scene, cam, s)
+    clear = got["clear_m"]
+    label = f"{clear * 1000:.0f} mm clear" if clear >= 0 else f"{-clear * 1000:.0f} mm into each other"
+    half = across * abs(clear) / 2.0
+    _dimension(img, cam, middle - half, middle + half, label)
+    w, h = size
+    iw = int(w * INSET)
+    ih = int(iw * h / w)
+    top = Camera(middle + np.array([0.0, 0.0, 50.0]), middle, (iw, ih), ortho_m=reach * 2.2)
+    small = draw(scene, top, s, ground=False)
+    flat = np.array([across[0], across[1], 0.0])
+    flat = flat / np.linalg.norm(flat) * abs(clear) / 2.0 if np.linalg.norm(flat) > 1e-6 else flat
+    level = float(np.linalg.norm(across[:2]))  # how much of the way across is level, and so seen from above
+    _dimension(small, top, middle - flat, middle + flat, f"{abs(clear) * 1000:.0f} mm" if level >= 0.7 else f"{abs(clear) * 1000 * level:.0f} mm of it level; the rest up and down")
+    ImageDraw.Draw(small).text((6, 4), "from above", fill=(60, 60, 60), font=_font(13))
+    ImageDraw.Draw(small).rectangle([0, 0, iw - 1, ih - 1], outline=(150, 150, 150), width=2)
+    img.paste(small, (w - iw - 8, h - ih - 8))
+    lies = got.get("lies") or {}
+    where = (f"; {b} lies {lies['up_down']}" + (f", to the {lies['compass']}" if lies.get("compass") and lies.get("up_down") == "level" else f" and to the {lies['compass']}" if lies.get("compass") else "") + f" of {a}") if lies else ""
+    _caption(img, f"{Path(folder).name}; {a} and {b} come nearest {got['at_a']:.2f} m along {a} and {got['at_b']:.2f} m along {b}: {label}, {got['how']}{where}; "
+                  f"seen square to the gap, {a} and {b} full and the rest faint; the corner: from above")
+    return img
+
+
 def changes(s: Structure, phase: str, before: str | None) -> str:
     """What differs in a year from the year before, in plain words, from the structure alone: the lines that come or go, the bonds whose plan changes state, the stems first due to reach their thickness."""
     said = []
@@ -1961,6 +2118,28 @@ def sheet(pictures: list, width: int = 2100) -> "Image.Image":
     return out
 
 
+def needs_sheet(folder, size=(1400, 900), view: str | None = None, bearing: tuple | None = None, **choices) -> "Image.Image":
+    """Where the design stands, on one sheet: the painted picture with its numbered marks, the plan, and the years side by side, the moves offered listed under them (each numbered as take takes it)."""
+    s, found = _read(folder)
+    first, _, _ = sketch(folder, size, view, bearing, s=s, found=found, **choices)
+    plan, _, _ = sketch(folder, size, s=s, found=found, plan=True, offered=False, **{k: v for k, v in choices.items() if k != "check"})
+    pictures = [("as it stands, painted by what needs you, with the moves offered marked", first), ("plan", plan)]
+    if structure.phase_years(s):
+        pictures += years(folder, size, view, bearing, offered=False, **{k: v for k, v in choices.items() if k != "check"})  # the moves are marked once, on the first
+    tall = max(img.height for _, img in pictures)
+    padded = []
+    for label, img in pictures:  # each on a white ground as tall as the tallest, so that the sheet scales them alike
+        ground = Image.new("RGB", (img.width, tall), (255, 255, 255))
+        ground.paste(img, (0, 0))
+        padded.append((label, ground))
+    out = sheet(padded)
+    fresh = found is not None and not found.get("unnumbered") and N.fresh(folder, found)
+    offers = [o for o in (found or {}).get("offers", []) if isinstance(o, dict) and o.get("n")] if fresh else []
+    lines = ([f"Moves offered ({len(offers)}), taken by number (python -m bower.table take {Path(folder).as_posix()} <n>):"] + [f"  [{o['n']}] {_offer_words(o)}" for o in offers]) if offers else \
+        (["The notes are stale for this state of the folder, so no move is numbered: look again (python -m bower.table look)."] if found and not fresh else ["No move is offered."])
+    return _foot(out, lines)
+
+
 def _size(text: str) -> tuple:
     try:
         w, h = (int(x) for x in text.lower().split("x"))
@@ -1981,7 +2160,7 @@ def main(argv) -> int:
         if a.startswith("--try="):
             value = a[len("--try="):].strip()
             trying += [x.strip() for x in value.split(",")] if re.fullmatch(r"\d+(\s*,\s*\d+)*", value) else [value]
-    known = {"out", "view", "from", "about", "phase", "check", "marks", "size", "turn", "sheet", "note", "stems", "plain", "plan", "years", "try", "wait", "costs", "unknown"}
+    known = {"out", "view", "from", "about", "phase", "check", "marks", "size", "turn", "sheet", "note", "stems", "plain", "plan", "years", "try", "wait", "costs", "unknown", "near", "needs"}
     wrong = sorted(set(opts) - known)
     if len(args) != 1 or "out" not in opts or wrong:
         print(__doc__.split("\n\n")[1] if not wrong else f"bower.sketch does not know {', '.join('--' + w for w in wrong)}.")
@@ -2004,6 +2183,19 @@ def main(argv) -> int:
                 raise SketchError(f"--note is the number of a note as the marks number them, not {opts['note']!r}") from None
         choices = {"about": opts.get("about") or None, "phase": opts.get("phase") or None, "check": opts.get("check") or None, "marks": "marks" in opts, "note": note, "stems": opts.get("stems") or None, "plain": "plain" in opts, "plan": "plan" in opts, "costs": "costs" in opts, "unknown": "unknown" in opts}
         Path(opts["out"]).parent.mkdir(parents=True, exist_ok=True)  # a folder for the picture, where it is not there yet
+        if opts.get("near"):
+            pair = [x.strip() for x in opts["near"].split(",") if x.strip()]
+            if len(pair) != 2:
+                raise SketchError(f"--near is two lines, such as --near=R1,R5, not {opts['near']!r}")
+            img = near(args[0], pair[0], pair[1], size, choices["phase"], stems=choices["stems"], plain=choices["plain"], costs=choices["costs"], unknown=choices["unknown"])
+            img.save(opts["out"])
+            print(f"wrote {opts['out']} ({pair[0]} and {pair[1]} where they come nearest) in {time.perf_counter() - began:.2f} s")
+            return 0
+        if "needs" in opts:
+            img = needs_sheet(args[0], size, opts.get("view") or None, bearing, check=choices["check"], costs=choices["costs"], unknown=choices["unknown"], stems=choices["stems"])
+            img.save(opts["out"])
+            print(f"wrote {opts['out']} (where the design stands: the picture, the plan, the years and the moves offered) in {time.perf_counter() - began:.2f} s")
+            return 0
         if "try" in opts:
             if not trying or any(not x for x in trying):
                 raise SketchError("--try is the numbers of offered moves from the folder's last look (--try=3,5) or a move's command (--try='python -m bower.table ...'), and may be given more than once")
