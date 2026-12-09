@@ -797,6 +797,21 @@ across a stated join and the moment through it. A foot that must be held DOWN is
 first, since that is what changes a footing. Under the structure's own weight and the
 sideways share alone, so a floor under the real figure and never the figure.
 
+**Which timbers could come out, and when** (`standing.spare`). The brief's idea is timber
+first and the trees taking over part of the job, so some timber can go. The sieve takes
+each timber away in turn, with its copies and the joins it states, in each year where some
+stem counts, and splits what it finds. A timber the rest stands without even with no trees
+is said in one measure line and never offered: under its own weight alone that is no
+reason to leave it out. A timber the rest falls or moves more than twice as far without
+when timber is alone, and holds without when the trees are at their most, is one the trees
+would have to make good: these are ranked and offered as `stays <line> --until=<phase>`,
+each saying what the trees would have to carry, and each tried first so the year's note
+then says what the offer said. Its word is always unknown: nothing says the trees will
+carry that; an engineer and a test decide. The same folder always gives the same answer
+(a fixed order and a count from the model's size; `python bower/standing.py <folder>
+--spare=all` tries every timber). On a seat designed at the table: "No timber here is one
+the trees could take over: each is either spare without them or needed with them."
+
 **The model an engineer is handed.** `python -m bower.engineer <folder> [--phase=<id>]
 [--bound=timber|hoped] [--out=<file.json>]` writes the very model the sieve solves, for one
 year and one bound, so that an engineer can load it into a solver of their own and

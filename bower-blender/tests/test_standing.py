@@ -707,9 +707,9 @@ def _by_hand(s, folder: Path, **keys):
     return structure.read(folder / s.name, sound=False)
 
 
-def _tripod(folder: Path, sensors=()):
+def _tripod(folder: Path, sensors=(), gone=True, legs=3):
     """Three posts leaning to one apex, a willow along each, the three stems bonded near the apex (tested by year 10), and P.3 taken away at year 10."""
-    corners = [(1.2 * math.cos(math.radians(90 + 120 * k)), 1.2 * math.sin(math.radians(90 + 120 * k))) for k in range(3)]
+    corners = [(1.2 * math.cos(math.radians(90 + 360 / legs * k)), 1.2 * math.sin(math.radians(90 + 360 / legs * k))) for k in range(legs)]
     apex = (0.0, 0.0, 3.0)
     lines = [bar(f"P.{k + 1}", (x, y, 0.0), apex, (f"P.{k + 1}.foot", "apex")) for k, (x, y) in enumerate(corners)]
     stock = {"diameter_mm": 30, "length_m": 3.5, "age_years": 3, "standing": {"status": "given", "source": "a test"}}
@@ -722,7 +722,7 @@ def _tripod(folder: Path, sensors=()):
                                              "counts": {"diameter_mm": 80, "by": "y5", "standing": {"status": "given", "source": "a test"}}} for k in (1, 2, 3)])
     s.bonds = [{"id": f"BD.{a}{b}", "joins": [{"living": f"LM.{a}", "at_m": run - 0.3}, {"living": f"LM.{b}", "at_m": run - 0.3}], "how": "crossed", "held_by": "tied", "bark": "left",
                 "plan": [{"state": "held", "by": "y0"}, {"state": "tested", "by": "y10", "test": {"what": "a test"}}]} for a, b in ((1, 2), (2, 3), (3, 1))]
-    return _by_hand(s, folder, lines={"P.3": {"phases": {"from": None, "until": "y10"}}}, **({"sensors": list(sensors)} if sensors else {}))
+    return _by_hand(s, folder, **({"lines": {"P.3": {"phases": {"from": None, "until": "y10"}}}} if gone else {}), **({"sensors": list(sensors)} if sensors else {}))
 
 
 def test_a_stem_outlives_its_post():
@@ -1035,6 +1035,52 @@ def _pushed_hard(book):
     import dataclasses
     from bower.book import Book
     return Book(book.name, {**book.figures, standing.PUSH_FIGURE: dataclasses.replace(book.get(standing.PUSH_FIGURE), value=0.5)})
+
+def test_which_timbers_could_come_out():
+    from dataclasses import replace
+    from bower import table
+    with tempfile.TemporaryDirectory() as tmp:
+        s = _tripod(Path(tmp), gone=False)
+        _, notes = standing.spare(s, [], GREEN, BOOK, folder="tripod")
+        _, again = standing.spare(s, [], GREEN, BOOK, folder="tripod")
+        assert notes == again  # the same folder gives the same answer
+        offered = [n for n in notes if n["moves"]]
+        assert offered and all(standing.SPARE_WORDS in n["text"] for n in offered), [n["text"] for n in notes]
+        best = offered[0]
+        line, pid = best["about"][0], best["figures"]["until"]
+        assert best["moves"][0]["command"] == f"python -m bower.table stays tripod {line} --until={pid}"
+        print(f"    {best['text']}")
+        print(f"    {notes[-1]['text']}")
+        table.stays(Path(tmp) / "tripod", line, until=pid)  # take the offer
+        after = structure.read(Path(tmp) / "tripod", sound=False)
+        _, living = standing.living(after, [], GREEN, BOOK)
+        year = next(n for n in living if n["phase"] == pid)
+        print(f"    after it: {year['text'][:160]}")
+        lone = best["figures"]["timber_alone_move_m"]
+        assert f"with {line} gone" in year["text"] and standing._mm(best["figures"]["upper_move_m"]) in year["text"], year["text"]
+        assert ("timber alone falls" in year["text"]) if lone is None else (standing._mm(lone) in year["text"])
+        _, bare = standing.spare(replace(s, bonds=[]), [], GREEN, BOOK)  # no stem counts: one line, nothing offered
+        assert len(bare) == 1 and not bare[0]["moves"] and "No stem counts" in bare[0]["text"]
+
+
+def test_a_timber_spare_without_the_trees_is_not_offered():
+    with tempfile.TemporaryDirectory() as tmp:
+        s = _tripod(Path(tmp), gone=False, legs=4)  # four legs: the rest stands without any one, on timber alone
+        _, notes = standing.spare(s, [], GREEN, BOOK, folder="four")
+    assert not any(n["moves"] for n in notes), [n["text"] for n in notes]
+    alone = next(n for n in notes if n["figures"].get("spare_alone"))
+    assert alone["measure"] and "no reason to leave one out" in alone["text"] and standing.SPARE_NONE in notes[0]["text"]
+    print(f"    {alone['text']}")
+
+
+def test_the_same_folder_gives_the_same_spare_answer_every_time():
+    import subprocess
+    with tempfile.TemporaryDirectory() as tmp:
+        _tripod(Path(tmp), gone=False)
+        runs = [subprocess.run([sys.executable, str(REPO / "bower" / "standing.py"), str(Path(tmp) / "tripod")], capture_output=True, text=True) for _ in range(2)]
+    said = [[n for n in json.loads(r.stdout)["notes"] if n["check"] == standing.SPARE] for r in runs]
+    assert said[0] and said[0] == said[1]
+
 
 if __name__ == "__main__":
     tests = [fn for name, fn in sorted(globals().items()) if name.startswith("test_")]
