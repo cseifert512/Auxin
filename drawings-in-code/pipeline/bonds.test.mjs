@@ -16,11 +16,14 @@ import { PLANTING_YEAR_ASSUMED, simulatorInputs } from './structure.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const willows = resolve(here, '../../releases/crossed-willows-v1');
-const S = await openSimulator();
-const { Simulation } = await import(pathToFileURL(resolve(S.dir, 'packages/core/src/sim/engine.ts')).href);
+// the simulator needs the plant library installed (zod, in Horti-code-ture/node_modules): without it each test that
+// grows says so and is skipped, as the table's tests are
+const S = await openSimulator().catch(() => null);
+const needs = S ? {} : { skip: 'skipped: the plant library is not installed (run npm install in Horti-code-ture)' };
+const { Simulation } = S ? await import(pathToFileURL(resolve(S.dir, 'packages/core/src/sim/engine.ts')).href) : {};
 const json = (file) => JSON.parse(readFileSync(file, 'utf8'));
 const original = json(join(willows, 'structure.json'));
-const timing = S.joinModel.joinTiming({ how: 'crossed', heldBy: 'tied', bark: 'left' }, 'salix-alba');
+const timing = S ? S.joinModel.joinTiming({ how: 'crossed', heldBy: 'tied', bark: 'left' }, 'salix-alba') : null;
 
 /** How far from each end of a line a stem is not measured against it, m: where it comes up from its bed onto the line, and where the line stops. Geometry of the test, not of a plant. */
 const CLEAR_OF_ENDS_M = 0.2;
@@ -45,7 +48,7 @@ function variant(change) {
   return dir;
 }
 
-test('the conversion of crossed-willows-v1 binds at BD.1\'s place with its method, and leads each stem along its member (step 4: "read the bonds from the building\'s snapshot")', async () => {
+test('the conversion of crossed-willows-v1 binds at BD.1\'s place with its method, and leads each stem along its member (step 4: "read the bonds from the building\'s snapshot")', needs, async () => {
   const { bower, plan, read } = await simulatorInputs(willows, { horti: S.planting });
   const bond = read.structure.bonds[0];
   // a bind at the middle of the two ends the building side worked out, in its three words, made the day the plants go in
@@ -86,7 +89,7 @@ test('the conversion of crossed-willows-v1 binds at BD.1\'s place with its metho
   assert.equal(sim.calendar.dateOf(sim.joins.joins[0].day).iso, `${PLANTING_YEAR_ASSUMED}-${S.planting.PLANTING_DAY}`);
 });
 
-test('the stems at BD.1 go in at the girth of their stock and cross one over the other, bark to bark as the building side worked them out (step 4: "what the simulator was not given")', async () => {
+test('the stems at BD.1 go in at the girth of their stock and cross one over the other, bark to bark as the building side worked them out (step 4: "what the simulator was not given")', needs, async () => {
   const { bower, plan, read, notes } = await simulatorInputs(willows, { horti: S.planting });
   const design = S.description.readBower(bower, 'converted');
   const library = S.load.loadGrowable(resolve(S.dir, 'species'), { band: null });
@@ -117,7 +120,7 @@ test('the stems at BD.1 go in at the girth of their stock and cross one over the
   assert.ok(!notes.some((n) => /thick: the simulator takes the stock's length and not its thickness|off its face; the simulator lays a stem on the face/.test(n)));
 });
 
-test('a converted crossed-willows-v1 rib is turned as the structure turns it, and a stem on its depth- face lies its half depth, its gap and its radius off the line (structure.mjs: "a line: a member, its section the line\'s own, turned as the line\'s own depth axes turn it")', async () => {
+test('a converted crossed-willows-v1 rib is turned as the structure turns it, and a stem on its depth- face lies its half depth, its gap and its radius off the line (structure.mjs: "a line: a member, its section the line\'s own, turned as the line\'s own depth axes turn it")', needs, async () => {
   const { Timber } = await import(pathToFileURL(resolve(S.dir, 'packages/core/src/sim/timber.ts')).href);
   const { bower, plan, read, notes } = await simulatorInputs(willows, { horti: S.planting });
   const design = S.description.readBower(bower, 'converted');
@@ -203,7 +206,7 @@ test('a converted crossed-willows-v1 rib is turned as the structure turns it, an
   }
 });
 
-test('the report gives a line for each step of BD.1\'s plan, its predicted state as a band against the plan (step 4: "report each bond\'s predicted state as a band against its plan")', async () => {
+test('the report gives a line for each step of BD.1\'s plan, its predicted state as a band against the plan (step 4: "report each bond\'s predicted state as a band against its plan")', needs, async () => {
   const { report, text } = await bondsReport(willows, { sim: S });
   // it says which state of the folder it was grown from, as the table names one: sha256 of structure.json then centrelines.json
   const h = createHash('sha256');
@@ -237,7 +240,7 @@ test('the report gives a line for each step of BD.1\'s plan, its predicted state
   assert.match(text, /BD\.1, tested by year 10: the simulator does not predict a test/);
 });
 
-test('a bond planned too early is reported as running behind in every case (step 4: "where the plan and the prediction part")', async () => {
+test('a bond planned too early is reported as running behind in every case (step 4: "where the plan and the prediction part")', needs, async () => {
   // grown over by y1, held only by y1: bound on the winter visit before the second season, it cannot be grown over until that season ends
   const early = variant((s) => {
     s.phases = [{ id: 'y0', name: 'Planted', year: 0 }, { id: 'y1', name: 'Year 1', year: 1 }, ...s.phases.filter((p) => p.year > 1)];
@@ -258,7 +261,7 @@ test('a bond planned too early is reported as running behind in every case (step
   assert.equal(t.verdict, S.joinModel.seasonsAtEnd(timing, 'low').grown_over <= 1 ? 'depends' : 'behind');
 });
 
-test('a bond of a stem to timber is reported as not grown yet, and why (LIVING_STRUCTURE_JOINS.md, "The techniques": stem to timber is later)', async () => {
+test('a bond of a stem to timber is reported as not grown yet, and why (LIVING_STRUCTURE_JOINS.md, "The techniques": stem to timber is later)', needs, async () => {
   const timber = variant((s) => {
     s.bonds.push({ id: 'BD.2', joins: [{ living: 'LM.A', at_m: 1.0 }, { line: 'R.B', at_m: 1.0 }], how: 'side_by_side', held_by: 'screwed', bark: 'left', plan: [{ state: 'held', by: 'y0' }, { state: 'grown_over', by: 'y5' }] });
   });

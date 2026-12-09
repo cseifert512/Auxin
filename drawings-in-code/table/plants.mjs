@@ -538,7 +538,7 @@ function pathWords(route) {
  * shoot of its kind stands out unsupported (mechanics.searcherReachM, its own figure: the generic one is not about the
  * plant, as the simulator also holds, sim/planting.ts checkLeads). The simulator refuses a lead longer than it.
  */
-function leadOne(t, route, plant, bed, structure, things, folder) {
+function leadOne(t, route, plant, bed, structure, things, shownFolder) {
   const label = t.profile.names.label;
   const reach = t.model?.params?.['mechanics.searcherReachM'];
   const free = route.lead_m;
@@ -561,7 +561,7 @@ function leadOne(t, route, plant, bed, structure, things, folder) {
       const xy = [at[0] + (ux / n) * rh, at[1] + (uy / n) * rh].map((v) => Math.round(v * 100) / 100);
       const radius = isNum(bed.radius_m) ? bed.radius_m : null;
       const others = (structure.plants ?? []).filter((x) => x.bed === bed.id && x.id !== plant.id).map((x) => x.id);
-      moves.push({ do: 'bed', bed: bed.id, at: xy, command: `python -m bower.table bed ${folder} ${bed.id} --at=${xy.join(',')}${radius ? ` --radius=${radius}` : ''}`, words: `Move ${bed.id} to ${xy.join(', ')}, within ${reach.value} m of where ${label} starts on ${first}${others.length ? ` (it moves ${list(others)} too)` : ''}.` });
+      moves.push({ do: 'bed', bed: bed.id, at: xy, command: `python -m bower.table bed ${shownFolder} ${bed.id} --at=${xy.join(',')}${radius ? ` --radius=${radius}` : ''}`, words: `Move ${bed.id} to ${xy.join(', ')}, within ${reach.value} m of where ${label} starts on ${first}${others.length ? ` (it moves ${list(others)} too)` : ''}.` });
     }
   }
   // a nearer thing to start on: any cable or line of the structure within reach of the bed
@@ -1289,7 +1289,8 @@ export function recordBondFound(c) {
 // --- the answer ----------------------------------------------------------------------------
 
 /** What the plants say of the structure in a folder: the whole voice, as one object. */
-export async function speak(folder, lib = null, { grown = null, today = null } = {}) {
+export async function speak(folder, lib = null, { grown = null, today = null, shown = null } = {}) {
+  const shownAs = shown ?? folder; // the folder as the table was given it, for the commands a note offers
   const began = performance.now();
   const of = state(folder);
   const structure = JSON.parse(readFileSync(join(folder, 'structure.json'), 'utf8'));
@@ -1419,7 +1420,7 @@ export async function speak(folder, lib = null, { grown = null, today = null } =
 
       // lead: the free stem from the bed to the first thing it climbs
       if (climbs_at_all && !route.missing && t.model && route.legs.length) {
-        const l = leadOne(t, route, plant, beds.get(plant.bed), structure, things, folder);
+        const l = leadOne(t, route, plant, beds.get(plant.bed), structure, things, shownAs);
         tell(LEAD, [plant.id, route.legs[0].id], l);
         counts[LEAD][l.says] += 1;
       }
@@ -1681,7 +1682,7 @@ export async function speak(folder, lib = null, { grown = null, today = null } =
           says: 'unknown',
           text: 'No planting date is given, so a day in the record cannot be set against a year.',
           more: [`The record holds ${measures.length} measurement${measures.length === 1 ? '' : 's'} and ${states.length} state${states.length === 1 ? '' : 's'} seen; a phase is a count of growing seasons after planting, and with no day of planting (planted_on) none has a date.`],
-          figures: {}, rests_on: [], moves: [{ words: `Say the day it was planted: python -m bower.table planted ${folder} <YYYY-MM-DD>.` }],
+          figures: {}, rests_on: [], moves: [{ words: `Say the day it was planted: python -m bower.table planted ${shownAs} <YYYY-MM-DD>.` }],
         };
         tell(measures.length ? RSTEMS : RBONDS, [...measured, ...seen], found);
         for (const _ of measured) recordStemCounts.unknown += 1;
@@ -1732,7 +1733,7 @@ export async function speak(folder, lib = null, { grown = null, today = null } =
     if (wantHides || wantShade) {
       const H = grownRun(grownFile, of);
       // the table has no grow move yet, so this is said in words and carries no command: a numbered offer must be one the table can take
-      const command = `node drawings-in-code/table/grow.mjs ${folder}`;
+      const command = `node drawings-in-code/table/grow.mjs ${shownAs}`;
       const notYet = (why) => {
         const found = { says: 'unknown', text: `${why} Grow it: ${command}.`, figures: {}, rests_on: [], moves: [{ do: 'grow', words: `Grow it (a heavy job of some minutes, from the repository's top): ${command}.` }] };
         if (wantHides) { tell(HIDES, blocksHere.map((b) => b.id), found); hideCounts.unknown += 1; }
@@ -1823,7 +1824,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   }
   try {
     const began = performance.now();
-    const out = await speak(resolve(folder));
+    const out = await speak(resolve(folder), null, { shown: folder });
     out.took_s = Math.round(performance.now() - began) / 1000;
     process.stdout.write(voiceLine(out)); // every character past ASCII escaped: any reader decodes it
   } catch (error) {
