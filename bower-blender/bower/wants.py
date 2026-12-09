@@ -84,7 +84,7 @@ WHAT = {
     "apart": {"check": "site.blocks", "voice": None, "of": "block", "unit": "m",
               "reads": "how near the structure comes to it (nearest apart_m, or 0 where anything enters)"},
     "hold-down": {"check": "standing.feet", "voice": "standing", "of": "foot", "unit": "kN",
-                  "reads": "how hard the foot must be held down at most (down_kn)"},
+                  "reads": "how hard the foot must be held down at most: the worst of its own weight and of a wind (down_kn, negative where it is pulled up; the wind bare a floor, as a sheet a ceiling)"},
     "hidden": {"check": "grown.hides", "voice": "plants", "of": "block", "unit": "share", "by": True,
                "reads": "the share of the neighbour's face hidden from each eye by a year, from one grown run: with leaves in June and in January (a guess), by timber and stems alone (a floor)"},
     "flowerless-months": {"check": "gives.calendar", "voice": "gives", "of": "structure", "unit": "months",
@@ -524,9 +524,41 @@ def _feet(s, want, mine):
         cases = {k: v for k, v in cases.items() if held and years.get(starts[k]) == max(held)}
     if not cases:
         return f"standing.feet gives no figure for {thing}" + _year(s, by)
-    v = max(c["down_kn"] for c in cases.values())
-    words = f"{thing} must be held down by at least {_fmt(v, 'kN')}" if v > 0 else f"{thing} is never pulled up"
-    return {"lo": float(v), "hi": math.inf, "words": f"{_year(s, by).strip() + ' ' if by else ''}{words}", "caveat": "no wind, snow or people, so a floor", "at": note.get("at"), "floor": True}
+    # down_kn is the push down the foot gives, negative where it must hold the structure down: the pull to hold is its opposite
+    def pull(c):
+        return max(-float(c["down_kn"]), 0.0)
+    wind = {b: {k: c for k, c in cases.items() if k.split(".", 1)[-1] == f"wind {w}"} for b, w in WIND_CASES.items()}
+    own = {k: c for k, c in cases.items() if not any(k in w for w in wind.values())}
+    k_own = max(own, key=lambda k: pull(own[k]), default=None)
+    own_v = pull(own[k_own]) if k_own else 0.0
+    when = f"{_year(s, by).strip()} " if by else ""
+
+    def said(v, k, c):
+        if not v:
+            return "never pulled up"
+        case = f"own weight and wind {WIND_CASES.get(next((b for b, w in wind.items() if k in w), ''), '')} from the {c.get('up_from')}" if any(k in w for w in wind.values()) else f"own weight ({k})"
+        return f"held down by {_fmt(v, 'kN')} under {case}"
+    if not wind["bare"] and not wind["sheet"]:
+        words = f"{thing} must be {said(own_v, k_own, own.get(k_own) or {})}" if own_v > 0 else f"{thing} is never pulled up under its own weight"
+        return {"lo": own_v, "hi": math.inf, "words": f"{when}{words}", "caveat": "no wind, snow or people, so a floor", "at": note.get("at"), "floor": True}
+    ends = []
+    for b in ("bare", "sheet"):  # each bound with its own weight: the worse of the two
+        k_w = max(wind[b], key=lambda k: pull(wind[b][k]), default=None)
+        if k_w is not None and pull(wind[b][k_w]) > own_v:
+            ends.append((pull(wind[b][k_w]), k_w, wind[b][k_w]))
+        else:
+            ends.append((own_v, k_own, (own.get(k_own) or {}) if k_own else {}))
+    if not wind["sheet"]:
+        return f"standing.feet gives {thing}'s pull in a wind bare but not as a sheet{_year(s, by)}, so there is no ceiling to hold it against"
+    (lo, k_lo, c_lo), (hi, k_hi, c_hi) = ends if wind["bare"] else ((own_v, k_own, own.get(k_own) or {}), ends[1])
+    if abs(hi - lo) < EPS and k_lo == k_hi:
+        words = f"{thing} must be {said(lo, k_lo, c_lo)}"
+    else:
+        words = f"{thing} must be {said(lo, k_lo, c_lo)} (bare timber, a floor) up to {said(hi, k_hi, c_hi)} (as a solid sheet, a ceiling)"
+    return {"lo": lo, "hi": hi, "band": (lo, hi), "words": f"{when}{words}", "caveat": "a steady wind (standing.wind), no snow or people; in leaf it is between the two", "at": note.get("at")}
+
+
+WIND_CASES = {"bare": "bare", "sheet": "as a sheet"}  # the wind's cases standing.feet carries for each foot, by the words ending their keys (standing's WIND_BOUND_WORDS)
 
 
 def _calendar(s, want, mine):

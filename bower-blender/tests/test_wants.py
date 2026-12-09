@@ -213,6 +213,27 @@ def test_a_want_of_cover_carries_only_offers_about_its_own_cable_and_what_is_on_
     assert got["text"].endswith("It rests on guesses, and plants.cover names no figure: ask the plants' voice note for which."), got["text"]
 
 
+def feet_note(**cases):
+    return {"check": "standing.feet", "about": ["F.1"], "says": "fine", "measure": True, "text": "Words.", "figures": cases}
+
+
+def test_hold_down_reads_a_pull_up_as_a_pull_and_the_worst_of_own_weight_and_wind_bare_a_floor_sheet_a_ceiling():
+    weight = {"up_kn": 1.0, "down_kn": -2.0, "side_kn": 0.1, "side_way": "west"}  # pulled up 2 kN under its own weight
+    s = frame(want("hd", "hold-down", "F.1", "y10", most=1.0), want("ok", "hold-down", "F.1", "y10", most=3.0))
+    got = one(s, [feet_note(**{"y10.timber alone": weight})])
+    assert got["hd"]["says"] == "no" and "F.1 must be held down by 2.000 kN under own weight (y10.timber alone)" in got["hd"]["text"], got["hd"]["text"]
+    assert got["ok"]["says"] == "unknown"  # no wind in it: a floor only
+    calm = one(s, [feet_note(**{"y10.timber alone": {"up_kn": 1.0, "down_kn": 0.0}})])
+    assert calm["ok"]["says"] == "unknown" and "never pulled up under its own weight" in calm["ok"]["text"]
+    windy = {"y10.timber alone": dict(weight, down_kn=0.0), "y10.wind bare": {"down_kn": -2.0, "side_kn": 0.5, "side_way": "east", "up_from": "north"},
+             "y10.wind as a sheet": {"down_kn": -5.0, "side_kn": 1.5, "side_way": "east", "up_from": "north-east"}}
+    s = frame(want("under", "hold-down", "F.1", "y10", most=1.0), want("between", "hold-down", "F.1", "y10", most=3.0), want("over", "hold-down", "F.1", "y10", most=6.0))
+    got = one(s, [feet_note(**windy)])
+    assert got["under"]["says"] == "no" and got["over"]["says"] == "fine", (got["under"]["text"], got["over"]["text"])  # the bare bound breaks it; the sheet holds it
+    assert got["between"]["says"] == "unknown" and "2.000 kN and 5.000 kN, fall either side" in got["between"]["text"], got["between"]["text"]
+    assert "held down by 2.000 kN under own weight and wind bare from the north (bare timber, a floor) up to held down by 5.000 kN under own weight and wind as a sheet from the north-east" in got["between"]["text"]
+
+
 def test_cover_as_a_share_is_held_against_the_cable_s_own_length():
     s = frame(dict(want("end", "cover", "B", "y2", least=1.0), **{"as": "share"}), dict(want("half", "cover", "B", "y10", least=0.5), **{"as": "share"}))
     got = one(s, [COVER])

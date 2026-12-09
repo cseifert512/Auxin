@@ -660,6 +660,48 @@ def test_a_timber_passing_in_front_of_another_at_a_shallow_angle_is_drawn_in_fro
     print(f"    two timbers at 8 degrees: {checked} points, {hidden} rightly hidden")
 
 
+def test_the_depth_buffer_tests_only_the_pixels_a_face_covers_and_skips_what_is_off_the_picture_or_turned_away():
+    s, _ = sketch._read(WILLOWS)
+    scene = sketch._Scene()
+    scene.quad([(-0.5, 0, -0.5), (0.5, 0, -0.5), (0.5, 0, 0.5), (-0.5, 0, 0.5)], (0.5, 0.5, 0.5), (0, -1, 0))  # a metre square, facing the camera
+    scene.quad([(-0.5, 0.1, -0.5), (-0.5, 0.1, 0.5), (0.5, 0.1, 0.5), (0.5, 0.1, -0.5)], (0.5, 0.5, 0.5), (0, 1, 0))  # its back, turned away
+    scene.quad([(30, 0, 0), (31, 0, 0), (31, 0, 1), (30, 0, 1)], (0.5, 0.5, 0.5), (0, -1, 0))  # far off to one side
+    cam = sketch.Camera((0, -10, 0), (0, 0, 0), (200, 200), ortho_m=2.0)  # drawn at twice the size: the square is 200 pixels a side
+    began = time.perf_counter()
+    sketch.draw(scene, cam, s, ground=False)
+    got = sketch.DRAWN
+    assert got["faces_filled"] == 1 and got["faces_off"] == 1 and got["faces_turned_away"] == 1, got
+    assert 200 * 200 <= got["pixels_tested"] <= 202 * 202 + 3 * 202, got  # its own pixels, grown half a pixel round, and its two triangles' shared edge tested twice: no more
+    scene.segments.append(((-0.5, -1, 0), (0.5, -1, 0), (0.1, 0.1, 0.1), "cable", 3))  # a line 200 pixels long and 3 wide, in front
+    sketch.draw(scene, cam, s, ground=False)
+    line = sketch.DRAWN["pixels_tested"] - got["pixels_tested"]
+    assert sketch.DRAWN["lines_drawn"] == 1 and 200 * 3 <= line <= 205 * 5, sketch.DRAWN  # a strip about 4 wide, its shared edge twice
+    print(f"    {got['pixels_tested']} pixels for the square, {line} for the line; {time.perf_counter() - began:.3f} s")
+
+
+def test_the_wind_is_drawn_from_its_figures_only_at_the_feet_both_bounds_with_its_scale_and_what_is_not_given_named():
+    s, found = sketch._read(WILLOWS)
+    feet = {"R.A.foot": {"bare": {"down_kn": -10.0, "pulled_up_kn": 10.0, "up_from": "north", "side_kn": 1.0, "side_way": "east"},
+                         "sheet": {"down_kn": -40.0, "pulled_up_kn": 40.0, "up_from": "north-east", "side_kn": 3.0, "side_way": "south"}},
+            "R.B.foot": {"bare": {"down_kn": 2.0, "pulled_up_kn": 0.0, "up_from": "west"}, "sheet": {"down_kn": -5.0, "pulled_up_kn": 5.0, "up_from": "west", "side_kn": 0.5, "side_way": "north"}}}
+    note = {"check": sketch.WIND_CHECK, "about": [], "says": "no", "text": "Words.", "phase": "y5", "figures": {"feet": feet}}
+    found = dict(found or {}, notes=[note], checks=[{"id": sketch.WIND_CHECK, "asks": "What does a wind do to it?", "book": "standing"}])
+    got = sketch.wind_arrows(s, found, "y5", 4.0)
+    assert got["kn_per_m"] == {"up": 50.0, "side": 5.0}  # round figures: the longest arrow of each kind within 0.35 of the radius (1.4 m)
+    by = {(f, b, k): (np.asarray(e) - np.asarray(st), v) for st, e, _, _, k, f, b, v in got["arrows"]}
+    up, v = by[("R.A.foot", "sheet", "up")]
+    assert v == 40.0 and np.allclose(up, [0, 0, 0.8])  # up, 40 kN at 50 kN a metre
+    side, _ = by[("R.A.foot", "sheet", "side")]
+    assert np.allclose(side, [0, -0.6, 0])  # pushed south 3 kN at 5 kN a metre
+    assert by[("R.B.foot", "bare", "up")][1] == -2.0 and by[("R.B.foot", "bare", "up")][0][2] < 0  # pushed down, drawn pointing down
+    assert ("R.B.foot", "bare", "side") not in by and got["missing"] == ["R.B.foot: sideways bare"], got["missing"]  # not given: not drawn, and said
+    assert got["worst"] == [("sheet", "north-east", "R.A.foot", 40.0), ("bare", "north", "R.A.foot", 10.0)]
+    img, _, _ = sketch.sketch(WILLOWS, (500, 330), s=s, found=found, check=sketch.WIND_CHECK, bearing=(200.0, 22.0))
+    assert img.height > 330  # the legend's scale below
+    none = sketch.wind_arrows(s, dict(found, notes=[]), "y5", 4.0)
+    assert none["arrows"] == [] and "has no notes here" in none["missing"][0]
+
+
 def test_a_picture_into_a_folder_not_there_makes_the_folder():
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "not" / "yet" / "there.png"

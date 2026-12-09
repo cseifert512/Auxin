@@ -1097,6 +1097,14 @@ gusts, no dynamics, no snow, no people, no shelter counted from a wall beside it
 engineer decides. The engineer's model (`python -m bower.engineer`) carries the wind cases
 as named load cases.
 
+`python -m bower.sketch <folder> --check=standing.wind` draws it: an arrow at each foot
+for how it is pulled up or pressed down and one for how it is pushed sideways, thin and
+dark for the bare bound, thick and pale for the sheet, to a scale in the legend, with the
+worst wind's direction on a compass. It draws only the figures the note gives, and names
+any foot it has none for. A `hold-down` want reads the worst of own weight and the wind,
+and says which case and direction it came from: held only if the sheet bound holds it,
+not held if the bare bound breaks it, unknown between, with both ends.
+
 **Which joints decide it.** Where the structure "falls whenever its joints are pins", the
 sieve finds by trying the fewest joints that, stated stiff, hold it up, names them, and
 offers the stating move for each with the movement then, saying that stating it is a

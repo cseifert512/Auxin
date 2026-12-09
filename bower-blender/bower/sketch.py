@@ -1067,19 +1067,21 @@ def draw(scene: _Scene, cam: Camera, s: Structure, ground: bool = True, plan: bo
         # every face and line through one depth buffer, a pixel at a time, so whatever is nearest at a pixel is what shows there whatever the size of the faces
         # (a painter's sort by each face's middle puts a wide wall in front of a post standing before it)
         canvas = _DepthCanvas(img, big)
-        for i in np.nonzero(keep & ~ghost)[0]:
-            canvas.face(xy[i], z[i], tuple(f255[i]))
-        for i in np.nonzero(keep & ~ghost)[0]:
-            if edged[i] == 1 or (edged[i] == RIM and rim[i]):
-                colour = tuple(e255[i]) if edged[i] == 1 else (40, 28, 18)
-                for a, b in ((0, 1), (2, 3)):
-                    canvas.line(xy[i][a], xy[i][b], z[i][a], z[i][b], colour, 2, EDGE_LIFT_M)
+        solid = np.nonzero(keep & ~ghost)[0]
+        canvas.faces(xy[solid], z[solid], f255[solid])
+        lined = solid[(edged[solid] == 1) | ((edged[solid] == RIM) & rim[solid])]
+        edge_colour = np.where((edged[lined] == 1)[:, None], e255[lined], np.array([40, 28, 18]))
+        for a, b in ((0, 1), (2, 3)):
+            canvas.lines(xy[lined, a], xy[lined, b], z[lined, a], z[lined, b], edge_colour, np.full(len(lined), 2), EDGE_LIFT_M)
         if scene.segments:
             sxy, sz = big.project(np.asarray([[a, b] for a, b, *_ in scene.segments], dtype=float))
-            for i, seg in enumerate(scene.segments):
-                if np.all(sz[i] > 0.05):
-                    canvas.line(sxy[i][0], sxy[i][1], sz[i][0], sz[i][1], _rgb(seg[2]), seg[4] if len(seg) > 4 else 3, LINE_LIFT_M)
+            ok = np.all(sz > 0.05, axis=1)
+            colours = np.array([_rgb(seg[2]) for seg in scene.segments]).reshape(-1, 3)
+            widths = np.array([seg[4] if len(seg) > 4 else 3 for seg in scene.segments])
+            canvas.lines(sxy[ok, 0], sxy[ok, 1], sz[ok, 0], sz[ok, 1], colours[ok], widths[ok], LINE_LIFT_M)
         img = canvas.image()
+        global DRAWN
+        DRAWN = dict(canvas.counts, faces_given=int(len(quads)), faces_turned_away=int(np.count_nonzero(~facing)))
         pen = ImageDraw.Draw(img)
     if scene.over:
         oxy, oz = big.project(np.asarray([[a, b] for a, b, _, _ in scene.over], dtype=float))
@@ -1106,65 +1108,128 @@ EDGE_LIFT_M = 0.01  # a face's drawn edge wins over a face this much behind it a
 LINE_LIFT_M = 0.03  # a cable or route wins over a face this much behind it: a cable laid on a post shows. Under any timber's thickness. A choice of this tool
 
 
+DRAWN = {}  # the work the last picture took: faces filled, faces off the picture or turned away, pixels tested. Read by the tests
+CHUNK_PX = 3_000_000  # pixels tested at once, at most: the memory one batch takes. A choice of this tool
+
+
 class _DepthCanvas:
     """A picture with a depth for every pixel: a face or line is laid only where it is nearer the eye than what is there. Depth is metres in front of the camera; across a
-    flat face it is found where the corners put it (its inverse varies evenly across the picture in perspective, itself in an ortho view), kept within the corners' own."""
+    face it is found where its corners put it (its inverse varies evenly across the picture in perspective, itself in an ortho view), kept within the corners' own.
+    Faces are filled as triangles and lines as thick strokes, every pixel in each one's own box tested at once with array operations, in batches; nothing pixel by pixel."""
 
     def __init__(self, img, cam: Camera):
         self.rgb = np.array(img.convert("RGB"), dtype=np.uint8)
-        self.depth = np.full(self.rgb.shape[:2], np.inf)
+        self.h, self.w = self.rgb.shape[:2]
+        self.depth = np.full(self.h * self.w, np.inf)
         self.ortho = cam.ortho_m is not None
-        self.h, self.w = self.depth.shape
+        self.counts = {"faces_filled": 0, "faces_off": 0, "lines_drawn": 0, "pixels_tested": 0, "pixels_laid": 0}
 
-    def _box(self, xy, pad: int):
-        x0, y0 = np.floor(xy.min(axis=0)).astype(int) - pad
-        x1, y1 = np.ceil(xy.max(axis=0)).astype(int) + pad + 1
-        x0, y0, x1, y1 = max(x0, 0), max(y0, 0), min(x1, self.w), min(y1, self.h)
-        return (x0, y0, x1, y1) if x1 > x0 and y1 > y0 else None
+    def _v(self, z):
+        return np.asarray(z, dtype=float) if self.ortho else 1.0 / np.asarray(z, dtype=float)
 
-    def _lay(self, box, mask, d, colour):
-        x0, y0, x1, y1 = box
-        here = self.depth[y0:y1, x0:x1]
-        win = mask & (d < here)
-        here[win] = d[win]
-        self.rgb[y0:y1, x0:x1][win] = colour
+    def _boxes(self, lo, hi):
+        x0 = np.clip(np.floor(lo[:, 0]).astype(int), 0, self.w)
+        y0 = np.clip(np.floor(lo[:, 1]).astype(int), 0, self.h)
+        x1 = np.clip(np.ceil(hi[:, 0]).astype(int) + 1, 0, self.w)
+        y1 = np.clip(np.ceil(hi[:, 1]).astype(int) + 1, 0, self.h)
+        return x0, y0, np.maximum(x1 - x0, 0), np.maximum(y1 - y0, 0)
 
-    def face(self, xy, z, colour):
-        xy, z = np.asarray(xy, dtype=float), np.asarray(z, dtype=float)
-        box = self._box(xy, 1)
-        if box is None:
-            return
-        x0, y0, x1, y1 = box
-        m = Image.new("L", (x1 - x0, y1 - y0), 0)
-        ImageDraw.Draw(m).polygon([(p[0] - x0, p[1] - y0) for p in xy], fill=1)
-        mask = np.asarray(m, dtype=bool)
-        if not mask.any():
-            return
-        v = z if self.ortho else 1.0 / z
-        A = np.column_stack([xy, np.ones(len(xy))])
-        coef = np.linalg.lstsq(A, v, rcond=None)[0]
-        gy, gx = np.mgrid[y0:y1, x0:x1]
-        got = coef[0] * (gx + 0.5) + coef[1] * (gy + 0.5) + coef[2]
-        got = np.clip(got, v.min(), v.max())
-        d = got if self.ortho else 1.0 / got
-        self._lay(box, mask, d, colour)
+    def _batches(self, area):
+        """Runs of items whose boxes together hold at most CHUNK_PX pixels (an item bigger than that alone)."""
+        start, total = 0, 0
+        for k, a in enumerate(area.tolist()):
+            if total and total + a > CHUNK_PX:
+                yield start, k
+                start, total = k, 0
+            total += a
+        if start < len(area):
+            yield start, len(area)
 
-    def line(self, a, b, za, zb, colour, width: int, lift: float):
-        a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
-        box = self._box(np.stack([a, b]), width)
-        if box is None:
+    def _lay(self, idx, d, colours):
+        self.counts["pixels_tested"] += len(idx)
+        nearer = d < self.depth[idx]
+        idx, d, colours = idx[nearer], d[nearer], colours[nearer]
+        if not len(idx):
             return
-        x0, y0, x1, y1 = box
-        m = Image.new("L", (x1 - x0, y1 - y0), 0)
-        ImageDraw.Draw(m).line([tuple(a - (x0, y0)), tuple(b - (x0, y0))], fill=1, width=int(width))
-        mask = np.asarray(m, dtype=bool)
-        if not mask.any():
+        np.minimum.at(self.depth, idx, d)  # the nearest at each pixel, then its colour
+        won = d <= self.depth[idx]
+        self.rgb.reshape(-1, 3)[idx[won]] = colours[won]
+        self.counts["pixels_laid"] += int(won.sum())
+
+    def faces(self, xy, z, colours, counted: bool = True):
+        """Faces of four corners each: xy (k, 4, 2) pixels, z (k, 4) depths, colours (k, 3). Each is two triangles, grown half a pixel so that a thin face still shows."""
+        xy, z, colours = np.asarray(xy, dtype=float).reshape(-1, 4, 2), np.asarray(z, dtype=float).reshape(-1, 4), np.asarray(colours).reshape(-1, 3).astype(np.uint8)
+        if not len(xy):
             return
-        gy, gx = np.mgrid[y0:y1, x0:x1]
-        ab = b - a
-        t = np.clip(((gx + 0.5 - a[0]) * ab[0] + (gy + 0.5 - a[1]) * ab[1]) / max(float(ab @ ab), 1e-12), 0.0, 1.0)
-        d = za + (zb - za) * t if self.ortho else 1.0 / (1.0 / za + (1.0 / zb - 1.0 / za) * t)
-        self._lay(box, mask, d - lift, colour)
+        lo, hi = xy.min(axis=1) - 1, xy.max(axis=1) + 1
+        on = (hi[:, 0] >= 0) & (hi[:, 1] >= 0) & (lo[:, 0] < self.w) & (lo[:, 1] < self.h)
+        if counted:
+            self.counts["faces_off"] += int(np.count_nonzero(~on))
+            self.counts["faces_filled"] += int(np.count_nonzero(on))
+        xy, z, colours = xy[on], z[on], colours[on]
+        tri = np.concatenate([xy[:, [0, 1, 2]], xy[:, [0, 2, 3]]])
+        tz = self._v(np.concatenate([z[:, [0, 1, 2]], z[:, [0, 2, 3]]]))
+        tc = np.concatenate([colours, colours])
+        p = [tri[:, k] for k in range(3)]
+        d = [p[(k + 1) % 3] - p[k] for k in range(3)]
+        area = d[0][:, 0] * (p[2] - p[0])[:, 1] - d[0][:, 1] * (p[2] - p[0])[:, 0]
+        big = np.abs(area) > 1e-3
+        p, d, tz, tc, area = [x[big] for x in p], [x[big] for x in d], tz[big], tc[big], area[big]
+        sign = np.sign(area)
+        # each edge as a half-plane grown by half a pixel: a x + b y + c >= 0
+        half = []
+        for k in range(3):
+            n = np.maximum(np.hypot(d[k][:, 0], d[k][:, 1]), 1e-9)
+            half.append((-sign * d[k][:, 1] / n, sign * d[k][:, 0] / n, sign * (d[k][:, 1] * p[k][:, 0] - d[k][:, 0] * p[k][:, 1]) / n + 0.5))
+        # the depth's plane across the picture, from the corners: v = P x + Q y + R
+        cross = [d[k][:, 1] * p[k][:, 0] - d[k][:, 0] * p[k][:, 1] for k in range(3)]
+        P = -(d[1][:, 1] * tz[:, 0] + d[2][:, 1] * tz[:, 1] + d[0][:, 1] * tz[:, 2]) / area
+        Q = (d[1][:, 0] * tz[:, 0] + d[2][:, 0] * tz[:, 1] + d[0][:, 0] * tz[:, 2]) / area
+        R = (cross[1] * tz[:, 0] + cross[2] * tz[:, 1] + cross[0] * tz[:, 2]) / area
+        vlo, vhi = tz.min(axis=1), tz.max(axis=1)
+        allp = np.stack(p, axis=1)
+        x0, y0, bw, bh = self._boxes(allp.min(axis=1) - 1, allp.max(axis=1) + 1)
+        # a span of pixels on each row of each triangle: only those inside are tested
+        rt = np.repeat(np.arange(len(area)), bh)
+        cy = (np.arange(int(bh.sum())) - np.repeat(np.cumsum(bh) - bh, bh) + y0[rt]) + 0.5
+        lo, hi = x0[rt] + 0.5, x0[rt] + bw[rt] - 0.5
+        for a, b, c in half:
+            a, rest = a[rt], b[rt] * cy + c[rt]
+            with np.errstate(divide="ignore", invalid="ignore"):
+                edge = -rest / a
+            lo = np.where(a > 1e-9, np.maximum(lo, edge), lo)
+            hi = np.where(a < -1e-9, np.minimum(hi, edge), hi)
+            hi = np.where((np.abs(a) <= 1e-9) & (rest < 0), -np.inf, hi)
+        first = np.ceil(lo - 0.5).astype(np.int64)
+        count = np.maximum(np.floor(np.where(np.isfinite(hi), hi, -1e9) - 0.5).astype(np.int64) - first + 1, 0)
+        rows = np.nonzero(count)[0]
+        rt, cy, first, count = rt[rows], cy[rows], first[rows], count[rows]
+        rv, rp = Q[rt] * cy + R[rt], P[rt]
+        for a, b in self._batches(count):
+            n = count[a:b]
+            row = np.repeat(np.arange(a, b), n)
+            px = np.arange(int(n.sum())) - np.repeat(np.cumsum(n) - n, n) + first[row]
+            v = np.clip(rv[row] + rp[row] * (px + 0.5), vlo[rt[row]], vhi[rt[row]])
+            py = (cy[row] - 0.5).astype(np.int64)
+            self._lay(py * self.w + px, v if self.ortho else 1.0 / v, tc[rt[row]])
+
+    def lines(self, a, b, za, zb, colours, widths, lift: float):
+        """Thick lines: a, b (k, 2) pixels, za, zb (k,) depths, colours (k, 3), widths (k,) pixels; each laid `lift` m nearer than it is. Each is filled as a thin flat
+        strip, the width across it (less the half pixel every face is grown by), its depth running evenly from one end to the other."""
+        a, b = np.asarray(a, dtype=float).reshape(-1, 2), np.asarray(b, dtype=float).reshape(-1, 2)
+        if not len(a):
+            return
+        self.counts["lines_drawn"] += len(a)
+        way = b - a
+        length = np.hypot(way[:, 0], way[:, 1])
+        way = np.where(length[:, None] > 1e-9, way / np.maximum(length, 1e-9)[:, None], np.array([1.0, 0.0]))
+        half = np.maximum(np.asarray(widths, dtype=float) / 2.0 - 0.5, 0.25)[:, None]
+        across = np.stack([-way[:, 1], way[:, 0]], axis=1) * half
+        a, b = a - way * half * 0.5, b + way * half * 0.5  # a little past each end, so that lines meeting at a corner close up
+        za, zb = np.asarray(za, dtype=float) - lift, np.asarray(zb, dtype=float) - lift
+        zmin = 1e-3
+        quads = np.stack([a - across, b - across, b + across, a + across], axis=1)
+        self.faces(quads, np.stack([np.maximum(za, zmin), np.maximum(zb, zmin), np.maximum(zb, zmin), np.maximum(za, zmin)], axis=1), colours, counted=False)
 
     def image(self):
         return Image.fromarray(self.rgb, "RGB")
@@ -1609,6 +1674,142 @@ def _offer_marks(scene: _Scene, folder, found: dict | None, check: str | None, c
     return out
 
 
+# --- the wind, drawn: what each foot must hold, from the wind check's own figures ----------------------------
+
+WIND_CHECK = "standing.wind"
+COMPASS = {"north": 0, "north-east": 45, "east": 90, "south-east": 135, "south": 180, "south-west": 225, "west": 270, "north-west": 315}  # the drawing's: y to the north
+WIND_UP = (0.72, 0.16, 0.10)
+WIND_SIDE = (0.12, 0.32, 0.70)
+WIND_BOUNDS = (("sheet", 11, 0.45), ("bare", 3, 1.0))  # (bound, width px, how much of its colour): the sheet thick and pale, the bare timber thin and full, laid over it
+WIND_ARROW_SHARE = 0.35  # the longest arrow of each kind, as a share of the structure's radius. A choice of this tool
+
+
+def _compass(word):
+    a = COMPASS.get(str(word))
+    return None if a is None else np.array([math.sin(math.radians(a)), math.cos(math.radians(a)), 0.0])
+
+
+def _nice(v: float) -> float:
+    """A round figure (1, 2 or 5 times a power of ten) at or above v."""
+    if v <= 0:
+        return 1.0
+    k = 10 ** math.floor(math.log10(v))
+    return next(m * k for m in (1, 2, 5, 10) if m * k >= v - 1e-12)
+
+
+def wind_note(found: dict | None, year: str | None) -> dict | None:
+    notes = [n for n in (found or {}).get("notes", []) if isinstance(n, dict) and n.get("check") == WIND_CHECK and isinstance(n.get("figures"), dict)]
+    return next((n for n in notes if n.get("phase") == year), notes[0] if notes else None)
+
+
+def wind_arrows(s: Structure, found: dict | None, year: str | None, radius: float) -> dict:
+    """What the wind check's figures say each foot must hold, as arrows to draw: {"arrows": [(start, end, colour, width, kind)], "worst": [...], "kn_per_m": {...},
+    "missing": [words], "phase"}. Only the notes' figures are read; a figure not there is not drawn, and named in `missing`."""
+    note = wind_note(found, year)
+    if note is None:
+        return {"arrows": [], "worst": [], "kn_per_m": {}, "missing": [f"{WIND_CHECK} has no notes here: python -m bower.table look <folder> --check={WIND_CHECK}"], "phase": None}
+    feet_said = note["figures"].get("feet") if isinstance(note["figures"].get("feet"), dict) else {}
+    places = {f.get("id"): f.get("at_m") for f in s.feet if isinstance(f, dict)}
+    missing, pushes = [], []  # (foot, bound, kind, kN signed or sized, way)
+    for foot in places:
+        said = feet_said.get(foot)
+        if not isinstance(said, dict):
+            missing.append(f"{foot}: no figures")
+            continue
+        for bound, _, _ in WIND_BOUNDS:
+            got = said.get(bound) if isinstance(said.get(bound), dict) else {}
+            down = got.get("down_kn")
+            if isinstance(down, (int, float)):
+                pushes.append((foot, bound, "up", -float(down), None))
+            else:
+                missing.append(f"{foot}: up or down {bound}")
+            side, way = got.get("side_kn"), _compass(got.get("side_way"))
+            if isinstance(side, (int, float)) and (way is not None or not side):
+                pushes.append((foot, bound, "side", float(side), way))
+            else:
+                missing.append(f"{foot}: sideways {bound}")
+    for foot in feet_said:
+        if foot not in places:
+            missing.append(f"{foot}: figures for a foot not in this structure")
+    out = {"arrows": [], "worst": [], "kn_per_m": {}, "missing": missing, "phase": note.get("phase")}
+    for kind in ("up", "side"):
+        biggest = max((abs(v) for _, _, k, v, _ in pushes if k == kind), default=0.0)
+        out["kn_per_m"][kind] = _nice(biggest / max(radius * WIND_ARROW_SHARE, 1e-6)) if biggest > 0 else None
+    for bound, width, keep in WIND_BOUNDS:
+        for foot, b, kind, v, way in pushes:
+            if b != bound or not v or not isinstance(places.get(foot), list):
+                continue
+            at = np.asarray(places[foot], dtype=float)
+            length = abs(v) / out["kn_per_m"][kind]
+            colour = _wash(WIND_UP if kind == "up" else WIND_SIDE, keep)
+            if kind == "up":
+                start, end = (at, at + [0, 0, length]) if v > 0 else (at + [0, 0, length], at)
+            else:
+                start, end = at, at + way * length
+            out["arrows"].append((start, end, colour, width, kind, foot, bound, v))
+    for bound, _, _ in WIND_BOUNDS:  # the wind that pulls a foot up hardest, for each bound
+        best = max((((said.get(bound) or {}).get("pulled_up_kn") or 0.0, foot, (said.get(bound) or {}).get("up_from")) for foot, said in feet_said.items() if isinstance(said, dict)),
+                   key=lambda x: x[0], default=(0.0, None, None))  # the first of equals, in the check's own order
+        if best[0] > 0 and _compass(best[2]) is not None:
+            out["worst"].append((bound, best[2], best[1], best[0]))
+    return out
+
+
+def _arrow(pen, p, q, colour, width: int) -> None:
+    p, q = np.asarray(p, dtype=float), np.asarray(q, dtype=float)
+    d = q - p
+    n = float(np.hypot(*d))
+    if n < 1.0:
+        return
+    u = d / n
+    head = max(8.0, width * 2.2)
+    back = q - u * head
+    side = np.array([-u[1], u[0]]) * head * 0.55
+    pen.line([tuple(p), tuple(back)], fill=colour, width=width)
+    pen.polygon([tuple(q), tuple(back + side), tuple(back - side)], fill=colour)
+
+
+def draw_wind(img, cam: Camera, s: Structure, got: dict, centre, radius: float) -> list:
+    """The feet's arrows and the worst winds' compass arrows laid over a picture; gives the lines for its legend."""
+    pen, font = ImageDraw.Draw(img, "RGBA"), _font(13)
+    level = _level(s)
+    for start, end, colour, width, *_ in got["arrows"]:
+        (a, b), z = cam.project([start, end])
+        if np.all(z > 0.05):
+            _arrow(pen, a, b, _rgb(colour), width)
+    # the worst winds as a compass in the picture's lower left corner, each arrow the way that wind blows as seen from here
+    w, h = img.size
+    hub = np.array([70.0, h - 70.0])
+    if got["worst"]:
+        pen.ellipse([hub[0] - 46, hub[1] - 46, hub[0] + 46, hub[1] + 46], outline=(150, 150, 150), width=1)
+        north = _compass("north")
+        (c0, c1), _ = cam.project([np.asarray(centre), np.asarray(centre) + north])
+        nd = (c1 - c0) / max(float(np.hypot(*(c1 - c0))), 1e-9)
+        pen.text(tuple(hub + nd * 58), "N", fill=(110, 110, 105), font=font, anchor="mm")
+    said = []
+    for bound, frm, foot, kn in got["worst"]:
+        way = -_compass(frm)  # it blows away from where it comes from
+        (c0, c1), _ = cam.project([np.asarray(centre), np.asarray(centre) + way])
+        d = (c1 - c0) / max(float(np.hypot(*(c1 - c0))), 1e-9)
+        _arrow(pen, hub - d * 40, hub + d * 40, (60, 60, 60), 9 if bound == "sheet" else 3)
+        said.append(f"from the {frm} ({foot} pulled up {kn:.1f} kN {'as a sheet' if bound == 'sheet' else 'bare'})")
+        top = next((e for st, e, _, _, kind, f, bd, v in got["arrows"] if f == foot and bd == bound and kind == "up"), None)
+        if top is not None:
+            (p,), (zz,) = cam.project([top])
+            if zz > 0.05:
+                pen.text(tuple(p + (6, -14 if bound == "sheet" else 4)), f"{foot}: {kn:.1f} kN {'as a sheet' if bound == 'sheet' else 'bare'}", fill=_rgb(WIND_UP), font=font)
+    lines = []
+    up, side = got["kn_per_m"].get("up"), got["kn_per_m"].get("side")
+    if up or side:
+        lines.append("Wind at the feet, from " + WIND_CHECK + " (only its figures): red up or down, blue sideways (the way the foot is pushed); thin dark: bare timber (a floor); thick pale: as a solid sheet (a ceiling).")
+        lines.append("Scale: " + "; ".join(x for x in ((f"up or down, 1 m of arrow = {up:g} kN" if up else ""), (f"sideways, 1 m of arrow = {side:g} kN" if side else "")) if x)
+                     + ".")
+    if got["worst"]:
+        lines.append("Compass, lower left: the wind that pulls a foot up hardest, the way it blows, thick as a sheet, thin bare:")
+        lines += [f"    {x}" for x in said]
+    return lines
+
+
 def sketch(folder, size=(1400, 900), view: str | None = None, bearing: tuple | None = None, about: str | None = None,
            phase: str | None = None, check: str | None = None, marks: bool = False, note: int | None = None,
            s: Structure | None = None, found: dict | None = None, nth: int = 0, stems: str | None = None, plain: bool = False, plan: bool = False,
@@ -1633,6 +1834,8 @@ def sketch(folder, size=(1400, 900), view: str | None = None, bearing: tuple | N
     elif bearing is None and about is None and views:
         chosen = next(iter(views.values()))
     year = _phase(s, phase, chosen)
+    if check == WIND_CHECK and phase is None and wind_note(found, None) is not None:  # the year the wind is asked of, unless another is asked for
+        year = wind_note(found, None).get("phase") or year
     shown = _marks(found, about, check) if marks or note is not None else []
     if note is not None and not any(n == note for n, _, _, _ in shown):
         raise SketchError(f"There is no note {note} with a place" + (f" about {about}" if about else "") + (f": the notes are numbered 1 to {len(shown)}." if shown else ": none has one."))
@@ -1722,7 +1925,16 @@ def sketch(folder, size=(1400, 900), view: str | None = None, bearing: tuple | N
     gone = _labels(img, cam, [(n, at, word) for n, at, word, _ in shown])[0] if marks else []
     if offers:
         gone = _labels(img, cam, [(n, at, word) for n, at, word, _ in offers])[0]
+    wind_lines = []
     words_said = _caption_text(s, folder, found, year, check, painted, scene, fig is not None, stems, plain, plan, costs)
+    if check == WIND_CHECK:
+        centre_, radius_ = _middle(scene)
+        got = wind_arrows(s, found, year, radius_)
+        wind_lines = draw_wind(img, cam, s, got, centre_, radius_)
+        if got["phase"] and got["phase"] != year:
+            words_said += f"; the wind is asked of {got['phase']}, not this year: arrows from {got['phase']}"
+        if got["missing"]:
+            words_said += "; not given by the wind check, so not drawn: " + ", ".join(got["missing"][:6]) + (f" and {len(got['missing']) - 6} more" if len(got["missing"]) > 6 else "")
     if needs_none and check is None:
         words_said = words_said.replace("what needs you (no and unknown)", "what needs you (no and unknown), and nothing here does", 1)
     _caption(img, words_said + (f"; {pair[0]} dark, {pair[1]} light" if pair else "")
@@ -1734,6 +1946,8 @@ def sketch(folder, size=(1400, 900), view: str | None = None, bearing: tuple | N
         img = _legend(img, words, left, scene.grade)
     if offers:
         img = _strip(img, [(n, word, text) for n, _, word, text in offers], gone)
+    if wind_lines:
+        img = _foot(img, wind_lines)
     if marks:
         img = _strip(img, [(n, word, _lead(text, abouts[0] if len(abouts) == 1 else None)) for n, _, word, text in shown] + _placeless(s, found, about, check), gone)
     return img, cam, f"{said}, {('year ' + str(structure.phase_years(s).get(year))) if year else 'no phases'}"
