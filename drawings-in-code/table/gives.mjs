@@ -226,7 +226,7 @@ export async function speak(folder, { library = null } = {}) {
       check: CALENDAR,
       about: plants.map((p) => p.id),
       says: word,
-      ...(word === 'fine' ? { measure: true } : {}),
+      ...(word === 'fine' ? { measure: true } : { waits_on: 'library' }),
       text: knowsSomething ? said.join(' ') : 'The library knows neither leaf nor flower for anything in this planting.',
       more,
       rows,
@@ -263,6 +263,7 @@ export async function speak(folder, { library = null } = {}) {
       check: WILDLIFE,
       about: plants.map((p) => p.id),
       says: 'unknown',
+      waits_on: 'library',
       text: 'The library holds nothing on who else can live on these plants, so nothing is said.',
       more: [
         'Its taxon files have no field for value to wildlife: whether a plant is on a list of plants for pollinators (such as the RHS Plants for Pollinators), which insects feed on it as larvae, or whose food its fruit is. Each would have to be added to the library, sourced, before this can be answered.',
@@ -279,8 +280,8 @@ export async function speak(folder, { library = null } = {}) {
     const trainedPlants = new Set(members.map((m) => m.plant));
     const trainedKinds = [...kinds.values()].filter((k) => k.plants.some((id) => trainedPlants.has(id)));
     if (!trainedKinds.length) {
-      counts[CARBON].unknown += plants.length;
-      notes.push({ check: CARBON, about: plants.map((p) => p.id), says: 'unknown', text: 'Nothing is trained along the timber, so no trained stem is asked about.', more: [], figures: {}, rests_on: [] });
+      // nothing was asked, so nothing is open: a measure (tallied apart, by its `measure` key), never unknown
+      notes.push({ check: CARBON, about: plants.map((p) => p.id), says: 'fine', measure: true, text: 'Nothing is trained along the timber, so there is no trained stem whose wood to count.', more: [], figures: { trained_stems: 0 }, rests_on: [] });
     }
     let stems = null;
     for (const k of trainedKinds) {
@@ -298,6 +299,7 @@ export async function speak(folder, { library = null } = {}) {
         check: CARBON,
         about: theirs,
         says: 'unknown',
+        waits_on: 'library',
         text: `How much carbon the trained stems of ${nameOf(k)} hold is not known. The library lacks ${lacks.length > 1 ? `${lacks.length === 2 ? 'two' : lacks.length} things: ` : ''}${lacks.join('; and ')}.`,
         more: relatives.map((o) => `A relative's figure, not used: ${o.subject.name}, basic specific gravity ${o.value} (${o.source ?? 'no source'}).`),
         figures: {},

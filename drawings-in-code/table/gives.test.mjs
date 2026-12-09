@@ -121,6 +121,22 @@ test('gives: carbon for the willows is unknown, naming the relative whose densit
   assert.notEqual(rel.subject.relation, 'this_taxon');
   assert.ok(n.text.includes(rel.subject.name), n.text);
   assert.match(n.text, /share of dry wood that is carbon/);
+  assert.equal(n.waits_on, 'library');
+  assert.equal(noteOf(out, WILDLIFE)[0].waits_on, 'library');
+});
+
+test('gives: with nothing trained, carbon is a measure (nothing was asked), never unknown; every open note says who answers it', () => {
+  const out = run(folderWith((s) => { s.living_members = []; s.bonds = []; }));
+  const [n] = noteOf(out, CARBON);
+  assert.equal(noteOf(out, CARBON).length, 1);
+  assert.equal(n.says, 'fine');
+  assert.equal(n.measure, true);
+  assert.equal(n.figures.trained_stems, 0);
+  assert.equal(n.waits_on, undefined);
+  assert.equal(out.checks.find((c) => c.id === CARBON).plants.unknown, 0, 'not counted as unknown');
+  for (const o of [out, run(folderWith()), run(folderWith(asTaxon('no-such-plant', ['PL.B'])))]) {
+    for (const x of o.notes) if (x.says === 'no' || x.says === 'unknown') assert.ok(['growth', 'library', 'designer', 'site', 'engineer'].includes(x.waits_on), `${x.check} says who answers it`);
+  }
 });
 
 test('gives: a kind with a density of its own gets the dry mass of its trained stems by year, as a measure, and stops short of carbon', async () => {

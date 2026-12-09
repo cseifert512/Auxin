@@ -105,6 +105,24 @@ export const STANDING = {
   design_target: 'given',
   site_dependent: 'given',
 };
+
+// Who must answer an open note (bower-blender/bower/table.py's look --stops): a grown run, the plant library, the
+// designer with a move at the table, the site, or an engineer. A note's own waits_on wins (a plant's cover by a year
+// waits on a growth run first, its guessed figures named in rests_on); a grown note waits on a growth run; a takeable command is the designer's;
+// a figure missing from the library or resting on its provisional assumptions is the library's; else the designer's.
+export const WAITS_ON = ['growth', 'library', 'designer', 'site', 'engineer'];
+const LIBRARY_WORDS = /plant library|\bthe library\b|observations\.json|\bmeasured\b|grown and recorded/i;
+export function waitsOn(check, found) {
+  if (WAITS_ON.includes(found.waits_on)) return found.waits_on;
+  if (String(check).startsWith('grown.')) return 'growth';
+  if (found.says !== 'no' && found.says !== 'unknown') return undefined;
+  const moves = Array.isArray(found.moves) ? found.moves : [];
+  if (moves.some((mv) => typeof mv?.command === 'string' && !mv.command.includes('<'))) return 'designer';
+  const guessed = (found.rests_on ?? []).some((r) => r?.their_status && STANDING[r.their_status] === 'guess');
+  const words = [found.text, ...(found.more ?? []), ...moves.map((mv) => mv?.words ?? '')].join(' ');
+  if (found.figures?.missing || guessed || LIBRARY_WORDS.test(words)) return 'library';
+  return 'designer';
+}
 const IN_WORDS = {
   measured: 'measured',
   calibrated: 'fitted to measurements',
@@ -347,7 +365,7 @@ function holdOne(lib, t, s, cableSizes) {
     const small = ask({ gripDiameterMm: 0 });
     const large = ask({ gripDiameterMm: Infinity });
     if (small.outcome !== large.outcome) {
-      return { says: 'unknown', text: `${label}: the structure does not give the size of this ${s.kind === 'cable' ? 'cable' : 'timber'}, and whether it can hold on turns on it.`, figures: { mechanism }, rests_on: [], moves: [{ words: `Give the ${s.kind === 'cable' ? "cable's diameter" : "timber's section"}.` }] };
+      return { says: 'unknown', text: `${label}: the structure does not give the size of this ${s.kind === 'cable' ? 'cable' : 'timber'}, and whether it can hold on turns on it.`, figures: { mechanism }, rests_on: [], moves: [{ words: `Give the ${s.kind === 'cable' ? "cable's diameter" : "timber's section"}.` }], waits_on: 'designer' };
     }
   }
 
@@ -363,7 +381,7 @@ function holdOne(lib, t, s, cableSizes) {
     const assumed = [...new Set(verdicts.flatMap((v) => v.restsOn))].map((x) => sentence(plainStatus(x)));
     const text = `${label}: ${each.join(' ')} ${assumed.join(' ')} The structure does not say the ${s.kind === 'cable' ? 'surface of this cable' : 'finish of this timber'}, and it has to for this to be answered.`.replace(/\s+/g, ' ').trim();
     figures.outcome_by_surface = Object.fromEntries(finishes.map((f, i) => [f, verdicts[i].outcome]));
-    return { says: 'unknown', text, figures, rests_on: [], moves: [{ words: `Say whether this ${thing} is ${s.kind === 'cable' ? 'smooth or textured' : 'smooth or textured in finish'}.` }] };
+    return { says: 'unknown', text, figures, rests_on: [], moves: [{ words: `Say whether this ${thing} is ${s.kind === 'cable' ? 'smooth or textured' : 'smooth or textured in finish'}.` }], waits_on: 'designer' };
   }
 
   const v = verdicts[0];
@@ -568,7 +586,7 @@ function leadOne(t, route, plant, bed, structure, things, shownFolder) {
   const near = [...things.values()].filter((x) => x.points?.length && x.id !== first).map((x) => [x.id, Math.min(...x.points.map((q) => dist(bed.at_m, q)))]).filter(([, d]) => d <= reach.value).sort((a, b) => a[1] - b[1]).slice(0, 3);
   if (near.length) moves.push({ words: `Start it on ${list(near.map(([id, d]) => `${id} (${m(d)} from the bed)`))}, leading on to ${first}.` });
   moves.push({ words: `A cane or a starter line from ${bed.id} to ${first}, so the stem has something to climb across the ${m(free)}.` });
-  return { says: 'no', text: `${label}: ${m(free)} of free stem from ${bed.id} to ${first}, and the library gives ${reach.value} m (${IN_WORDS[reach.status]}) as the farthest a shoot of it stands out unsupported: it does not get there by itself, and the simulator refuses to grow it so.`, figures, rests_on: rests, moves };
+  return { says: 'no', text: `${label}: ${m(free)} of free stem from ${bed.id} to ${first}, and the library gives ${reach.value} m (${IN_WORDS[reach.status]}) as the farthest a shoot of it stands out unsupported: it does not get there by itself, and the simulator refuses to grow it so.`, figures, rests_on: rests, moves, waits_on: 'designer' };
 }
 
 /**
@@ -600,7 +618,7 @@ function coverOne(lib, t, route, phases) {
   if (!t.model || !leader || typeof leader.value !== 'number') {
     for (const p of phases) figures.by_phase[p.id] = { slow_m: null, fast_m: null };
     said.push(t.model ? 'The plant library gives no figure for a year\'s growth of it, so how far it gets is not known.' : 'The plant library has no growth model for it, so how far it gets is not known.');
-    return { says: 'unknown', text: said.join(' '), figures, rests_on: [], moves: [{ words: `A year's extension for ${label} in the plant library would answer this.` }] };
+    return { says: 'unknown', text: said.join(' '), figures, rests_on: [], moves: [{ words: `A year's extension for ${label} in the plant library would answer this.` }], waits_on: 'library' };
   }
   const slowModel = lib.atBandEnd(t.model, 'low');
   const fastModel = lib.atBandEnd(t.model, 'high');
@@ -643,7 +661,8 @@ function coverOne(lib, t, route, phases) {
   const { rest, guesses } = growthFigures(t);
   if (guesses.length) said.push(`That rests on guesses: ${list(guesses)}.`);
   const moves = stop < R ? [{ words: `A bed within ${reachM} m of where it starts to climb, or something to lean on across the air.` }] : [];
-  return { says: 'fine', measure: true, text: said.join(' '), figures, rests_on: [...rest, ...restsReach], moves };
+  // the furthest the figures allow, on guesses: a grown run answers it first, the library's own figures second
+  return { says: 'fine', measure: true, text: said.join(' '), figures, rests_on: [...rest, ...restsReach], moves, waits_on: 'growth' };
 }
 
 const seasonWords = (n) => (n === 0 ? 'on its nursery cane, the day it is planted' : `in its ${ordinal(n)} growing season`);
@@ -716,7 +735,7 @@ function reachOne(lib, t, route) {
     said.push('Nothing is taken off for shade or for the turns a stem makes round its support.');
     if (guesses.length) said.push(`That rests on guesses: ${list(guesses)}.`);
   }
-  return { says, text: said.join(' '), figures, rests_on: restsOn, moves };
+  return { says, text: said.join(' '), figures, rests_on: restsOn, moves, ...(says === 'no' ? { waits_on: 'designer' } : {}) };
 }
 
 // --- trained trees -------------------------------------------------------------------------
@@ -1325,7 +1344,7 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
   const taxonCounts = zero();
   /** A plant whose name the library does not hold. */
   const notHeld = (plant, taxonId, t) => {
-    tell(TAXON, [plant.id], { says: 'no', text: t.missing, figures: { taxon: taxonId ?? null, nearest: t.nearest }, rests_on: [], moves: t.nearest.length ? t.nearest.map((n) => ({ words: `Name it ${n}.`, taxon: n })) : [{ words: 'Name a plant the library holds, or add this one to it.' }] });
+    tell(TAXON, [plant.id], { says: 'no', waits_on: 'designer', text: t.missing, figures: { taxon: taxonId ?? null, nearest: t.nearest }, rests_on: [], moves: t.nearest.length ? t.nearest.map((n) => ({ words: `Name it ${n}.`, taxon: n })) : [{ words: 'Name a plant the library holds, or add this one to it.' }] });
     taxonCounts.no += 1;
   };
   const tell = (check, about, found) => {
@@ -1335,7 +1354,8 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
       for (const id of about) if (!note.about.includes(id)) note.about.push(id);
       for (const f of found.rests_on) if (!note.rests_on.some((g) => g.id === f.id)) note.rests_on.push(f);
     } else {
-      grouped.set(key, { check, about: [...about], says: found.says, ...(found.measure ? { measure: true } : {}), text: found.text, ...(found.phase ? { phase: found.phase } : {}), ...(found.more?.length ? { more: [...found.more] } : {}), figures: found.figures, rests_on: [...found.rests_on], moves: found.moves });
+      const waits = waitsOn(check, found);
+      grouped.set(key, { check, about: [...about], says: found.says, ...(found.measure ? { measure: true } : {}), ...(waits ? { waits_on: waits } : {}), text: found.text, ...(found.phase ? { phase: found.phase } : {}), ...(found.more?.length ? { more: [...found.more] } : {}), figures: found.figures, rests_on: [...found.rests_on], moves: found.moves });
     }
   };
   const mark = (s, words) => {
@@ -1362,7 +1382,7 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
       const given = climbs.map((id) => ({ id, s: things.get(id) ?? null }));
 
       if (t.missing) {
-        const found = { says: 'unknown', text: t.missing, figures: { taxon: taxonId ?? null }, rests_on: [], moves: [{ words: 'Name a taxon the plant library holds, or add this one to it.' }] };
+        const found = { says: 'unknown', waits_on: 'designer', text: t.missing, figures: { taxon: taxonId ?? null }, rests_on: [], moves: [{ words: 'Name a taxon the plant library holds, or add this one to it.' }] };
         tell(HOLD, [plant.id, ...climbs], found);
         tell(REACH, [plant.id, ...climbs], found);
         counts[HOLD].unknown += 1;
@@ -1374,13 +1394,11 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
       const climbs_at_all = t.profile.attachment.mechanism !== 'none';
 
       // A plant that does not climb, is given nothing and has nothing trained: nothing is asked of it. That is
-      // not a pass, so it is unknown, on both questions.
+      // neither a pass nor open (nothing was asked), so it is said as a measure, counted in neither question.
       if (!given.length && !climbs_at_all) {
-        const found = { says: 'unknown', text: `${label}: it does not climb, it is given nothing to climb and nothing of it is trained, so nothing is asked of it.`, figures: {}, rests_on: [], moves: [{ words: 'Train it along a line (a living member), or give it to a bed with nothing to climb on purpose and leave it out of the structure.' }] };
+        const found = { says: 'fine', measure: true, text: `${label}: it does not climb, it is given nothing to climb and nothing of it is trained, so nothing is asked of it.`, figures: { climbs: false, given: [], trained: false }, rests_on: [], moves: [] };
         tell(HOLD, [plant.id], found);
         tell(REACH, [plant.id], found);
-        counts[HOLD].unknown += 1;
-        counts[REACH].unknown += 1;
         continue;
       }
 
@@ -1667,6 +1685,7 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
         figures: { green_wood: wood },
         rests_on: [],
         moves: [{ words: 'A test of a grown join and of a living stem, loaded until they give, entered in the record.' }],
+        waits_on: 'engineer',
       };
       tell(CARRIES, members.filter((x) => !plantOf(x).absent).map((x) => x.id), found);
     }
@@ -1682,7 +1701,7 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
           says: 'unknown',
           text: 'No planting date is given, so a day in the record cannot be set against a year.',
           more: [`The record holds ${measures.length} measurement${measures.length === 1 ? '' : 's'} and ${states.length} state${states.length === 1 ? '' : 's'} seen; a phase is a count of growing seasons after planting, and with no day of planting (planted_on) none has a date.`],
-          figures: {}, rests_on: [], moves: [{ words: `Say the day it was planted: python -m bower.table planted ${shownAs} <YYYY-MM-DD>.` }],
+          figures: {}, rests_on: [], moves: [{ words: `Say the day it was planted: python -m bower.table planted ${shownAs} <YYYY-MM-DD>.` }], waits_on: 'site',
         };
         tell(measures.length ? RSTEMS : RBONDS, [...measured, ...seen], found);
         for (const _ of measured) recordStemCounts.unknown += 1;

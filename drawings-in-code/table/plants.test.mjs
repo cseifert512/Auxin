@@ -384,16 +384,44 @@ test('the thickness rule: only the ends of a measured range of stems give fine o
   assert.equal(upTheStem.says, 'unknown');
 });
 
-test('a plant that does not climb, is given nothing and has nothing trained reads unknown, never fine', () => {
+test('a plant that does not climb, is given nothing and has nothing trained is a measure: nothing asked, so nothing open, and never a pass', () => {
   const f = copyOfRelease((s) => ({ ...s, living_members: [], bonds: [] }));
   made.push(f);
   const out2 = run(f);
   for (const check of ['plants.hold', 'plants.reach']) {
     const n = noteFor(out2, check, 'PL.A');
-    assert.equal(n.says, 'unknown');
+    assert.equal(n.says, 'fine');
+    assert.equal(n.measure, true, 'a measure, not a pass');
+    assert.equal(n.waits_on, undefined, 'nothing open, so it waits on no one');
     assert.match(n.text, /nothing is asked of it/);
   }
-  for (const c of out2.checks) assert.deepEqual(c.plants, { fine: 0, costs: 0, no: 0, unknown: 2 });
+  for (const c of out2.checks) if (c.id === 'plants.hold' || c.id === 'plants.reach') assert.deepEqual(c.plants, { fine: 0, costs: 0, no: 0, unknown: 0 }, 'counted in neither question');
+  for (const n of out2.notes) assert.ok(!(n.says === 'unknown' && /nothing is asked/.test(n.text)), 'nothing asked is never said as unknown');
+});
+
+test('every open note the plants write says who must answer it, in look --stops\' words', async () => {
+  const { waitsOn, WAITS_ON } = await import(pathToFileURL(voice).href);
+  const stops = readFileSync(join(here, '..', '..', 'bower-blender', 'bower', 'table.py'), 'utf8');
+  for (const w of WAITS_ON) assert.ok(stops.includes(`("${w}", `), `${w} is one of look --stops' groups`);
+  assert.equal(waitsOn('grown.hides', { says: 'unknown', text: 'No grown run.' }), 'growth');
+  assert.equal(waitsOn('plants.lead', { says: 'no', text: 'x', moves: [{ do: 'bed', command: 'python -m bower.table bed f B1 --at=1,2' }] }), 'designer', 'a takeable move is the designer\'s');
+  assert.equal(waitsOn('plants.reach', { says: 'unknown', text: 'x', rests_on: [{ id: 'a.model.b', their_status: 'provisional_design_assumption' }] }), 'library', 'resting on a provisional figure of the library');
+  assert.equal(waitsOn('plants.hold', { says: 'unknown', text: 'x', figures: { missing: ['a.model.attachment.maxGraspDiameterMm'] } }), 'library', 'a figure missing from the library');
+  assert.equal(waitsOn('plants.hold', { says: 'unknown', text: 'x', moves: [{ words: 'Give the cable\'s diameter.' }] }), 'designer');
+  assert.equal(waitsOn('plants.hold', { says: 'fine', text: 'x' }), undefined, 'nothing open, no stamp');
+  assert.equal(waitsOn('plants.cover', { says: 'fine', measure: true, text: 'x', waits_on: 'growth' }), 'growth', 'its own stamp wins');
+  const folders = [copyOfRelease((s) => s), copyOfRelease((s) => ({ ...s, living_members: [], bonds: [] }))];
+  made.push(...folders);
+  const all = folders.map(run);
+  for (const o of all) {
+    for (const n of o.notes) {
+      if (n.says === 'no' || n.says === 'unknown') assert.ok(WAITS_ON.includes(n.waits_on), `${n.check} (${n.about.join(', ')}) says who answers it`);
+      if (n.check === 'plants.cover' && n.measure) {
+        assert.equal(n.waits_on, 'growth', 'cover by a year waits on a growth run first');
+        assert.ok(n.rests_on.length, 'and keeps its guessed figures named');
+      }
+    }
+  }
 });
 
 test('a climber beside trained trees gets the same answers as without them', () => {
