@@ -2513,12 +2513,33 @@ def _draw_features(img, cam: Camera, solid: dict, feats: list, plan: dict | None
     return said
 
 
-def piece_sheet(folder, piece_id: str, size=(1400, 900)) -> "Image.Image":
+def pieces_figures(folder) -> dict:
+    """What the pieces module says of every piece, by running it twice as a command: {piece id: (its --json record, the lines its --features prints)}."""
+    import subprocess
+    here = Path(__file__).resolve().parents[1]
+    asked = [sys.executable, "-m", "bower.pieces", str(Path(folder).resolve())]
+    got = subprocess.run(asked + ["--json"], cwd=here, capture_output=True, text=True, encoding="utf-8")
+    try:
+        records = json.loads(got.stdout)
+    except json.JSONDecodeError:
+        raise SketchError(f"bower.pieces did not answer in JSON: {(got.stdout or got.stderr).strip()[:200]}") from None
+    words = subprocess.run(asked + ["--features"], cwd=here, capture_output=True, text=True, encoding="utf-8").stdout or ""
+    lines, current = {}, None
+    for line in words.splitlines():
+        m = re.match(r"^(\S+): ", line)
+        if m and not line.startswith(" "):
+            current = m.group(1)
+        if current and line.strip():
+            lines.setdefault(current, []).append(line.rstrip())
+    return {r.get("id"): (r, lines.get(r.get("id"), [])) for r in (records if isinstance(records, list) else [records]) if isinstance(r, dict)}
+
+
+def piece_sheet(folder, piece_id: str, size=(1400, 900), figures: tuple | None = None) -> "Image.Image":
     """One piece alone as the pieces module would tell a machine to make it, drawn from its record and never from the structure: the whole piece, and a close view of its busiest
     notch, side by side, each feature drawn from its own numbers, with a line for each feature under them in the words `bower.pieces --features` prints."""
     if Image is None:
         raise SketchError("bower.sketch needs Pillow, which this Python does not have: pip install pillow")
-    record, words = piece_figures(folder, piece_id)
+    record, words = figures if figures is not None else piece_figures(folder, piece_id)  # figures: read once for every piece (pieces_figures), where given
     making = record.get("making") or {}
     feats = ((making.get("features") or {}).get("features")) or []
     solid = piece_solid(record)

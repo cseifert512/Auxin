@@ -988,6 +988,19 @@ rest faint, and the caption says where along each and which way the other lies. 
 distance is the meetings check's own, surface to surface. A designer once made ten blind
 nudges to get two ribs to meet; this is the picture that was missing.
 
+**Where a design stands, as a page.** `python -m bower.report <folder> --out=<dir>`
+writes one HTML page for a person with two minutes: the design as it stands, large; one
+sentence of what stops it, with a line for each group of who has to answer; what it is
+for, as a table of wants with fine, no or not known; what stops it, by kind with
+counts; cover by year (or the pictures by year, once there is a growth run); whether it
+stands, with the wind, the best offer and each foot's figures; whether it can be made,
+with the schedule and each piece's picture; the order of putting up; and five lines of
+what the page is not. Everything else is folded away, and outside the folded parts the
+page holds at most 6,000 characters and no check's name: both are tested. It reuses the
+notes already said for the folder's state and says so, with the state, so a stale page
+can be told (about 45 s for a ten-piece screen). `--one-file` inlines the pictures;
+`--quick` leaves out the piece pictures; `--look` asks every check again first.
+
 **Where a design stands, on one sheet.** `--needs --sheet` puts the painted picture with
 its numbered marks, the plan and each year side by side, with the moves offered listed
 beneath by the numbers `take` uses.
