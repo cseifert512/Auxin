@@ -935,7 +935,7 @@ def test_a_try_says_what_moves_would_do_and_leaves_the_folder_to_the_byte():
         said = table.try_moves(working, [turn["n"], f"python -m bower.table nudge {working} P.1 1 0 0 -1"], wait_s=0.0, book=a_book())
         assert _bytes(working) == before and len(table.journal(working, everything=True)) == entries  # untouched, nothing journalled
         lines = said.splitlines()
-        assert lines[0].startswith("Tried on a copy; the folder is as it was. The 2 moves were made in order, each on top of the last. If made: Moved P.2") and "Moved P.1" in lines[0], said
+        assert lines[0].startswith("Tried on a copy; the folder is as it was. The 2 moves were made in order, each on top of the last. If made: P.2: its section turned") and "Moved P.1" in lines[0], said
         assert any(line.startswith("`take` would take move 2 back, and make none after it:") and "[no] P.1" in line for line in lines), said  # the tight bend
         told = {}
         with table.trying(working, [f"python -m bower.table nudge {working} P.1 1 0 0 -1"], told) as scratch:  # what the sketch draws a tried move from
@@ -1265,9 +1265,9 @@ def test_try_takes_a_short_move_each_alone_and_waits_for_all_as_long_as_each_tak
         working = _posts(tmp)
         assert table._whole_command(working, "nudge P.1 1 0 0 -1") == f"python -m bower.table nudge {working} P.1 1 0 0 -1" or table._whole_command(working, "nudge P.1 1 0 0 -1").endswith("P.1 1 0 0 -1")
         said = table.try_moves(working, ["reshape P.1 --turn=10", "reshape P.2 --turn=10"], wait_s=0.0, book=a_book())
-        assert said.startswith("Tried on a copy; the folder is as it was. The 2 moves were made in order, each on top of the last. If made: Moved P.1"), said
+        assert said.startswith("Tried on a copy; the folder is as it was. The 2 moves were made in order, each on top of the last. If made: P.1: its section turned"), said
         each = table.try_moves(working, ["reshape P.1 --turn=10", "reshape P.2 --turn=10"], wait_s=0.0, book=a_book(), each=True).splitlines()
-        assert each[0] == "Tried each alone, on a copy of its own; the folder is as it was." and each[1].startswith("Move 1 alone: Moved P.1") and each[2].startswith("Move 2 alone: Moved P.2"), each
+        assert each[0] == "Tried each alone, on a copy of its own; the folder is as it was." and each[1].startswith("Move 1 alone: P.1: its section turned") and each[2].startswith("Move 2 alone: P.2: its section turned"), each
         assert table._timeout_for(None) >= 600 and table._timeout_for(2.0) == voices.TIMEOUT_S  # --wait=all never stops a voice at 20 s
 
 
@@ -1369,14 +1369,17 @@ def test_grow_is_refused_in_words_without_node_and_changes_nothing():
 def test_the_making_check_kept_answers_go_with_a_try_and_are_cleared_by_start():
     with tempfile.TemporaryDirectory() as tmp:
         working = _posts(tmp)
-        (working / making.KEPT_FILE).write_text("{}", encoding="utf-8")
+        for kept in (making.KEPT_FILE, "meetings.kept.json", "meetings.kept.json.part", "travel.kept.json"):
+            (working / kept).write_text("{}", encoding="utf-8")
         with table.trying(working, ["nudge P.1 1 0 0 -1"]) as scratch:
-            assert (scratch / making.KEPT_FILE).exists()
+            assert (scratch / making.KEPT_FILE).exists() and (scratch / "meetings.kept.json").exists()
+        table.freeze(working, Path(tmp) / "fz" / "posts")
+        assert not any((Path(tmp) / "fz" / "posts" / kept).exists() for kept in table.KEPT_FILES)  # kept answers stay out of a frozen structure
         s = table.read(working)
         frozen = Path(tmp) / "f" / "posts"
         structure.write(s, frozen)
         table.start(frozen, working, replace=True)
-        assert not (working / making.KEPT_FILE).exists()
+        assert not any((working / kept).exists() for kept in (making.KEPT_FILE, "meetings.kept.json", "meetings.kept.json.part", "travel.kept.json"))
 
 
 def test_a_reshape_that_changes_a_line_length_keeps_what_is_stated_along_it_by_its_share():
@@ -1397,4 +1400,103 @@ def test_a_reshape_that_changes_a_line_length_keeps_what_is_stated_along_it_by_i
         cable = next(c for c in s.cables if c["id"] == "P.1.c1")
         assert abs(sensor["at_m"] - now) < 0.001 and sensor["at_m"] <= now and abs(cable["from_m"] - 0.3 * now / old.path.length) < 1e-3
         said = table.did_words(table.journal(working)[-1])
-        assert "what is stated along P.1, Q.1 keeps its place as a share of its length" in said or "what is stated along P.1 keeps its place as a share of its length" in said, said
+        assert said.startswith("P.1: ") and "keep their place as a share of its length" in said and "moved most" in said and "changed SN.1" not in said, said  # what was done leads, the rest one clause
+        assert "changed SN.1" in table.did_words(table.journal(working)[-1], everything=True)  # listed with --all
+
+
+def test_a_frozen_bench_given_as_a_box_keeps_its_word_and_its_solids():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)  # P.bench is frozen as a word, a level and a ring, with no box
+        was = next(x for x in table.read(working).places if x["id"] == "P.bench")
+        table.place(working, "P.bench", "0,0", "2.2x2.2", headroom_m=2.0)
+        s = table.read(working)
+        bench = next(x for x in s.places if x["id"] == "P.bench")
+        assert bench["word"] == "bench" and bench["solids"] == was["solids"] and bench["level_m"] == 0.45 and bench["size"] == [2.2, 2.2] and bench["headroom_m"] == 2.0
+        assert structure.faults(s) == []  # a module whose bench this is stays a copy of the others: the word is what the copy check counts
+
+
+def test_hardware_is_named_from_the_book_of_details_and_refused_where_it_holds_no_such_one():
+    book = {"bolts": [{"id": "B10"}, {"id": "B12"}], "fixings": [{"id": "eye-1", "what": "an eye"}], "shoes": [{"id": "shoe-1", "what": "a pin shoe", "holds": "pin"}]}
+    real = table.details_book
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        try:
+            table.details_book = lambda: None
+            before = _files(working)
+            _refused(lambda: table.string(working, "P.1", fixing="eye-1"), "no book of details", "nothing was written")
+            assert _files(working) == before and "There is no book of details" in table.details_words()
+            table.details_book = lambda: book
+            made = table.string(working, "P.1", cable_id="P.1.c1", fixing="eye-1")
+            assert all(c["fixing"] == "eye-1" for c in table.read(working).cables if c["id"] in made)
+            _refused(lambda: table.restring(working, "P.1.c1", fixing="nope"), "'nope' is not a cable fixing the book of details holds: it holds eye-1")
+            table.span(working, "P.1", 1.0, "P.2", 1.0, cable_id="P.s1", fixing="eye-1")
+            assert next(c for c in table.read(working).cables if c["id"] == "P.s1")["fixing"] == "eye-1"
+            ends = [{"line": "P.1", "at_m": 0.05}, {"line": "P.2", "at_m": 0.05}]
+            table.join(working, "MT.b", ends, "bolted", with_="B12", count=2)
+            stated = next(m for m in table.read(working).meetings if m["id"] == "MT.b")
+            assert stated["with"] == "B12" and stated["count"] == 2 and structure.faults(table.read(working)) == []
+            _refused(lambda: table.join(working, "MT.c", ends, "bolted", with_="M99"), "it holds B10, B12")
+            _refused(lambda: table.join(working, "MT.c", ends, "bolted", count=2), "give that too")
+            foot_id = table.read(working).feet[0]["id"]
+            table.foot(working, foot_id, shoe="shoe-1")
+            detail = next(f for f in table.read(working).feet if f["id"] == foot_id)["detail"]
+            assert detail == {"holds": "pin", "what": "a pin shoe", "shoe": "shoe-1"}
+            _refused(lambda: table.foot(working, foot_id, shoe="x"), "it holds shoe-1")
+            assert "B10; B12" in table.details_words() and "eye-1 (an eye)" in table.details_words()
+        finally:
+            table.details_book = real
+
+
+def test_take_refuses_every_move_before_making_any_where_one_is_not_a_move():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        found = table.look(working, a_book(), registry={})
+        first = next(o for o in found["offers"] if o.get("n"))
+        path = working / N.NOTES_FILE
+        said = json.loads(path.read_text(encoding="utf-8"))
+        said["offers"].append({**first, "n": 99, "command": f"python -m bower.table grow {working}", "words": "Grow it."})
+        path.write_text(json.dumps(said), encoding="utf-8")
+        before = _files(working)
+        _refused(lambda: table.take_offers(working, [first["n"], 99], book=a_book()), "move 99 cannot be taken", "None were made")
+        assert _files(working) == before
+
+
+def test_a_span_is_changed_in_place_and_a_stating_move_says_what_it_stated():
+    book = {"bolts": [{"id": "M12"}], "fixings": [{"id": "eye-1"}], "shoes": [{"id": "shoe-1", "what": "a pin shoe", "holds": "pin"}]}
+    real = table.details_book
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        try:
+            table.details_book = lambda: book
+            table.span(working, "P.1", 1.0, "P.2", 1.0, cable_id="S9", diameter_mm=6.0, fixing="eye-1", why="holds the rose off the post")
+            said = table.did_words(table.journal(working)[-1])
+            assert "Now stated: S9: a span from P.1 at 1.00 m to P.2 at 1.00 m, 6 mm, fixed with eye-1 (why: holds the rose off the post)" in said, said
+            table.plant(working, "P.rose", "rosa", "P.bed", "S9", only=True)
+            _refused(lambda: table.span(working, "P.1", 1.02, "P.2", 1.0, cable_id="S9"), "S9 is already there: `restring` changes it in place")
+            code, printed = run("restring", str(working), "S9", "--from=P.1@1.02", "--wait=0")
+            assert code == 0 and "Now stated: S9: a span from P.1 at 1.02 m to P.2 at 1.00 m, 6 mm, fixed with eye-1" in printed, printed
+            s = table.read(working)
+            s9 = next(c for c in s.cables if c["id"] == "S9")
+            assert s9["diameter_mm"] == 6.0 and s9["why"] == "holds the rose off the post" and next(p for p in s.plants if p["id"] == "P.rose")["climbs"] == ["S9"]
+            ends = [{"line": "P.1", "at_m": 0.05}, {"line": "P.2", "at_m": 0.05}]
+            table.join(working, "MT.3", ends, "bolted", with_="M12", count=2, holds="stiff", why="a moment joint at the base")
+            said = table.did_words(table.journal(working)[-1])
+            assert said.endswith("Now stated: MT.3: bolted, 2 x M12, holds stiff; P.1 at 0.05 m, P.2 at 0.05 m (why: a moment joint at the base)."), said
+            stated = next(m for m in table.read(working).meetings if m["id"] == "MT.3")
+            assert stated["holds"] == "stiff" and structure.faults(table.read(working)) == []
+            table.join(working, "MT.3", ends, "bolted", holds="unstated")
+            stated = next(m for m in table.read(working).meetings if m["id"] == "MT.3")
+            assert "holds" not in stated and stated["with"] == "M12" and stated["why"] == "a moment joint at the base"  # all else kept
+            _refused(lambda: table.join(working, "MT.4", ends, "bolted", holds="glued"), "--holds is stiff or pin")
+            foot_id = table.read(working).feet[0]["id"]
+            table.foot(working, foot_id, shoe="shoe-1", why="the pad is cast first")
+            assert f"Now stated: {foot_id}: holds as a pin, a pin shoe, shoe shoe-1 (why: the pad is cast first)" in table.did_words(table.journal(working)[-1])
+            table.string(working, "P.2", cable_id="P.2.c1", fixing="eye-1", why="for the clematis")
+            assert "Now stated: P.2.c1: along P.2 from" in table.did_words(table.journal(working)[-1])
+            assert "Why: a moment joint at the base" in table.parts_in_words(table.parts(working, "MT.3"))
+        finally:
+            table.details_book = real
+
+
+def test_a_making_check_beyond_making_check_has_a_place_to_be_registered():
+    assert table.MORE_MAKING == () or all(callable(x) for x in table.MORE_MAKING)

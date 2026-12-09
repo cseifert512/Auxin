@@ -525,6 +525,9 @@ python -m bower.table remove work/grove A.X.1 --with        # a line, and with -
 python -m bower.table join work/grove MT.1 A.E.1@4.86 A.E.2@4.86 --what=bound --over=1   # say what holds two timbers (lap, bolted, bound, splice; --made=shop|site)
 python -m bower.table join work/screen MT.2 P1@0.56 B1@0.17 --what=lap --cut=half   # how a lap's pass is shared: half, first, second, or the share cut out of the first (0 to 1)
 python -m bower.table foot work/screen P1.start.foot --holds=stiff --what="steel shoe on a pad"   # how a foot holds: stiff or pin (--unstated clears it)
+python -m bower.table join work/screen MT.3 P3@1.21 B2@0 --what=bolted --with=M12 --count=2 --holds=stiff --why="two bolts apart"   # which bolt and how many, how the joint holds, and why
+python -m bower.table details work/screen                   # the hardware the book holds: bolts, cable fixings, foot shoes, by id
+python -m bower.table restring work/screen S9 --from=P2@2.45   # a span changed in place: its ends, --diameter=, --fixing=; all else and its plants kept
 python -m bower.table unjoin work/grove MT.1
 python -m bower.table site work/grove --latitude=51.5 --north=0   # where it stands: north in degrees clockwise from +Y
 python -m bower.table bed work/grove C.bed --at=1.2,0 --radius=0.3   # a bed (unbed takes it away, refused while a plant is in it)
@@ -808,6 +811,18 @@ not fit; the schedule counts hardware by id; an id the catalogue does not hold i
 and never guessed. A stretch bound in the shop is scheduled as shop work with its glued
 area. Known fault: where a timber's end is bolted to another's side the holes are laid
 out past the end, and the verdict says no; being mended.
+
+The moves that name hardware: `join ... --with=<bolt id> --count=<n>`, `string`, `span`
+or `restring ... --fixing=<id>`, `foot ... --shoe=<id>`; `details <folder>` lists what the
+book holds, and an id it does not hold is refused, naming those it does. Every stating
+move ends its line with what is now stated of the thing, whole ("MT.3: bolted, 1 x M12,
+holds as a pin; P3 at 1.21 m, B2 at 0.00 m").
+
+**How a joint holds, and why.** `join ... --holds=stiff|pin` states how a meeting holds,
+as `foot --holds` does for a foot: the standing check reads it, and where it is not
+stated goes on answering both ways. Stating it is a promise that a detail and an engineer
+must keep, not a finding. `--why="<words>"` on join, foot, string, span and restring keeps
+the reason for a choice with the thing, and `parts` shows it.
 
 **One piece, as a machine is told to make it.** `python -m bower.sketch <folder>
 --piece=<id>` draws the piece alone from the pieces output and nothing else: its solid,
