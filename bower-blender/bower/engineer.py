@@ -138,7 +138,7 @@ def model(folder, phase_id: str | None = None, bound: str = "timber", plants=Non
 
     # members: one straight piece between two stations, its section square to it
     chord = X[[b[1] for b in frame.beams]] - X[[b[0] for b in frame.beams]]
-    members, q_rows = [], []
+    members, q_rows, stretch = [], [], []
     for b, beam in enumerate(frame.beams):
         i, j, hint, width, depth, line, arc = beam
         L = float(np.linalg.norm(chord[b]))
@@ -164,6 +164,7 @@ def model(folder, phase_id: str | None = None, bound: str = "timber", plants=Non
                         "width_axis": _vec(ey), "roll_deg": _r(roll, 3), "material": material})
         q = np.array([0.0, 0.0, -rho * mat["g"] * A]) + np.asarray(frame.per_m.get(b, (0.0, 0.0, 0.0)))
         q_rows.append(q * ((arc if arc is not None else L) / L))
+        stretch.append((arc if arc is not None else L) / L)
 
     held = S.held_feet(frame, "fixed")
     supports = []
@@ -176,8 +177,10 @@ def model(folder, phase_id: str | None = None, bound: str = "timber", plants=Non
     joins = []
     for (a, b), label in zip(frame.joints, frame.joint_labels):
         kind, states = _join_source(label)
+        holds = frame.joint_holds.get((a, b))  # where its meeting states how it holds, that one way only
         joins.append({"nodes": [f"N{a + 1}", f"N{b + 1}"], "kind": kind, "words": label, "states": states, "apart_m": _r(np.linalg.norm(X[b] - X[a]), 4),
-                      "stiffness": {f: "rigid" for f in FREEDOMS}, "also_tried_as": "a pin: rigid in the three shifts, free in the three turns"})
+                      "stiffness": {f: ("rigid" if holds != "pin" or f.startswith("u") else "free") for f in FREEDOMS},
+                      "also_tried_as": None if holds else "a pin: rigid in the three shifts, free in the three turns", **({"holds": holds, "holds_from": "stated on the meeting"} if holds else {})})
     for line_point, stem_point in frame.ties:
         joins.append({"nodes": [f"N{line_point + 1}", f"N{stem_point + 1}"], "kind": "tie of a stem to its timber", "words": "a tie", "states": "stated",
                       "apart_m": _r(np.linalg.norm(X[stem_point] - X[line_point]), 4), "stiffness": {f: ("rigid" if f.startswith("u") else "free") for f in FREEDOMS}, "also_tried_as": None})
@@ -191,6 +194,18 @@ def model(folder, phase_id: str | None = None, bound: str = "timber", plants=Non
                 "per_m_of_chord": [{"member": f"M{b + 1}", "n_per_m": _vec(q + push * max(-q[2], 0.0) * w, 4)} for b, q in enumerate(q_rows)],
                 "at_nodes": [{"node": f"N{i + 1}", "n": _vec(np.asarray(f) + push * max(-f[2], 0.0) * w, 4)} for i, f in frame.forces.items()],
                 "sideways": {"share_of_weight": push, "direction": _vec(w), "from": cite(S.PUSH_FIGURE)}}
+
+    # the wind, where the book gives a pressure: each of eight directions, bare and as a sheet, on top of its own weight (as standing.wind asks it)
+    wind_names = []
+    pressure = float(book.value(S.WIND_FIGURE)) if S.WIND_FIGURE in book else None
+    if pressure is not None:
+        for w in S.wind_loads(frame, pressure):
+            for kind in S.WIND_BOUNDS:
+                name = f"own weight and wind {S.WIND_BOUND_WORDS[kind]} from the {w['from']}"
+                wind_names.append(name)
+                loads[name] = {"per_m_of_chord": [{"member": f"M{b + 1}", "n_per_m": _vec(q + w[kind][b] * stretch[b], 4)} for b, q in enumerate(q_rows)],
+                               "at_nodes": [{"node": f"N{i + 1}", "n": _vec(f, 4)} for i, f in frame.forces.items()],
+                               "wind": {"pressure_pa": pressure, "from": w["from"], "blowing": _vec(w["toward"]), "area_m2": _r(w[f"{kind}_m2"], 4), "how": S.WIND_HOW[kind], "from_book": cite(S.WIND_FIGURE)}}
 
     # the sieve's own answer for this case
     kind = solved_by["stiff", "fixed"]
@@ -213,6 +228,25 @@ def model(folder, phase_id: str | None = None, bound: str = "timber", plants=Non
                     by_case[S.CASE_WORDS[key]] = {names[c]: {"along_n": _r(g[0], 3), "across_n": _r(g[1], 3), "moment_nm": _r(g[2], 3)} for c, g in enumerate(got) if g}
             ours["forces"].append({"join": label, "along": "the first timber it names", "by_case": by_case})
         ours["feet_and_forces_leave_out"] = S.FLOOR_WORDS
+        if wind_names:  # the same frame with the wind's loads after its own weight, solved in this case
+            windy = S.Frame(**{f: getattr(frame, f) for f in frame.__dataclass_fields__})
+            windy.push_share = None
+            winds = S.wind_loads(windy, pressure)
+            windy.wind = [w[kind] for w in winds for kind in S.WIND_BOUNDS]
+            wb = S.assemble(windy, mat)
+            ws = S.solve(windy, mat, True, S.held_feet(windy, "fixed"), wb)
+            held_by = S._holds_by_load(windy, wb, ws) if ws.stands else {}
+            ours["wind"] = {}
+            for c, name in enumerate(wind_names, start=1):
+                a = ws.by_load[c] if ws.stands else None
+                entry = {"stands": bool(a is not None and a.stands)}
+                if entry["stands"]:
+                    mv = np.linalg.norm(a.shifts[:, :3], axis=1)
+                    kk = int(np.argmax(mv))
+                    entry.update(greatest_movement_m=_r(mv[kk], 9), at_node=f"N{kk + 1}", on=windy.node_line[kk], at_m=_r(windy.node_at[kk], 3),
+                                 feet={f"N{i + 1}": _vec(rows[c], 3) for i, rows in held_by.items() if c in rows})
+                ours["wind"][name] = entry
+            ours["wind_leaves_out"] = S.WIND_WORDS
     ours["other_cases"] = [{"case": c["words"], "stands": c["stands"], **({} if c["stands"] else {"mechanism": c["how"], "moving_lines": c["falls_lines"]})} for c in cases if (c["joints"], c["feet"]) != ("stiff", "fixed")]
 
     assumed_count = sum(1 for j in joins if j["states"] == "assumed")
@@ -244,7 +278,8 @@ def model(folder, phase_id: str | None = None, bound: str = "timber", plants=Non
     if S.cable_words(s):
         assumed.append(S.cable_words(s))
     assumed += [
-        "No wind, snow, people or anything hung on it. The only sideways load is a share of its own weight pushed each of four ways in turn: an allowance for a frame not built plumb." if push else "No wind, snow, people or anything hung on it, and no sideways load at all.",
+        ("No wind, snow, people or anything hung on it." if pressure is None else f"Wind as a steady pressure of {pressure:g} Pa from each of eight directions, bare and as a sheet (the load cases named so); no gusts or dynamics, no snow, people or anything hung on it.")
+        + (" The only other sideways load is a share of its own weight pushed each of four ways in turn: an allowance for a frame not built plumb." if push else ("" if pressure is not None else " No sideways load at all.")),
         "No buckling or other instability: the analysis is linear and first order.",
         "The natural frequency is from masses lumped at the nodes, half of each piece's mass at each end.",
     ]

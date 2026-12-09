@@ -133,6 +133,20 @@ def test_the_model_rebuilt_gives_the_sieve_s_movement():
     assert abs(rebuild(hoped) / hoped["ours"]["greatest_movement_m"] - 1) < 0.01 and any(j["kind"].startswith("tie") for j in hoped["joins"])
 
 
+def test_the_wind_cases_rebuilt_give_the_sieve_s_movement():
+    with tempfile.TemporaryDirectory() as tmp:
+        m = engineer.model(_pair(Path(tmp)))
+    names = [k for k in m["loads"] if k.startswith("own weight and wind")]
+    assert len(names) == 16 and names[0] == "own weight and wind bare from the east" and names[1] == "own weight and wind as a sheet from the east"
+    for name in ("own weight and wind bare from the north", "own weight and wind as a sheet from the north"):
+        case = m["loads"][name]
+        assert case["wind"]["pressure_pa"] == TS.BOOK.value("wind.pressure_pa") and case["wind"]["how"] and case["wind"]["from_book"]["status"] == "guess"
+        theirs, ours = rebuild(m, name), m["ours"]["wind"][name]["greatest_movement_m"]
+        assert abs(theirs / ours - 1) < 0.01, (name, theirs, ours)
+        print(f"    two posts bolted at the top, {name}: {theirs * 1000:.3f} mm rebuilt, {ours * 1000:.3f} mm the sieve's")
+    assert any("Wind as a steady pressure" in a for a in m["assumed"]) and m["ours"]["wind_leaves_out"]
+
+
 def test_every_material_figure_names_its_source():
     with tempfile.TemporaryDirectory() as tmp:
         m = engineer.model(_pair(Path(tmp)))

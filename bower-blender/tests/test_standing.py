@@ -35,14 +35,16 @@ GROVE = RELEASES / "trial-grove-stop1"
 REAL_BOOK = REPO / "book" / "standing.json"  # not in git: the one test of it passes over it where it is not there
 
 
-def a_book(folder) -> Path:
-    """A book of the standing check's figures, the test's own, written in the book's form into `folder`. The closed forms hold for any figures."""
+def a_book(folder, wind: float | None = 600.0) -> Path:
+    """A book of the standing check's figures, the test's own, written in the book's form into `folder`. The closed forms hold for any figures. `wind` is its wind pressure in pascals (None: the book has none)."""
     def figure(value, status="book"):
         return {"value": value, "unit": "a test's", "status": status, "source": "chosen for a test", "read": True}
 
     record = {"schema": books.SCHEMA, "name": "a test's standing", "figures": {
         "timber.class": figure(24, "guess"), "timber.E_mean_n_per_m2": figure(11.5e9), "timber.G_mean_n_per_m2": figure(0.65e9),
         "timber.density_kg_per_m3": figure(420), "timber.fm_k_n_per_m2": figure(24e6), "timber.km": figure(0.7), "gravity_m_per_s2": figure(9.81), "push.share": figure(0.005), "sensor.share": figure(0.2, "guess")}}
+    if wind is not None:
+        record["figures"]["wind.pressure_pa"] = figure(wind, "guess")
     path = Path(folder) / "standing.json"
     path.write_text(json.dumps(record), encoding="utf-8")
     return path
@@ -68,9 +70,9 @@ JOINS_WORK = {"assembled": 1,       # the same stiffness matrix
               "solved": 2500,       # 2171 today: one back-substitution per column of each update, the bulk of the time
               "modes": 0,           # the hum an offered join would change is found by Rayleigh's method from the shape already solved: no modes
               "largest": 5391}      # the grove's unknowns with the joins left loose
-IS_WORK = {"assembled": 3,          # 3 today: timber alone, and the two living bounds
-           "factorised": 95,        # 82 today: the timber check above, the living bounds' cases, the feet and forces
-           "solved": 320,           # 278 today
+IS_WORK = {"assembled": 6,          # 5 today: timber alone, the two living bounds, the wind's frame, and the frame its join offers are tried on
+           "factorised": 105,       # 91 today: the timber check above, the living bounds' cases, the feet and forces, the wind's two cases and its offers tried
+           "solved": 435,           # 379 today: the wind solves eight directions twice over (bare and as a sheet) on each factorisation
            "modes": 4,              # 4 today: one hum each for the timber and the living bounds, and the tightest
            "largest": 7335}         # the grove with a stem on every blade
 WOULD_WORK = {"assembled": 8,       # 7 today: the living bounds, the spare timber's lower and upper, and each tried bond
@@ -1267,7 +1269,7 @@ def test_the_two_parts_give_the_whole():
     assert len({whole["made_by"], is_["made_by"], would["made_by"]}) == 3
     key = lambda n: json.dumps(n, sort_keys=True)
     assert sorted(map(key, whole["notes"])) == sorted(map(key, is_["notes"] + would["notes"]))
-    assert {c["id"] for c in is_["checks"]} == {standing.CHECK, standing.LOST, standing.LIVING, standing.FEET, standing.FORCES}
+    assert {c["id"] for c in is_["checks"]} == {standing.CHECK, standing.LOST, standing.WIND, standing.LIVING, standing.FEET, standing.FORCES}
     assert {c["id"] for c in would["checks"]} <= {standing.JOINS, standing.SENSORS, standing.SPARE, standing.BONDS} and standing.SPARE in {c["id"] for c in would["checks"]}
     assert would["paint"] == {} and is_["paint"] == whole["paint"]
 
@@ -1305,6 +1307,199 @@ def test_what_each_offer_would_do_and_the_blank_bond():
     blank = {n["about"][0]: n for n in notes if n["about"] and n["about"][0].startswith("LM.") and "joined to nothing" in n["text"]}
     print(f"    {blank['LM.2']['text']}")
     assert set(blank) == {"LM.1", "LM.2", "LM.3"} and all(n["moves"] and n["moves"][0]["command"].startswith("python -m bower.table bond tripod BD.") for n in blank.values())
+
+
+
+# --- what a wind does -----------------------------------------------------------------------
+
+def _windy_book(pressure):
+    """The test's book with another wind pressure (None: none at all), read."""
+    folder = tempfile.mkdtemp(prefix="standing-wind-book-")
+    return read_book(a_book(folder, wind=pressure))
+
+
+def _solved_in_wind(s, book):
+    frame, _, winds = standing._wind_frame(s, [], book.value(standing.WIND_FIGURE))
+    mat = standing.material(book)
+    built = standing.assemble(frame, mat)
+    return frame, winds, built, standing.solve(frame, mat, True, standing.held_feet(frame, "fixed"), built)
+
+
+def test_a_post_in_the_wind():
+    # one post 3 m high, 80 by 100 mm, held at its foot: bare, the wind pushes p x (what it sees across) x 3 m, and its foot holds all of it
+    p, H = 1000.0, 3.0
+    s = structure.Structure("post", [upright("P", 0.0, 0.0, H, width=0.08, depth=0.1)], feet=[foot("P", 0.0)])
+    book = _windy_book(p)
+    frame, winds, built, solved = _solved_in_wind(s, book)
+    assert solved.stands
+    holds = standing._holds_by_load(frame, built, solved)
+    (rows,) = holds.values()
+    seen = {}
+    for k, w in enumerate(winds):
+        side = math.hypot(rows[1 + 2 * k][0], rows[1 + 2 * k][1])
+        assert abs(side / (p * w["bare_m2"]) - 1) < 1e-6, (w["from"], side, w["bare_m2"])  # the foot holds the whole push
+        assert abs(w["sheet_m2"] - w["bare_m2"]) < 1e-9  # one straight post has no outline but its own
+        seen[w["from"]] = w["bare_m2"] / H
+    assert {round(seen["east"], 6), round(seen["north"], 6)} == {0.08, 0.1}, seen  # face on, it sees one face or the other
+    assert abs(seen["north-east"] - 0.18 / math.sqrt(2)) < 1e-6, seen  # corner on, both faces, each foreshortened
+    checks, notes, feet = standing.wind(s, [], book)
+    n = notes[0]
+    assert n["says"] == "fine" and n["measure"] and n["figures"]["bare"]["move_m"] > 0 and n["figures"]["pressure_pa"] == p
+    for words in ("steady push", "no gusts", "no dynamics", "no snow", "no people", "an engineer"):
+        assert words in n["text"], (words, n["text"])
+    assert checks[0]["id"] == standing.WIND and any("Bare: the pressure on each timber's own area" in m for m in checks[0]["more"]) and any("As a sheet" in m for m in checks[0]["more"])
+    print(f"    {n['text']}")
+
+
+def test_a_portal_bare_and_as_a_sheet():
+    p = 800.0
+    s = _portal(False)
+    book = _windy_book(p)
+    frame, winds, built, solved = _solved_in_wind(s, book)
+    south = standing.COMPASS.index("south")
+    w = winds[south]
+    assert abs(w["sheet_m2"] - 9.0) < 1e-6, w["sheet_m2"]  # the outline of a 3 by 3 portal seen face on: as if a sheet filled it
+    assert 3 * 3 * 0.08 <= w["bare_m2"] <= 3 * 3 * 0.12, w["bare_m2"]  # its three timbers, each 3 m, seeing 80 or 120 mm
+    holds = standing._holds_by_load(frame, built, solved)
+    for bound, area in (("bare", w["bare_m2"]), ("sheet", w["sheet_m2"])):
+        c = 1 + 2 * south + standing.WIND_BOUNDS.index(bound)
+        pushed = sum(rows[c][1] for rows in holds.values())
+        assert abs(-pushed / (p * area) - 1) < 1e-6, (bound, pushed, p * area)  # the feet together hold the whole push, north against a wind blowing north
+        lifted = [rows[c][2] - rows[0][2] for rows in holds.values()]
+        assert abs(sum(lifted)) < 1e-6 * p * area  # a level wind lifts one foot as much as it presses the other
+    checks, notes, feet = standing.wind(s, [], book, "portal")
+    n = notes[0]
+    f = n["figures"]
+    assert f["sheet"]["move_m"] > f["bare"]["move_m"] > 0 and set(feet) - {"_pressure"} == {"P1.foot", "P2.foot"}
+    assert all(feet[x]["sheet"]["side_kn"] > feet[x]["bare"]["side_kn"] for x in ("P1.foot", "P2.foot"))
+    assert "Nothing near it is counted as shelter" in n["text"]
+    assert "On pinned feet it does not stand even under its own weight" in n["text"] and not n["moves"]  # four pins in a square: standing.timber's to say, not the wind's
+    print(f"    {n['text']}")
+
+
+def test_what_does_most_against_the_wind():
+    # a tripod stands on pins; held stiff, a foot cuts how far the wind moves it: offered, tried, with what it would do
+    with tempfile.TemporaryDirectory() as tmp:
+        s = _tripod(Path(tmp), gone=False)
+        n = standing.wind(s, [], BOOK, "tripod")[1][0]
+    moves = [m for m in n["moves"] if m["do"] == "foot"]
+    assert moves and all("--holds=stiff" in m["command"] and m["would"]["moves"] < 0 and m["would"]["against"].endswith("as a sheet") for m in moves), n["moves"]
+    assert "On pinned feet it still stands" in n["text"] and "Against the wind as a sheet: holding" in n["text"], n["text"]
+    assert n["figures"]["tried"]["feet"] == 3
+    print(f"    {n['text']}")
+
+
+def test_where_the_bounds_straddle_the_strength():
+    s = _portal(False)
+    first = standing.wind(s, [], _windy_book(1000.0))[1][0]["figures"]
+    bare, sheet = first["bare"]["share_of_strength"], first["sheet"]["share_of_strength"]
+    assert sheet > bare > 0
+    between = 1000.0 / math.sqrt(bare * sheet)  # a pressure that bends it past its strength as a sheet and not bare (the bending is nearly all the wind's)
+    n = standing.wind(s, [], _windy_book(between))[1][0]
+    assert n["says"] == "unknown" and "straddle the strength" in n["text"] and n["figures"]["bare"]["share_of_strength"] < 1 < n["figures"]["sheet"]["share_of_strength"], n["text"]
+    hard = standing.wind(s, [], _windy_book(1000.0 / bare * 1.5))[1][0]
+    assert hard["says"] == "no" and hard["text"].startswith("Even bare"), hard["text"]
+    calm = standing.wind(s, [], _windy_book(1000.0 / sheet * 0.5))[1][0]
+    assert calm["says"] == "fine" and calm["measure"]
+    print(f"    {n['text'].split('. ')[0]}.")
+
+
+def test_no_wind_in_the_book():
+    s = _portal(False)
+    checks, notes, feet = standing.wind(s, [], _windy_book(None))
+    assert len(notes) == 1 and notes[0]["says"] == "unknown" and standing.WIND_FIGURE in notes[0]["text"] and "engineer" in notes[0]["text"] and feet == {}
+
+
+def test_the_feet_hold_the_worst_of_weight_and_wind():
+    with tempfile.TemporaryDirectory() as tmp:
+        structure.write(_portal(False), Path(tmp) / "portal", replace=True, sound=False)
+        a = standing.answer(Path(tmp) / "portal", part="is")
+    wind = [n for n in a["notes"] if n["check"] == standing.WIND]
+    feet = [n for n in a["notes"] if n["check"] == standing.FEET]
+    assert wind and len(feet) == 2, [n["check"] for n in a["notes"]]
+    for n in feet:
+        hold = n["figures"]["hold_down"]
+        winds = {k: v for k, v in n["figures"].items() if ".wind " in k}
+        assert len(winds) == 2 and hold["down_kn"] == min(v["down_kn"] for v in winds.values()) < 0 and "wind" in hold["by"], n["figures"]
+        assert "With a steady wind of" in n["text"] and "The most it must be held down by" in n["text"] and "no wind" not in n["text"]
+    assert a["work"]["assembled"] >= 1
+    print(f"    {feet[0]['text']}")
+
+
+def test_the_same_answer_under_two_hash_seeds():
+    import subprocess
+    with tempfile.TemporaryDirectory() as tmp:
+        _tripod(Path(tmp), gone=False)
+        runs = []
+        for seed in ("0", "7"):
+            env = dict(os.environ, PYTHONHASHSEED=seed)
+            got = subprocess.run([sys.executable, str(REPO / "bower" / "standing.py"), str(Path(tmp) / "tripod")], capture_output=True, text=True, env=env)
+            assert got.returncode == 0, got.stderr
+            out = json.loads(got.stdout)
+            out.pop("took_s")
+            runs.append(out)
+    late = [r for r in runs if any("could not be asked" in n["text"] for n in r["notes"] if n["check"] == standing.LIVING)]
+    if late:  # the plants' voice did not answer in time for one of them (a busy laptop): there is nothing to compare
+        print("    the plants' voice did not answer: not compared")
+        return
+    first, second = (json.dumps(r, sort_keys=True) for r in runs)
+    if first != second:
+        k = next(i for i, (x, y) in enumerate(zip(first, second)) if x != y)
+        raise AssertionError(f"two hash seeds, two answers: ...{first[max(0, k - 200):k + 100]} ... against ...{second[max(0, k - 200):k + 100]}")
+
+
+
+# --- joints that state how they hold --------------------------------------------------------
+
+def _tripod_with_an_arm(holds=None):
+    """Three legs drawn to one apex, and an arm bolted to the top of one of them (MT.1), stating how it holds where `holds` is given."""
+    top = (0.0, 0.0, 2.5)
+    at = [(n, (2 * math.cos(a), 2 * math.sin(a))) for n, a in (("A", 0.0), ("B", 2.09), ("C", 4.19))]
+    legs = [bar(n, (x, y, 0.0), top, (f"{n}.foot", "apex")) for n, (x, y) in at]
+    meeting = {"id": "MT.1", "what": "bolted", "joins": [{"line": "A", "at_m": math.dist((2.0, 0.0, 0.0), top)}, {"line": "D", "at_m": 0.0}]}
+    if holds:
+        meeting["holds"] = holds
+    return structure.Structure("arm", legs + [bar("D", top, (0.0, 1.5, 2.5))], feet=[foot(n, x, y) for n, (x, y) in at], meetings=[meeting])
+
+
+def test_which_joints_decide_it():
+    # with its joints as pins the arm swings on its bolt; stated stiff, that bolt alone holds it up: named, offered with the movement then, as a promise
+    took, work, (checks, notes, _) = _counted(lambda: standing.check(_tripod_with_an_arm(), [], folder="arm"))
+    n = notes[0]
+    assert "It falls whenever its joints are pins. Stated stiff, the bolted joint MT.1 (A with D) alone holds it up" in n["text"] and standing.PROMISE in n["text"], n["text"]
+    (move,) = [m for m in n["moves"] if m.get("do") == "join"]
+    assert move["command"] == "python -m bower.table join arm MT.1 A@3.2016 D@0.0000 --what=bolted --holds=stiff" and standing.PROMISE in move["words"]
+    assert move["would"]["move_m"] > 0 and move["would"]["case"].endswith("MT.1 stiff")
+    d = n["figures"]["deciding_joints"]
+    assert d["each"] == ["the bolted joint MT.1 (A with D)"] and d["tried"] == d["of"] == 3
+    # the work of finding it: for each joint tried one factorisation, solved for its weight and for a probe of any free motion, and no more
+    found = standing.run_cases(_tripod_with_an_arm(), [], (), BOOK)
+    _, asked, again = _counted(lambda: standing.deciding_joints(_tripod_with_an_arm(), found["frame"], found["built"]))
+    assert asked == {"assembled": 0, "factorised": 3, "solved": 6, "modes": 0, "largest": asked["largest"]} and again["each"] == d["each"], asked
+    assert work["factorised"] <= 25, work  # 21 today: the four cases, the losses, and the three joints tried
+    print(f"    {n['text'].split('. ')[1]}. {n['text'].split('. ')[2]}.")
+
+
+def test_a_joint_that_states_how_it_holds():
+    stiff = standing.check(_tripod_with_an_arm("stiff"), [])[1][0]
+    assert stiff["text"].startswith("1 joint states how it holds (MT.1 stiff), held so in every case; the other 2 are tried both ways"), stiff["text"]
+    cases = {(c["joints"], c["feet"]): c for c in stiff["figures"]["cases"]}
+    assert cases["pinned", "fixed"]["stands"] and "whenever its joints are pins" not in stiff["text"] and not stiff["figures"].get("deciding_joints")
+    pin = standing.check(_tripod_with_an_arm("pin"), [])[1][0]
+    cases = {(c["joints"], c["feet"]): c for c in pin["figures"]["cases"]}
+    assert not cases["stiff", "fixed"]["stands"] and "MT.1 a pin" in pin["text"]  # a pin in every case: the arm swings even where the rest is stiff
+    print(f"    {stiff['text'].split('. ')[0]}.")
+
+
+def test_every_joint_and_foot_stated_is_one_case():
+    with tempfile.TemporaryDirectory() as tmp:
+        s = _bolted_posts(Path(tmp))
+    from dataclasses import replace
+    feet = [dict(f, detail={"holds": "stiff", "what": "a steel shoe bolted to a pad"}) for f in s.feet]
+    s = replace(s, feet=feet, meetings=[dict(s.meetings[0], holds="stiff")])
+    n = standing.check(s, [])[1][0]
+    assert n["text"].startswith("Every joint and foot states how it holds, so it is asked the one way they state.") and len(n["figures"]["cases"]) == 1, n["text"]
+    assert "every joint and foot held as stated" in n["text"]
 
 
 if __name__ == "__main__":

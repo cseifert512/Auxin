@@ -507,6 +507,7 @@ python -m bower.table parts work/grove                      # what is there: mod
 python -m bower.table look work/grove                       # ask the checks, the plants' too, and print what they say (--about=<id> --check=<check id> --more)
 python -m bower.table look work/grove --needs               # only what needs the designer: what it is for, every no, every unknown a move would answer, a line a question, the moves offered
 python -m bower.table said work/grove                       # print what was last said, asking nothing again
+python -m bower.table look work/grove --stops               # what stops it, under who must answer (--all lists every one; --json gives the groups)
 python -m bower.table nudge work/grove A.E.1 2 0.2 0 0.1    # move one anchor of a line, in metres
 python -m bower.table string work/grove A.E.1 --off=0.08    # a cable along a line and its copies (--side= --off= --diameter= --from= --to= --id=)
 python -m bower.table span work/screen SP.1 P2@2.4 P3@2.5   # a straight cable across a gap, from a point on one line to a point on another (--diameter=<mm, 1 to 60>)
@@ -697,6 +698,23 @@ out, the depth lies in the plane of the curve with its depth+ face on the inside
 bend. Beds, views and modules have moves of their own (`bed`, `view`, `module`,
 `unmodule`). Known gap: the first line drawn has no middle to face towards, so its
 move's line can say "away" where `parts` later says "towards".
+
+**What stops it, and who must answer.** `look --stops` (or `said --stops`) sorts every no,
+every unknown and every want not held under who has to answer it, opening with one sentence
+of the whole ("Of 57 things open, 9 are yours with a move, ..."), then a line a group with its
+count and up to five items in each note's own first sentence (`--all` lists every one). A note
+that carries `"waits_on"` (designer, growth, library, maker, engineer or site) is put there.
+Otherwise, in this order: a note whose offer is `grow`, or a `grown.` note saying there is no
+grown run, waits on a growth run; a note with a numbered offer is yours, with its numbers; a
+`plants.`, `living.`, `bond.` or `gives.` note that says a test would tell waits on an
+engineer, and one that names a missing library figure (it carries `missing`, or names a
+`mechanics.` or `extension.` figure, or says the library holds nothing, or that something is
+not known) waits on the plant library, each figure named once with how many notes wait on it;
+a `making.` note saying the book has no figure waits on the fabricator, each figure named once;
+any other `standing.` note waits on an engineer; a `place.`, `block.`, `site.` or `counts.`
+note saying something is not given or not there waits on the site or the client; a note whose
+moves are words only is yours with no move, a gap of the tool's own. What no rule sorts is
+listed whole under "not sorted", never dropped: it shrinks as the checks stamp their notes.
 
 **Waiting for a voice.** At the command line `look`, `take` and every move wait two seconds
 for the voices (`--wait=<seconds>`; `0` never waits, `all` waits for each). A voice still
@@ -1061,6 +1079,29 @@ take over." On a seat designed at the table no bond does, and the note says why:
 timber there can go with the timber alone still standing, so there is nothing for the
 trees to take over; they could only take over a timber the rest needs. Always unknown: an
 engineer and a test decide.
+
+**A wind, as two bounds.** A screen is a sail, and the sieve knew only the structure's
+own weight. `standing.wind` asks "What does a wind do to it, bare and in full leaf?".
+Nobody knows the leaves, so it gives two bounds: **bare**, a steady pressure on each
+timber's own area as the wind sees it (a floor), and **as a sheet**, the same pressure on
+the whole outline as if the cover were solid, shared along the timbers by their length (a
+ceiling). The pressure is the book's (`standing.json`, `wind.pressure_pa`, with its
+status); where the book has none the answer is unknown and names the figure. It is asked
+from eight compass directions and says, for each bound, the most movement and where, how
+much of the strength the timber is bent to, and what each foot must hold: above all how
+hard it is pulled up and pushed sideways, which is what sizes a footing. Where the two
+bounds straddle the strength the answer is unknown and gives both ends. On a trial screen
+3 m tall at a guessed 1000 Pa: bent to 36% bare and 265% as a sheet, one foot pulled up
+0.35 kN bare and 2 kN as a sheet. It says each time what it is not: a steady push, no
+gusts, no dynamics, no snow, no people, no shelter counted from a wall beside it, and an
+engineer decides. The engineer's model (`python -m bower.engineer`) carries the wind cases
+as named load cases.
+
+**Which joints decide it.** Where the structure "falls whenever its joints are pins", the
+sieve finds by trying the fewest joints that, stated stiff, hold it up, names them, and
+offers the stating move for each with the movement then, saying that stating it is a
+promise a detail and an engineer must keep. A meeting's stated `holds` is read as a
+foot's is; where every joint and foot is stated, it answers the one case.
 
 **Two answers from one sieve.** `python bower/standing.py <folder> --part=is` answers what
 it is (the timber, a piece lost, the living structure, the feet, the forces) and
