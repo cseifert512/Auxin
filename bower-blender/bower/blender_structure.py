@@ -2,7 +2,9 @@
 
 Everything drawn comes from the structure: its lines as timbers, each with the curve it is
 swept along, its cables as thin tubes where the timber holds them, its plants as named
-markers at their beds, its places and beds as plain blocks, its feet as markers, the ground
+markers at their beds, the stems trained along its timber as tubes lying on their faces
+(LM_<id>, as thick as the caller says for the year shown, the stock's thickness where it says
+nothing), each bond as a band round where its two stems meet (BD_<id>), its places and beds as plain blocks, its feet as markers, the ground
 and the figure it is dressed with, and one camera for each view. Nothing about any one form is known
 here, so a form drawn by hand, by an agent or by a generator is drawn the same way.
 
@@ -15,14 +17,19 @@ from math import cos, dist, pi, sin
 
 import bmesh
 import bpy
+from mathutils import Matrix, Vector
 
 from . import blender_scene as bs
-from .structure import COLOURED, Structure, StructureError, cable_points, home
+from . import structure
+from .structure import COLOURED, Structure, StructureError, cable_points, home, stem_points, stock_diameter_mm
 
 SAMPLING = {"curve_resolution_u": 16, "mesh_station_spacing_m": 0.04, "export_station_spacing_m": 0.1}
-PLAIN = {"place": (0.60, 0.43, 0.25), "bed": (0.22, 0.17, 0.13), "cable": (0.44, 0.46, 0.49)}  # where the structure's dressing gives no colour: the cable a steel grey
-PLACES, BEDS, FEET, CABLES, PLANTS = "55_PLACES", "50_BEDS", "56_FEET", "57_CABLES", "58_PLANTS"
+PLAIN = {"place": (0.60, 0.43, 0.25), "bed": (0.22, 0.17, 0.13), "cable": (0.44, 0.46, 0.49), "stem": (0.40, 0.36, 0.20), "bond": (0.93, 0.90, 0.80)}  # where the structure's dressing gives no colour: the cable a steel grey, a stem an olive bark, a bond a pale tie
+PLACES, BEDS, FEET, CABLES, PLANTS, STEMS, BONDS = "55_PLACES", "50_BEDS", "56_FEET", "57_CABLES", "58_PLANTS", "59_STEMS", "59_BONDS"
 CABLE_SIDES = 8  # a cable's tube is this many sided
+STEM_SIDES = 16  # a stem's tube is this many sided: it is thick enough to be seen round
+STEM_UNSIZED_MM = 4.0  # a stem nothing says the thickness of (no stock diameter, no note for the year) is drawn this thin along the line its bark is tied on, and says so (`bower_drawn_diameter_mm`): a mark, not a thickness
+BOND_BAND = {"clear": 1.15, "wall": 0.18, "least_m": 0.004}  # a bond is drawn as a band round where its two ends meet: its inside this many times the thicker stem's radius, its wall this part of that radius (never less than least_m)
 PLANT_SPREAD_M = 0.15  # how far from a bed's middle several plants in one bed are drawn, each by its order (never more than half the bed's radius)
 
 
@@ -68,12 +75,13 @@ def line_tags(s: Structure, line_id: str, homes: dict | None = None) -> dict:
     return {"bower_structure": s.name, "bower_module": homes[line_id]["id"] if line_id in homes else ""}
 
 
-def draw(scene, s: Structure, sampling: dict = SAMPLING, checks: bool = True, cable_least_radius_m: float = 0.0) -> list:
+def draw(scene, s: Structure, sampling: dict = SAMPLING, checks: bool = True, cable_least_radius_m: float = 0.0, stems: dict | None = None) -> list:
     """Draw every thing of a structure, replacing what an earlier drawing of it left, and give back each line's report.
 
     Cables are drawn at their true size, unless `cable_least_radius_m` is more than a cable's
     own radius: it is then drawn that thick, so that a thin cable can be seen and picked, and
-    says so (`bower_drawn_diameter_mm`).
+    says so (`bower_drawn_diameter_mm`). Stems are drawn as thick as `stems` says, by member id
+    in millimetres, and at their stock's thickness where it says nothing.
     """
     homes = home(s)
 
@@ -114,6 +122,7 @@ def draw(scene, s: Structure, sampling: dict = SAMPLING, checks: bool = True, ca
     bs._remove_stale(built, bower_kind="cable", bower_structure=s.name)
     built = {draw_plant(scene, s, plant_id, at, homes).name for plant_id, at in plant_places(s).items()}
     bs._remove_stale(built, bower_kind="plant", bower_structure=s.name)
+    draw_stems_and_bonds(scene, s, stems, homes, sampling["mesh_station_spacing_m"])
 
     if s.dressing:
         bs.build_context(scene, {"context": s.dressing})
@@ -225,6 +234,127 @@ def draw_plant(scene, s: Structure, plant_id: str, at, homes: dict | None = None
     marker.empty_display_type, marker.empty_display_size = "SINGLE_ARROW", 0.6
     marker.show_name = True
     return marker
+
+
+def _living(s: Structure) -> dict:
+    return {m["id"]: m for m in s.living_members if isinstance(m, dict) and isinstance(m.get("id"), str)}
+
+
+def _stem_at(s: Structure, member: dict):
+    """A stem's centre at a distance along it and a thickness (mm), and the way it runs there.
+
+    The structure's own working (`structure._stem`): along a line the bark stays on its face,
+    `gap_m` off, and a thicker stem's centre is further out; along a cable its centre is the
+    cable's. Taken from there rather than worked out again here, so a stem drawn at any year's
+    thickness lies where the structure says a stem of that thickness lies.
+    """
+    return structure._stem(s, member)[0]
+
+
+def stem_run(s: Structure, member: dict, diameter_mm: float | None = None, spacing: float = SAMPLING["mesh_station_spacing_m"]) -> tuple[list, float, float | None]:
+    """Where a stem is drawn and how thick: its centre's points at `diameter_mm` (its stock's where that is None), its drawn radius, and the thickness drawn where anything says one (None where nothing does).
+
+    Refused, as StructureError, for a member whose run does not hold together.
+    """
+    d = diameter_mm if diameter_mm is not None else stock_diameter_mm(s, member)
+    points = [tuple(p) for _, p, _ in stem_points(s, member, d or 0.0, spacing)]
+    return points, (d or STEM_UNSIZED_MM) / 2000.0, d
+
+
+def stem_material(s: Structure | None = None):
+    material = bs._material("stem")
+    material.diffuse_color = (*PLAIN["stem"], 1.0)
+    return material
+
+
+def bond_material(s: Structure | None = None):
+    material = bs._material("bond")
+    material.diffuse_color = (*PLAIN["bond"], 1.0)
+    return material
+
+
+def draw_stem(scene, s: Structure, member: dict, diameter_mm: float | None = None, homes: dict | None = None, spacing: float = SAMPLING["mesh_station_spacing_m"]):
+    """Draw one living member (LM_<id>) as a closed tube along its run, `diameter_mm` thick (its stock where None), and give back its object. One whose run does not hold together is not drawn, and nothing is given back."""
+    try:
+        points, radius, d = stem_run(s, member, diameter_mm, spacing)
+    except (StructureError, KeyError, TypeError, ValueError):
+        return None
+    mesh = cable_tube(f"{member['id']}.stem", points, radius, STEM_SIDES)
+    if mesh is None:
+        return None
+    mesh.materials.append(stem_material(s))
+    homes = home(s) if homes is None else homes
+    tags = {"bower_kind": "stem", "bower_id": member["id"], "bower_structure": s.name, "bower_module": homes[member["id"]]["id"] if member["id"] in homes else "", "bower_plant": str(member.get("plant", "")), "bower_along": str(member.get("along", "")), "bower_side": str(member.get("side") or "")}
+    obj = bs._place(f"LM_{member['id']}", mesh, bs._collection(scene, STEMS), tags)
+    for key in ("bower_diameter_mm", "bower_drawn_diameter_mm"):
+        if key in obj:
+            del obj[key]
+    if d is None:
+        obj["bower_drawn_diameter_mm"] = STEM_UNSIZED_MM
+    else:
+        obj["bower_diameter_mm"] = float(d)
+    return obj
+
+
+def bond_place(s: Structure, bond: dict, diameters: dict | None = None) -> tuple:
+    """Where a bond is drawn: the middle of its two ends, the way the band's axis runs, its inside and outside radius and its height. Its ends are worked out at the thickness each stem is drawn at (`diameters`, by member id; the stock's where it says nothing).
+
+    Refused, as StructureError, for a bond that does not hold together.
+    """
+    diameters = diameters or {}
+    ends, points, sizes = structure.bond_ends(s, bond), [], []
+    for end in ends:
+        if "member" in end:
+            member = end["member"]
+            d = diameters.get(member["id"]) if diameters.get(member["id"]) is not None else end["diameter_mm"]
+            point, tangent = _stem_at(s, member)(next(j["at_m"] for j in bond["joins"] if j.get("living") == member["id"]), d or 0.0)
+            points.append((Vector(point), Vector(tangent)))
+            sizes.append((d or STEM_UNSIZED_MM) / 2000.0)
+        else:
+            points.append((Vector(end["point"]), Vector(end["tangent"])))
+    (a, ta), (b, tb) = points
+    between = b - a
+    axis = between.normalized() if between.length > 1e-6 else ta.cross(tb)
+    if axis.length < 1e-9:
+        axis = ta.orthogonal()
+    r = max(sizes)
+    inner = BOND_BAND["clear"] * r
+    return tuple((a + b) / 2), tuple(axis.normalized()), inner, inner + max(BOND_BAND["wall"] * r, BOND_BAND["least_m"]), between.length + r
+
+
+def draw_bond(scene, s: Structure, bond: dict, place: tuple, homes: dict | None = None):
+    """Draw one bond (BD_<id>) as a band at `place` (`bond_place`) round where its two ends meet, and give back its object."""
+    centre, axis, inner, outer, height = place
+    mesh = ring_mesh(f"{bond['id']}.bond", (0.0, 0.0), inner, outer, -height / 2.0, height / 2.0, sides=32)
+    mesh.transform(Matrix.Translation(centre) @ Vector((0.0, 0.0, 1.0)).rotation_difference(Vector(axis)).to_matrix().to_4x4())
+    mesh.update()
+    mesh.materials.append(bond_material(s))
+    homes = home(s) if homes is None else homes
+    joins = [str(end.get("living") or end.get("line")) for end in bond.get("joins", []) if isinstance(end, dict)]
+    tags = {"bower_kind": "bond", "bower_id": bond["id"], "bower_structure": s.name, "bower_module": homes[bond["id"]]["id"] if bond["id"] in homes else "", "bower_joins": ",".join(joins), "bower_how": str(bond.get("how", ""))}
+    return bs._place(f"BD_{bond['id']}", mesh, bs._collection(scene, BONDS), tags)
+
+
+def bond_places(s: Structure, diameters: dict | None = None) -> dict:
+    """Where each bond that holds together is drawn, by id (`bond_place`)."""
+    out = {}
+    for bond in s.bonds:
+        if isinstance(bond, dict) and isinstance(bond.get("id"), str):
+            try:
+                out[bond["id"]] = bond_place(s, bond, diameters)
+            except (StructureError, KeyError, TypeError, ValueError, StopIteration):
+                continue
+    return out
+
+
+def draw_stems_and_bonds(scene, s: Structure, diameters: dict | None = None, homes: dict | None = None, spacing: float = SAMPLING["mesh_station_spacing_m"]) -> None:
+    """Draw every living member and bond, at the thickness `diameters` gives each member (its stock's where it gives none), and take away those an earlier drawing left."""
+    diameters, homes = diameters or {}, home(s) if homes is None else homes
+    built = {obj.name for member in _living(s).values() for obj in (draw_stem(scene, s, member, diameters.get(member["id"]), homes, spacing),) if obj is not None}
+    bs._remove_stale(built, bower_kind="stem", bower_structure=s.name)
+    bonds = {b["id"]: b for b in s.bonds if isinstance(b, dict) and isinstance(b.get("id"), str)}
+    built = {draw_bond(scene, s, bonds[bond_id], place, homes).name for bond_id, place in bond_places(s, diameters).items()}
+    bs._remove_stale(built, bower_kind="bond", bower_structure=s.name)
 
 
 def colour(s: Structure) -> None:

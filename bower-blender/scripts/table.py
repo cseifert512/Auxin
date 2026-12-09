@@ -37,6 +37,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 SPECIES = REPO.parent / "Horti-code-ture" / "species"  # the plant library the plants' voice reads
 TAXA = ("wisteria-sinensis", "thunbergia-alata")  # plants the checks plant: ids in that library
+WILLOWS = REPO.parent / "releases" / "crossed-willows-v1"  # two stems trained along two ribs and a bond where they cross: the checks of the stems begin a working copy of it
 HAIR_M = 1e-4  # how far past its drawn radius a point of a cable's tube may be from the cable, for the rounding of a mesh
 VOICE_WAIT_S = 10.0  # how long the checks wait for the plants' voice
 HELD_UP_S = 0.5  # no one look of the table may take longer than this
@@ -66,16 +67,17 @@ def _tally(found: dict) -> dict:
 
 
 def _painted_as_said(found: dict) -> list:
-    """Timbers and cables not coloured with just what is said along them: a cable nothing is said of keeps its own colour."""
+    """Timbers, cables, stems and bonds of the structure open at the table not coloured with just what is said along them for the year shown: one nothing is said of keeps its own colour."""
     import bpy
 
+    from bower import blender_table as T
     from bower.blender_table import SLOT
 
-    wrong = []
+    wrong, paint = [], T.year_paint(found)
     for obj in bpy.data.objects:
-        if not obj.get("bower_generated") or obj.get("bower_kind") not in ("timber_preview", "cable"):
+        if not obj.get("bower_generated") or obj.get("bower_kind") not in ("timber_preview", "cable", "stem", "bond") or obj.get("bower_structure") != T._STATE["s"].name:
             continue
-        entry = found["paint"].get(obj["bower_id"])
+        entry = paint.get(obj["bower_id"])
         used = {p.material_index for p in obj.data.polygons}
         if used != ({SLOT[letter] for letter in entry["says"]} if entry else {0}):
             wrong.append(obj["bower_id"])
@@ -217,7 +219,7 @@ def _agent(working: Path, line_id: str, anchor: int, by) -> None:
         raise RuntimeError(f"the other program could not change the folder: {done.stderr or done.stdout}")
 
 
-def check_windowless(working: Path, out: Path, opened: dict) -> dict:
+def check_windowless(working: Path, out: Path, opened: dict, willows: Path = WILLOWS) -> dict:
     import bpy
 
     from bower import blender_scene as bs
@@ -229,7 +231,7 @@ def check_windowless(working: Path, out: Path, opened: dict) -> dict:
     found = {"opened": _tally(opened), "steps": []}
 
     def held(name: str, **what) -> None:
-        failed = [key for key, value in what.items() if value is not True]
+        failed = [key for key, value in what.items() if not (value is True or (type(value).__module__ == "numpy" and type(value).__name__ in ("bool", "bool_") and bool(value)))]  # numpy's own true counts
         found["steps"].append({"step": name, "held": not failed, **({"failed": failed, "saw": {k: repr(what[k]) for k in failed}} if failed else {})})
 
     def looks(wait: float = 0.5) -> dict:
@@ -338,6 +340,7 @@ def check_windowless(working: Path, out: Path, opened: dict) -> dict:
         painted_as_said=_painted_as_said(N.read(working)) == [],
         says_what_it_said=_tally(N.read(working)) == found["opened"],
     )
+    check_willows_windowless(working, willows, out, found, held, clock)
     found["longest_follow_s"] = round(T._STATE["longest_s"], 3)
     found["held"] = all(step["held"] for step in found["steps"])
     return found
@@ -430,7 +433,7 @@ def check_cables_and_plants(working: Path, out: Path, found: dict, held, looks, 
         cable_painted=bool(paint),
         painted_as_said=_painted_as_said(after) == [],
     )
-    found["plant"] = {"id": plant.get("id"), "operator_s": round(in_s, 3), **waiting, "answer": answer[-1] if answer else None, "cable_says": paint, "notes": [n["text"] for n in after["notes"] if n["check"].startswith("plants.")]}
+    found["plant"] = {"id": plant.get("id"), "operator_s": round(in_s, 3), "its_look_took_s": before.get("took_s"), **waiting, "answer": answer[-1] if answer else None, "cable_says": paint, "notes": [n["text"] for n in after["notes"] if n["check"].startswith("plants.")]}
     found["pictures"] = [Path(_picture_cable(out, table.read(working), cable)).name]
 
     # the line the cable is strung on moved by the hand: the cable goes with it
@@ -481,8 +484,347 @@ def check_cables_and_plants(working: Path, out: Path, found: dict, held, looks, 
     wait_for_plants({})
 
 
-def check_in_window(working: Path, out: Path, opened: dict) -> None:
-    """Let the table run by its own heartbeat while a hand's move is made, another program changes the folder, then strings two cables and plants on them; picture the window once the plants' answer is painted; say what happened and close."""
+# --- trees trained along the timber: a working copy of the crossed willows ---------------------
+
+
+def willows_copy(working: Path, frozen: Path) -> Path:
+    """A fresh working copy of the crossed willows beside the grove's working copy: a new folder each run, so nothing of an earlier run is changed."""
+    sys.path.insert(0, str(REPO))
+    from bower import table
+
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    there = working.parent / f"{working.name}-willows-{stamp}"
+    n = 2
+    while there.exists():
+        there, n = working.parent / f"{working.name}-willows-{stamp}-{n}", n + 1
+    table.start(frozen, there)
+    return there
+
+
+def _verts(obj):
+    import numpy as np
+
+    verts = np.empty(len(obj.data.vertices) * 3)
+    obj.data.vertices.foreach_get("co", verts)
+    world = np.asarray(obj.matrix_basis)
+    return verts.reshape(-1, 3) @ world[:3, :3].T + world[:3, 3]
+
+
+def _stem_beside(member_id: str, s) -> tuple[bool, float, float]:
+    """Whether a stem's tube is a tube about the stem's centre as the structure works it out at the thickness it is drawn at, and its radius as drawn (mm, from the furthest vertex), and the furthest any vertex is off that radius."""
+    import bpy
+    import numpy as np
+
+    from bower import structure
+
+    obj = bpy.data.objects.get(f"LM_{member_id}")
+    member = next((m for m in s.living_members if m.get("id") == member_id), None)
+    if obj is None or member is None:
+        return False, float("nan"), float("inf")
+    d = obj.get("bower_diameter_mm", obj.get("bower_drawn_diameter_mm"))
+    centre = np.asarray([p for _, p, _ in structure.stem_points(s, member, d if "bower_diameter_mm" in obj else 0.0, 0.004)])
+    verts = _verts(obj)
+    nearest = np.sqrt(((verts[:, None, :] - centre[None, :, :]) ** 2).sum(axis=2).min(axis=1))
+    off = float(np.abs(nearest - d / 2000.0).max())
+    return off <= 1e-3, round(float(nearest.max()) * 2000.0, 2), round(off, 6)
+
+
+def _bark_off_face(member_id: str, s) -> float:
+    """How far the stem's bark, as drawn, is from where its face and gap put it: the nearest of its tube's points to its timber's face, less the gap the member is given. Nought where it lies on its face."""
+    import bpy
+    import numpy as np
+
+    from bower import structure
+
+    obj = bpy.data.objects[f"LM_{member_id}"]
+    member = next(m for m in s.living_members if m.get("id") == member_id)
+    line = structure.as_filed(next(m for m in s.lines if m.id == member["along"]))
+    way, sign = structure.SIDES[member["side"]]
+    half = (line.depth if way == "depth" else line.width) / 2.0
+    stations = [line.path.station_at(line.path.length * j / 799) for j in range(800)]
+    points = np.asarray([st.point for st in stations])
+    axes = np.asarray([st.depth_axis if way == "depth" else st.width_axis for st in stations])
+    verts = _verts(obj)
+    near = ((verts[:, None, :] - points[None, :, :]) ** 2).sum(axis=2).argmin(axis=1)
+    out = sign * ((verts - points[near]) * axes[near]).sum(axis=1) - half - member["gap_m"]
+    return round(float(out.min()), 6)
+
+
+def _band(bond_id: str) -> tuple:
+    """Where a bond's band is drawn: the middle of its points, and its inside radius (the nearest any point is to its axis through that middle)."""
+    import bpy
+    import numpy as np
+
+    verts = _verts(bpy.data.objects[f"BD_{bond_id}"])
+    middle = (verts.min(axis=0) + verts.max(axis=0)) / 2.0
+    return tuple(round(float(c), 5) for c in middle), verts
+
+
+def _ends_m(working: Path, bond_id: str) -> list:
+    """A bond's two ends as the structure file has them (worked out on every write, at the stocks' thickness)."""
+    record = json.loads((working / "structure.json").read_text(encoding="utf-8"))
+    return next(b for b in record.get("bonds", []) if b["id"] == bond_id)["ends_m"]
+
+
+def _middle(ends) -> tuple:
+    return tuple((a + b) / 2.0 for a, b in zip(*ends))
+
+
+def _near(a, b, within: float = 1e-3) -> bool:
+    return max(abs(x - y) for x, y in zip(a, b)) <= within
+
+
+def hand_written_notes(working: Path) -> dict:
+    """What the plant side would say of the stems in a year, written by hand into the notes beside the working copy, as the plants' voice is to write it: LM.A 80 mm by year 10, as grown; LM.B as bought at year 0 and not known at year 10; paint and a note with its evidence (`more`) for year 10, and a note for year 5."""
+    from bower import notes as N
+
+    said = N.read(working)
+    said["stems"] = {**(said.get("stems") or {}), "LM.A": {"y10": {"low_mm": 80, "high_mm": 110, "from": "grown"}}, "LM.B": {"y0": {"low_mm": None, "high_mm": None, "from": "stock"}, "y10": {"low_mm": None, "high_mm": None, "from": None}}}
+    said["paint_by_phase"] = {**(said.get("paint_by_phase") or {}), "y10": {"LM.A": {"step_m": 0.45, "says": "ffffffcc"}, "BD.1": {"step_m": 0, "says": "c"}}}
+    said["notes"] = said["notes"] + [
+        {"check": "hand.written", "about": ["LM.A"], "says": "costs", "text": "Written by hand for the check: said of year 10.", "figures": {}, "rests_on": [], "moves": [], "guess": True, "phase": "y10", "more": ["The first sentence of what it rests on, written by hand.", "And a second, long enough that the panel has to wrap it over more than one line to fit it in."]},
+        {"check": "hand.written", "about": ["LM.B"], "says": "unknown", "text": "Written by hand for the check: said of year 5.", "figures": {}, "rests_on": [], "moves": [], "guess": True, "phase": "y5"},
+    ]
+    (working / "notes.json").write_text(json.dumps(said, indent=1) + "\n", encoding="utf-8")
+    return said
+
+
+def check_willows_windowless(working: Path, frozen: Path, out: Path, found: dict, held, clock: list) -> None:
+    """Windowless: the crossed willows' two stems and their bond drawn on their faces, following their ribs, put back when moved, shown at year 10 as thick as the notes say and at stock size where they do not, trained, bonded, untrained and taken back by the hand's own operators."""
+    import bpy
+
+    from bower import blender_table as T
+    from bower import notes as N
+    from bower import table
+
+    scene = bpy.context.scene
+    willows = willows_copy(working, frozen)
+    found["willows"] = {"working": str(willows)}
+    began = {name: (willows / name).read_bytes() for name in ("structure.json", "centrelines.json")}
+
+    def looks(wait: float = 0.5) -> dict:
+        clock[0] += wait
+        return T.follow(scene, now=clock[0])
+
+    def pick(*names: str) -> None:
+        for obj in bpy.context.view_layer.objects:
+            obj.select_set(False)
+        for name in names:
+            bpy.data.objects[name].select_set(True)
+        bpy.context.view_layer.objects.active = bpy.data.objects[names[0]]
+
+    def on_faces(s, ids=("LM.A", "LM.B")) -> dict:
+        return {m: _bark_off_face(m, s) for m in ids}
+
+    opened = T.open_table(scene, willows)
+    s = table.read(willows)
+    stems, bond = [bpy.data.objects.get(f"LM_{m}") for m in ("LM.A", "LM.B")], bpy.data.objects.get("BD_BD.1")
+    beside, faces = {m: _stem_beside(m, s) for m in ("LM.A", "LM.B")}, on_faces(s)
+    ends, (band, _) = _ends_m(willows, "BD.1"), _band("BD.1")
+    held(
+        "willows: the two stems and the bond are drawn",
+        stems_drawn=all(o is not None and o.get("bower_kind") == "stem" and o.users_collection[0].name == "59_STEMS" for o in stems),
+        bond_drawn=bond is not None and bond.get("bower_kind") == "bond" and bond.users_collection[0].name == "59_BONDS" and bond.get("bower_joins") == "LM.A,LM.B",
+        first_year_shown=T._STATE["year"] == "y0",
+        at_the_stocks_thickness=all(o.get("bower_diameter_mm") == 30.0 for o in stems if o is not None),
+        thickness_not_known_is_told=sorted(T._STATE["unsized"]) == ["LM.A", "LM.B"],
+        tubes_about_their_centres=all(ok for ok, _, _ in beside.values()),
+        bark_on_its_face=all(abs(v) <= 1e-3 for v in faces.values()),
+        bond_where_the_stems_cross=_near(band, _middle(ends)),
+        painted_as_said=_painted_as_said(opened) == [],
+        nothing_to_take=looks().get("took") in (None, "voice"),  # a voice may answer meanwhile: nothing else is to be taken
+    )
+    found["willows"].update(opened=_tally(opened), tubes=beside, bark_off_face_m=faces, bond_middle=band, bond_ends_m=ends)
+
+    done = bpy.ops.bower.table_show(about="LM.A,BD.1")
+    picked = sorted(o.name for o in bpy.context.view_layer.objects if o.select_get())
+    held("willows: Show picks a stem and a bond", finished=done == {"FINISHED"}, picked=picked == ["BD_BD.1", "LM_LM.A"])
+
+    # a hand nudges the top of rib R.A: its stem and the bond go with it, the other stem does not
+    was_a, was_b = T.points_of("LM.A"), T.points_of("LM.B")
+    _shift(bpy.data.objects["CL_R.A"], 1, (0.1, 0.0, 0.0))
+    looks(0.0)
+    took = looks()
+    s = table.read(willows)
+    ends, (band, _) = _ends_m(willows, "BD.1"), _band("BD.1")
+    held(
+        "willows: nudging a rib moves its stem and the bond",
+        taken=took.get("took") == "hand" and "R.A" in took.get("lines", []),
+        its_stem_redrawn=took.get("stems") == ["LM.A"],
+        the_bond_redrawn=took.get("bonds") == ["BD.1"],
+        stem_moved=max(abs(a - b) for p, q in zip(was_a, T.points_of("LM.A")) for a, b in zip(p, q)) > 0.05,
+        other_stem_stayed=T.points_of("LM.B") == was_b,
+        tube_about_its_centre=_stem_beside("LM.A", s)[0],
+        bark_still_on_its_face=abs(_bark_off_face("LM.A", s)) <= 1e-3,
+        bond_where_the_stems_now_cross=_near(band, _middle(ends)),
+        painted_as_said=_painted_as_said(N.read(willows)) == [],
+    )
+    found["willows"]["after_nudge"] = {"took": took, "bond_middle": band, "bond_ends_m": ends}
+
+    # a stem moved and a bond deleted by hand are put back
+    state = N.state(willows)
+    bpy.data.objects["LM_LM.A"].location = (0.0, -0.3, 0.0)
+    bpy.data.objects.remove(bpy.data.objects["BD_BD.1"], do_unlink=True)
+    took = looks()
+    held(
+        "willows: a stem moved and a bond deleted in Blender are put back",
+        said=any("LM.A" in r for r in took.get("refused", [])) and any("BD.1" in r for r in took.get("refused", [])),
+        stem_back=_stem_beside("LM.A", table.read(willows))[0] and tuple(bpy.data.objects["LM_LM.A"].location) == (0.0, 0.0, 0.0),
+        bond_back=bpy.data.objects.get("BD_BD.1") is not None and _near(_band("BD.1")[0], _middle(_ends_m(willows, "BD.1"))),
+        folder_untouched=N.state(willows) == state,
+        painted_as_said=_painted_as_said(N.read(willows)) == [],
+    )
+
+    # a line added to the record beside the folder: the table looks again, as for a change to the structure
+    state = N.state(willows)
+    table.record(willows, {"on": "2029-06-12", "about": "LM.A", "at_m": 1.2, "diameter_mm": 41, "by": "tape"})
+    took = looks()
+    held(
+        "willows: a new line in the record is noticed and the checks look again",
+        taken=took.get("took") == "record",
+        notes_fresh_for_the_record=N.fresh(willows) and T._STATE["notes"].get("record_of") == N.record_state(willows),
+        structure_untouched=N.state(willows) == state,
+        nothing_more_to_take=looks() == {},
+    )
+
+    # a stem trained against its line, by another program: drawn in the order it grows
+    table.train(willows, "LM.back", "PL.B", "R.B", by="agent", from_m=3.0, to_m=0.5, side="depth+", gap_m=0.0)
+    took = looks()
+    record = json.loads((willows / "structure.json").read_text(encoding="utf-8"))
+    filed = next(m for m in record["living_members"] if m["id"] == "LM.back")["points_m"]
+    drawn = T.points_of("LM.back")
+    held(
+        "willows: a stem trained against its line is drawn from where it starts, the way it grows",
+        taken=took.get("took") == "folder" and "LM.back" in took.get("stems", []),
+        starts_where_the_file_says=_near(drawn[0], filed[0], 2e-3) and _near(drawn[-1], filed[-1], 2e-3),
+        runs_down_the_rib=drawn[0][2] > drawn[-1][2],
+        on_its_face=abs(_bark_off_face("LM.back", table.read(willows))) <= 1e-3,
+    )
+    table.back(willows)
+    took = looks()
+    held("willows: and taken back", gone=bpy.data.objects.get("LM_LM.back") is None and took.get("took") == "folder")
+
+    # year 10, with what the plant side would say of it written by hand into the notes
+    y0_a, y0_band = T.points_of("LM.A"), _band("BD.1")
+    said = hand_written_notes(willows)
+    notes_before, journal_before, running_before = (willows / "notes.json").read_bytes(), len(table.journal(willows)), set(T._STATE["running"])
+    done = bpy.ops.bower.table_year(phase="y10")
+    s = table.read(willows)
+    a, b = bpy.data.objects["LM_LM.A"], bpy.data.objects["LM_LM.B"]
+    beside, faces = {m: _stem_beside(m, s) for m in ("LM.A", "LM.B")}, on_faces(s)
+    out_by = sum(((p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2) ** 0.5 for p, q in zip(y0_a, T.points_of("LM.A"))) / len(y0_a)
+    band, verts = _band("BD.1")
+    held(
+        "willows: year 10 draws a stem thicker where the notes say so, and at its stock where they do not",
+        finished=done == {"FINISHED"},
+        year_shown=T._STATE["year"] == "y10" and scene.bower_table_year == "y10",
+        said_thickness_drawn=a.get("bower_diameter_mm") == 80.0 and abs(beside["LM.A"][1] - 80.0) < 0.5,
+        not_known_at_stock=b.get("bower_diameter_mm") == 30.0 and abs(beside["LM.B"][1] - 30.0) < 0.5,
+        not_known_is_told=T._STATE["unsized"] == ["LM.B"],
+        tubes_about_their_centres=all(ok for ok, _, _ in beside.values()),
+        bark_stays_on_its_face=all(abs(v) <= 1e-3 for v in faces.values()),
+        centre_moved_out_by_the_thickening=abs(out_by - 0.025) < 1e-3,
+        bond_moved_with_the_thicker_stem=bool(verts.size) and not _near(band, y0_band[0], 1e-4),
+        bond_sized_to_the_thicker_stem=abs(T._STATE["bonds"]["BD.1"][2] - T.BOND_BAND["clear"] * 0.04) < 1e-6,
+        paint_for_the_year="c" in T.year_paint(said)["LM.A"]["says"] and T._STATE["painted"].get("LM.A") == T.year_paint(said)["LM.A"]["says"] and T._STATE["painted"].get("BD.1") == T.year_paint(said)["BD.1"]["says"],  # the year's paint merged with what the checks paint, most pressing kept
+        painted_as_said=_painted_as_said(said) == [],
+        notes_of_that_year_listed=[n["text"] for n in T.shown_notes(said) if n["check"] == "hand.written"] == ["Written by hand for the check: said of year 10."],
+        where_each_thickness_comes_from=T._STATE["sources"] == {"LM.A": "as grown by the simulator, a guess", "LM.B": T.NOT_KNOWN_WORDS},
+        no_check_asked=(willows / "notes.json").read_bytes() == notes_before and len(table.journal(willows)) == journal_before and set(T._STATE["running"]) == running_before,
+    )
+    found["willows"]["year_10"] = {"tubes": beside, "bark_off_face_m": faces, "centre_moved_out_m": round(out_by, 5), "bond_middle": band, "unsized": T._STATE["unsized"]}
+
+    done = bpy.ops.bower.table_year(phase="y5")
+    held(
+        "willows: a year nothing is said of draws every stem at its stock, and says so",
+        finished=done == {"FINISHED"},
+        at_stock=all(bpy.data.objects[f"LM_{m}"].get("bower_diameter_mm") == 30.0 for m in ("LM.A", "LM.B")),
+        told=sorted(T._STATE["unsized"]) == ["LM.A", "LM.B"],
+        notes_of_that_year_listed=[n["text"] for n in T.shown_notes(said) if n["check"] == "hand.written"] == ["Written by hand for the check: said of year 5."],
+    )
+    noted = next(n for n in said["notes"] if n.get("more"))
+    hidden = T.evidence(noted)
+    done = bpy.ops.bower.table_show(about="LM.A", note=T.note_key(noted))
+    held(
+        "willows: a note's evidence is listed only once the note is chosen",
+        not_before=hidden == [],
+        after=done == {"FINISHED"} and T.evidence(noted) == noted["more"],
+        not_for_another_note=all(T.evidence(n) == [] for n in said["notes"] if n is not noted),
+    )
+    bpy.ops.bower.table_year(phase="y0")
+    held(
+        "willows: back at year 0 the stems are where they began, and a stem said to be as bought is known",
+        same=_near([c for p in T.points_of("LM.A") for c in p], [c for p in y0_a for c in p], 1e-6),
+        as_bought_is_known=T._STATE["unsized"] == ["LM.A"] and T._STATE["sources"] == {"LM.A": T.NOT_KNOWN_WORDS, "LM.B": "as bought"},
+        drawn_at_stock=all(bpy.data.objects[f"LM_{m}"].get("bower_diameter_mm") == 30.0 for m in ("LM.A", "LM.B")),
+    )
+
+    # a tree trained along a line by the hand's operator, with its dialog's fields given
+    pick("CL_R.A")
+    done = bpy.ops.bower.table_train(taxon="salix-alba", bed="bed.A", side="depth+", gap_m=0.0, stock_diameter_mm=30.0, stock_length_m=3.5, stock_age_years=3, counts_mm=80.0, counts_by="y10")
+    s, journal = table.read(willows), table.journal(willows)
+    member = next((m for m in s.living_members if m.get("along") == "R.A" and m.get("side") == "depth+"), {})
+    held(
+        "willows: a tree trained by the hand's operator is planted, trained and drawn on its face",
+        finished=done == {"FINISHED"},
+        planted_and_trained=[e["did"] for e in journal[-2:]] == ["plant", "train"] and all(e["by"] == "hand" for e in journal[-2:]),
+        member=member.get("id") == "LM.R.A" and member.get("counts", {}).get("diameter_mm") == 80.0 and member.get("counts", {}).get("by") == "y10",
+        stock=next((p for p in s.plants if p.get("id") == member.get("plant")), {}).get("stock", {}).get("diameter_mm") == 30.0,
+        drawn=bpy.data.objects.get("LM_LM.R.A") is not None,
+        on_its_face=bpy.data.objects.get("LM_LM.R.A") is not None and abs(_bark_off_face("LM.R.A", s)) <= 1e-3,
+    )
+
+    # the bond taken away and made again by the hand's operators, where the two stems come closest
+    pick("BD_BD.1")
+    gone = bpy.ops.bower.table_unbond()
+    unbonded = bpy.data.objects.get("BD_BD.1") is None
+    pick("LM_LM.A", "LM_LM.B")
+    done = bpy.ops.bower.table_bond(how="crossed", held_by="tied", bark="left", plan="held@y0,grown_over@y5,tested@y10", test="the two stems pulled apart square to the face")
+    record = json.loads((willows / "structure.json").read_text(encoding="utf-8"))
+    made = next((b for b in record.get("bonds", []) if b["id"] == "BD.1"), {})
+    held(
+        "willows: a bond taken away and made again by the hand's operators, where the stems come closest",
+        unbonded=gone == {"FINISHED"} and unbonded,
+        finished=done == {"FINISHED"},
+        joins_the_two=[j.get("living") for j in made.get("joins", [])] == ["LM.A", "LM.B"],
+        barks_touch_there=made.get("gap_mm") is not None and abs(made["gap_mm"]) <= 0.5,
+        plan_as_given=[p["state"] for p in made.get("plan", [])] == ["held", "grown_over", "tested"] and "test" in made.get("plan", [{}])[-1],
+        drawn=bpy.data.objects.get("BD_BD.1") is not None and _near(_band("BD.1")[0], _middle(made.get("ends_m") or [[0, 0, 0], [9, 9, 9]])),
+    )
+    found["willows"]["bond_made"] = {k: made.get(k) for k in ("joins", "gap_mm", "angle_deg", "ends_m")}
+
+    # a stem untrained by the hand's operator, and taken back
+    pick("LM_LM.B")
+    done = bpy.ops.bower.table_untrain()
+    said = N.read(willows)
+    untrained = {"stem_gone": bpy.data.objects.get("LM_LM.B") is None, "bond_not_drawn": bpy.data.objects.get("BD_BD.1") is None}
+    fault = any(n["check"] == "file.sound" and "BD.1" in n["about"] for n in said["notes"])
+    back = bpy.ops.bower.table_back()
+    took = looks()
+    held(
+        "willows: a stem untrained, and taken back",
+        finished=done == {"FINISHED"} and back == {"FINISHED"},
+        stem_gone_and_its_bond_not_drawn=all(untrained.values()),
+        the_notes_say_the_bond_has_lost_its_stem=fault,
+        taken_back=took.get("took") == "folder" and "LM.B" in took.get("stems", []) and "BD.1" in took.get("bonds", []),
+        drawn_again=bpy.data.objects.get("LM_LM.B") is not None and bpy.data.objects.get("BD_BD.1") is not None and _stem_beside("LM.B", table.read(willows))[0],
+    )
+
+    while table.journal(willows):
+        table.back(willows)
+    took = looks()
+    held(
+        "willows: taking every change back gives the willows begun with",
+        taken=took.get("took") == "folder",
+        structure_as_begun=(willows / "structure.json").read_bytes() == began["structure.json"],
+        timber_as_begun=(willows / "centrelines.json").read_bytes() == began["centrelines.json"],
+        stems_and_bond_drawn=sorted(o.name for o in bpy.data.objects if o.get("bower_kind") in ("stem", "bond") and o.get("bower_structure") == s.name) == ["BD_BD.1", "LM_LM.A", "LM_LM.B"],
+        painted_as_said=_painted_as_said(N.read(willows)) == [],
+    )
+
+
+def check_in_window(working: Path, out: Path, opened: dict, willows: Path = WILLOWS, only_willows: bool = False) -> None:
+    """Let the table run by its own heartbeat while a hand's move is made, another program changes the folder, then strings two cables and plants on them; picture the window once the plants' answer is painted. Then open a working copy of the crossed willows at the same table: another program nudges a rib, the willows are pictured at year 0 and, with hand-written notes, at year 10, a stem is untrained and taken back. Say what happened and close."""
     import bpy
 
     from bower import blender_table as T
@@ -509,7 +851,7 @@ def check_in_window(working: Path, out: Path, opened: dict) -> None:
         ["plant", str(working), plants[1], TAXA[1], T._bed_for(s, third), cables[1]],
     ]
     found = {"opened": _tally(opened), "held": False, "stages": [], "answers": []}
-    stage = {"at": 0, "since": time.monotonic(), "began": time.monotonic(), "agent": None, "change": 0, "launched": None}
+    stage = {"at": 7 if only_willows else 0, "since": time.monotonic(), "began": time.monotonic(), "agent": None, "change": 0, "launched": None}  # --only=willows: straight to the willows' stages, the grove's skipped
 
     def view():
         for window in bpy.context.window_manager.windows:
@@ -535,7 +877,7 @@ def check_in_window(working: Path, out: Path, opened: dict) -> None:
     def step():
         now = time.monotonic()
         taken = [t["took"] for t in T._STATE["took"]]
-        if now - stage["began"] > 150:
+        if now - stage["began"] > 240:
             return finish(f"timed out at stage {stage['at']}")
         if stage["at"] == 0 and now - stage["since"] > 1.5:
             missing = _plants_missing()
@@ -619,10 +961,126 @@ def check_in_window(working: Path, out: Path, opened: dict) -> None:
                 return finish(f"the cables are not painted as the notes say: {found['wrong_paint']}, {found['painted']}")
             if not found["overlay"]["drawing"] or not found["overlay"]["segments"]:
                 return finish(f"no line is laid over the cables: {found['overlay']}")
-            if T._STATE["longest_s"] > HELD_UP_S:
-                return finish(f"one look held the table up for {T._STATE['longest_s']:.2f} s")
-            return finish()
+            if T._STATE["longest_s"] > HELD_UP_S:  # told at the end: the willows' stages still run
+                found["held_up"] = f"one look on the grove held the table up for {T._STATE['longest_s']:.2f} s"
+            stage.update(at=7, since=now)
+        elif stage["at"] >= 7:
+            return willows_step(now)
         return 0.2
+
+    # the crossed willows, opened at the same table once the grove's stages are done
+    w = {"folder": None, "agent": None, "said": None, "was": None}
+
+    def settled() -> bool:
+        """Whether the table has drawn the willows as they stand and every voice due has answered for them, or failed for them, with none still running."""
+        state = N.state(w["folder"])
+        silent = [v for v, said in ((T._STATE["notes"] or {}).get("voices") or {}).items() if not said.get("answered")]
+        return T._STATE["state"] == state and (T._STATE["notes"] or {}).get("of") == state and not T._STATE["running"] and (not silent or T._STATE["asked_of"] == state)
+
+    def picture(name: str) -> str:
+        window = bpy.context.window_manager.windows[0]
+        with bpy.context.temp_override(window=window):
+            bpy.ops.screen.screenshot(filepath=str(out / name))
+        found.setdefault("pictures", []).append(str(out / name))
+        return name
+
+    def run_op(op, **props):
+        window, area, region = view()
+        with bpy.context.temp_override(window=window, area=area, region=region):
+            return op(**props)
+
+    def pick(*names: str) -> None:
+        for obj in bpy.context.view_layer.objects:
+            obj.select_set(False)
+        for name in names:
+            bpy.data.objects[name].select_set(True)
+        bpy.context.view_layer.objects.active = bpy.data.objects[names[0]] if names else None
+
+    def willows_step(now: float):
+        ws = found.setdefault("willows", {})
+        if stage["at"] == 7:
+            grove = s.name
+            for obj in bpy.data.objects:  # the grove's drawing, out of sight: it is the table's own, and only hidden
+                if obj.get("bower_generated") and obj.get("bower_structure") == grove:
+                    obj.hide_viewport = True
+            w["folder"] = willows_copy(working, willows)
+            ws["working"] = str(w["folder"])
+            T.open_table(bpy.context.scene, w["folder"])
+            T.set_up_views()  # flat colours and the sidebar's Table tab, as a person opening the table has them
+            pick()
+            _face_willows()
+            found["stages"].append("the crossed willows were opened at the table")
+            stage.update(at=8, since=now)
+        elif stage["at"] == 8 and settled() and now - stage["since"] > 0.5:
+            drawn = sorted(o.name for o in bpy.data.objects if o.get("bower_kind") in ("stem", "bond") and o.get("bower_structure") == T._STATE["s"].name)
+            if drawn != ["BD_BD.1", "LM_LM.A", "LM_LM.B"]:
+                return finish(f"the willows' stems and bond are not drawn: {drawn}")
+            ws["voices"] = (T._STATE["notes"] or {}).get("voices")
+            found["stages"].append("the willows' two stems and bond were drawn")
+            w["was"] = (T.points_of("LM.A"), T.points_of("BD.1"))
+            w["said"] = open(out / "other_program_willows.txt", "w", encoding="utf-8")
+            w["agent"] = subprocess.Popen([sys.executable, "-m", "bower.table", "nudge", str(w["folder"]), "R.A", "1", "0.1", "0.0", "0.0"], cwd=REPO, stdout=w["said"], stderr=subprocess.STDOUT, text=True)
+            stage.update(at=9, since=now)
+        elif stage["at"] == 9 and w["agent"].poll() is not None and settled():
+            w["said"].close()
+            if w["agent"].returncode != 0:
+                return finish(f"the other program refused to nudge R.A: {Path(w['said'].name).read_text(encoding='utf-8')[-2000:]}")
+            moved = max(abs(a - b) for p, q in zip(w["was"][0], T.points_of("LM.A")) for a, b in zip(p, q))
+            bond_moved = max(abs(a - b) for a, b in zip(w["was"][1][0], T.points_of("BD.1")[0]))
+            ws["after_nudge"] = {"stem_moved_m": round(moved, 4), "bond_moved_m": round(bond_moved, 4)}
+            if moved < 0.05 or bond_moved < 0.01:
+                return finish(f"nudging R.A did not move its stem and the bond: {ws['after_nudge']}")
+            found["stages"].append("another program nudged a rib and its stem and the bond followed")
+            run_op(bpy.ops.bower.table_year, phase="y0")
+            pick()
+            _face_willows()
+            stage.update(at=10, since=now)
+        elif stage["at"] == 10 and now - stage["since"] > 1.0 and settled():  # the voices have answered: nothing will write the notes again while the hand-written ones are read
+            ws["y0"] = {"year": T._STATE["year"], "diameters": dict(T._STATE["diameters"]), "unsized": list(T._STATE["unsized"]), "wrong_paint": _painted_as_said(T._STATE["notes"])}
+            picture("table_willows_y0.png")
+            found["stages"].append("the willows were pictured at year 0")
+            hand_written_notes(w["folder"])
+            done = run_op(bpy.ops.bower.table_year, phase="y10")
+            ws["y10"] = {"finished": list(done), "year": T._STATE["year"], "diameters": dict(T._STATE["diameters"]), "unsized": list(T._STATE["unsized"]), "drawn_mm": {m: bpy.data.objects[f"LM_{m}"].get("bower_diameter_mm") for m in ("LM.A", "LM.B")}, "wrong_paint": _painted_as_said(T._STATE["notes"])}
+            if ws["y10"]["drawn_mm"] != {"LM.A": 80.0, "LM.B": 30.0} or ws["y10"]["unsized"] != ["LM.B"] or ws["y10"]["wrong_paint"]:
+                return finish(f"year 10 is not drawn as the hand-written notes say: {ws['y10']}")
+            pick()
+            stage.update(at=11, since=now)
+        elif stage["at"] == 11 and now - stage["since"] > 1.0:
+            picture("table_willows_y10.png")
+            found["stages"].append("the willows were pictured at year 10, LM.A drawn 80 mm as the notes say and LM.B at its stock")
+            pick("LM_LM.B")
+            done = run_op(bpy.ops.bower.table_untrain)
+            gone = bpy.data.objects.get("LM_LM.B") is None and bpy.data.objects.get("BD_BD.1") is None
+            if done != {"FINISHED"} or not gone:
+                return finish(f"untraining LM.B did not take it and its bond's drawing away: {done}, {gone}")
+            found["stages"].append("LM.B was untrained by the panel's operator")
+            run_op(bpy.ops.bower.table_back)
+            stage.update(at=12, since=now)
+        elif stage["at"] == 12 and settled() and bpy.data.objects.get("LM_LM.B") is not None:
+            if bpy.data.objects.get("BD_BD.1") is None:
+                return finish("LM.B came back but its bond was not drawn again")
+            found["stages"].append("taking it back drew LM.B and the bond again")
+            if T._STATE["longest_s"] > HELD_UP_S or found.get("held_up"):
+                return finish(found.get("held_up") or f"one look held the table up for {T._STATE['longest_s']:.2f} s")
+            return finish()
+        return 0.1
+
+    def _face_willows():
+        """Turn every 3D view to the willows from the side their stems lie on (depth-, here -y), a little above and to one side, with nothing picked."""
+        from mathutils import Vector
+
+        points = [p for m in ("LM.A", "LM.B") for p in T.points_of(m)] + [a.co for m in T._STATE["s"].lines for a in m.path.anchors]
+        middle, reach = T._extent(points)
+        way = Vector((-0.30, -1.0, 0.20)).normalized()
+        for window in bpy.context.window_manager.windows:
+            for area in window.screen.areas:
+                if area.type == "VIEW_3D":
+                    view3d = area.spaces.active.region_3d
+                    view3d.view_perspective = "PERSP"
+                    view3d.view_rotation = (-way).to_track_quat("-Z", "Y")
+                    view3d.view_location, view3d.view_distance = middle, 1.6 * reach
+                    area.tag_redraw()
 
     def guarded():
         try:
@@ -657,8 +1115,9 @@ if __name__ == "__main__":
                 bpy.app.timers.register(blender_table.set_up_views, first_interval=0.5)
         else:
             out.mkdir(parents=True, exist_ok=True)
+            willows = Path(named["willows"]).resolve() if "willows" in named else WILLOWS
             if bpy.app.background:
-                found = check_windowless(working, out, opened)
+                found = check_windowless(working, out, opened, willows)
                 (out / "table_check.json").write_text(json.dumps(found, indent=1), encoding="utf-8")
                 print("TABLE " + json.dumps({"held": found["held"], "steps": found["steps"], "longest_follow_s": found.get("longest_follow_s")}))
                 sys.exit(0 if found["held"] else 1)
@@ -666,7 +1125,7 @@ if __name__ == "__main__":
                 from bower import blender_table
 
                 bpy.app.timers.register(blender_table.set_up_views, first_interval=0.5)
-                check_in_window(working, out, opened)
+                check_in_window(working, out, opened, willows, only_willows=named.get("only") == "willows")
     except SystemExit:
         raise
     except Exception as error:  # a windowless Blender would otherwise end with a clean exit code

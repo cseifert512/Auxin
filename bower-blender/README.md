@@ -737,10 +737,27 @@ can these two join here, and what can it carry. It asks the plant library and ho
 plant figure itself. On the crossed willows today every answer but the first is unknown,
 each saying what has been measured and what has not.
 
+**In the window.** Each trained stem is drawn as a tube lying on its face (`LM_<id>`, in
+`59_STEMS`) and each bond as a band where its two stems meet (`BD_<id>`, in `59_BONDS`).
+The sidebar has the structure's years as a row: choosing one redraws each stem at the
+thickness the plant side gives for that year and repaints with that year's answers,
+without asking any check again, and says for each stem where its thickness comes from (as
+bought, measured on stems of this kind, as grown by the simulator, or not known and drawn
+as bought). With a line picked the sidebar offers to train a stem along it; with two stems
+picked, to bond them; with a stem or bond picked, to take it away. A stem or bond moved or
+deleted by hand is put back from the folder, and a new line in the record is noticed.
+Checked by `scripts/table.py --check` on a copy of the crossed willows, windowless and in
+a window (9 December 2026: every stage about stems, bonds and years passes; the pictures it
+takes do not yet show the stems clearly, see below).
+
 Not there yet: a stem's gap is one figure for its whole run, so a stem cannot be bowed over
 another only where they cross; a grown run (`npm run bonds`) answers only for the very
-folder it was grown from, so a working copy has to be grown itself; the plants' voice does
-not read the record; a year has no date until the structure says when it was planted.
+folder it was grown from, so a working copy has to be grown itself
+(`node ../drawings-in-code/table/grow.mjs <folder>`); a year has no date until the structure says when it was planted. In the
+window: with every check painting at once the timbers are violet nearly everywhere, since
+the standing sieve never says fine, so a stem cannot be told from its rib by colour; the
+scale figure stands in front of the view the check takes; three voices starting together
+took 15 to 22 seconds to answer on a machine short of memory.
 
 ## Regenerate the scene
 
