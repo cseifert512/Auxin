@@ -456,7 +456,7 @@ if __name__ == "__main__":  # python -m bower.voices <folder> '<{id: {asks, run}
 
 
 def _heard(folder) -> None:
-    """Once answers have come in, the notes beside a folder are made again from them (no voice asked, the in-process checks run again, the wants judged again with what came), so `said` shows them. Numbers are kept only where the offers are the same; else the notes say look again before take."""
+    """Once answers have come in, the notes beside a folder are made again from them (no voice asked, the in-process checks run again, the wants judged again with what came), so `said` shows them. A number printed before keeps its move, where that move is still offered; a new offer is numbered after the rest (table.keep_numbers)."""
     from . import notes as N
     from . import table
 
@@ -466,7 +466,7 @@ def _heard(folder) -> None:
             return
         after = table.look(folder, ask=False, numbered=not before.get("unnumbered"))
         if not before.get("unnumbered") and [o["command"] for o in after.get("offers", [])] != [o["command"] for o in before.get("offers", [])]:
-            after.update({"offers": [], "unnumbered": True})
+            table.keep_numbers(before, after)  # a number already printed keeps its move; a new offer is numbered after the rest
             (Path(folder) / N.NOTES_FILE).write_bytes((json.dumps(after, indent=1) + "\n").encode("utf-8"))
     except Exception:  # noqa: BLE001 - a folder taken away or changed meanwhile: the next look says what is so
         return

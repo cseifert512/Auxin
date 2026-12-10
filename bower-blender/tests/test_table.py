@@ -809,6 +809,57 @@ def test_a_file_a_voice_brings_in_changed_reads_as_its_code_changed():
         assert voices._uses_bower(code / "uses.py")
 
 
+def test_a_try_opens_no_lock_and_reads_the_structure_few_times():
+    import builtins
+    import collections
+    import io
+
+    opened, real_io, real_os = collections.Counter(), io.open, os.open
+
+    def counted(real):
+        def run(f, *a, **k):
+            opened[Path(str(f)).name if not isinstance(f, int) else "fd"] += 1
+            return real(f, *a, **k)
+        return run
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        table.look(working, a_book(), registry={})
+        n = N.read(working)["offers"][0]["n"]
+        from bower import voices
+        kept = dict(voices.VOICES)
+        voices.VOICES.clear()  # the count is of the table's own work, with no voice asked
+        io.open = builtins.open = counted(real_io)
+        os.open = counted(real_os)
+        try:
+            table.try_moves(working, [n], wait_s=0.0, book=a_book())
+        finally:
+            io.open = builtins.open = real_io
+            os.open = real_os
+            voices.VOICES.update(kept)
+    assert opened[table.LOCK_FILE] == 0, opened  # the scratch copy is the try's own: no lock is made there, and none is read to be let go of (66 opens, 4 of them the lock, on 10 December)
+    assert opened[structure.STRUCTURE_FILE] <= 11 and opened[structure.TIMBER_FILE] <= 10, opened  # 14 and 13 before the copy was read once a move
+    assert sum(opened.values()) <= 56, opened
+
+
+def test_a_lock_is_let_go_of_without_reading_it_and_never_one_another_made():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        lock = working / table.LOCK_FILE
+        reads, real = [], table._holder
+        table._holder = lambda path: (reads.append(path), real(path))[1]
+        try:
+            with table.held(working, "agent", "a test"):
+                assert lock.exists()
+            assert not lock.exists() and reads == [], reads
+            with table.held(working, "agent", "a test"):
+                lock.unlink()  # broken meanwhile by another, and made again by a third
+                lock.write_text('{"by": "someone else"}', encoding="utf-8")
+            assert lock.exists(), "another's lock is left where it is"
+            lock.unlink()
+        finally:
+            table._holder = real
+
+
 def test_a_look_that_waits_for_every_voice_does_not_ask_again_one_that_answered_this_state():
     with tempfile.TemporaryDirectory() as tmp:
         working = _started(tmp)

@@ -17,6 +17,15 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
+# A test's folder is gone when the test ends: no judging of offers is started apart from it (the command lines a test runs inherit this), and a voice asked apart that is still
+# writing into it when it is taken away does not fail the test (each test file imports this one).
+import functools as _functools  # noqa: E402
+import os as _os  # noqa: E402
+
+_os.environ["BOWER_JUDGE_APART"] = "0"
+if not isinstance(tempfile.TemporaryDirectory, _functools.partial):
+    tempfile.TemporaryDirectory = _functools.partial(tempfile.TemporaryDirectory, ignore_cleanup_errors=True)
+
 from bower import structure, voices  # noqa: E402
 from bower.centreline import Anchor, BezierPath, add, arc_path, cross, mul, sub, unit  # noqa: E402
 from bower.member import Member  # noqa: E402

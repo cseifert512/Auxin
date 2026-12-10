@@ -2569,10 +2569,9 @@ def _want_readings(s: Structure, wants: list, folder) -> dict:
             text, figures = making.count(weighed)
             notes.append({"check": "making.count", "about": [], "says": "fine", "text": text, "figures": figures})
     if "largest-piece" in whats:
-        from . import table as T
         from . import travel
 
-        notes += travel.check(s, travel.book(T._book_path("travel.json", T.TRAVEL_BOOK_VARIABLE)), None, folder=folder, cures=False)[1]
+        notes += travel.check(s, travel.book(), None, folder=folder, cures=False)[1]  # travel.book_path decides where the book is read from
     if "clear-height" in whats and s.places:
         from . import places
 

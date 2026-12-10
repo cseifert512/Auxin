@@ -82,10 +82,42 @@ MADE = ("shop", "site")  # where a stated meeting is made (structure.MEETING_MAD
 OPENED = ("bolted", "bound")  # stated meetings that can be undone for travel; a lap is glued and a splice made for good, so they stay together
 
 
+BOOK_VARIABLE = "BOWER_TRAVEL_BOOK_DIR"  # where travel.json is read from instead of bower-blender/book, where it is set (tests point it at a book of their own, or at nothing)
+
+
+def book_path() -> Path:
+    """The one place that decides where the book of travel figures is read from: travel.json in the folder BOWER_TRAVEL_BOOK_DIR names, where it is set,
+    else bower-blender/book/travel.json. The table, the maker and the lift all read the book through book() and so through here."""
+    import os
+
+    folder = os.environ.get(BOOK_VARIABLE)
+    return Path(folder) / "travel.json" if folder else BOOK_FILE
+
+
+def book_words() -> str:
+    """Where the book was looked for, in words a designer reads (never an absolute path)."""
+    import os
+
+    return f"travel.json in the folder {BOOK_VARIABLE} names" if os.environ.get(BOOK_VARIABLE) else "bower-blender/book/travel.json"
+
+
 def book(path=None) -> Book | None:
-    """The book of travel figures (book/travel.json, or the one at `path`), or None where there is none. One that is there and faulty is refused, in words."""
-    path = BOOK_FILE if path is None else Path(path)
+    """The book of travel figures (book_path(): book/travel.json, or the one in the folder BOWER_TRAVEL_BOOK_DIR names; or the one at `path`), or None where
+    there is none. One that is there and faulty is refused, in words. With none, every figure of travel's is unknown, named: no figure has a default."""
+    path = book_path() if path is None else Path(path)
     return read_book(path) if path.exists() else None
+
+
+FIGURE_WORDS = {"lorry.bed_length_m": "a standard lorry bed's length", "lorry.bed_width_m": "a standard lorry bed's width", "lorry.load_height_m": "the height a load may stand on a lorry",
+                "lorry.payload_kg": "what a lorry carries", "load.notice_width_m": "the width past which a load needs notice", "load.notice_length_m": "the length past which a load needs notice",
+                "load.escort_width_m": "the width past which it needs an escort", "load.largest_width_m": "the widest load allowed", "load.largest_length_m": "the longest load allowed",
+                "road.bridge_clearance_m": "the clearance under a bridge", "lowloader.deck_height_m": "a low-loader's deck height", "timber.density_kg_m3": "the timber's density",
+                "crane.lorry_lift_kg": "what a lorry's crane lifts", "crane.lorry_reach_m": "how far a lorry's crane reaches", "crane.site_lift_kg": "what a site crane lifts", "crane.site_reach_m": "how far a site crane reaches"}
+
+
+def unknown_figures(bk: Book | None) -> list:
+    """The travel figures the book does not give (every one of them where there is no book): each one unknown, never a default."""
+    return [f for f in FIGURES if bk is None or f not in bk]
 
 
 # --- the solids ---------------------------------------------------------------------------
@@ -419,10 +451,12 @@ def held(s: Structure, unit: dict, found: list, unstated: str = "shop") -> dict:
 
 def _figures(bk: Book | None) -> tuple[dict | None, list, str]:
     if bk is None:
-        return None, [], "There is no book of travel figures (bower-blender/book/travel.json), so nothing can say what lorry, load or crane a module would need, nor what it weighs."
+        return None, [], (f"There is no book of travel figures ({book_words()}), so nothing can say what lorry, load or crane a module would need, nor what it weighs: "
+                          f"unknown are {', '.join(FIGURE_WORDS[f] for f in FIGURES)} ({', '.join(FIGURES)}).")
     missing = [f for f in FIGURES if f not in bk]
     if missing:
-        return None, [], f"The book of travel figures has no {', no '.join(missing)}, so nothing can say what travelling takes."
+        return None, [], (f"The book of travel figures ({book_words()}) gives no figure for {', nor for '.join(FIGURE_WORDS[f] for f in missing)} ({', '.join(missing)}), "
+                          "so nothing can say what travelling takes: none of its figures is guessed.")
     fig = {f: bk.value(f) for f in FIGURES}
     # no height is set in law for a load (the abnormal-loads rules read set none): the highest a load stands is taken as what passes under a bridge on a low-loader
     fig["highest_load_m"] = fig["road.bridge_clearance_m"] - fig["lowloader.deck_height_m"]
@@ -742,7 +776,8 @@ def _check(s: Structure, bk: Book | None, found: list | None = None, folder=None
         name = f"each of {' and '.join(ids)}" if len(ids) > 1 else (unit["id"] if unit["id"] != s.name else "the structure")
         text = text.replace("{OF}", name).replace("{WHO}", name)
         text = text[0].upper() + text[1:]
-        more = ([f"{' and '.join(ids)} travel alike: one note for all of them."] if len(ids) > 1 else []) + ([none_said] if none_said else []) + more
+        more = ([f"{' and '.join(ids)} travel alike: one note for all of them."] if len(ids) > 1 else []) + ([none_said] if none_said else []) + more + (
+            [why] if fig is None and why else [])  # which figures are unknown, named in the note the designer reads, not only in the check's words
         splits = fig is not None and any(p.get("says") == "no" for p in figures.get("pieces") or [])
         cure = _split_cure(s, unit, fig, found, folder) if splits and cures else None
         if cure is not None:  # said plainly in the note, its detail behind it and in its move
@@ -768,7 +803,10 @@ def _check(s: Structure, bk: Book | None, found: list | None = None, folder=None
                          else "a piece heavier than a lorry carries" if "kg a lorry carries" in text else "a piece that fits no lorry" if "fits no lorry" in text
                          else "pieces as stated fit no lorry" if n["says"] == "no" else "over a standard lorry bed" if "over a standard lorry bed" in text
                          else "a lorry load to arrange" if n["says"] == "costs" else "how it travels cannot be said")
-    return [{"id": CHECK, "asks": ASKS, "book": bk.name if fig is not None else None, "modules": counts, "more": more}], notes, {}
+    head = {"id": CHECK, "asks": ASKS, "book": bk.name if fig is not None else None, "modules": counts, "more": more}
+    if unknown_figures(bk):  # named only where some are unknown, so a whole book's answer is as it was
+        head["unknown_figures"] = unknown_figures(bk)
+    return [head], notes, {}
 
 
 if __name__ == "__main__":

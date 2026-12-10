@@ -263,7 +263,7 @@ def test_the_commands_say_what_they_did_in_words():
         assert code == 1 and "P.3 cannot be removed while things hang on it: it is in module P" in said and "Traceback" not in said, said
         code, said = run("remove", str(working), "P.3", "--with")
         assert code == 0 and said.startswith("Took away P.3, Q.3, T.3, with their feet (P.3.start.foot, Q.3.start.foot, T.3.start.foot)."), said
-        assert ("went: P.1, P.3 (Where do the timbers meet" in said or " more: python -m bower.table said " in said) and said.rstrip().endswith("to take.") and "could" not in said, said  # only what changed, a line a note (past eight, counted)
+        assert ("went: P.1, P.3 (Where do the timbers meet" in said or " more: python -m bower.table said " in said) and "Now: " in said and "could" not in said, said  # only what changed, a line a note (past eight, counted)
         code, said = run("site", str(working), "--latitude=52.2", "--north=12")
         assert code == 0 and said.startswith("Said where it stands: latitude_deg 52.2, north_deg 12.0.") and table.read(working).site["north_deg"] == 12.0, said
         code, said = run("draw", str(working), "P.3", "--like=P.1")
@@ -448,7 +448,7 @@ def test_an_offered_move_is_taken_by_its_number_or_its_command():
         assert offered.startswith("MT.") and all(line in offered for line in note["about"] if line in {m.id for m in table.read(working).lines}), (offered, note["about"])
         assert table.take(working, joined["n"]) == [offered] and [(m["id"], m["what"]) for m in table.read(working).meetings] == [(offered, "lap")]
         assert table.journal(working)[-1]["did"] == "join"
-        _refused(lambda: table.take(working, joined["n"]), "the folder has changed since the look whose numbers these are", "look again")  # the notes are now stale
+        assert N.fresh(working) and not N.read(working).get("unnumbered") and all(o["command"] != joined["command"] for o in N.read(working)["offers"])  # the take leaves its notes numbered afresh, and what it made is offered no more
         table.back(working)
         assert _files(working) == before
         command = joined["command"]
@@ -500,7 +500,7 @@ def test_a_move_says_only_what_changed_and_all_says_everything():
         working = _started(tmp)
         _cli("look", working, "--wait=all")  # the voices answer, as they will after the move
         code, quiet = _cli("phase", working, "PH.1", "2030", "first")
-        assert code == 0 and quiet.splitlines()[0] == "Added the phase PH.1 (first, year 2030)." and quiet.rstrip().endswith("numbered, to take.") and len(quiet.splitlines()) < 12, quiet
+        assert code == 0 and quiet.splitlines()[0] == "Added the phase PH.1 (first, year 2030)." and "\nNow: " in quiet and len(quiet.splitlines()) < 20, quiet
         code, loud = _cli("back", working, "--all")
         assert code == 0 and loud.startswith("Took back the last change: added the phase PH.1") and "[costs]" in loud and len(loud.splitlines()) > 12, loud
         before, after = {"checks": [{"id": "c", "asks": "Is it?", "lines": {"fine": 1}}], "notes": [N.note("c", ["X"], "fine", "fine as it is")]}, None
@@ -544,7 +544,7 @@ def test_several_offers_are_taken_from_one_look_as_one_change_and_one_back():
         found = table.look(working, a_book(), registry={})
         made = table.take_offers(working, check="timber.meet")
         assert [n for n, _ in made] == joins
-        _refused(lambda: table.take_offers(working, check="timber.meet"), "the folder has changed")
+        _refused(lambda: table.take_offers(working, check="timber.meet"), "no move is offered by timber.meet")  # the take left its notes numbered afresh: what it made is offered no more
 
 
 def test_parts_says_what_is_there_and_a_face_is_taken_by_its_word():
@@ -1002,7 +1002,7 @@ def _kept_take(working, offers, book):
     raise AssertionError("no offer here is kept by take")
 
 
-def pending_a_take_leaves_the_notes_numbered_for_the_next_take_or_accept_with_no_look_between():
+def test_a_take_leaves_the_notes_numbered_for_the_next_take_or_accept_with_no_look_between():
     with tempfile.TemporaryDirectory() as tmp:
         working = _posts(tmp)
         table.look(working, a_book(), registry={})
@@ -1034,7 +1034,7 @@ def pending_a_take_leaves_the_notes_numbered_for_the_next_take_or_accept_with_no
         assert next(n for n in N.read(working)["notes"] if table.note_key(n) == table.note_key(cost)).get("accept_n"), "open again, and numbered again at once"
 
 
-def pending_a_take_at_the_command_line_ends_on_what_is_now_yours_by_number():
+def test_a_take_at_the_command_line_ends_on_what_is_now_yours_by_number():
     import re
 
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:  # the voices a move asks apart may still be writing when the test ends

@@ -636,6 +636,15 @@ process that judges stops as soon as the folder has moved on, works on scratch c
 without the folder's lock, and runs at low priority. `look --wait=all` judges first;
 `look --no-judging` starts none.
 
+**Every answer leaves the folder ready for the next move.** After a take, any move, a
+`back`, an `accept` or an `unaccept`, the notes kept in the folder carry their offer
+numbers and their cost numbers at once, with no check run again for it, and the answer ends
+on what is now the designer's: "Now: Yours: 14 (9 with a move, 5 with none). ...", up to six
+offers with their numbers, the `take` line, and "Costs to accept are numbered 1 to 31". So
+the next command is typed from the answer before it, with no look between; an accept keeps
+the other costs' numbers; and a number already printed keeps its move when a voice answers
+late. A try opens no lock, since it works on scratch copies of its own.
+
 **Saying yes to a cost.** A note that says "costs" is the designer's to accept or to
 design away, and until one or the other the list of what is open cannot empty. `look
 --stops` lists them under their own heading with a number each; `accept <folder> <n> [<n>

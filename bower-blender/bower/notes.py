@@ -146,16 +146,16 @@ def checks_out_of_shape(checks) -> str:
     return ""
 
 
-def record(folder, checks: list, notes: list, paint: dict, took_s: float, voices: dict | None = None, **yearly) -> dict:
-    """notes.json for these answers about the folder as it stands. `yearly` is any of YEARLY."""
+def record(folder, checks: list, notes: list, paint: dict, took_s: float, voices: dict | None = None, *, of: str | None = None, record_of=False, **yearly) -> dict:
+    """notes.json for these answers about the folder as it stands. `yearly` is any of YEARLY. `of` and `record_of`, where given, are the states already read (the folder is not read again for them)."""
     wrong = checks_out_of_shape(checks)
     if wrong:
         raise ValueError(wrong)
     order = {word: n for n, word in enumerate(PRESSING)}
     out = {
         "schema": SCHEMA,
-        "of": state(folder),
-        "record_of": record_state(folder),
+        "of": state(folder) if of is None else of,
+        "record_of": record_state(folder) if record_of is False else record_of,
         "took_s": round(took_s, 3),
         "checks": checks,
         "notes": sorted(({**n, "guess": rests_on_a_guess(n)} for n in notes), key=lambda n: (order[n["says"]], n["check"], n["about"])),

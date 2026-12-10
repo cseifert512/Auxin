@@ -264,6 +264,37 @@ def test_a_first_pass_without_cures_does_not_split_and_says_so_and_the_cures_giv
     assert json.dumps(travel.check(s, a_book(**small)), sort_keys=True) == json.dumps(whole, sort_keys=True)
 
 
+def test_the_book_is_read_from_the_folder_its_variable_names_and_with_none_every_figure_is_unknown_and_named(tmp_path):
+    import os
+
+    s = Structure("post", [straight("P", (0.0, 0.0, 0.0), (0.0, 0.0, 6.0), (1.0, 0.0, 0.0))])
+    was = os.environ.get(travel.BOOK_VARIABLE)
+    try:
+        empty = tmp_path / "empty"
+        empty.mkdir()
+        os.environ[travel.BOOK_VARIABLE] = str(empty)
+        assert travel.book_path() == empty / "travel.json" and travel.book() is None  # the building's own book is never read past the variable
+        checks, (note,), _ = travel.check(s, travel.book())
+        assert checks[0]["unknown_figures"] == list(travel.FIGURES) and note["says"] == "unknown"
+        assert "travel.json in the folder BOWER_TRAVEL_BOOK_DIR names" in said(note) and all(f in said(note) for f in travel.FIGURES)
+        assert str(tmp_path) not in said(note)  # no absolute path in what a designer reads
+        mine = tmp_path / "mine"
+        mine.mkdir()
+        figures = {f: {"value": v, "unit": "a test's", "status": "guess", "source": MADE_UP, "read": False} for f, v in FIGURES.items() if f != "timber.density_kg_m3"}
+        (mine / "travel.json").write_text(json.dumps({"schema": books.SCHEMA, "name": "a test's partial travel", "figures": figures}), encoding="utf-8")
+        os.environ[travel.BOOK_VARIABLE] = str(mine)
+        bk = travel.book()
+        assert bk is not None and bk.name == "a test's partial travel"
+        checks, (note,), _ = travel.check(s, bk)
+        assert checks[0]["unknown_figures"] == ["timber.density_kg_m3"] and note["says"] == "unknown" and "kg" not in note["figures"]["whole"]  # no default density
+        assert "gives no figure for the timber's density (timber.density_kg_m3)" in said(note)
+    finally:
+        if was is None:
+            os.environ.pop(travel.BOOK_VARIABLE, None)
+        else:
+            os.environ[travel.BOOK_VARIABLE] = was
+
+
 if __name__ == "__main__":
     import inspect
     import tempfile
