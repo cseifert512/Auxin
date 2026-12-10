@@ -1183,6 +1183,19 @@ any foot it has none for. A `hold-down` want reads the worst of own weight and t
 and says which case and direction it came from: held only if the sheet bound holds it,
 not held if the bare bound breaks it, unknown between, with both ends.
 
+**Someone hangs from it, or leans on it.** (`standing.people`, in `--part=is`) A Bower
+stands where people are. One person's weight is hung, at one place at a time, about
+every half metre along every timber within reach of the ground; and a sideways push is
+put at each place between hip and shoulder height, in the worse level direction. The
+weight, the push and the reach are the book's (`people.weight_kn`, `people.push_kn`,
+`people.reach_m`; local guesses of 1 kN, 0.5 kN and 2.3 m, each with its status). It says
+the worst of each: which piece, where, how far it moves and what share of its strength,
+with every joint stiff and with the joints as pins, and offers what was tried, best
+first: a tie, a section, a joint. On a trial screen a branch hung from at its tip was
+bent to 47% at best, and a tie to the wall took that to 1%. It is a sieve: anything that
+can be climbed brings the rest within reach, a cable pulled on is not here, nor a crowd,
+nor swinging; an engineer sets the real loads.
+
 **A tie to a neighbour.** A screen before a wall, and any Bower that is a facade on a
 building, stands by what it is held to. `tie <folder> <id> <line>@<m> --to=<block>` holds a
 timber at a station to a block, as a pin unless stated stiff, at the nearest point of the

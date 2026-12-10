@@ -211,6 +211,26 @@ def model(folder, phase_id: str | None = None, bound: str = "timber", plants=Non
                                "at_nodes": [{"node": f"N{i + 1}", "n": _vec(f, 4)} for i, f in frame.forces.items()],
                                "wind": {"pressure_pa": pressure, "from": w["from"], "blowing": _vec(w["toward"]), "area_m2": _r(w[f"{kind}_m2"], 4), "how": S.WIND_HOW[kind], "from_book": cite(S.WIND_FIGURE)}}
 
+    # the worst person hung from it and the worst leaning on it, as standing.people finds them at best, put at the nearest node of this model on that timber
+    people_cases = {}
+    if s.lines:
+        pw = S.people_worst(here, found_here, book)
+        best = pw["bounds"].get("best") or pw["bounds"].get("stated")
+        for pk in S.PEOPLE_KINDS:
+            c = None if not best or best["falls"] else best.get(pk)
+            if not c:
+                continue
+            mine = [i for i, ln in enumerate(frame.node_line) if ln == c["line"]]
+            i = min(mine, key=lambda j: abs(frame.node_at[j] - c["at_m"]))
+            name = f"own weight and one person {S.PEOPLE_KIND_WORDS[pk]} {c['line']} at {c['at_m']:.2f} m"
+            at_nodes = {j: np.asarray(f, float) for j, f in frame.forces.items()}
+            at_nodes[i] = at_nodes.get(i, np.zeros(3)) + np.asarray(c["force_n"], float)
+            loads[name] = {"per_m_of_chord": [{"member": f"M{b + 1}", "n_per_m": _vec(q, 4)} for b, q in enumerate(q_rows)],
+                           "at_nodes": [{"node": f"N{j + 1}", "n": _vec(f, 4)} for j, f in at_nodes.items()],
+                           "person": {"kind": pk, "line": c["line"], "at_m": c["at_m"], "node": f"N{i + 1}", "node_at_m": _r(frame.node_at[i], 3), "force_n": _vec(c["force_n"], 3),
+                                      "why": f"the worst of every station tried by standing.people, every joint stiff and every foot held fully"}}
+            people_cases[name] = (i, c["force_n"])
+
     # the sieve's own answer for this case
     kind = solved_by["stiff", "fixed"]
     ours = {"words": "the standing sieve's answer: a rough sieve, not an engineer's check", "case": S.CASE_WORDS["stiff", "fixed"], "stands": kind.stands}
@@ -251,6 +271,19 @@ def model(folder, phase_id: str | None = None, bound: str = "timber", plants=Non
                                  feet={f"N{i + 1}": _vec(rows[c], 3) for i, rows in held_by.items() if c in rows})
                 ours["wind"][name] = entry
             ours["wind_leaves_out"] = S.WIND_WORDS
+    if kind.stands and people_cases:  # each person case solved on this model, every joint stiff and every foot held fully
+        ours["people"] = {}
+        for name, (i, force) in people_cases.items():
+            pf = S.Frame(**{f: getattr(frame, f) for f in frame.__dataclass_fields__})
+            pf.forces = dict(frame.forces)
+            pf.forces[i] = tuple(float(a) + float(b) for a, b in zip(pf.forces.get(i, (0.0, 0.0, 0.0)), force))
+            ps = S.solve(pf, mat, True, S.held_feet(pf, "fixed"), S.assemble(pf, mat))
+            entry = {"stands": bool(ps.stands)}
+            if ps.stands:
+                mv = np.linalg.norm(ps.shifts[:, :3], axis=1)
+                kk = int(np.argmax(mv))
+                entry.update(greatest_movement_m=_r(mv[kk], 9), at_node=f"N{kk + 1}", on=frame.node_line[kk], at_m=_r(frame.node_at[kk], 3))
+            ours["people"][name] = entry
     ours["other_cases"] = [{"case": c["words"], "stands": c["stands"], **({} if c["stands"] else {"mechanism": c["how"], "moving_lines": c["falls_lines"]})} for c in cases if (c["joints"], c["feet"]) != ("stiff", "fixed")]
 
     assumed_count = sum(1 for j in joins if j["states"] == "assumed")
@@ -282,7 +315,8 @@ def model(folder, phase_id: str | None = None, bound: str = "timber", plants=Non
     if S.cable_words(s):
         assumed.append(S.cable_words(s))
     assumed += [
-        ("No wind, snow, people or anything hung on it." if pressure is None else f"Wind as a steady pressure of {pressure:g} Pa from each of eight directions, bare and as a sheet (the load cases named so); no gusts or dynamics, no snow, people or anything hung on it.")
+        ("No wind or snow." if pressure is None else f"Wind as a steady pressure of {pressure:g} Pa from each of eight directions, bare and as a sheet (the load cases named so); no gusts or dynamics, no snow.")
+        + (f" People: the worst one person hung from it and the worst one leaning on it, of every station standing.people tries (the load cases named so), each one person, still: no crowd, no swinging, and nothing climbed" if people_cases else " No people.")
         + (" The only other sideways load is a share of its own weight pushed each of four ways in turn: an allowance for a frame not built plumb." if push else ("" if pressure is not None else " No sideways load at all.")),
         "No buckling or other instability: the analysis is linear and first order.",
         "The natural frequency is from masses lumped at the nodes, half of each piece's mass at each end.",

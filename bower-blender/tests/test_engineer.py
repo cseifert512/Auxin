@@ -196,6 +196,21 @@ def test_a_tie_is_a_support_named():
     print(f"    a post tied to a wall: {theirs * 1000:.4f} mm rebuilt, {ours * 1000:.4f} mm the sieve's")
 
 
+
+def test_the_worst_people_cases_rebuilt():
+    with tempfile.TemporaryDirectory() as tmp:
+        m = engineer.model(_pair(Path(tmp)))
+    names = [k for k in m["loads"] if "one person" in k]
+    assert len(names) == 2 and any("hung from" in k for k in names) and any("leaned on" in k for k in names), names
+    for name in names:
+        case = m["loads"][name]
+        assert case["person"]["node"] and case["person"]["why"].startswith("the worst of every station")
+        theirs, ours = rebuild(m, name), m["ours"]["people"][name]["greatest_movement_m"]
+        assert abs(theirs / ours - 1) < 0.01, (name, theirs, ours)
+        print(f"    two posts bolted at the top, {name}: {theirs * 1000:.3f} mm rebuilt, {ours * 1000:.3f} mm the sieve's")
+    assert any("People: the worst one person" in a for a in m["assumed"])
+
+
 if __name__ == "__main__":
     tests = [fn for name, fn in sorted(globals().items()) if name.startswith("test_")]
     for fn in tests:

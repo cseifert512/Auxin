@@ -45,6 +45,8 @@ def a_book(folder, wind: float | None = 600.0) -> Path:
         "timber.density_kg_per_m3": figure(420), "timber.fm_k_n_per_m2": figure(24e6), "timber.km": figure(0.7), "gravity_m_per_s2": figure(9.81), "push.share": figure(0.005), "sensor.share": figure(0.2, "guess")}}
     if wind is not None:
         record["figures"]["wind.pressure_pa"] = figure(wind, "guess")
+    for key, value in (("people.weight_kn", 1.0), ("people.reach_m", 2.3), ("people.push_kn", 0.5)):
+        record["figures"][key] = figure(value, "guess")
     path = Path(folder) / "standing.json"
     path.write_text(json.dumps(record), encoding="utf-8")
     return path
@@ -70,10 +72,11 @@ JOINS_WORK = {"assembled": 1,       # the same stiffness matrix
               "solved": 2500,       # 2171 today: one back-substitution per column of each update, the bulk of the time
               "modes": 0,           # the hum an offered join would change is found by Rayleigh's method from the shape already solved: no modes
               "largest": 5391}      # the grove's unknowns with the joins left loose
-IS_WORK = {"assembled": 10,         # 9 today: timber alone, the two living bounds, the wind's frame, the frame its join offers are tried on,
-                                    # and four sections tried (the piece bent most, and every piece past its strength, each deeper and wider)
-           "factorised": 105,       # 91 today: the timber check above, the living bounds' cases, the feet and forces, the wind's two cases and its offers tried
-           "solved": 435,           # 379 today: the wind solves eight directions twice over (bare and as a sheet) on each factorisation
+IS_WORK = {"assembled": 18,         # 16 today: timber alone, the two living bounds, the wind's frame, the frame its join offers are tried on,
+                                    # four sections tried against the wind (the piece bent most, and every piece past its strength, each deeper and wider);
+                                    # and the people's frame, two sections and four joins tried against the worst person
+           "factorised": 115,       # 99 today: the timber check above, the living bounds' cases, the feet and forces, the wind's two cases and its offers tried, the people's two bounds and offers
+           "solved": 960,           # 845 today: the wind solves eight directions twice over (bare and as a sheet) on each factorisation; the people 216 stations in each bound, on one factorisation each
            "modes": 4,              # 4 today: one hum each for the timber and the living bounds, and the tightest
            "largest": 7335}         # the grove with a stem on every blade
 WOULD_WORK = {"assembled": 8,       # 7 today: the living bounds, the spare timber's lower and upper, and each tried bond
@@ -1271,7 +1274,7 @@ def test_the_two_parts_give_the_whole():
     assert len({whole["made_by"], is_["made_by"], would["made_by"]}) == 3
     key = lambda n: json.dumps(n, sort_keys=True)
     assert sorted(map(key, whole["notes"])) == sorted(map(key, is_["notes"] + would["notes"]))
-    assert {c["id"] for c in is_["checks"]} == {standing.CHECK, standing.LOST, standing.WIND, standing.LIVING, standing.FEET, standing.FORCES}
+    assert {c["id"] for c in is_["checks"]} == {standing.CHECK, standing.LOST, standing.WIND, standing.PEOPLE, standing.LIVING, standing.FEET, standing.FORCES}
     assert {c["id"] for c in would["checks"]} <= {standing.JOINS, standing.SENSORS, standing.SPARE, standing.BONDS} and standing.SPARE in {c["id"] for c in would["checks"]}
     assert would["paint"] == {} and is_["paint"] == whole["paint"]
 
@@ -1568,6 +1571,12 @@ def test_every_note_says_who_it_waits_on():
             got = standing.answer(folder, part=part)
             assert got["notes"] and all("waits_on" in n and n["waits_on"] in ("engineer", "designer", None) for n in got["notes"]), [(n["check"], n.get("waits_on")) for n in got["notes"]]
             assert all(n["waits_on"] is None for n in got["notes"] if n["says"] == "fine")
+            for n in got["notes"]:  # every open note says its kind of trouble in at most eight plain words, no figures
+                if n["says"] in ("no", "costs", "unknown"):
+                    assert n["short"] and len(n["short"].split()) <= 8 and not any(ch.isdigit() for ch in n["short"]), n
+    shorts = {standing.short_of(n) for n in standing.wind(_post_by_a_wall([{"id": "T1", "line": "P", "at_m": 2.4, "to": "wall"}]), [], BOOK)[1] if n["says"] != "fine"}
+    assert "may fix to the neighbour: the site's to say" in shorts, shorts
+    assert standing.short_of(standing.people(structure.Structure("thin", [upright("P", 0.0, 0.0, 3.0, width=0.03, depth=0.03)], feet=[foot("P", 0.0)]), [], BOOK)[1][0]) == "one person may break it"
 
 
 def test_nothing_left_to_offer_is_not_unknown():
@@ -1635,6 +1644,46 @@ def test_a_post_tied_to_a_wall():
         structure.write(s, Path(d) / "post", replace=True, sound=False)
         got = standing.answer(Path(d) / "post", part="is")
         assert [n_["waits_on"] for n_ in got["notes"] if n_["about"] == ["T1"]] == ["site"], [(n_["check"], n_["about"], n_.get("waits_on")) for n_ in got["notes"]]
+
+
+
+def test_someone_leans_on_a_post():
+    # one post 3 m tall, 80 by 100 mm, on a foot: leaned on at 1.0 m (the station in the 0.8 to 1.4 m band), the worst way across its thin side; a cantilever, so the closed form holds
+    s = structure.Structure("post", [upright("P", 0.0, 0.0, 3.0, width=0.08, depth=0.1)], feet=[foot("P", 0.0)])
+    took, work, (checks, notes) = _counted(lambda: standing.people(s, [], BOOK, "post"))
+    n = notes[0]
+    assert checks[0]["id"] == standing.PEOPLE and checks[0]["asks"] == standing.ASKS_PEOPLE and any("no crowd" in m for m in checks[0]["more"])
+    best = n["figures"]["bounds"]["best"]
+    lean = best["leaned"]
+    moment = 0.5e3 * 1.0
+    assert lean["line"] == "P" and lean["up_m"] == 1.0 and lean["bent_line"] == "P" and lean["bent_at_m"] == 0.0, lean
+    assert abs(lean["share"] / (moment / (0.1 * 0.08 ** 2 / 6) / 24e6) - 1) < 0.02, lean["share"]
+    assert best["hung"]["share"] < 0.01  # hung straight down an upright post: it hardly bends
+    assert n["figures"]["bounds"]["worst"] == {"falls": True}  # on a pin it falls under its own weight
+    assert n["says"] == "unknown" and n["waits_on"] == "engineer" and "the bounds straddle it" in n["text"] and "no swinging" in n["text"], n["text"]
+    assert abs(n["figures"]["feet"]["P.foot"]["turned_knm"] - 0.5) < 0.01 and n["figures"]["feet"]["P.foot"]["pulled_up_kn"] == 0.0, n["figures"]["feet"]
+    (move,) = [m for m in n["moves"] if m["do"] == "reshape"]
+    assert move["would"]["share_after"] < move["would"]["share_before"] and move["would"]["against"].startswith("one person leaned on P") and " -> " in move["words"].split(". ")[0]
+    # the work: one frame for every station, and one for each section tried; at best and at worst one factorisation each, all the people its right-hand sides; one for each section
+    assert work == {"assembled": 3, "factorised": 4, "solved": work["solved"], "modes": 0, "largest": work["largest"]}, work
+    assert work["solved"] == 2 * (len(standing.people_stations(s, BOOK)) + 2) + 2 * 3  # in each bound its weight, every person and the probe, solved together; each section, its weight, one person and the probe
+    print(f"    {n['text'].split('Someone leaning on it: ')[1].split(';')[0]}")
+
+
+def test_a_thin_post_does_not_hold_someone_leaning():
+    s = structure.Structure("thin", [upright("P", 0.0, 0.0, 3.0, width=0.03, depth=0.03)], feet=[foot("P", 0.0)])
+    n = standing.people(s, [], BOOK, "thin")[1][0]
+    assert n["says"] == "no" and n["waits_on"] == "designer" and n["moves"] and n["text"].startswith("Even at best"), n["text"]
+    high = structure.Structure("high", [bar("B", (0, 0, 4), (2, 0, 4))])  # out of reach and above the band: no one is asked
+    m = standing.people(high, [], BOOK)[1][0]
+    assert m["says"] == "fine" and m["measure"] and m["waits_on"] is None and m["figures"]["stations"] == 0
+
+
+def test_a_person_and_a_tie():
+    s = _post_by_a_wall([{"id": "T1", "line": "P", "at_m": 2.4, "to": "wall", "holds": "pin"}])
+    n = standing.people(s, [], BOOK, "post")[1][0]
+    assert set(n["figures"]["ties"]["T1"]) == {"pulled_kn", "pushed_kn", "sheared_kn"} and n["figures"]["ties"]["T1"]["pushed_kn"] > 0, n["figures"]["ties"]
+    assert "And a tie at most: T1" in n["text"]
 
 
 if __name__ == "__main__":
