@@ -127,7 +127,8 @@ def details_book() -> dict | None:
 def travel_book() -> Book | None:
     from . import travel
 
-    return travel.book()
+    folder = os.environ.get("BOWER_TRAVEL_BOOK_DIR")  # as the table reads it
+    return travel.book(Path(folder) / "travel.json" if folder else None)
 
 
 # --- one line in its own frame ------------------------------------------------------------
@@ -869,6 +870,42 @@ def _lap_normal(s: Structure, meeting: dict, line_id: str):
     return n
 
 
+MADE_WHY = {
+    "stated": "as stated",
+    "shop": "not stated, so taken as the travel check takes it: in the shop, as it joins two timbers of one travel piece",
+    "site": "not stated, so taken as the travel check takes it: on site, as it joins two pieces that travel apart",
+}
+
+
+def made_all(s: Structure) -> dict:
+    """Where each meeting is made, by its id: the one answer every reader in the maker's files asks (made_where for one). Each {"made": "shop" or "site", "stated": bool,
+    "why": words}. As the meeting states (`made`); where it does not say, as the travel check takes it: within one travel piece (travel.units), in the shop; between two, on site."""
+    from . import travel as T
+
+    units, _ = T.units(s)
+    unit_of = {lid: k for k, u in enumerate(units) for lid in u["lines"]}
+    out = {}
+    for m in s.meetings:
+        if isinstance(m, dict):
+            out[m.get("id")] = made_where(s, m, unit_of)
+    return out
+
+
+def made_where(s: Structure, meeting: dict, unit_of: dict | None = None) -> dict:
+    """Where one meeting is made: {"made": "shop" or "site", "stated": bool, "why": words}. `unit_of` (line id -> travel piece) where the caller has it, else worked out."""
+    from . import travel as T
+
+    stated = meeting.get("made")
+    if stated in T.MADE:
+        return {"made": stated, "stated": True, "why": MADE_WHY["stated"]}
+    if unit_of is None:
+        units, _ = T.units(s)
+        unit_of = {lid: k for k, u in enumerate(units) for lid in u["lines"]}
+    ends = [j.get("line") for j in meeting.get("joins") or [] if isinstance(j, dict)]
+    one = len(ends) == 2 and ends[0] in unit_of and unit_of.get(ends[0]) == unit_of.get(ends[1])
+    return {"made": "shop" if one else "site", "stated": False, "why": MADE_WHY["shop" if one else "site"]}
+
+
 def lap_way(s: Structure, meeting: dict) -> dict | None:
     """The way a stated lap's two timbers come together, as its notches are cut: `way` (site, pointing out of the first named timber's notch, so the second comes in
     along -way and the first, coming to a standing second, along +way), `first` and `second`, the `fit`, and how far off square. A notch cut to the curve is cut for the
@@ -1412,7 +1449,7 @@ def clashes(lid: str, length: float, feats: list, details: dict | None) -> list:
     def say(a, b_words, gap, need, b_for=None, end=False, b_at=None, short=None):
         move = _mm_up(need - gap)  # rounded up: the figure said, moved by, clears
         away = (1.0 if a["at_m"] < length / 2.0 else -1.0) if end else (1.0 if b_at is None or a["at_m"] >= b_at else -1.0)
-        out.append({"for": a["for"], "with": b_for, "says": "no", "clash": True, "move_mm": round(move * 1000.0, 0), "piece": lid, "at_m": a["at_m"], "away": away,
+        out.append({"for": a["for"], "with": b_for, "says": "no", "clash": True, "move_mm": round(move * 1000.0, 0), "piece": lid, "at_m": a["at_m"], "away": away, **({"threaded": True} if a.get("threaded") else {}),
                     "short": short or (SHORT["end"] if end else SHORT["inside"] if gap < 0 else SHORT["near_notch"]),
                     "text": f"{lid}: {name(a)} " + (f"is inside {b_words}" if gap < 0 else f"is {gap * 1000.0:.0f} mm from {b_words}") + f", where {need * 1000.0:.0f} mm is asked ({keeps[id(a)]['why']}): "
                     + (f"move it {move * 1000.0:.0f} mm in from the end" if end else f"move one {move * 1000.0:.0f} mm along {lid}")})
@@ -1715,6 +1752,123 @@ def _hardware_words(what: str, entry: dict) -> str:
     return f"{what} {entry['id']} ({entry.get('status')}, from {entry.get('source')})"
 
 
+SHORT.update({"thread_miss": "a cable stated through a timber it misses", "thread_hole": "a threaded cable's hole not sized", "thread_edge": "a threaded cable's hole too near a side"})
+THREAD_STEP_M = 0.01  # a threaded cable's crossing of its timber is first looked for at stations this far apart, then found to a tenth of a millimetre
+
+
+def threaded_hole(s: Structure, cable: dict, line, origin, rot, details: dict | None) -> tuple[dict | None, list]:
+    """The hole a span stated `through` this timber needs (structure.json: the span's "through"): where the cable's straight line between its two ends passes through the
+    piece. Gives (the feature, faults). The feature (kind "hole", through "a cable threaded through", threaded True): where along the piece, the centre where the cable
+    crosses, the entry and exit points and faces, the axis in the piece's own frame, how far off the centre line, the length through the wood, and the diameter where the
+    book of details gives one: on the cable's fixing, `thread_hole_mm`, or `thread_clearance_mm` added to the cable's diameter. Never a made-up diameter: where the book
+    gives none, an unknown that waits on the maker. Where the line does not pass through the timber at all, no feature and a no saying by how much it misses."""
+    try:
+        run = structure.cable_points(s, cable, 1.0)
+    except StructureError:
+        return None, []  # a cable that does not hold together: the structure's own check says so
+    a, b = np.asarray(run[0], dtype=float), np.asarray(run[-1], dtype=float)
+    span = float(np.linalg.norm(b - a))
+    if span < 1e-6:
+        return None, []
+    d = (b - a) / span
+    filed = structure.as_filed(line)
+    lid, length = line.id, filed.path.length
+    hw, hd = line.width / 2.0, line.depth / 2.0
+
+    grid = [length * k / max(2, int(math.ceil(length / THREAD_STEP_M))) for k in range(max(2, int(math.ceil(length / THREAD_STEP_M))) + 1)]
+    sts = [filed.path.station_at(x) for x in grid]
+    pts = np.asarray([st.point for st in sts], dtype=float)
+    tans = np.asarray([st.tangent for st in sts], dtype=float)
+
+    def local(p):
+        """How far a point is out of the timber (m; at most 0 inside it), the station nearest it, and its place in that station's section."""
+        k = int(np.argmin(((pts - p) ** 2).sum(axis=1)))
+        x = grid[k] + float(np.dot(p - pts[k], tans[k]))
+        for _ in range(2):
+            st = filed.path.station_at(min(max(x, 0.0), length))
+            x = min(max(x, 0.0), length) + float(np.dot(p - np.asarray(st.point), np.asarray(st.tangent)))
+        x = min(max(x, 0.0), length)
+        st = filed.path.station_at(x)
+        q = p - np.asarray(st.point)
+        along, x_, y_ = (float(np.dot(q, v)) for v in (st.tangent, st.width_axis, st.depth_axis))
+        return max(abs(x_) - hw, abs(y_) - hd, abs(along) - 1e-6), x, x_, y_, st
+
+    step = 0.005
+    us = np.linspace(0.0, span, max(3, int(math.ceil(span / step)) + 1))
+    vals = [local(a + u * d)[0] for u in us]
+    k = int(np.argmin(vals))
+    lo, hi = float(us[max(0, k - 1)]), float(us[min(len(us) - 1, k + 1)])
+    for _ in range(40):  # golden section on how far out of the timber, about the best point along the cable
+        m1, m2 = lo + (hi - lo) * 0.382, lo + (hi - lo) * 0.618
+        if local(a + m1 * d)[0] <= local(a + m2 * d)[0]:
+            hi = m2
+        else:
+            lo = m1
+    u0 = (lo + hi) / 2.0
+    out_m, where, _, _, _ = local(a + u0 * d)
+    cid = cable.get("id")
+    if out_m > 0.0:
+        return None, [{"for": cid, "with": lid, "piece": lid, "at_m": round(where, 4), "says": "no", "short": SHORT["thread_miss"], "threaded": True, "miss_mm": round(out_m * 1000.0, 1),
+                       "text": f"{cid} is stated to pass through {lid} (a hole drilled in it), but its straight line between its ends misses it by {math.ceil(out_m * 1000.0 - 1e-6):.0f} mm, "
+                               f"nearest {where:.2f} m along {lid}: no hole is given there."}]
+
+    def edge(sign: float) -> float:
+        """Where along the cable it comes out of the timber, from the point inside toward one end."""
+        inside, outside = u0, (span if sign > 0 else 0.0)
+        for kk in (range(k + 1, len(us)) if sign > 0 else range(k - 1, -1, -1)):
+            if vals[kk] > 0.0:
+                outside = float(us[kk])
+                break
+        for _ in range(50):
+            mid = (inside + outside) / 2.0
+            inside, outside = (mid, outside) if local(a + mid * d)[0] <= 0.0 else (inside, mid)
+        return (inside + outside) / 2.0
+
+    entry, exit_ = a + edge(-1.0) * d, a + edge(1.0) * d
+    p = (entry + exit_) / 2.0
+    _, where, x_, y_, st = local(p)
+    w, dp = np.asarray(st.width_axis), np.asarray(st.depth_axis)
+    dw, dd = float(np.dot(d, w)), float(np.dot(d, dp))
+
+    def face_at(q):
+        _, _, qx, qy, _ = local(q)
+        return f"width{'+' if qx > 0 else '-'}" if abs(qx) - hw >= abs(qy) - hd else f"depth{'+' if qy > 0 else '-'}"
+
+    entry_face, exit_face = face_at(entry), face_at(exit_)
+    face_n = (w if entry_face.startswith("width") else dp) * (1.0 if entry_face.endswith("+") else -1.0)
+    square = math.degrees(math.acos(max(-1.0, min(1.0, float(np.dot(-d, face_n))))))
+    through_m = float(np.linalg.norm(exit_ - entry))
+    fixing = cable.get("fixing")
+    entry_ = ((details or {}).get("fixings") or {}).get(fixing) if fixing else None
+    dia = None
+    said = []
+    if entry_ is not None and isinstance(entry_.get("thread_hole_mm"), (int, float)):
+        dia, said = float(entry_["thread_hole_mm"]), [f"its diameter, fixing {fixing}'s thread_hole_mm"]
+    elif entry_ is not None and isinstance(entry_.get("thread_clearance_mm"), (int, float)) and isinstance(cable.get("diameter_mm"), (int, float)):
+        dia, said = float(cable["diameter_mm"]) + float(entry_["thread_clearance_mm"]), [f"its diameter, the cable's {cable['diameter_mm']:g} mm and fixing {fixing}'s thread_clearance_mm"]
+    f = {"kind": "hole", "for": cid, "at_m": round(where, 4), "through": "a cable threaded through", "threaded": True, "face": entry_face, "exit_face": exit_face,
+         "from_square_deg": round(square, 1), "centre_mm": _in_frame(origin, rot, p=p), "entry_mm": _in_frame(origin, rot, p=entry), "exit_mm": _in_frame(origin, rot, p=exit_),
+         "axis": _in_frame(origin, rot, v=d), "off_centre_mm": round(math.hypot(x_, y_) * 1000.0, 1), "length_mm": round(through_m * 1000.0, 1), "depth_mm": round(through_m * 1000.0, 1),
+         "fixing": fixing, "diameter_mm": dia, "goes_through": True,
+         "stated": ["where it is: where the cable's straight line between its ends passes through the piece", "the faces it enters and leaves by"] + said, "not_stated": []}
+    faults = []
+    if dia is None:
+        f["not_stated"].append("its diameter")
+        whence = (f"fixing {fixing} in the book of details gives no thread_hole_mm, nor a thread_clearance_mm to add to the cable's {cable.get('diameter_mm')} mm" if entry_ is not None else
+                  f"{cid} names no fixing in the book of details to read it from" if not fixing or details is None or fixing not in ((details or {}).get("fixings") or {}) else "")
+        faults.append({"for": cid, "with": lid, "piece": lid, "at_m": f["at_m"], "says": "unknown", "waits_on": "maker", "short": SHORT["thread_hole"], "threaded": True,
+                       "text": f"{lid}: the hole for {cid}, threaded through it {where:.2f} m along, has no diameter: {whence}. The maker names the hole a cable passes through."})
+    else:
+        k = _keeps(f, details)
+        cover = (hd - abs(y_)) if abs(dw) >= abs(dd) else (hw - abs(x_))  # wood beside the hole, across its way through the section
+        left = cover - dia / 2000.0
+        if k is not None and left < k["edge"] - 1e-6:
+            faults.append({"for": cid, "with": lid, "piece": lid, "at_m": f["at_m"], "says": "no", "short": SHORT["thread_edge"], "threaded": True,
+                           "text": f"{lid}: the hole for {cid}, threaded through it {where:.2f} m along, leaves {max(0.0, left) * 1000.0:.0f} mm of wood to the side, where {k['edge'] * 1000.0:.0f} mm is asked ({k['why']}): "
+                                   f"the cable passes {math.hypot(x_, y_) * 1000.0:.0f} mm off {lid}'s centre line."})
+    return f, faults
+
+
 def machine_features(s: Structure, line, origin=None, rot=None, details: dict | None = None) -> dict:
     """Everything to cut in or fix to one piece, each in the piece's own frame (bower.features/2): laps' notches, holes (with their diameter, depth and direction where the catalogue of hardware gives them), end cuts, its feet. What is not stated is said in `not_here`, never guessed; a fixing that does not fit is said in `faults`."""
     if origin is None:
@@ -1808,8 +1962,8 @@ def machine_features(s: Structure, line, origin=None, rot=None, details: dict | 
             elif holes["fits"] is None:
                 not_here.append(f"{st['id']}: the catalogue's bolt {bolt['id']} gives no least edge distance, so whether {st['count']} fit is not said")
         elif st["what"] not in ("lap",):
-            if st["what"] == "bound" and st.get("made") == "shop":
-                continue  # glued flank to flank in the shop: shop work, scheduled with its glued area, nothing to cut
+            if st["what"] == "bound" and made_where(s, st)["stated"] and made_where(s, st)["made"] == "shop":
+                continue  # glued flank to flank in the shop (a binding is glued only where the design says so: an unstated one is not taken as glued): shop work, scheduled with its glued area, nothing to cut
             not_here.append(f"{st['id']}: a {st['what']} joint with {other[0]}: what to cut for it is not stated")
     fixings = (details or {}).get("fixings", {})
 
@@ -1861,6 +2015,12 @@ def machine_features(s: Structure, line, origin=None, rot=None, details: dict | 
             for k_end, end in enumerate(cable.get("ends") or []):
                 if isinstance(end, dict) and end.get("line") == lid and isinstance(end.get("at_m"), (int, float)):
                     fixing_hole(cable, float(end["at_m"]), end.get("side"), "a span's end", _span_leaves(s, cable, k_end))
+            ends_on = {e.get("line") for e in cable.get("ends") or [] if isinstance(e, dict)}
+            if isinstance(cable.get("through"), list) and lid in cable["through"] and lid not in ends_on:  # threaded through this timber: a hole where it passes
+                hole, said = threaded_hole(s, cable, line, origin, rot, details)
+                if hole is not None:
+                    feats.append(hole)
+                faults += said
     for tie in ties_of(s):
         if tie.get("line") != lid:
             continue
@@ -1902,7 +2062,7 @@ def machine_features(s: Structure, line, origin=None, rot=None, details: dict | 
             not_here.append(f"{f['for']} at {f['at_m']:.2f} m: " + ", ".join(f["not_stated"]) + " not stated")
         if f["kind"] == "tie" and f["not_stated"]:
             not_here.append(f"{f['for']} at {f['at_m']:.2f} m: " + ", ".join(f["not_stated"]) + " not stated")
-        if f["kind"] == "hole" and f["through"] != "a bolt" and f["not_stated"]:
+        if f["kind"] == "hole" and f["through"] != "a bolt" and f["not_stated"] and not f.get("threaded"):  # a threaded hole's missing diameter is a fault of its own, waiting on the maker
             not_here.append(f"{f['for']} at {f['at_m']:.2f} m: " + ", ".join(f["not_stated"]) + " not stated")
     for end, cut in (("start", line.start_cut), ("end", line.end_cut)):
         if cut is None:
@@ -2149,7 +2309,10 @@ def shop_work(s: Structure) -> list:
     lines = {m.id: structure.as_filed(m) for m in s.lines}
     out = []
     for m in s.meetings:
-        if not isinstance(m, dict) or m.get("what") != "bound" or m.get("made") != "shop":
+        if not isinstance(m, dict) or m.get("what") != "bound":
+            continue
+        where = made_where(s, m)
+        if not (where["stated"] and where["made"] == "shop"):  # glued only where the design says so
             continue
         try:
             (a, at_a), (b, at_b) = ((e["line"], float(e["at_m"])) for e in m["joins"])

@@ -1907,7 +1907,7 @@ def _send(s: Structure, folder, details) -> tuple[list, list]:
     feats_of = {piece["id"]: ((piece.get("making") or {}).get("features") or {}).get("features") or [] for piece in made}
     by_cable = {}  # each cable's faults, its ends in the order met: {cable: {(line, at): [fault, ...]}}
     for piece, x in faults:
-        if x.get("clash") and x["for"] in cables:
+        if x.get("clash") and x["for"] in cables and not x.get("threaded"):  # a threaded cable's hole goes where the cable passes: not cured by moving an end along this piece
             by_cable.setdefault(x["for"], {}).setdefault((x["piece"], x["at_m"]), []).append(x)
     told = set()
     word_of = {v: k for k, v in P.SHORT.items()}
@@ -1916,7 +1916,7 @@ def _send(s: Structure, folder, details) -> tuple[list, list]:
         return word_of.get(x.get("short"), "fault")
 
     for piece, x in faults:
-        if x.get("clash") and x["for"] in cables:
+        if x.get("clash") and x["for"] in cables and not x.get("threaded"):
             cid = x["for"]
             if cid not in told:
                 told.add(cid)
@@ -1931,7 +1931,19 @@ def _send(s: Structure, folder, details) -> tuple[list, list]:
                               "command": _route_command(table, folder_word, r, x["stretch"], face=x["clear"], as_="channel", lengths=filed_len)})
             add(about, x["says"], x["text"], {}, moves, waits_on=x.get("waits_on", "designer"), short=x.get("short"), kind=kind_of(x))
             continue
-        if x.get("clash"):
+        if x.get("threaded") and x["for"] in cables:  # a hole for a cable threaded through a timber: it is where the cable passes
+            c = cables[x["for"]]
+            rest = [lid for lid in c.get("through") or [] if lid != x["piece"]]
+            if x.get("clash"):
+                moves.append({"do": "move", "words": (f"Move {x['with']} {x['move_mm']:.0f} mm along {x['piece']}, or s" if x.get("with") and x["with"] not in cables else "S")
+                              + f"pan {x['for']} so it passes {x['piece']} {x['move_mm']:.0f} mm " + ("further from its start" if x.get("away", 1.0) > 0 else "nearer its start") + ": the hole is drilled where the cable passes."})
+            elif kind_of(x) == "thread_hole":
+                moves.append({"do": "detail", "words": f"The maker names the hole: thread_hole_mm (or thread_clearance_mm, added to the cable's diameter) on fixing {c.get('fixing')} in the book of details."
+                              if c.get("fixing") else f"Name {x['for']}'s fixing, and the maker the hole it passes through (thread_hole_mm on that fixing in the book of details)."})
+            elif kind_of(x) in ("thread_miss", "thread_edge"):
+                moves.append({"do": "restring", "words": f"Move {x['for']}'s ends so its straight line passes through {x['piece']}" + (" nearer its centre line" if kind_of(x) == "thread_edge" else "")
+                              + f", or take {x['piece']} out of what it is threaded through.", **({"command": f"{table} restring {folder_word} {x['for']} --through={','.join(rest)}"} if rest and kind_of(x) == "thread_miss" else {})})
+        elif x.get("clash"):
             moves.append({"do": "move", "words": f"Move {x['for']}" + (f" or {x['with']}" if x.get("with") else "") + f" {x['move_mm']:.0f} mm along {x['piece']}."})
         elif x.get("would") is not None and x["for"] in meetings:
             m, w = meetings[x["for"]], x["would"]
@@ -1988,7 +2000,7 @@ def _send(s: Structure, folder, details) -> tuple[list, list]:
             elif m.get("with") not in (cat.get("bolts") or {}):
                 add([mid], "unknown", f"{mid}: the bolt {m.get('with')!r} is not in the book of details", short="a bolt the book does not hold", kind="bolt_unknown",
                     moves=[{"do": "join", "words": f"Name a bolt the book holds: --with={one_of['bolts']}"}])
-        elif m.get("what") not in ("lap", "bolted") and not (m.get("what") == "bound" and m.get("made") == "shop"):
+        elif m.get("what") not in ("lap", "bolted") and not (m.get("what") == "bound" and P.made_where(s, m)["stated"] and P.made_where(s, m)["made"] == "shop"):
             add([mid], "unknown", f"{mid}: a {m.get('what')} joint: what to cut for it is not stated", short="a joint with nothing stated to cut", kind="joint_unstated",
                 moves=[{"do": "join", "words": f"State it as a lap (--what=lap --cut=half) or bolted (--what=bolted --with={one_of['bolts']} --count=<n>)."}])
     for c in cables.values():

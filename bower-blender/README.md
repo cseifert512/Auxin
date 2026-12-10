@@ -692,9 +692,10 @@ swept along that way, and the model draws the notch from them (each body says wh
 is "notch (cut to the curve)" or "notch (straight slot)"), so what the 3D view shows is
 what would be cut. Known gaps: the play that remains is measured section by section and
 does not count the timber drifting along its own run as it slides, which matters most
-where the way in is far off square; and a timber with two laps has two ways in, which the
-assembly check does not yet read. A lap's notch is worked out once for the two timbers
-that make it: a move elsewhere on the structure works out none again.
+where the way in is far off square; and the order of laying a shop piece's timbers on the
+bench, where a timber's two laps have two ways in, is not yet searched (see "In what order
+it can be put up" for what the assembly check reads). A lap's notch is worked out once for
+the two timbers that make it: a move elsewhere on the structure works out none again.
 
 **Running a timber on to make a lap.** An end that stops at another timber, stated bound or
 bolted with nothing to bolt through, is offered "run on, then lap" as one change of two
@@ -710,7 +711,16 @@ offers the move to each as a numbered move with how far the fixing moves and how
 of the cable each plant then climbs. A place a note names is a whole millimetre that was
 tried as printed: typed back in, it passes. A cable that passes inside a timber is offered
 first as it is, threaded through a hole drilled where it passes (`restring --through=`),
-where the maker allows a hole there: nothing that shows moves.
+where the maker allows a hole there: nothing that shows moves. Each timber a cable is
+stated through carries that hole in its piece's record, where the cable's straight line
+between its ends passes through it: the faces it enters and leaves by, the axis, how far
+off the centre line, how far from square to the face, and its length through the wood. It
+is weighed against notches, other holes and the timber's edges like any other hole, and
+the model draws it. Its diameter is the book of details' `thread_hole_mm` for the cable's
+fixing, or its `thread_clearance_mm` added to the cable's diameter; where the book gives
+neither the hole is an unknown that waits on the maker, and no diameter is made up. A
+timber the cable's line misses is a no that says by how much. A move that states something
+to be cut is not done until the piece's record carries the cut.
 
 **A cable no plant climbs.** A cable or support with no plant on any of it is a cost for the
 designer: cure it or accept it as meant. Its note opens with why ("S2 is bare: the one
@@ -1606,6 +1616,28 @@ year; timber that goes is a step taken away, asked in that year's bounds. The bo
 figure for how far a part-built piece may move, so each lean is given and none judged. On
 the seat: no props with stiff feet; on pins two steps need one, and one pair of ribs
 joined only to each other never stands on pins at all.
+
+Where a meeting is made has one answer, read in one place (`pieces.made_where`): as stated
+(`join ... --made=shop|site`), else as the travel check takes it, so a meeting within one
+travel piece is made in the shop and one between two travel pieces on site. What travels as
+one piece goes up as one lift, and its step names it by its timbers ("The piece of P1, P2,
+B1 and B5, put together in the shop, on the feet of P1 and P2 ..."), with its box, its mass
+(the timber's volume at the travel book's density; with no book, the volume and what its
+mass waits on) and whether the book's crane lifts it. The order note says which laps it
+took as shop for want of a statement, that stated made on site each timber would be lifted
+by itself, why the first piece goes first (the most to bear on), and, where a structure
+falls into more than one piece only because nothing is stated between two timbers, that
+this is why. A piece said to stand alone on feet stated stiff says that it rests on the
+feet's own detail, which is not checked here.
+
+Each lap's way in is read from the piece's record. For a travel piece the note says how to
+lay it so its laps drop in nearest straight down ("laid on its north side, tilted 2
+degrees, each of its laps drops in within 2 degrees of straight down"). For a lap made on
+site it says how the lifted piece arrives and how far from plumb; a piece that lands on its
+own foot more than 30 degrees from plumb (this tool's own figure) is an unknown for the
+designer, since the foot's detail must take a sideways approach; and where one lift makes
+two or more site laps, one motion for all of them is searched for, with a no naming the
+laps where any would need more than 2 mm of play (this tool's own figure).
 
 **The model an engineer is handed.** `python -m bower.engineer <folder> [--phase=<id>]
 [--bound=timber|hoped] [--out=<file.json>]` writes the very model the sieve solves, for one

@@ -643,7 +643,8 @@ def bodies(s: Structure, details: dict | None = None, folder=None, found: dict |
                 for kind, mesh in _feature_bodies(f, at, way, lines[place["line"]], place["sense"] != "as drawn"):
                     base = f"{place['line']}:{kind}:{f.get('for') or f.get('end') or ''}"
                     seen[base] = seen.get(base, 0) + 1
-                    add(base + (f":{seen[base]}" if seen[base] > 1 else ""), kind, place["line"], mesh, **_life(s, place["line"]), **(notch_said(f) if kind == "notch" else {}))
+                    add(base + (f":{seen[base]}" if seen[base] > 1 else ""), kind, place["line"], mesh, **_life(s, place["line"]), **(notch_said(f) if kind == "notch" else {}),
+                        **({"threaded": True, "diameter_stated": f.get("diameter_mm") is not None} if f.get("threaded") else {}))  # a cable threaded through: drawn at the model's own radius where the book gives no diameter
     for c in s.cables:
         if not isinstance(c, dict):
             continue

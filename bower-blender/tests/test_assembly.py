@@ -48,10 +48,15 @@ def lap(mid, a, at_a, b, at_b, made=None):
     return out
 
 
+def _step(line: str) -> str:
+    """A step's words without what the lifted piece is (its box and mass, said last)."""
+    return line.split(" Lifted: ")[0]
+
+
 def two_posts_and_a_beam() -> Structure:
     s = Structure("posts-and-beam", [straight("A.beam", (-0.3, 0.0, 2.0), (3.3, 0.0, 2.0), (0.0, 0.0, 1.0)), straight("P.1", (0.0, 0.0, 0.0), (0.0, 0.0, 2.0)), straight("P.2", (3.0, 0.0, 0.0), (3.0, 0.0, 2.0))])
     s.feet = [foot("P.1"), foot("P.2")]
-    s.meetings = [lap("MT.1", "A.beam", 0.3, "P.1", 2.0), lap("MT.2", "A.beam", 3.3, "P.2", 2.0)]
+    s.meetings = [lap("MT.1", "A.beam", 0.3, "P.1", 2.0, "site"), lap("MT.2", "A.beam", 3.3, "P.2", 2.0, "site")]  # made on site: each timber lifted by itself
     return s
 
 
@@ -62,15 +67,15 @@ def test_two_posts_and_a_beam_need_no_prop_on_stiff_feet_and_on_pins_fall_out_of
     assert sorted(x for st in found["steps"] for x in st["pieces"]) == ["A.beam", "P.1", "P.2"]
     assert found["still_propped"]["fixed"] == [] and found["still_propped"]["pinned"], found["still_propped"]  # feet in one line: on pins it turns about them
     checks, notes, paint = A.check(s, a_book(), most_mm=None)
-    order, propped = notes
+    order, propped = [n for n in notes if n["kind"] not in ("arrives_sideways", "one_motion", "lift_unknown")]  # the laps made on site: how the beam arrives is the arrivals' tests' own
     assert order["measure"] and order["text"] == "3 steps; with feet holding stiff none needs a prop; on pins 2 do: P.1 until step 2, A.beam to the end, since without it A.beam, P.1 and P.2 fall.", order["text"]
     assert order["more"][0] == "Of the 2 feet, none states how it holds, so each is tried stiff and as a pin." and order["more"][1].startswith("1. P.1 on its foot: stands (alone, moves ")
-    assert order["more"][1].endswith("if its foot holds it stiff; on a foot that only pins it, falls: prop it until step 2.")
+    assert _step(order["more"][1]).endswith("if its foot holds it stiff; on a foot that only pins it, falls: prop it until step 2.")
     assert any(x.startswith("The order is chosen to need the fewest props with pinned feet, step by step, ties broken by the fixed order") for x in order["more"]) and paint == {}
     assert order["figures"]["props"]["fixed"]["steps_propped"] == 0 and order["figures"]["props"]["pinned"]["steps_propped"] == 2
     # the piece propped to the end has a note of its own, at a foot where it has one, with an offer of a cure in words
     assert propped["about"] == ["A.beam"] and propped["says"] == "unknown" and "at" not in propped  # the beam has no foot
-    assert checks[0]["lines"] == {"fine": 2, "costs": 0, "no": 0, "unknown": 1}
+    assert checks[0]["lines"] == {"fine": 1, "costs": 0, "no": 0, "unknown": 2}  # the beam propped, and P.2 coming sideways into MT.2 made on site while landing on its foot
     assert propped["text"].endswith("Could: state a foot of either P.1 or P.2 as holding stiff.") and propped["moves"] == [{"do": "foot", "words": "State a foot of either P.1 or P.2 as holding stiff."}]
     assert A.order(s, a_book(), None) == found  # the same folder gives the same order every time
     s.feet[0]["detail"] = {"holds": "stiff", "what": "a flitch cast in"}
@@ -83,8 +88,8 @@ def test_an_upright_post_on_a_pin_falls_and_on_a_stated_stiff_foot_stands():
     s.feet = [foot("B.post")]
     (st,) = A.order(s, a_book(), None)["steps"]
     assert st["cases"]["fixed"]["stands"] and not st["cases"]["pinned"]["stands"] and st["cases"]["pinned"]["propped"] and st["cases"]["pinned"]["prop_until"] is None
-    order, own = A.check(s, a_book(), most_mm=None)[1]
-    assert order["more"][1].endswith("on a foot that only pins it, falls: prop it to the end.") and own["about"] == ["B.post"] and own["text"].endswith("Could: state B.post's foot as holding stiff.")
+    order, own = [n for n in A.check(s, a_book(), most_mm=None)[1] if n["kind"] != "lift_unknown"]  # what the travel book lacks for the lift: its own test
+    assert _step(order["more"][1]).endswith("on a foot that only pins it, falls: prop it to the end.") and own["about"] == ["B.post"] and own["text"].endswith("Could: state B.post's foot as holding stiff.")
     s.feet[0]["detail"] = {"holds": "stiff", "what": "a steel flitch cast in"}  # a foot that states how it holds is held so in both cases
     (st,) = A.order(s, a_book(), None)["steps"]
     assert st["cases"]["pinned"]["stands"] and not st["cases"]["pinned"]["propped"]
@@ -97,7 +102,8 @@ def test_where_every_foot_is_stated_each_step_says_the_one_case_that_is():
     s.feet[1]["detail"] = {"holds": "pin", "what": "a pin shoe"}
     order = A.check(s, a_book(), most_mm=None)[1][0]
     steps = [x for x in order["more"] if x[:1].isdigit()]
-    assert steps[0].startswith("1. P.1 on its foot, stated stiff: stands (alone, moves ") and steps[0].endswith(").")
+    assert steps[0].startswith("1. P.1 on its foot, stated stiff: stands alone (moves ") and _step(steps[0]).endswith(") only if its foot holds stiff while it is let go: the feet's own detail is not checked here."), steps[0]
+    assert "stands alone" not in steps[1] and "stands alone" not in steps[2]  # each later step is joined to what is up
     assert any("on its foot, stated pin" in x for x in steps)
     assert not any(w in x for x in steps for w in ("if its foot holds it stiff", "on a foot that only pins it", "if the feet hold stiff", "on feet that only pin"))
     assert order["text"].startswith("3 steps; on the feet as stated ") and "on pins" not in order["text"]
@@ -129,7 +135,7 @@ def tripod() -> Structure:
     s = Structure("tripod", lines)
     s.feet = [foot(n) for n in names]
     ends = {m.id: m.path.length for m in lines}
-    s.meetings = [lap("MT.1", "A.rib", ends["A.rib"], "B.rib", ends["B.rib"]), lap("MT.2", "B.rib", ends["B.rib"], "C.rib", ends["C.rib"]), lap("MT.3", "C.rib", ends["C.rib"], "A.rib", ends["A.rib"])]
+    s.meetings = [lap("MT.1", "A.rib", ends["A.rib"], "B.rib", ends["B.rib"], "site"), lap("MT.2", "B.rib", ends["B.rib"], "C.rib", ends["C.rib"], "site"), lap("MT.3", "C.rib", ends["C.rib"], "A.rib", ends["A.rib"], "site")]
     return s
 
 
@@ -142,15 +148,16 @@ def test_a_lone_leaning_rib_on_a_pin_is_propped_until_the_piece_it_laps_to_close
     assert not first["pinned"]["stands"] and first["pinned"]["prop_until"] == 3  # C.rib, lapped to it, is up at step 3
     assert not any(st["cases"]["pinned"]["propped"] for st in steps[1:])
     notes = A.check(s, a_book(), most_mm=None)[1]
-    assert notes[0]["more"][1].startswith("1. A.rib on its foot: stands (alone, moves ") and notes[0]["more"][1].endswith("on a foot that only pins it, falls: prop it until step 3.")
-    assert len(notes) == 1 and notes[0]["text"] == "3 steps; with feet holding stiff none needs a prop; on pins 1 does: A.rib until step 3."
+    assert notes[0]["more"][1].startswith("1. A.rib on its foot: stands (alone, moves ") and _step(notes[0]["more"][1]).endswith("on a foot that only pins it, falls: prop it until step 3.")
+    props = [n for n in notes if n["kind"] not in ("arrives_sideways", "one_motion", "lift_unknown")]  # made on site, the ribs' sideways ways into their laps are asked about too (the arrivals' own tests)
+    assert len(props) == 1 and notes[0]["text"] == "3 steps; with feet holding stiff none needs a prop; on pins 1 does: A.rib until step 3."
     # alone, a rib that leans more than the book allows is propped to the end even on a stiff foot
     alone = Structure("alone", [s.lines[0]])
     alone.feet = [foot("A.rib")]
     found = A.order(alone, a_book(), 0.1)
     (st,) = found["steps"]
     assert st["cases"]["fixed"]["propped"] and st["cases"]["fixed"]["prop_until"] is None and found["still_propped"]["fixed"] == ["A.rib"] and st["cases"]["fixed"]["moves_mm"] > 0.1
-    order, own = A.check(alone, a_book(), most_mm=0.1)[1]
+    order, own = [n for n in A.check(alone, a_book(), most_mm=0.1)[1] if n["kind"] != "lift_unknown"]
     assert ", more than the book's 0.1 mm) if its foot holds it stiff: prop it to the end;" in order["more"][1]
     assert own["about"] == ["A.rib"] and own["says"] == "costs" and own["at"] == list(alone.lines[0].path.anchors[0].co) and own["text"].startswith("A.rib stays propped to the end even on stiff feet, since without it A.rib moves 1.9 mm, more than the book's 0.1 mm.")
 
@@ -178,7 +185,7 @@ def test_no_note_is_over_four_hundred_characters():
         assert all(len(n["text"]) <= 400 for n in notes), [(folder.name, len(n["text"])) for n in notes]
     many = Structure("many", [straight(f"P.{k}", (3.0 * k, 0.0, 0.0), (3.0 * k, 0.0, 2.5)) for k in range(12)])  # twelve lone posts: twelve props on pins
     many.feet = [foot(m.id) for m in many.lines]
-    notes = A.check(many, a_book(), most_mm=None)[1]
+    notes = [n for n in A.check(many, a_book(), most_mm=None)[1] if n["kind"] != "lift_unknown"]
     assert all(len(n["text"]) <= 400 for n in notes) and " and 8 more" in notes[0]["text"] and len(notes) == 13
 
 
@@ -213,8 +220,83 @@ def test_pieces_joined_in_the_shop_go_up_as_one_lift():
     assert sorted(map(sorted, (st["pieces"] for st in steps))) == [["A.beam", "P.1"], ["P.2"]], steps
     lift = next(st for st in steps if len(st["pieces"]) == 2)
     assert lift["shop"] == ["MT.1"]
-    text = " ".join(A.check(s, a_book(), most_mm=None)[1][0]["more"])
-    assert "as one lift (joined in the shop: MT.1)" in text
+    more = A.check(s, a_book(), most_mm=None)[1][0]["more"]
+    assert any("The piece of " in x and "A.beam" in x and "P.1" in x and ", put together in the shop, on P.1's foot" in x for x in more), more
+    assert not any("taken as made in the shop" in x for x in more)  # MT.1 states it: nothing taken
+
+
+def test_a_lap_that_does_not_say_where_it_is_made_goes_up_with_its_travel_piece_and_stated_on_site_each_timber_by_itself():
+    s = a_beam_before_two_posts()  # one travel piece (no modules), the two laps unstated: made in the shop, as the travel check takes it
+    steps = A.order(s, a_book(), None)["steps"]
+    assert [sorted(st["pieces"]) for st in steps] == [["B", "P1", "P2"]] and sorted(steps[0]["shop"]) == ["MT.1", "MT.2"], steps
+    more = A.check(s, a_book(), most_mm=None)[1][0]["more"]
+    assert more[1].startswith("1. The piece of ") and ", put together in the shop, on the feet of " in more[1], more[1]
+    (said,) = [x for x in more if "taken as made in the shop" in x]
+    assert said.startswith("The laps MT.1 and MT.2 are taken as made in the shop, since none states where they are made") and "join ... --made=site" in said and "each timber would be lifted by itself" in said and "not worked out here" in said
+    site = a_beam_before_two_posts("site")
+    steps = A.order(site, a_book(), None)["steps"]
+    assert sorted(len(st["pieces"]) for st in steps) == [1, 1, 1] and not any(st["shop"] for st in steps)
+    assert not any("taken as made in the shop" in x for x in A.check(site, a_book(), most_mm=None)[1][0]["more"])
+    from bower import pieces
+
+    assert pieces.made_where(s, s.meetings[0]) == {"made": "shop", "stated": False, "why": pieces.MADE_WHY["shop"]}
+    assert pieces.made_where(site, site.meetings[0])["stated"] is True
+    s.modules = [{"id": "U1", "members": ["B", "P1"]}, {"id": "U2", "members": ["P2"]}]  # two travel pieces: the lap between them is made on site
+    assert pieces.made_all(s)["MT.2"]["made"] == "site" and pieces.made_all(s)["MT.1"]["made"] == "shop"
+
+
+def _with_travel_book(figures, run):
+    """Run `run()` with the travel book variable pointed at a book made here (None: at an empty folder)."""
+    import os
+
+    with tempfile.TemporaryDirectory() as tmp:
+        if figures is not None:
+            fs = {k: {"value": v, "unit": "a test's", "status": "guess", "source": "made up for a test", "read": False} for k, v in figures.items()}
+            (Path(tmp) / "travel.json").write_text(json.dumps({"schema": books.SCHEMA, "name": "a test's travel", "figures": fs}), encoding="utf-8")
+        was = os.environ.get(A.TRAVEL_BOOK_VARIABLE)
+        os.environ[A.TRAVEL_BOOK_VARIABLE] = tmp
+        try:
+            return run()
+        finally:
+            if was is None:
+                os.environ.pop(A.TRAVEL_BOOK_VARIABLE)
+            else:
+                os.environ[A.TRAVEL_BOOK_VARIABLE] = was
+
+
+def test_each_lifted_piece_says_its_box_and_mass_and_the_crane_or_what_the_travel_book_lacks():
+    s = a_beam_before_two_posts()  # one lift of three 0.1 x 0.1 m timbers: 3.6 + 2 + 2 m, 0.076 m3
+    book = {"timber.density_kg_m3": 500, "crane.lorry_lift_kg": 30, "crane.lorry_reach_m": 8, "crane.site_lift_kg": 1000, "crane.site_reach_m": 20}
+    notes = _with_travel_book(book, lambda: A.check(s, a_book(), most_mm=None)[1])
+    line = notes[0]["more"][1]
+    assert " Lifted: 3." in line and "(the travel check's box), about 38 kg (0.076 m3 at the travel book's density, laps not taken off); it needs the small site crane, which lifts it at up to 20 m." in line, line
+    assert not [n for n in notes if n["kind"] == "lift_unknown"]
+    notes = _with_travel_book(None, lambda: A.check(s, a_book(), most_mm=None)[1])
+    assert notes[0]["more"][1].endswith("0.076 m3 of timber; its mass waits on the travel book's density."), notes[0]["more"][1]
+    (wait,) = [n for n in notes if n["kind"] == "lift_unknown"]
+    assert wait["says"] == "unknown" and wait["waits_on"] == "site" and "no timber.density_kg_m3" in wait["text"] and wait["short"]
+
+
+def test_a_structure_that_falls_apart_for_want_of_a_meeting_says_so_and_the_first_piece_up_says_why_it_is_first():
+    s = two_posts_and_a_beam()
+    s.lines = [m for m in s.lines if m.id != "A.beam"]
+    s.meetings = []  # two posts, nothing between them, no modules
+    more = A.check(s, a_book(), most_mm=None)[1][0]["more"]
+    assert "It goes up as 2 pieces because nothing joins P.1 to P.2: nothing states that they travel together or apart." in more, more
+    assert "The first to go up is the piece with the most to bear on (its feet, and joins to what is already up): P.1, on 1 foot." in more
+    s.modules = [{"id": "U1", "members": ["P.1"]}, {"id": "U2", "members": ["P.2"]}]  # apart by design: two travel pieces
+    assert not any(x.startswith("It goes up as") for x in A.check(s, a_book(), most_mm=None)[1][0]["more"])
+    assert not any(x.startswith("It goes up as") for x in A.check(two_posts_and_a_beam(), a_book(), most_mm=None)[1][0]["more"])  # held together by its meetings
+
+
+def test_no_place_in_the_maker_s_files_reads_where_a_meeting_is_made_but_the_one_function():
+    import re
+
+    said = {}
+    for name in ("making.py", "pieces.py", "model.py", "assembly.py"):
+        text = (REPO / "bower" / name).read_text(encoding="utf-8")
+        said[name] = len(re.findall(r"""\.get\(\s*["']made["']""", text)) + len(re.findall(r"""\b(?:m|st|meeting|x|mt)\[\s*["']made["']\s*\]""", text))
+    assert said == {"making.py": 0, "pieces.py": 1, "model.py": 0, "assembly.py": 0}, said  # the one is pieces.made_where's own read of the meeting
 
 
 def _worked(s, book, most_mm=None):

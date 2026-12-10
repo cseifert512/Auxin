@@ -987,7 +987,7 @@ def test_every_note_says_who_it_waits_on():
 
     from bower import assembly
 
-    allowed = {"maker", "designer", "engineer", None}
+    allowed = {"maker", "designer", "engineer", "site", None}  # as the rules name them
     s = _curved_through_a_skew()
     making_notes = making.check(s, a_book())[1]
     send_notes = making.send_check(s, None, None, details=a_catalogue())[1]
@@ -996,7 +996,7 @@ def test_every_note_says_who_it_waits_on():
         assert "waits_on" in n and n["waits_on"] in allowed, n
         assert (n["waits_on"] is None) == (n["says"] == "fine"), n
     assert {n["waits_on"] for n in send_notes} == {"designer"}  # the poor fit and the lap's cut: both the table's to change
-    assert {n["waits_on"] for n in order_notes if n["says"] != "fine"} == {"designer", "engineer"}
+    assert {n["waits_on"] for n in order_notes if n["says"] != "fine" and n["kind"] != "lift_unknown"} == {"designer", "engineer"}  # with no travel book, what lifts a piece waits on the site
 
 
 def test_the_facing_stretch_is_a_plain_measure_the_meetings_check_can_call():
@@ -2169,6 +2169,62 @@ def test_the_tightest_bend_is_found_at_an_anchor_wherever_the_stations_fall():
     line = Member("k", "primary", 0.06, 0.14, BezierPath((a0, a1, a2)), family="rib")
     tight = [max(abs(x["kd"]) for x in making.bends(line, step)) for step in (0.1, 0.07, 0.13, 0.002)]
     assert max(tight) - min(tight) < 0.02 * max(tight), tight
+
+
+def _threaded(z_a=1.0, z_c=1.0, b_from=-1.0, through=("B",)):
+    """Three timbers along y at x = 0, 1 and 2 (60 wide across x, 140 deep up z), and a span from the first to the third at y = 0, stated through the middle one."""
+    a = _straight_for_shop("A", (0.0, -1.0, z_a), (0.0, 1.0, z_a))
+    b = _straight_for_shop("B", (1.0, b_from, 1.0), (1.0, b_from + 2.0, 1.0))
+    c = _straight_for_shop("C", (2.0, -1.0, z_c), (2.0, 1.0, z_c))
+    d = _straight_for_shop("D", (1.5, -1.0, 1.6), (1.5, 1.0, 1.6))  # well above the span's line
+    s = Structure("threaded", [a, b, c, d])
+    s.cables = [{"id": "S1", "kind": "span", "ends": [{"line": "A", "at_m": 1.0}, {"line": "C", "at_m": 1.0}], "diameter_mm": 6, "fixing": "eye-10", "through": list(through), "standing": {"status": "given", "source": "made up for a test"}}]
+    return s
+
+
+def test_a_cable_stated_through_a_timber_gives_that_piece_a_hole_where_it_passes_sized_by_the_book_or_waiting_on_the_maker():
+    from bower import model
+
+    s = _threaded(z_c=1.08)  # the span climbs 80 mm: it passes B 40 mm above its centre line
+    feats = pieces.machine_features(s, s.lines[1], details=a_catalogue())
+    (hole,) = [f for f in feats["features"] if f.get("for") == "S1"]
+    assert hole["kind"] == "hole" and hole["threaded"] and hole["through"] == "a cable threaded through" and abs(hole["at_m"] - 1.0) < 1e-3, hole
+    assert abs(hole["off_centre_mm"] - 40.0) < 0.5 and {hole["face"], hole["exit_face"]} == {"width+", "width-"} and hole["face"] != hole["exit_face"]
+    assert abs(hole["length_mm"] - 60.0 / math.cos(math.atan(0.04))) < 0.5 and hole["diameter_mm"] is None and hole["not_stated"] == ["its diameter"]
+    v = np.asarray(hole["exit_mm"]) - np.asarray(hole["entry_mm"])
+    assert abs(float(np.linalg.norm(v)) - hole["length_mm"]) < 0.06 and float(np.dot(v / np.linalg.norm(v), hole["axis"])) > 0.9999  # entry to exit along its axis, in the piece's own frame
+    (wait,) = [x for x in feats["faults"] if x.get("short") == pieces.SHORT["thread_hole"]]
+    assert wait["says"] == "unknown" and wait["waits_on"] == "maker" and "thread_hole_mm" in wait["text"] and "6 mm" in wait["text"]  # no made-up diameter
+    (note,) = [n for n in making._send(s, None, a_catalogue())[1] if n.get("kind") == "thread_hole"]
+    assert note["about"] == ["S1", "B"] and note["waits_on"] == "maker" and note["short"] and "eye-10" in note["moves"][0]["words"]
+    sized = a_catalogue(fixings=[{"id": "eye-10", "what": "an eye bolt", "hole_mm": 11, "through": True, "thread_clearance_mm": 2, "status": "guess", "source": MADE_UP}])
+    s = _threaded(z_c=1.04)  # 20 mm above B's centre line: 70 - 20 - 4 = 46 mm of wood above the hole, where 32 mm is asked
+    feats = pieces.machine_features(s, s.lines[1], details=sized)
+    (hole,) = [f for f in feats["features"] if f.get("for") == "S1"]
+    assert hole["diameter_mm"] == 8.0 and not [x for x in feats["faults"] if x.get("for") == "S1"], feats["faults"]  # the cable's 6 mm and the fixing's clearance
+    bs = model.bodies(s, sized, found={}, cover={})
+    (body,) = [b for b in bs if b["id"] == "B:hole:S1"]
+    assert body["kind"] == "hole" and body["threaded"] and body["diameter_stated"]
+    assert not [f for m in s.lines if m.id != "B" for f in pieces.machine_features(s, m, details=sized)["features"] if f.get("threaded")]  # nothing on the pieces it is not threaded through
+
+
+def test_a_threaded_hole_is_weighed_as_any_hole_and_a_timber_the_cable_misses_is_a_no_saying_by_how_much():
+    sized = a_catalogue(fixings=[{"id": "eye-10", "what": "an eye bolt", "hole_mm": 11, "through": True, "thread_clearance_mm": 2, "status": "guess", "source": MADE_UP}])
+    near_end = _threaded(b_from=-0.02)  # B starts 20 mm short of where the span passes: an 8 mm hole is kept 32 mm from an end (four diameters, this tool's own figure)
+    faults = pieces.machine_features(near_end, near_end.lines[1], details=sized)["faults"]
+    (end,) = [x for x in faults if x.get("for") == "S1"]
+    assert end["says"] == "no" and end["threaded"] and end["short"] == pieces.SHORT["end"] and "move it 12 mm in from the end" in end["text"], end["text"]
+    (note,) = [n for n in making._send(near_end, None, sized)[1] if "S1" in n["about"]]
+    assert note["moves"][0]["words"].startswith("Span S1 so it passes B 12 mm further from its start: the hole is drilled where the cable passes") and not any(m.get("command") for m in note["moves"])
+    edge = _threaded(z_a=1.05, z_c=1.05)  # 50 mm above B's centre line: 70 - 50 - 4 = 16 mm of wood above the hole, where 32 is asked
+    (side,) = [x for x in pieces.machine_features(edge, edge.lines[1], details=sized)["faults"] if x.get("for") == "S1"]
+    assert side["short"] == pieces.SHORT["thread_edge"] and "leaves 16 mm of wood to the side, where 32 mm is asked" in side["text"], side["text"]
+    missed = _threaded(through=("B", "D"))
+    (miss,) = [x for x in pieces.machine_features(missed, missed.lines[3], details=sized)["faults"] if x.get("for") == "S1"]
+    assert miss["says"] == "no" and miss["short"] == pieces.SHORT["thread_miss"] and "misses it by 530 mm" in miss["text"], miss["text"]  # D's underside is 600 - 70 mm above the span
+    assert not [f for f in pieces.machine_features(missed, missed.lines[3], details=sized)["features"] if f.get("for") == "S1"]
+    (note,) = [n for n in making._send(missed, None, sized)[1] if n.get("kind") == "thread_miss"]
+    assert note["about"] == ["S1", "D"] and note["moves"][0]["command"].endswith("restring threaded S1 --through=B")
 
 
 def main() -> None:

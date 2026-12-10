@@ -77,8 +77,8 @@ TRIED_PER_STEP = 2  # of the pieces that may go up at a step, only this many (in
 JOINED = {"lap": "lapped to", "bolted": "bolted to", "bound": "bound to", "splice": "spliced to"}
 
 
-def _lifts(s: Structure, ids: list) -> list:
-    """The lifts: pieces joined in the shop go up as one, in the fixed order of their first piece."""
+def _lifts(s: Structure, ids: list, made: dict) -> list:
+    """The lifts: pieces joined in the shop go up as one, in the fixed order of their first piece. `made` is where each meeting is made (pieces.made_all): what travels as one piece is one lift."""
     root = {i: i for i in ids}
 
     def find(i):
@@ -88,7 +88,7 @@ def _lifts(s: Structure, ids: list) -> list:
         return i
 
     for m in s.meetings:
-        if isinstance(m, dict) and m.get("made") == "shop":
+        if isinstance(m, dict) and made[m.get("id")]["made"] == "shop":
             ends = [j.get("line") for j in m.get("joins") or [] if isinstance(j, dict)]
             if len(ends) == 2 and all(e in root for e in ends):
                 root[find(ends[0])] = find(ends[1])
@@ -98,12 +98,12 @@ def _lifts(s: Structure, ids: list) -> list:
     return list(groups.values())
 
 
-def _bears(s: Structure, lift: list, up: set) -> tuple[list, list]:
-    """What a lift bears on: its own feet (by line), and the stated site meetings with pieces already up (id, what, its piece, the other)."""
+def _bears(s: Structure, lift: list, up: set, made: dict) -> tuple[list, list]:
+    """What a lift bears on: its own feet (by line), and the meetings made on site (pieces.made_all) with pieces already up (id, what, its piece, the other)."""
     feet = [f.get("line") for f in s.feet if isinstance(f, dict) and f.get("line") in lift]
     met = []
     for m in s.meetings:
-        if not isinstance(m, dict) or m.get("made") == "shop":
+        if not isinstance(m, dict) or made[m.get("id")]["made"] == "shop":
             continue
         ends = [j.get("line") for j in m.get("joins") or [] if isinstance(j, dict)]
         if len(ends) != 2:
@@ -255,17 +255,24 @@ def order(s: Structure, book: Book, most_mm, plants=None) -> dict:
     found = None
     stated = stated_feet(s)
     feet_stated = len(stated)
-    from .pieces import ties_of
+    from .pieces import made_all, ties_of
+
+    made = made_all(s)  # where each meeting is made: the one answer, as the travel check and the arrivals read it
 
     ties = [t for t in ties_of(s) if t.get("line") in all_ids and isinstance(t.get("at_m"), (int, float))]
     for t in ties:  # a tie holds its piece to its block from the step the piece goes up, in both cases of the feet: kept beside the feet as ("tie", line, at)
         stated["tie", t["line"], float(t["at_m"])] = "fixed" if t.get("holds") == "stiff" else "pinned"
 
     def release(step_no: int, case: str, skip=()) -> None:
-        for line in sorted((x for x in propped[case] if x not in skip), key=lambda x: rank[x]):
-            rest = {case: [x for x in propped[case] if x != line]}
+        for line in sorted((x for x in propped[case] if x not in skip), key=lambda x: rank[x]):  # a lift's props come away together: its pieces are one
+            if line not in propped[case]:
+                continue
+            k = propped[case][line]
+            rest = {case: [x for x in propped[case] if propped[case][x] != k]}
             if _ok(_solve(whole, up, rest, mat, push, (case,), stated)[case], most_mm):
-                steps[propped[case].pop(line)]["cases"][case]["prop_until"] = step_no
+                for x in [x for x in propped[case] if propped[case][x] == k]:
+                    propped[case].pop(x)
+                steps[k]["cases"][case]["prop_until"] = step_no
 
     for phase, year in stages:
         here = set(all_ids) if phase is None else set(structure.lines_in(s, phase))
@@ -284,11 +291,11 @@ def order(s: Structure, book: Book, most_mm, plants=None) -> dict:
                               "trees": bounds["trees"], "trees_why": bounds["trees_why"]})
                 for case in FEET:
                     release(len(steps), case)
-        waiting = _lifts(s, [x for x in all_ids if x in here and x not in up])
+        waiting = _lifts(s, [x for x in all_ids if x in here and x not in up], made)
         while waiting:
             able = []
             for lift in waiting:
-                feet, met = _bears(s, lift, set(up))
+                feet, met = _bears(s, lift, set(up), made)
                 if feet or met:
                     able.append((-(len(feet) + len(met)), min(rank[x] for x in lift), lift, feet, met))
             if not able:
@@ -311,7 +318,7 @@ def order(s: Structure, book: Book, most_mm, plants=None) -> dict:
                     "bears_on": [f"{x}'s foot" for x in feet] + [f"{b} ({mid})" for mid, _, _, b in met], "feet": feet,
                     "joins_made": [{"meeting": mid, "what": what, "piece": a, "with": b} for mid, what, a, b in met],
                     "ties": [{"tie": t.get("id"), "to": t.get("to"), "piece": t["line"]} for t in ties if t["line"] in lift],
-                    "shop": [m.get("id") for m in s.meetings if isinstance(m, dict) and m.get("made") == "shop" and all(j.get("line") in lift for j in m.get("joins") or [])],
+                    "shop": [m.get("id") for m in s.meetings if isinstance(m, dict) and made[m.get("id")]["made"] == "shop" and all(j.get("line") in lift for j in m.get("joins") or [])],
                     "cases": {case: {**r[case], "propped": False, "prop_until": None} for case in FEET}}
             steps.append(step)
             for case in FEET:
@@ -330,17 +337,20 @@ def order(s: Structure, book: Book, most_mm, plants=None) -> dict:
             joined[ends[1]].add(ends[0])
     to_the_end = {case: {} for case in FEET}
     for case in FEET:
-        for line in sorted(propped[case], key=lambda x: rank[x]):
-            group, todo = {line}, [line]
+        for k in sorted(set(propped[case].values())):  # one entry a propped lift, by its first piece: its props come away together
+            lift = [x for x in steps[k]["pieces"] if propped[case].get(x) == k]
+            line = steps[k]["pieces"][0]
+            group, todo = set(lift), list(lift)
             while todo:
                 for y in joined[todo.pop()] - group:
                     group.add(y)
                     todo.append(y)
-            r = _solve(whole, up, {case: [x for x in propped[case] if x != line]}, mat, push, (case,), stated)[case]
+            r = _solve(whole, up, {case: [x for x in propped[case] if propped[case][x] != k]}, mat, push, (case,), stated)[case]
             to_the_end[case][line] = {"falls": r["falls"], "moves_mm": r["moves_mm"], "group": sorted(group, key=lambda x: rank[x]), "whole": len(group) == len(up),
-                                      "outside": sorted((x for x in up if x not in group), key=lambda x: rank[x])}
+                                      "outside": sorted((x for x in up if x not in group), key=lambda x: rank[x]), "pieces": steps[k]["pieces"]}
     return {"schema": SCHEMA, "of": s.name, "steps": steps, "never": never, "still_propped": {case: sorted(propped[case], key=lambda x: rank[x]) for case in FEET}, "to_the_end": to_the_end,
             "untried": untried, "tried_per_step": TRIED_PER_STEP, "most_movement_mm": most_mm,
+            "taken_shop": [mid for st in steps for mid in st.get("shop") or [] if not made[mid]["stated"]],
             "cases": {case: f"every joint stiff and {FEET_WORDS[case]}" for case in FEET}, "feet": len(s.feet), "feet_stated": feet_stated, "ties": len(ties),
             "chosen_by": "the fewest props with every foot a pin, step by step; ties by the fixed order"}
 
@@ -355,7 +365,7 @@ def _names(xs: list) -> str:
 
 def _case_words(st: dict, case: str, n: int, steps_total: int, most_mm) -> str:
     c = st["cases"][case]
-    one = len(st["pieces"]) == 1 and st.get("feet")
+    one = len(st.get("feet") or []) == 1  # one foot under the lift, whether it is one timber or a piece put together in the shop
     if case == "fixed":
         where = "if its foot holds it stiff" if one else "if the feet hold stiff"
     else:
@@ -387,7 +397,7 @@ HOLDS_WORDS = {"fixed": "stiff", "pinned": "pin"}
 def step_words(n: int, st: dict, most_mm, steps_total: int = 0, stated: dict | None = None) -> str:
     """One step in words. `stated` is how each foot holds, by line (from `stated_feet`), where every foot of the structure states it:
     the two cases are then one, and the step says the one that is stated."""
-    who = _names(st["pieces"]) + (f" as one lift (joined in the shop: {_names(st['shop'])})" if len(st["pieces"]) > 1 and st.get("shop") else "")
+    who = f"The piece of {_names(st['pieces'])}, put together in the shop," if len(st["pieces"]) > 1 and st.get("shop") else _names(st["pieces"])
     when = f" in year {st['year']}" if st.get("year") is not None else ""
     if st["taken_away"]:
         trees = _bound_words(st["trees"], stated is not None) if st.get("trees") else f"not asked: {st.get('trees_why')}"
@@ -397,17 +407,104 @@ def step_words(n: int, st: dict, most_mm, steps_total: int = 0, stated: dict | N
         footed = st["feet"] if isinstance(st["feet"], list) else st["pieces"]
         holds = sorted({HOLDS_WORDS[stated[x]] for x in footed if x in stated}, key=lambda w: w != "stiff") if stated is not None else []
         how = f", stated {' and '.join(holds)}" if holds else ""
-        bears.append(f"on its foot{how}" if len(st["pieces"]) == 1 else f"on the feet of {_names(footed)}{how}")
+        bears.append(f"on its foot{how}" if len(st["pieces"]) == 1 else f"on {footed[0]}'s foot{how}" if len(footed) == 1 else f"on the feet of {_names(footed)}{how}")
     bears += [f"{JOINED.get(j['what'], 'joined to')} {j['with']} ({j['meeting']})" for j in st["joins_made"]]
     for to in dict.fromkeys(t["to"] for t in st.get("ties") or []):
         bears.append(f"tied to {to} ({', '.join(t['tie'] for t in st['ties'] if t['to'] == to)})")
+    lifted = f" {st['lifted']['words']}" if st.get("lifted") else ""
     if stated is not None:
         c = st["cases"]["fixed"]
-        said = f"stands ({'alone, ' if n == 1 else ''}moves {_mm(c['moves_mm'])}" + (f", more than the book's {most_mm:g} mm" if most_mm is not None and c["moves_mm"] > most_mm else "") + ")" if c["stands"] else "falls"
+        footed = (st["feet"] if isinstance(st.get("feet"), list) else []) if st.get("feet") else []
+        on_stiff = [x for x in footed if stated.get(x) == "fixed"]
+        over = f", more than the book's {most_mm:g} mm" if most_mm is not None and c["stands"] and c["moves_mm"] > most_mm else ""
+        if c["stands"] and on_stiff and not st["joins_made"]:  # joined to nothing that is up: it stands on its stated feet alone, which nothing here checks
+            feet_w = "its foot holds" if len(footed) == 1 else "its feet hold"
+            said = f"stands alone (moves {_mm(c['moves_mm'])}{over}) only if {feet_w} stiff while it is let go: the feet's own detail is not checked here"
+        else:
+            said = f"stands ({'alone, ' if n == 1 else ''}moves {_mm(c['moves_mm'])}{over})" if c["stands"] else "falls"
         if c.get("propped"):
             said += ": prop it " + (f"until step {c['prop_until']}" if c["prop_until"] else "to the end")
-        return f"{n}. {who}{when} {', '.join(bears)}: {said}."
-    return f"{n}. {who}{when} {', '.join(bears)}: {_case_words(st, 'fixed', n, steps_total, most_mm)}; {_case_words(st, 'pinned', n, steps_total, most_mm)}."
+        return f"{n}. {who}{when} {', '.join(bears)}: {said}.{lifted}"
+    return f"{n}. {who}{when} {', '.join(bears)}: {_case_words(st, 'fixed', n, steps_total, most_mm)}; {_case_words(st, 'pinned', n, steps_total, most_mm)}.{lifted}"
+
+
+SHORT.update({"lift_unknown": "what lifts each piece not known"})
+TRAVEL_BOOK_VARIABLE = "BOWER_TRAVEL_BOOK_DIR"
+LIFT_FIGURES = ("timber.density_kg_m3", "crane.lorry_lift_kg", "crane.lorry_reach_m", "crane.site_lift_kg", "crane.site_reach_m")  # the travel book's figures a lift is read against
+
+
+def lifted(s: Structure, steps: list) -> list:
+    """What each lifted piece is, read from the travel check's own measure of it (travel._measure, its box and timber): its box, its mass where the travel book gives a
+    density, and whether a crane in that book lifts it. Sets each step's "lifted" (figures and words) and gives the notes: one unknown, waiting on the site, naming the
+    figures the book lacks, where it lacks any."""
+    from . import travel as T
+
+    import os
+
+    folder = os.environ.get(TRAVEL_BOOK_VARIABLE)  # as the table reads it: a test points it at a book of its own, or at nothing
+    try:
+        bk = T.book(Path(folder) / "travel.json" if folder else None)
+    except (OSError, BookError):
+        bk = None
+    have = {f: bk.value(f) for f in LIFT_FIGURES if bk is not None and f in bk}
+    missing = [f for f in LIFT_FIGURES if f not in have]
+    T._MEASURED.clear()  # travel keeps its measures for one of its own checks: the lines as they are now
+    for st in steps:
+        if st.get("taken_away"):
+            continue
+        u = T._measure(s, {"lines": list(st["pieces"])}, None)
+        box = u["box"]
+        dims = sorted((box["length_m"], box["width_m"], box["height_m"]), reverse=True)
+        fig = {"box_m": [round(x, 3) for x in dims], "volume_m3": round(u["volume_m3"], 4), "kg": None, "crane": None}
+        size = f"{dims[0]:.2f} by {dims[1]:.2f} by {dims[2]:.2f} m (the travel check's box)"
+        if "timber.density_kg_m3" not in have:
+            words = f"Lifted: {size}, {u['volume_m3']:.3f} m3 of timber; its mass waits on the travel book's density."
+        else:
+            kg = u["volume_m3"] * have["timber.density_kg_m3"]
+            fig["kg"] = round(kg, 1)
+            if "crane.lorry_lift_kg" in have and kg <= have["crane.lorry_lift_kg"]:
+                fig["crane"], crane = "lorry", f"a lorry's own crane lifts it" + (f" at up to {have['crane.lorry_reach_m']:g} m" if "crane.lorry_reach_m" in have else "")
+            elif "crane.site_lift_kg" in have and kg <= have["crane.site_lift_kg"]:
+                fig["crane"], crane = "site", f"it needs the small site crane" + (f", which lifts it at up to {have['crane.site_reach_m']:g} m" if "crane.site_reach_m" in have else "")
+            elif "crane.lorry_lift_kg" in have and "crane.site_lift_kg" in have:
+                fig["crane"], crane = "bigger", "it is heavier than either crane in the travel book lifts at its reach: a bigger crane is needed"
+            else:
+                crane = "what crane lifts it is not known (the travel book gives no crane's lift)"
+            words = f"Lifted: {size}, about {kg:.0f} kg ({u['volume_m3']:.3f} m3 at the travel book's density, laps not taken off); {crane}."
+        st["lifted"] = {**fig, "words": words}
+    T._MEASURED.clear()
+    if not missing:
+        return []
+    n = N.note(CHECK, [], "unknown", f"What lifts each piece is not known in full: the travel book gives no {', no '.join(missing)}. Each step says the piece's box and timber; "
+               "its mass and the crane it needs wait on those figures.", {"missing": missing}, [], [{"do": "book", "words": f"Give the travel book {', '.join(missing)} (the site's crane, and the timber's density)."}])
+    n.update({"waits_on": "site", "kind": "lift_unknown", "short": SHORT["lift_unknown"]})
+    return [n]
+
+
+def _apart(s: Structure) -> str | None:
+    """Where a structure with one travel piece falls into several only for want of a stated meeting between them: one line naming, for each piece after the first,
+    the nearest two timbers between it and those before, that nothing joins. None where it holds together or its modules split it by design."""
+    from . import travel as T
+
+    units, _ = T.units(s)
+    if len(units) != 1:
+        return None
+    ids = [m.id for m in s.lines]
+    pairs = [tuple(j.get("line") for j in m.get("joins") or [] if isinstance(j, dict)) for m in s.meetings if isinstance(m, dict)]
+    groups = T._groups(ids, [p for p in pairs if len(p) == 2])
+    if len(groups) < 2:
+        return None
+    pts = {m.id: [st.point for st in structure.as_filed(m).path.stations(0.1)] for m in s.lines}
+
+    def gap(a, b):
+        return min(sum((x - y) ** 2 for x, y in zip(p, q)) for p in pts[a] for q in pts[b])
+
+    said = []
+    for k in range(1, len(groups)):
+        before = [x for g in groups[:k] for x in g]
+        a, b = min(((a, b) for a in before for b in groups[k]), key=lambda ab: gap(*ab))
+        said.append(f"{a} to {b}")
+    return f"It goes up as {len(groups)} pieces because nothing joins " + ", nor ".join(said) + ": nothing states that they travel together or apart."
 
 
 def props_needed(steps: list, case: str) -> dict:
@@ -475,7 +572,7 @@ def arrivals(s: Structure, found: dict) -> tuple[list, dict]:
 
     down, north = _down(s)
     units, _ = T.units(s)
-    unit_of = {lid: k for k, u in enumerate(units) for lid in u["lines"]}
+    where = P.made_all(s)  # where each meeting is made: the one answer the order is grouped by too
     laps, made, why = {}, {}, {}
     for m in s.meetings:
         if not isinstance(m, dict) or m.get("what") != "lap" or not m.get("id"):
@@ -485,12 +582,7 @@ def arrivals(s: Structure, found: dict) -> tuple[list, dict]:
         if way is None:
             continue
         laps[m["id"]] = (m, way)
-        if m.get("made") in T.MADE:
-            made[m["id"]], why[m["id"]] = m["made"], "as stated"
-        elif unit_of.get(way["first"]) == unit_of.get(way["second"]):
-            made[m["id"]], why[m["id"]] = "shop", "not stated, so taken as the travel check takes it: in the shop, as it joins two timbers of one travel piece"
-        else:
-            made[m["id"]], why[m["id"]] = "site", "not stated, so taken as the travel check takes it: on site, as it joins two pieces that travel apart"
+        made[m["id"]], why[m["id"]] = where[m["id"]]["made"], where[m["id"]]["why"]
     notes, figures = [], {"laps": {mid: {"made": made[mid], "why": why[mid], "way": [round(float(x), 4) for x in w["way"]], "fit": w["fit"], "off_square_deg": round(w["off_square_deg"], 1)}
                                    for mid, (m, w) in laps.items()}, "shop": [], "site": []}
     if not laps:
@@ -505,7 +597,7 @@ def arrivals(s: Structure, found: dict) -> tuple[list, dict]:
     # in the shop: each travel piece laid so its laps drop in nearest straight down (either timber may be the one laid first, so a lap's way is a line, not a sense)
     for k, u in enumerate(units):
         own = set(u["lines"])
-        holding = [m for m in s.meetings if isinstance(m, dict) and (m.get("made") or "shop") == "shop" and len([j for j in m.get("joins") or [] if isinstance(j, dict) and j.get("line") in own]) == 2]
+        holding = [m for m in s.meetings if isinstance(m, dict) and where[m.get("id")]["made"] == "shop" and len([j for j in m.get("joins") or [] if isinstance(j, dict) and j.get("line") in own]) == 2]
         for group in T._groups(u["lines"], [tuple(j["line"] for j in m["joins"]) for m in holding]):
             shop = [(mid, w) for mid, (m, w) in laps.items() if made[mid] == "shop" and w["first"] in group and w["second"] in group]
             if not shop:
@@ -618,6 +710,7 @@ def check(s: Structure, book: Book | None, folder=None, *, most_mm, plants=None)
     total = len(found["steps"])
     n_feet, n_stated = found["feet"], found["feet_stated"]
     all_stated = {line: holds for (line, _), holds in stated_feet(s).items()} if n_feet and n_stated == n_feet else None
+    lift_notes = lifted(s, found["steps"])  # each lifted piece's box and mass, as the travel check measures it
     lines = [step_words(k + 1, st, most_mm, total, all_stated) for k, st in enumerate(found["steps"])]
     head = (("Its one foot does not state how it holds, so it is tried stiff and as a pin." if n_feet == 1 else f"Of the {n_feet} feet, none states how it holds, so each is tried stiff and as a pin.") if not n_stated else
             ("Its one foot states how it holds, and is held as stated." if n_feet == 1 else f"All {n_feet} feet state how they hold, and each is held as stated.") if n_stated == n_feet else
@@ -630,6 +723,20 @@ def check(s: Structure, book: Book | None, folder=None, *, most_mm, plants=None)
     tail.append("The order is chosen to need the fewest props with pinned feet, step by step, ties broken by the fixed order (most to bear on, then a module's first copy, then by name).")
     if any(st["taken_away"] for st in found["steps"]):
         tail.append("A piece taken away is asked in that year's two bounds, as standing.living asks them, with no prop standing.")
+    first = next((st for st in found["steps"] if not st["taken_away"]), None)
+    if first is not None:
+        k_ = len(first.get("feet") or [])
+        tail.append(f"The first to go up is the piece with the most to bear on (its feet, and joins to what is already up): {_names(first['pieces'])}, on {k_} foot." if k_ == 1 else
+                    f"The first to go up is the piece with the most to bear on (its feet, and joins to what is already up): {_names(first['pieces'])}, on {k_} feet.")
+    apart = _apart(s)
+    if apart:
+        tail.append(apart)
+    taken = sorted(found.get("taken_shop") or [], key=lambda x: [int(p) if p.isdigit() else p for p in re.split(r"(\d+)", str(x))])
+    if taken:
+        kinds = {m.get("what") for m in s.meetings if isinstance(m, dict) and m.get("id") in set(taken)}
+        word = ("lap" if kinds == {"lap"} else "meeting") + ("s" if len(taken) > 1 else "")
+        tail.append(f"The {word} {_names(taken)} {'are' if len(taken) > 1 else 'is'} taken as made in the shop, since {'none states' if len(taken) > 1 else 'it does not state'} where {'it is' if len(taken) == 1 else 'they are'} made "
+                    f"and {'each joins' if len(taken) > 1 else 'it joins'} two timbers of one travel piece: what travels as one piece goes up as one lift. Stated made on site (join ... --made=site), each timber would be lifted by itself; that order is not worked out here.")
     if found["untried"]:
         tail.append(f"Of the pieces that could go up at each step, only the first {TRIED_PER_STEP} were tried: {found['untried']} choice{' was' if found['untried'] == 1 else 's were'} not.")
     props = {case: props_needed(found["steps"], case) for case in FEET}
@@ -641,10 +748,14 @@ def check(s: Structure, book: Book | None, folder=None, *, most_mm, plants=None)
             feet_at[f["line"]] = list(f["at_m"]) if isinstance(f.get("at_m"), (list, tuple)) and len(f["at_m"]) == 3 else list((anchors[0] if f.get("end") == "start" else anchors[-1]).co)
     ends = found["to_the_end"]
 
+    def piece_of(line: str, case: str) -> str:  # a propped lift is named as the piece it is
+        ps = ends[case][line].get("pieces") or [line]
+        return line if len(ps) == 1 else f"the piece of {_names(ps)}"
+
     def why(line: str, case: str) -> str:
         e = ends[case][line]
         if e["moves_mm"] is not None:  # it would stand, but move more than the book allows
-            return f"since without it {line} moves {_mm(e['moves_mm'])}, more than the book's {most_mm:g} mm"
+            return f"since without it {piece_of(line, case)} moves {_mm(e['moves_mm'])}, more than the book's {most_mm:g} mm"
         if e["whole"]:
             return f"since without it all that is up falls {'on pins' if case == 'pinned' else 'even on stiff feet'}" if not e["falls"] or len(e["falls"]) > 3 else f"since without it {_names(e['falls'])} fall{'s' if len(e['falls']) == 1 else ''}"
         g = e["group"]
@@ -678,7 +789,8 @@ def check(s: Structure, book: Book | None, folder=None, *, most_mm, plants=None)
         stated_pins = group_feet and all(isinstance(f.get("detail"), dict) and f["detail"].get("holds") == "pin" for f in group_feet)
         says = "costs" if "fixed" in cases or stated_pins else "unknown"
         where = "even on stiff feet" if "fixed" in cases else "on pinned feet"
-        lead = f"{line} stays propped to the end {where}, {why(line, cases[0])}."
+        who = piece_of(line, cases[0])
+        lead = f"{who[0].upper() + who[1:]} stays propped to the end {where}, {why(line, cases[0])}."
         if says == "unknown":
             lead += " Whether it must rests on how the feet hold, which is not stated."
         cures = []
@@ -724,6 +836,7 @@ def check(s: Structure, book: Book | None, folder=None, *, most_mm, plants=None)
         if n["says"] in ("no", "unknown") and piece in by_id and piece not in counted:
             tally[n["says"]] += 1
             counted.add(piece)
+    notes += lift_notes  # what the travel book lacks to say what lifts each piece: about no one piece, so counted in no line
     return [{"id": CHECK, "asks": ASKS, "book": book.name, "lines": {**tally, "fine": len(s.lines) - tally["no"] - tally["costs"] - tally["unknown"]}}], notes, {}
 
 
