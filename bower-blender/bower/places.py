@@ -28,6 +28,7 @@ from __future__ import annotations
 import math
 from dataclasses import replace
 
+from . import meetings
 from . import notes as N
 from . import structure
 from .structure import Structure, StructureError
@@ -274,6 +275,7 @@ def _there(s: Structure, line_id: str, pid) -> bool:
         return True
 
 
+@meetings.kinded
 def check(s: Structure, folder=None) -> tuple[list, list, dict]:
     """What comes into each place: the check run, its notes, and paint along each line where it comes into one. `folder` is the working folder as a move's command names it (the structure's name where none is given)."""
     places = [p for p in s.places if isinstance(p, dict)]
@@ -379,10 +381,11 @@ def tend(s: Structure, folder=None, book=None) -> tuple[list, list]:
     counts = {word: 0 for word in N.SAYS}
     notes = []
     for c in containers:
+        c, _ = room._faced(s, c, room._members_of(s))  # no face given in the file: where room.containers judges it
         box = room.container_box(s, c)
         if box is None:
             counts["unknown"] += 1
-            note = N.note(TEND, c["id"], "unknown", f"{c['id']} does not hold together (where it is on, and on which face, its volume or size), so how it is reached cannot be said.")
+            note = N.note(TEND, c["id"], "unknown", f"{c['id']} has {room.container_missing(s, c)}, so how it is reached cannot be said.")
             note["short"], note["waits_on"] = "a container that does not hold together", "designer"
             notes.append(note)
             continue
@@ -390,8 +393,6 @@ def tend(s: Structure, folder=None, book=None) -> tuple[list, list]:
         band = reach.band(top, figs)
         says = reach.SAYS[band]
         routes = [r["id"] for r in getattr(s, "routes", None) or [] if isinstance(r, dict) and c["id"] in (r.get("serves") or [])]
-        if c.get("watered_by") and c["watered_by"] not in routes:
-            routes.append(c["watered_by"])
         watered = f"watered by {', '.join(routes)}" if routes else "watered by hand, since no route serves it"
         if c.get("until") in years:
             off = f"In year {years[c['until']]} ({c['until']}, its until) someone must reach it there, {reach.FROM[band]}, with it in hand: {c.get('volume_l', 0):g} l of soil, wet, to carry down."
@@ -400,7 +401,7 @@ def tend(s: Structure, folder=None, book=None) -> tuple[list, list]:
         else:
             off = "Nothing says when it comes off (no until), so no year is named for carrying it down."
         text = f"{c['id']} is tended at {top:.2f} m above the ground (its top), {reach.FROM[band]}: {watered}, and looked at. {off}" + ("" if figs else f" {why}")
-        figures = {"top_m": round(top, 3), "band": band, "watered_by": routes, "off_year": years.get(c.get("until")), "volume_l": c.get("volume_l")}
+        figures = {"top_m": round(top, 3), "band": band, "served_by": routes, "off_year": years.get(c.get("until")), "volume_l": c.get("volume_l")}
         note = N.note(TEND, c["id"], says, text, figures, phase=c.get("until") if c.get("until") in years else None)
         note["at"] = [round(x, 4) + 0.0 for x in box["centre"]]
         if says != "fine":

@@ -38,7 +38,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { STANDING, openLibrary, state } from './plants.mjs';
-import { voiceLine } from './taxa.mjs';
+import { voiceLine, withKinds } from './taxa.mjs';
 
 export const SCHEMA = 'bower.voice/1';
 export const LIGHT = 'sun.light';
@@ -454,7 +454,7 @@ export async function speak(folder, { light = null, library = null, every = READ
       of,
       took_s: Math.round(performance.now() - began) / 1000,
       checks: [{ id: LIGHT, asks: ASKS, book, plants: counts, ...(checkMore.length ? { more: checkMore } : {}) }, ...(places.length ? [{ id: PLACE, asks: PLACE_ASKS, book: placeBook ?? book, measure: true, places: placeCounts }] : [])],
-      notes,
+      notes: withKinds(notes),
       paint,
       ...extra,
     };
@@ -475,6 +475,7 @@ export async function speak(folder, { light = null, library = null, every = READ
     notes.push({
       check: LIGHT,
       about: plants.map((p) => p.id),
+      group: 'planting',
       says: 'unknown',
       text: 'Nothing says where on earth it stands, so nothing says where the sun is.',
       more: ['The site has no latitude (site.latitude_deg). Where the sun goes, and so what the timber hides from each plant, turns on it, and no latitude is assumed here.'],
@@ -490,7 +491,7 @@ export async function speak(folder, { light = null, library = null, every = READ
     placesUnknown(light.notInstalled ? 'The plant library is not installed (run npm install in Horti-code-ture), so nothing is said about sun on a place.' : "The plant library's light model could not be opened, so nothing is said about sun on a place.", [light.missing], [{ words: 'Run npm install in Horti-code-ture.' }]);
     if (!plants.length) return done(light.notInstalled ? 'the light model of the plant library (not installed: run npm install in Horti-code-ture)' : 'the light model of the plant library (could not be opened)');
     counts.unknown = plants.length;
-    notes.push({ check: LIGHT, about: plants.map((p) => p.id), says: 'unknown', text: light.notInstalled ? 'The plant library is not installed (run npm install in Horti-code-ture), so nothing is said about light.' : 'The plant library\'s light model could not be opened, so nothing is said about light.', more: [light.missing], figures: {}, rests_on: [], moves: [{ words: 'Run npm install in Horti-code-ture.' }] });
+    notes.push({ check: LIGHT, about: plants.map((p) => p.id), group: 'planting', says: 'unknown', text: light.notInstalled ? 'The plant library is not installed (run npm install in Horti-code-ture), so nothing is said about light.' : 'The plant library\'s light model could not be opened, so nothing is said about light.', more: [light.missing], figures: {}, rests_on: [], moves: [{ words: 'Run npm install in Horti-code-ture.' }] });
     return done(light.notInstalled ? 'the light model of the plant library (not installed: run npm install in Horti-code-ture)' : 'the light model of the plant library (could not be opened)');
   }
   library ??= await openLibrary(light.dir);

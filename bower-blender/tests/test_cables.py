@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import math
 import sys
+import subprocess
 import tempfile
 import time
 from pathlib import Path
@@ -21,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bower import room, structure, table, voices  # noqa: E402
 from bower import notes as N  # noqa: E402
 from bower.member import Member  # noqa: E402
+from bower.centreline import Anchor, BezierPath  # noqa: E402
 from bower.structure import Structure, StructureError  # noqa: E402
 from bower.table import TableError  # noqa: E402
 from test_structure import _moved, small  # noqa: E402
@@ -312,9 +314,9 @@ def test_restring_unstring_plant_unplant_and_each_taken_back():
         assert structure.home(table.read(working))["P.ivy"]["id"] == "P"
         table.plant(working, "P.ivy", "hedera-helix", "P.bed", ["P.1.c1"], note="only the cable")  # changed in place
         assert [p["id"] for p in table.read(working).plants] == ["P.vine", "P.ivy", "Q.ivy", "T.ivy"]
-        _refused(lambda: table.plant(working, "P.rose", "rosa", "P.1", ["P.1.c1"]), "is not a bed")
-        _refused(lambda: table.plant(working, "P.rose", "rosa", "P.bed", ["P.1.c7"]), "climbs 'P.1.c7'")
-        _refused(lambda: table.plant(working, "P.1.c1", "rosa", "P.bed", ["P.1"]), "not a plant")
+        _refused(lambda: table.plant(working, "P.rose", "rosa", "P.1", ["P.1.c1"], unknown_kind=True), "is not a bed")
+        _refused(lambda: table.plant(working, "P.rose", "rosa", "P.bed", ["P.1.c7"], unknown_kind=True), "climbs 'P.1.c7'")
+        _refused(lambda: table.plant(working, "P.1.c1", "rosa", "P.bed", ["P.1"], unknown_kind=True), "not a plant")
 
         # a cable a plant climbs is taken away all the same: the plant is then told of, not refused
         assert sorted(table.unstring(working, "T.1.c1")) == ["P.1.c1", "Q.1.c1", "T.1.c1"]
@@ -750,6 +752,129 @@ def test_a_working_copy_begun_from_trees_on_copies_knows_which_is_whose():
         assert sorted(o for o, _ in pairs["P.willow"]) == ["Q.willow", "T.willow"] and sorted(o for o, _ in pairs["Q.BD1"]) == ["P.BD1", "T.BD1"]
         table.train(again, "P.LM1", "P.willow", "P.1", side="width+", tie_every_m=0.3, counts=(60, "y10"))  # changed, the copies keep their names: none is made twice
         assert len(_members(again)) == 6 and _members(again)["T.LM1"]["tie_every_m"] == 0.3 and len(table.read(again).plants) == 4
+
+
+def test_a_container_and_a_route_are_stated_carried_and_taken_back():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        table.phase(working, "y0", 2026, "Planted")
+        table.phase(working, "y5", 2031, "Year 5")
+        before = _files(working)
+        _refused(lambda: table.container(working, "C1", "P.9@1.0", 60), "'P.9' is not a line")
+        _refused(lambda: table.container(working, "C1", "P.1@9.0", 60), "is not along P.1")
+        _refused(lambda: table.container(working, "C1", "P.1@1.0", 60, side="up"), "--side is one of")
+        _refused(lambda: table.container(working, "C1", "P.1@1.0", 60, until="y9"), "--until=y9 is not a phase")
+        _refused(lambda: table.container(working, "C1", "P.1@1.0", 60, until_bond="B9"), "--until-bond=B9 is not a bond")
+        assert _files(working) == before
+        table.container(working, "C1", "P.1@1.0", 60, side="width+", size="400x300x300", from_phase="y0", until="y5", why="adds a plant at height")
+        s = table.read(working)
+        c1 = next(c for c in s.containers if c["id"] == "C1")
+        assert c1["on"] == {"line": "P.1", "at_m": 1.0, "side": "width+"} and c1["size_mm"] == [400.0, 300.0, 300.0] and c1["from"] == "y0" and c1["until"] == "y5" and "watered_by" not in c1
+        copies = [c for c in s.containers if c["id"] != "C1"]
+        assert copies and all(c["on"]["line"] != "P.1" for c in copies), copies  # each copy of the line gets its own
+        said = table.journal(working)[-1]["words"]
+        assert said.startswith("C1: 60 litres (400 x 300 x 300 mm) hung on P.1's width+ face 1.00 m along it, ") and " m above the ground, from Planted, off at Year 5; nothing waters it yet (adds a plant at height)" in said, said
+        assert table.did_words(table.journal(working)[-1]).startswith("C1: 60 litres"), table.did_words(table.journal(working)[-1])
+        _refused(lambda: table.route(working, "R1", "water", "P.1:0-1.0:channel@width-", "C9"), "it serves 'C9', which is not a container")
+        _refused(lambda: table.route(working, "R1", "water", "P.1:0-1.0:channel@width-,P.2:0-1.0:bore", "C1"), "it jumps", "this tool's own figure")
+        _refused(lambda: table.route(working, "R1", "gas", "P.1:0-1.0:channel@width-", "C1"), "what it carries is one of")
+        _refused(lambda: table.route(working, "R1", "water", "P.1:0-1.0:channel", "C1"), "a channel is on a face")
+        table.route(working, "R1", "water", "P.1:0-1.0:channel@width-,P.1:1.0-1.2:clipped@width+", "C1", diameter_mm=16)
+        assert table.journal(working)[-1]["words"].startswith("R1: carries water in 16 mm, 1.20 m along the timber (1.00 m channel, 0.20 m clipped): P.1 0.00 to 1.00 m (width-), then P.1 1.00 to 1.20 m (width+); serves C1"), table.journal(working)[-1]["words"]
+        table.container(working, "C1", "P.1@1.0", 60, side="width+", from_phase="y0", until="y5")
+        s = table.read(working)
+        r1 = next(r for r in s.routes if r["id"] == "R1")
+        assert r1["along"][0] == {"line": "P.1", "from_m": 0.0, "to_m": 1.0, "as": "channel", "face": "width-"} and r1["serves"] == ["C1"] and r1["diameter_mm"] == 16.0
+        assert "watered by R1" in table.journal(working)[-1]["words"]  # said from R1's serves: the one place it is said
+        route_copies = [r for r in s.routes if r["id"] != "R1"]
+        assert route_copies and all(set(r["serves"]) <= {c["id"] for c in s.containers} - {"C1"} for r in route_copies), route_copies
+        told = table.parts(working, "P.1")
+        assert "C1" in told["hangs"]["containers"] and "R1" in told["hangs"]["routes"]
+        assert "Containers (soil at height):" in table.parts_in_words(table.parts(working))
+        _refused(lambda: table.remove(working, "P.1"), "containers hung on it: C1", "routes along it: R1")
+        _files_before_extend = _files(working)
+        table.extend(working, "P.1", start_m=0.2)
+        s = table.read(working)
+        assert next(c for c in s.containers if c["id"] == "C1")["on"]["at_m"] == 1.2 and next(r for r in s.routes if r["id"] == "R1")["along"][0]["to_m"] == 1.2
+        table.back(working)
+        assert _files(working) == _files_before_extend
+        table.plant(working, "V.C1", "vitis-vinifera", "C1", "P.1", only=True, unknown_kind=True)
+        _refused(lambda: table.uncontainer(working, "C1"), "while plants are planted in it: V.C1")
+        table.back(working)
+        table.unroute(working, "R1")
+        s = table.read(working)
+        assert "nothing waters C1, " in table.journal(working)[-1]["words"], table.journal(working)[-1]["words"]
+        table.uncontainer(working, "C1")
+        assert not table.read(working).containers
+        for _ in range(5):
+            table.back(working)
+        assert _files(working) == before
+        assert structure.faults(table.read(working)) == []
+
+
+def test_a_no_that_was_there_before_is_not_new_and_a_move_that_only_changes_it_is_kept():
+    s = three()  # and W.1, a straight upright timber standing where a span moved to T.2 at 1.0 m would also run through it
+    co = lambda z: (3.51, 1.937, z)  # noqa: E731
+    s.lines.append(Member("W.1", "primary", 0.06, 0.14, BezierPath([Anchor(co(0.5), co(0.5), co(1.2), (1.0, 0.0, 0.0)), Anchor(co(2.6), co(1.9), co(2.6), (1.0, 0.0, 0.0))]), "W", "branch", ("W.1.foot", "W.1.tip")))
+    s.feet += structure.ground_ends(s.lines[-1:], level=0.5)
+    assert structure.faults(s) == [], structure.faults(s)
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp, s)
+        table.span(working, "P.1", 2.0, "T.2", 1.45, cable_id="X")  # through Q.2, about 25 mm into it
+        found = table.look(working, a_book(), wait_s=0.0)
+        noes = [n for n in found["notes"] if n["check"] == room.SPANS and n["says"] == "no"]
+        assert [sorted(n["about"]) for n in noes] == [["Q.2", "X"]], noes
+        nudge = f"python -m bower.table restring {working} X --to=T.2@1.5"  # a little: still through Q.2 alone, a little deeper
+        said = table.try_moves(working, [nudge], wait_s=0.0, book=a_book())
+        assert "`take` would keep it: no new no of what it touched. The no on X, Q.2 stays (room.spans): " in said and " where it was " in said, said
+        assert "would take" not in said, said
+        table.take_offer(working, nudge, book=a_book())
+        assert _cables(working)["X"]["ends"][1]["at_m"] == 1.5  # kept
+        # the words differ, the note is the same: matched by its check, what it is about (in any order) and its kind, never by its words
+        before = [{**noes[0], "text": noes[0]["text"].replace("2", "9"), "about": list(reversed(noes[0]["about"]))}]
+        new, staying = table.noes_set_against(before, noes)
+        assert new == [] and len(staying) == 1
+        assert table.noes_set_against([{**noes[0], "short": "another kind of fault", "kind": "another_kind_of_fault"}], noes)[0] == noes
+        # into a second timber: the no about X and Q.2 and W.1 is new, as no no said it of W.1 before; taken back, the new no named
+        files = _files(working)
+        refused = _refused(lambda: table.take_offer(working, f"python -m bower.table restring {working} X --to=T.2@1.0", book=a_book()), "was taken back", "W.1")
+        assert "[no] X, Q.2, W.1" in refused or "W.1" in refused.split("[no]", 1)[1], refused
+        assert _files(working) == files and _cables(working)["X"]["ends"][1]["at_m"] == 1.5
+
+
+def test_a_kind_the_plant_library_does_not_hold_is_refused_with_the_nearest_it_holds():
+    held = table._library_taxa()
+    if held is None:
+        return  # no plant library beside this part: nothing to read the names from
+    assert "clematis-armandi" in held  # read from its species folders, nothing written there
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        files = _files(working)
+        said = _refused(lambda: table.plant(working, "P.clem", "clematis-armandii", "P.bed", "P.1"), 'The plant library holds no plant called "clematis-armandii".', "The nearest names it holds: clematis-armandi.", "--unknown-kind")
+        assert _files(working) == files and table.journal(working) == [], said
+        assert table.nearest_taxa("honeysuckle", held)[:1] and all(t.startswith("lonicera") for t in table.nearest_taxa("honeysuckle", held))  # a common name finds its kind
+        table.plant(working, "P.clem", "clematis-armandi", "P.bed", "P.1", only=True)
+        table.plant(working, "P.clem", "clematis-armandii", "P.bed", "P.1", only=True, unknown_kind=True)  # planted all the same, when asked
+        assert {p["id"]: p for p in table.read(working).plants}["P.clem"]["taxon"] == "clematis-armandii"
+        table.plant(working, "P.clem", "clematis-armandii", "P.bed", "P.1,P.2", only=True)  # changed in place, its kind kept: not asked again
+        # the command line says the same, and makes nothing
+        result = subprocess.run([sys.executable, "-m", "bower.table", "plant", str(working), "P.x", "clematis-armandii", "P.bed", "P.1"], capture_output=True, text=True, cwd=Path(__file__).resolve().parents[1])
+        assert result.returncode != 0 and "The nearest names it holds: clematis-armandi." in result.stdout + result.stderr, result
+        assert "P.x" not in {p["id"] for p in table.read(working).plants}
+
+
+def test_a_container_on_a_block_and_the_keys_read_back_the_same():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        table.block(working, "wall", (0.0, -1.0), "4x0.3", 3.0)
+        _refused(lambda: table.container(working, "C2", None, 30, on_block="wall", at="9,9,9"), "off wall's faces")
+        _refused(lambda: table.container(working, "C2", None, 30, on_block="fence", at="0,-0.85,1.5"), "'fence' is not a block")
+        table.container(working, "C2", None, 30, on_block="wall", at="0,-0.85,1.5")
+        s = table.read(working)
+        assert s.containers == [{"id": "C2", "on": {"block": "wall", "point": [0.0, -0.85, 1.5]}, "volume_l": 30.0, "size_mm": None, "from": None, "until": None, "until_bond": None}]
+        assert "C2: 30 litres hung on wall at (0, -0.85, 1.5), 1.5 m above the ground" in table.journal(working)[-1]["words"] and "for good" in table.journal(working)[-1]["words"]
+        structure.write(s, Path(tmp) / "again" / s.name, replace=True)
+        assert structure.read(Path(tmp) / "again" / s.name).containers == s.containers
 
 
 if __name__ == "__main__":

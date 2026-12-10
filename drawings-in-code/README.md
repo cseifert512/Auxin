@@ -427,6 +427,24 @@ the day it was grown, the simulator's commit) and says which figure is the floor
 on provisional assumptions, a scenario and never a promise. Where the folder has not been grown, or has changed
 since, the answer is unknown, says so first and gives the command that grows it; a stale figure is never given.
 
+**Containers: plants added at height** (`plants.water`, `plants.pot`, `plants.off`; `table/containers.mjs`). A
+structure's `containers` are soil hung on a line or a block, put there by the table's `container` move. A plant whose
+bed names a container starts its route there. On a line, the container is taken at its station along the line's
+centre, moved out on the face its `side` names by half the line's section that way and half the container's own
+depth (`size_mm`, where given); with no side it is on the centre line, and the cover note says so. Its plant's cover
+starts in the phase the container is hung (`from`) and, once it comes off (`until`, or `until_bond` once that bond is
+tested), lives on only through a bond to a plant rooted in the ground. Where plants in containers share a support
+with plants below, a cover note for the support gives each plant and the sum counted once.
+
+- `plants.water`: does anything water each container? Yes exactly where a water route's `serves` names it; that is
+  the only place watering is said. A container nothing waters is no. A bed in the ground is unknown (rain and soil
+  are not held).
+- `plants.pot`: is the container big enough for the years it is there? Its litres and growing seasons are stated.
+  The answer is fine, no or unknown against the soil a plant of that kind needs at that age (`roots.soilVolumeL` in
+  the library), which is not held for any kind yet, so today it is unknown. A season's water use
+  (`water.seasonTranspirationL`) is said where held.
+- `plants.off`: when a container comes off, is its plant joined to one that stays? No where nothing joins it.
+
 ### The sun at the table
 
 ```bash
@@ -457,27 +475,66 @@ says no about light, so neither does this.
 ### What the planting gives back
 
 ```bash
-node table/gives.mjs <working folder>      # one JSON object on stdout: the planting's calendar, and what is not known
+node table/gives.mjs <working folder>      # one JSON object on stdout: what the planting gives back, and what is not known
 ```
 
 A third voice, for a structure with plants, on what a Bower gives back. It measures and does not judge: a note that
-states what is there is marked `"measure": true`, and its text never praises or warns. It says only what the plant
-library can carry today, which is little:
+states what is there is marked `"measure": true`, and its text never praises or warns. Where a figure is missing the
+answer is unknown and names the figure. It asks the plants' voice (`plants.cover`, `plants.leaf_area`), the sun voice
+(`sun.place`), the plant library, the building's book (`bower-blender/book/standing.json`) and, where there is one, a
+grown run of this very state of the folder. The geometry (the timber's volume, the faces of the blocks, the share of
+a face behind the cover) is in `table/account.mjs`, which makes no figure about plants.
 
+- **Leaf facing out, by year** (`gives.leaf`): the plants' own `plants.leaf_area`, slow to fast growth, with how
+  many of the library's figures it rests on are guesses. It is the area of the cover's outline facing out, not leaf.
+- **Shade** (`gives.shade`): for each place, the hours of a clear midsummer day it is without direct sun at its
+  middle and the share of the afternoon the timber shades there, from the sun voice. Not built: the area shaded
+  (only the middle of a place is read), the shade on a block's face (the sun voice reads places, not faces), and
+  what the cover adds. The last waits on a leaf area index in the library; where every kind has one, the voice gives
+  the leaf in the cover by year (the cover facing out times the index) and still leaves the light it stops to a
+  grown run's `grown.shade`.
+- **A wall covered** (`gives.wall`): for each face of a block, the share behind the cover's outline seen straight
+  on, by year, slow to fast. A cover counts where its support is within 2 m in front of the face (a choice of the
+  voice). An outline, not leaves: how much light gets through is not held.
+- **Carbon** (`gives.carbon`), stored, not saved: making and transport are not counted.
+  - *In the timber*: its volume (each member's length along its centre times its section) times the book's density.
+    Dry wood is taken as about half carbon by mass, a general published figure held as our own
+    (`CARBON_SHARE_OF_DRY_WOOD`). The timber's moisture is not held, so the book's density is taken as dry wood as it
+    stands: a guess, which makes the figure a ceiling, with no floor until the moisture is known.
+  - *In the plants not trained*: from a density of the kind's own wood and each plant's foot by year in the grown
+    run's `feet` (`npm run bonds` writes it), along as far as `plants.cover` says it has got, taken as one rod of the
+    foot's thickness; the note says the thickness is from the run. Without the density, or without a run of this
+    state, it is unknown and says which; a run with no `feet` is said to have "no foot thickness in this run".
+  - *In the trained stems*: the dry mass by year, from the kind's own density and the thickness the plants' voice
+    gives each living member. A relative's density is named and not used as the plant's own.
+- **Water moved** (`gives.water`): one plant's season by its kind times the plants of that kind, where the library
+  holds it for every kind; else unknown, naming the kinds.
 - **What is in leaf and in flower, month by month** (`gives.calendar`): one note for the whole planting, with the
   twelve months as two rows a person can read in a terminal, and each kind below. Months in flower are the RHS's,
   published. Months in leaf are the library's provisional assumptions of when leaves open and fall, and the
   sentence says they are guesses. A plant with no flowering months in the library is named as not known, never
   counted as not flowering.
-- **Who else can live on it** (`gives.wildlife`): unknown. The library's taxon files have no field for value to
-  wildlife, and the note says which.
-- **How much carbon the trained stems hold, by year** (`gives.carbon`): unknown for every kind today. The library
-  holds wood density for seven kinds and the carbon share of dry wood for none. A relative's density is named as
-  what the library has and is not used as the plant's own. Where a kind has its own density, the dry mass of its
-  trained stems is given as a measure for the years a thickness is known, and no further.
+- **Who else can live on it** (`gives.wildlife`): unknown today; the library has no field for it.
+- **The account** (`gives.account`): the lines above in at most 120 words, for the report page: leaf, shade, a wall,
+  the timber's carbon, the plants' carbon and water, wildlife. Each line says its figure and how it stands (a guess,
+  the book's, not known); it claims nothing the notes do not show and uses no word of praise.
+
+**Names the voices look under.** Five figures are not in the plant library yet. Its own session has said the names it
+expects them under: `organs.leafAreaIndex`, `water.seasonTranspirationL` and `wood.basicDensityKgM3` in `model.json`,
+`roots.soilVolumeL` as a series by age in `observations.json`, and `wildlife` in `taxon.json` beside `palette.role`.
+The voices look for each under exactly that name (`EXPECTS` in `table/account.mjs`), so the day one lands it is read
+with its status and nothing here changes; until then the note says the name and that it is not there.
+`docs/for-the-plant-library.md` lists every figure the voices looked for and did not find, for whom, and what is said
+without it.
 
 It is in the table's registry (`bower-blender/bower/voices.py`), asked whenever the structure has plants, and its
 calendar prints as a measure with its rows under the note.
+
+**Each note's identity.** Every note of the plants, sun and gives voices carries a `kind`: a short fixed word for what
+it says, never a figure or a year (made from the note's `short` where it gives no kind of its own; `table/taxa.mjs`
+`kindOf`). Check, kind and the `about` list sorted are unique in one answer and stay the same when only figures or
+wording change, so a kept answer and a fresh one are matched by them, not by their words. A note told once for many
+plants is one note whatever order its plants come in.
 
 ## The design's bonds
 

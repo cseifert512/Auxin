@@ -11,7 +11,6 @@ import json
 import math
 import sys
 import tempfile
-import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -157,9 +156,9 @@ def answers(found) -> str:
 
 
 WAS = {  # reach.check's checks, notes and paint with the real book of care, taken before lines could come and go; retaken when the check came to say the heights it used (its more only), and when each note came to say who it waits on and the short name of its trouble, and the tally came to be a measure, and each cable's high fixings came to be told
-    REPO.parent / "releases" / "crossed-willows-v1": "b6d14d198c9f7637",
+    REPO.parent / "releases" / "crossed-willows-v1": "0afd29017456149c",
     REPO.parent / "releases" / "trial-grove-stop1": "f8898481b7116f14",
-    REPO / "work" / "room-slow" / "grove-trees-1": "d9a7d961fdf3276b",  # a working folder, not in git, passed over where absent
+    REPO / "work" / "room-slow" / "grove-trees-1": "e50fd12e0df815e1",  # a working folder, not in git, passed over where absent
 }
 
 
@@ -214,15 +213,16 @@ def test_the_check_says_what_it_does_not_look_at():
         assert words in more, words
 
 
-def test_it_is_quick_enough_for_the_table():
+def test_it_does_no_more_work_than_one_measure_of_each_place_it_tends():
     s, given = post(n=24), book()
-    reach.check(s, given)
-    began = time.perf_counter()
+    reach.WORK["places"] = 0
+    tended = reach.tended(s)
+    once = reach.WORK["places"]
+    assert once == len(tended) > 24  # each place measured once: a stem's places and its timber's, for 24 lines
+    reach.WORK["places"] = 0
     for _ in range(5):
         reach.check(s, given)
-    took = (time.perf_counter() - began) / 5
-    print(f"    24 lines, a stem on each: {took * 1000:.1f} ms")
-    assert took < 0.1, took
+    assert reach.WORK["places"] == 5 * once, reach.WORK  # a check measures each place once, never again for each line or note
 
 
 def test_the_crossed_willows_answer():
@@ -270,3 +270,12 @@ if __name__ == "__main__":
         fn()
         print(f"ok  {fn.__name__}")
     print(f"{len(tests)} passed")
+
+
+def test_a_cable_with_both_ends_high_says_both_once_and_plainly():
+    cable = {"id": "C1", "kind": "along", "line": "P0", "from_m": 2.3, "to_m": 3.2, "side": "width+", "off_m": 0.08, "diameter_mm": 4, "standing": {"status": "guess", "source": MADE_UP}}
+    (note,) = [n for n in reach.check(post(cables=[cable], climbs=["C1"]), book())[1] if n["about"] == ["C1"]]
+    assert note["text"] == "C1's ends are fixed 3.20 m up (from a tower or a lift) and 2.30 m up (from steps): a climber is tied to it there.", note["text"]
+    cable["from_m"] = 3.0
+    (note,) = [n for n in reach.check(post(cables=[cable], climbs=["C1"]), book())[1] if n["about"] == ["C1"]]
+    assert note["text"] == "C1's ends are fixed 3.20 m and 3.00 m up, both from a tower or a lift: a climber is tied to it there.", note["text"]

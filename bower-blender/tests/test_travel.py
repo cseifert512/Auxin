@@ -115,14 +115,23 @@ def test_meetings_made_on_site_hold_nothing_on_the_lorry_and_unsaid_both_are_giv
     assert any("--made=shop" in line for line in note["more"]) and len(note["text"].split(". ")) <= 2
 
 
-def test_the_largest_piece_is_the_largest_by_size_not_by_length_and_says_how_it_is_laid():
+def test_the_piece_a_note_heads_with_is_the_largest_by_size_where_both_go_on_a_standard_lorry_and_says_how_it_is_laid():
     s = stated(frame(3.2))
     for m in s.meetings:
         m["made"] = "shop"
     s.lines.append(straight("LONG", (10.0, 0.0, 0.0), (13.4, 0.0, 0.0), (0.0, 0.0, 1.0)))  # a loose timber longer than the frame's sides, and far smaller than the frame
     (note,) = travel.check(s, a_book())[1]
     (big,) = [p for p in note["figures"]["pieces"] if len(p["lines"]) == 4]
-    assert "The largest is " + f"{big['box_m'][0]:.2f} m long" in note["text"] and "as it travels, " in note["text"], note["text"]
+    assert "The hardest to carry is " + f"{big['box_m'][0]:.2f} m long" in note["text"] and "as it travels, " in note["text"], note["text"]
+
+
+def test_a_long_timber_that_needs_a_long_load_heads_the_note_before_a_bigger_box_on_a_standard_lorry():
+    s = stated(frame(3.2))
+    for m in s.meetings:
+        m["made"] = "shop"
+    s.lines.append(straight("LONG", (10.0, 0.0, 0.0), (24.0, 0.0, 0.0), (0.0, 0.0, 1.0)))  # 14 m: longer than a standard bed, far smaller than the frame's box
+    (note,) = travel.check(s, a_book())[1]
+    assert "0.10 m wide" in note["text"] and note["text"].endswith("a wide, long or high load."), note["text"]  # the long timber, laid as it best goes
 
 
 def test_timbers_that_meet_with_nothing_stated_are_not_taken_to_be_one_piece():
@@ -164,7 +173,7 @@ def answers(found) -> str:
     return hashlib.sha256(json.dumps(found, sort_keys=True).encode()).hexdigest()[:16]
 
 
-WAS = {"crossed-willows-v1": "1faff0c3b8e1962d", "trial-grove-stop1": "921d67af29de8ad4"}  # travel.check's whole answer with the real book, taken before lines could come and go; retaken when each open note came to carry a short name (short, nothing else changed); retaken when the largest piece came to say how it is laid (its words only), and when each note came to say who it waits on (waits_on only)
+WAS = {"crossed-willows-v1": "6d55bbcdf9e84e7d", "trial-grove-stop1": "de61804d7d6e22d1"}  # travel.check's whole answer with the real book, taken before lines could come and go; retaken when each open note came to carry a short name (short, nothing else changed); retaken when the largest piece came to say how it is laid (its words only), and when each note came to say who it waits on (waits_on only)
 
 
 def test_with_no_line_phases_the_answer_is_as_it_was():
@@ -241,3 +250,21 @@ def test_a_box_kept_on_disk_is_the_same_to_the_figure_and_never_stale():
         assert travel.check.asked == 0
         travel.check(s, a_book(), folder=folder)
         assert travel.check.asked > 0  # what was kept for other figures is not served: the file keeps only what the last look used
+
+
+def test_a_first_pass_without_cures_does_not_split_and_says_so_and_the_cures_give_the_whole_answer():
+    import json
+    from bower import meetings
+    s = stated(frame(3.2))
+    for m in s.meetings:
+        m["made"] = "shop"
+    small = {"lorry.bed_width_m": 1.0, "load.largest_width_m": 1.0, "load.escort_width_m": 1.0, "lorry.load_height_m": 1.0, "road.bridge_clearance_m": 1.6}  # the frame, 3.2 m across, fits no lorry any way up
+    travel.SPLIT_WORK["tried"] = 0
+    whole = travel.check(s, a_book(**small))
+    (note,) = whole[1]
+    assert note["moves"] and travel.SPLIT_WORK["tried"] > 0, note  # its split tried, each meeting made on site
+    travel.SPLIT_WORK["tried"] = 0
+    first = travel.check(s, a_book(**small), cures=False)
+    assert travel.SPLIT_WORK["tried"] == 0 and first[1][0][meetings.CURES_KEY] == meetings.CURES_NOT_YET and not first[1][0]["moves"]
+    assert first[1][0]["says"] == note["says"]
+    assert json.dumps(travel.check(s, a_book(**small)), sort_keys=True) == json.dumps(whole, sort_keys=True)

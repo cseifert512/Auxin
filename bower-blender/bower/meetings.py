@@ -1,5 +1,19 @@
 """Where the timbers meet: every place two timber lines touch, cross or come near, and what each takes.
 
+A note's identity, for every check of meetings, room, places, travel, reach and blocks: check + kind + about (sorted). `kind` is a short fixed word naming the note's own
+kind of fault ("cable_runs_through_timber", "lap_cut", "fine", "measure"), made from its short name, never from a figure, so the three together name one note once in an answer
+and stay the same while only its figures change. Where two of one kind are about the same things (two meetings of one pair) the second is kind.2, in the check's own order.
+Match notes between two answers by these three, never by their words.
+
+For the page, two stages for a timber being dragged:
+    at_table(s, folder, only=("B5",), cures=False)   first pass: the notes that name B5 (or its copies' lines), each saying what it says and why, as in
+                                                     the whole answer, with no cure tried and no meeting offered. A note whose cures are still to come
+                                                     carries "cures": "not looked for yet" (CURES_KEY, CURES_NOT_YET) and only its plain moves: read it as
+                                                     "not looked for yet", never as "no cure exists".
+    at_table(s, folder, only=("B5",))                then the cures: the same notes with their tried moves and offers, and no "cures" key, exactly what the
+                                                     whole answer gives for them. What the first pass worked out is reused (pairs searched are kept).
+    Leave out `only` for the whole structure. A first pass never drops from the kept file what it did not look at.
+
 Nothing in a structure says where two timbers meet: each line is only its curve, its section and
 the way the section faces. This works it out from the solids, each line being its rectangular
 section swept along its curve and turned as its facing says, and not from how far apart the
@@ -50,6 +64,7 @@ from __future__ import annotations
 import copy
 import json
 import math
+import re
 from dataclasses import replace
 
 from . import notes as N
@@ -212,6 +227,40 @@ def _closest(la: _Line, sa: float, lb: _Line, sb: float) -> tuple[float, float]:
             sa, sb = na, nb
             break
         sa, sb = na, nb
+    return sa, sb
+
+
+def _closest_held(la: _Line, sa: float, lb: _Line, sb: float) -> tuple[float, float]:
+    """Where two centre lines come closest near two distances along them: each step no longer than a coarse step, and taken only where it brings them nearer, so that two lines
+    side by side (where the straight-line step is long and unsure) are walked, not thrown to an end."""
+    here = math.dist(la.path.station_at(sa).point, lb.path.station_at(sb).point)
+    for _ in range(64):
+        a, b = la.path.station_at(sa), lb.path.station_at(sb)
+        c = _dot(a.tangent, b.tangent)
+        r = _sub(a.point, b.point)
+        e, g = -_dot(r, a.tangent), _dot(r, b.tangent)
+        den = 1.0 - c * c
+        u, v = ((e + c * g) / den, c * (e + c * g) / den + g) if den > 1e-9 else (e, g)
+        cap = min(la.coarse_step, lb.coarse_step)
+        k = max(abs(u), abs(v)) / cap
+        if k > 1.0:
+            u, v = u / k, v / k
+        moved = False
+        for f in (1.0, 0.5, 0.25, 0.125):
+            na, nb = min(max(sa + u * f, 0.0), la.length), min(max(sb + v * f, 0.0), lb.length)
+            d = math.dist(la.path.station_at(na).point, lb.path.station_at(nb).point)
+            if d < here - 1e-9:
+                sa, sb, here, moved = na, nb, d, True
+                break
+        if not moved:
+            for da, db in ((1e-3, 0.0), (-1e-3, 0.0), (0.0, 1e-3), (0.0, -1e-3)):  # along one line alone, where the joint step does not help
+                na, nb = min(max(sa + da, 0.0), la.length), min(max(sb + db, 0.0), lb.length)
+                d = math.dist(la.path.station_at(na).point, lb.path.station_at(nb).point)
+                if d < here - 1e-9:
+                    sa, sb, here, moved = na, nb, d, True
+                    break
+        if not moved:
+            break
     return sa, sb
 
 
@@ -544,12 +593,12 @@ def _trial_line(m) -> _Line:
     return line
 
 
-def find(s: Structure, near_m: float = NEAR_M, touch_m: float = TOUCH_M) -> list[dict]:
+def find(s: Structure, near_m: float = NEAR_M, touch_m: float = TOUCH_M, only=None) -> list[dict]:
     """Every place two timber lines touch, cross or come near, worked out from the solids, in the order of the lines.
 
     Only lines that are ever there in the same year meet. What is found between two lines is kept,
     while neither line's path, section and nodes change, so that a second look after one line has
-    moved measures only the pairs with that line."""
+    moved measures only the pairs with that line. With `only` (line ids), only the pairs with one of those lines are looked at."""
     lines = []
     for m in s.lines:
         try:
@@ -561,8 +610,11 @@ def find(s: Structure, near_m: float = NEAR_M, touch_m: float = TOUCH_M) -> list
     found = []
     if len(_PAIRS) > MEMO_MOST:
         _PAIRS.clear()
+    only = None if only is None else set(only)
     for i, la in enumerate(lines):
         for lb in lines[i:]:
+            if only is not None and la.id not in only and lb.id not in only:  # asked about some lines only: the pairs with one of them
+                continue
             if not together(s, la.id, lb.id):
                 continue
             reach = _reach(la, lb, near_m)
@@ -708,8 +760,14 @@ def how_near(s: Structure, line_a: str, line_b: str) -> dict:
     where the meetings search measured it, "boxes" where they are too far apart for that and it is the gap between two straight pieces of section, a little under the truth}."""
     lines = {x.id: x for x in s.lines}
     la, lb = _line(lines[line_a]), _line(lines[line_b])
-    i, j = min(((i, j) for i in range(len(la.coarse)) for j in range(len(lb.coarse))), key=lambda ij: _dist2(la.coarse[ij[0]].point, lb.coarse[ij[1]].point))
-    sa, sb = _closest(la, la.coarse[i].s, lb, lb.coarse[j].s)
+    pairs = sorted(((i, j) for i in range(len(la.coarse)) for j in range(len(lb.coarse))), key=lambda ij: _dist2(la.coarse[ij[0]].point, lb.coarse[ij[1]].point))
+    best = None
+    for i, j in pairs[:8]:  # the nearest few coarse pairs, each walked down to its own nearest: a walk that would jump away (two lines nearly side by side) is held to small, downhill steps
+        sa, sb = _closest_held(la, la.coarse[i].s, lb, lb.coarse[j].s)
+        d = math.dist(la.path.station_at(sa).point, lb.path.station_at(sb).point)
+        if best is None or d < best[0]:
+            best = (d, sa, sb)
+    _, sa, sb = best
     rough = _box_gap(la, la.path.station_at(sa), lb, lb.path.station_at(sb))
     out = {"line": line_b, "clear_m": round(rough, 4), "at_m": round(sa, 4), "other_at_m": round(sb, 4), "word": "apart", "measured": "boxes"}
     if la is not lb and rough <= HOW_NEAR_SEARCH_M:
@@ -722,6 +780,27 @@ def how_near(s: Structure, line_a: str, line_b: str) -> dict:
                         "word": m["word"] if m["gap_m"] <= _reach(la, lb) else "apart"})
     out["lies"] = lies(s, _way(la, sa, lb, sb))
     return out
+
+
+def _filled_by(s: Structure, m: dict, found: list) -> str | None:
+    """A third timber that lies between two that nearly meet: one that touches, runs together with or crosses each of them, its meeting with each reaching to within the
+    deeper section's depth of where the two come nearest. Its id, or None."""
+    (a, b) = m["between"]
+    lines = {x.id: x for x in s.lines}
+    reach = _reach(_line(lines[a["line"]]), _line(lines[b["line"]]))
+    meets: dict = {}
+    for x in found:
+        if x["word"] == "near" or x is m:
+            continue
+        ends = {e["line"]: e for e in x["between"]}
+        for mine in (a, b):
+            if mine["line"] in ends and len(ends) == 2:
+                other = next(lid for lid in ends if lid != mine["line"])
+                e = ends[mine["line"]]
+                if e["from_m"] - reach <= mine["at_m"] <= e["to_m"] + reach:
+                    meets.setdefault(other, set()).add(mine["line"])
+    third = sorted(lid for lid, on in meets.items() if on == {a["line"], b["line"]})
+    return third[0] if third else None
 
 
 def _near_miss(s: Structure, m: dict) -> tuple[str, dict]:
@@ -737,29 +816,79 @@ def _near_miss(s: Structure, m: dict) -> tuple[str, dict]:
     return text, {"lies": said, "reach_m": round(reach, 4), "reach_is": "the deeper section's depth: a choice of this tool"}
 
 
-def at_table(s: Structure, folder=None) -> tuple[list, list, dict, list]:
-    """The check's answer and the meetings it rests on, from one search: (checks, notes, paint, found).
+def at_table(s: Structure, folder=None, only=None, cures: bool = True) -> tuple[list, list, dict, list]:
+    """The check's answer and the meetings it rests on, from one search: (checks, notes, paint, found). `only` and `cures` are as for `check`.
 
     Where `folder` is a working folder, what was searched and tried there is kept on disk beside it (KEPT_FILE), each answer keyed by a hash of everything it reads, so that
     a pair of lines that has not changed is never searched again, nor a nudge tried again, and a stale answer is never served: the kept answer is the fresh one, to the figure."""
     path = _kept_path(folder)
+    comp = None if only is None else set(only) | {c for lid in only for c in _copy_map(s).get(lid, ())}
     if path is None:
-        found = find(s)
-        return (*check(s, found, folder), found)
+        found = find(s, only=comp)
+        return (*check(s, found, folder, only=only, cures=cures), found)
     was = _read_kept(path)
     _DISK.clear()
     _DISK.update({"pairs": was.get("pairs", {}), "nudges": was.get("nudges", {}), "faces": was.get("faces", {}), "used": {"pairs": {}, "nudges": {}, "faces": {}}, "asked": 0})
     try:
-        found = find(s)
-        out = (*check(s, found, folder), found)
+        found = find(s, only=comp)
+        out = (*check(s, found, folder, only=only, cures=cures), found)
     finally:
         used, asked = _DISK["used"], _DISK["asked"]
         _DISK.clear()
     at_table.asked = asked  # how many pairs and nudges were worked out afresh on the last look (the rest were served from what was kept): for the tests
+    if only is not None or not cures:  # a part answer: what it did not look at is kept as it was, for the whole look to come, never dropped as unused
+        used = {kind: {**was.get(kind, {}), **used[kind]} for kind in ("pairs", "nudges", "faces")}
     if (asked or any(set(used[kind]) != set(was.get(kind, {})) for kind in ("pairs", "nudges", "faces"))):
         _write_kept(path, used)
     return out
 
+
+# --- a note's identity: check + kind + about ------------------------------------------------------------------------------
+
+KIND_KEY = "kind"  # on every note of meetings, room, places, travel, reach and blocks: a short fixed word naming the note's own kind of fault (or "fine", "measure")
+
+
+def kind_word(note: dict) -> str:
+    """A note's kind, from its short name (a fixed phrase per kind of fault, never a figure): its words, less the small ones, joined; "measure" or its word where it has none."""
+    short = note.get("short")
+    if not short:
+        return "measure" if note.get("measure") else str(note.get("says"))
+    words = [w for w in re.sub(r"[^a-z ]", " ", str(short).lower()).split() if w not in _SMALL_WORDS]
+    return "_".join(words) or str(note.get("says"))
+
+
+_SMALL_WORDS = {"a", "an", "the", "of", "to", "it", "its", "is", "are", "be"}
+
+
+def give_kinds(notes: list) -> list:
+    """Each note given its `kind`, so that check + kind + about (sorted) names it once in one answer, and the same while only figures change: where two of the same kind are about
+    the same things (two meetings of one pair), the second is kind.2, the third kind.3, in the order the check tells them."""
+    seen: dict = {}
+    for n in notes:
+        if not isinstance(n, dict) or "check" not in n:
+            continue
+        base = kind_word(n)  # worked out afresh each time, so that asking twice gives the same
+        key = (n["check"], base, tuple(sorted(str(x) for x in (n.get("about") or []))))
+        seen[key] = seen.get(key, 0) + 1
+        n[KIND_KEY] = base if seen[key] == 1 else f"{base}.{seen[key]}"
+    return notes
+
+
+def kinded(check_fn):
+    """A check whose every note is given its kind (give_kinds) before it is answered."""
+    import functools
+
+    @functools.wraps(check_fn)
+    def asked(*a, **k):
+        out = check_fn(*a, **k)
+        give_kinds(out[1])
+        return out
+
+    return asked
+
+
+CURES_KEY = "cures"  # on a note from a first pass (check or at_table with cures=False): cures for it were not looked for yet
+CURES_NOT_YET = "not looked for yet"  # its value: not that no cure exists. Ask again with cures=True for them
 
 KEPT_FILE = "meetings.kept.json"  # what the search found between each pair of lines, and each nudge tried, kept in the working folder, keyed by everything each reads
 KEPT_SCHEMA = "bower.meetings-kept/1"
@@ -823,10 +952,19 @@ def _disk_key(*parts) -> str:
     return hashlib.sha256(repr((_code_hash(),) + parts).encode("utf-8")).hexdigest()
 
 
+_FACES_SEEN: dict = {}
+
+
 def _kept_or(kind: str, key: str, work):
     """While at_table looks: the answer kept under a key, or worked out (as it would come back from disk, so the two are the same to the figure) and kept. Otherwise worked out."""
     if not _DISK:
-        return work()
+        if kind != "faces":
+            return work()
+        if key not in _FACES_SEEN:  # the maker's check of one lap, asked once in a process however many times a look asks it: keyed by all it reads, so never stale
+            if len(_FACES_SEEN) > MEMO_MOST:
+                _FACES_SEEN.clear()
+            _FACES_SEEN[key] = json.loads(json.dumps(work()))
+        return _FACES_SEEN[key]
     answer = _DISK[kind].get(key)
     if answer is None:
         answer = json.loads(json.dumps(work()))
@@ -962,7 +1100,7 @@ def _offer(s: Structure, folder, m: dict, taken: set, nudges: bool = True) -> li
     if kinds:
         what, why = kinds[0]
         over = round(together_m(m), 3)
-        meeting_id = next(f"MT.{n}" for n in range(1, 100_000) if f"MT.{n}" not in taken)
+        meeting_id = _offer_id(m, taken)
         taken.add(meeting_id)
         command = f"python -m bower.table join {folder} {meeting_id} {a['line']}@{a['at_m']:.4f} {b['line']}@{b['at_m']:.4f} --what={what}" + (f" --over={over:g}" if what == "bound" else "")
         words = f"State what this meeting is, {a['at_m']:.3f} m along {a['line']} and {b['at_m']:.3f} m along {b['line']}: {why}. The choice is the designer's to change. {command}"
@@ -971,6 +1109,13 @@ def _offer(s: Structure, folder, m: dict, taken: set, nudges: bool = True) -> li
             move["over_m"] = over
         return out + [move]
     return out + _no_kind(s, folder, m, taken)
+
+
+def _offer_id(m: dict, taken: set) -> str:
+    """The name an offered meeting is given: from the pair it is between and which of their meetings it is (MT.A+B.1), so that what one meeting is offered never
+    turns on what another was; a letter added where that name is taken."""
+    base = "MT." + str(m.get("id", "found.?")).removeprefix("found.")
+    return next(name for name in [base] + [f"{base}{c}" for c in "abcdefghijklmnopqrstuvwxyz"] if name not in taken)
 
 
 def _no_kind(s: Structure, folder, m: dict, taken: set) -> list:
@@ -995,7 +1140,7 @@ def _no_kind(s: Structure, folder, m: dict, taken: set) -> list:
         if said == "no":  # in each other's space, it is not yet a binding: laid flank to flank first (the nudge below)
             why_not.append(f"The end of {end_line} runs along {other} over {runs:.2f} m: cutting it back is not the cure, laying them flank to flank is, and they cannot be bound as drawn ({why.split(': ', 1)[-1]})")
         else:
-            meeting_id = next(f"MT.{n}" for n in range(1, 100_000) if f"MT.{n}" not in taken)
+            meeting_id = _offer_id(m, taken)
             taken.add(meeting_id)
             command = f"python -m bower.table join {folder} {meeting_id} {a['line']}@{a['at_m']:.4f} {b['line']}@{b['at_m']:.4f} --what=bound --over={over:g}"
             out.append({"do": "join", "meeting": meeting_id, "at": m["at"], "joins": stated["joins"], "what": "bound", "over_m": over, "command": command,
@@ -1020,7 +1165,7 @@ def _no_kind(s: Structure, folder, m: dict, taken: set) -> list:
                 mine = next(e for e in m["between"] if e["line"] == end_line)
                 theirs = next(e for e in m["between"] if e["line"] == other)
                 end_at = 0.0 if mine["at_m"] <= length / 2.0 else round(length, 4)
-                meeting_id = next(f"MT.{n}" for n in range(1, 100_000) if f"MT.{n}" not in taken)
+                meeting_id = _offer_id(m, taken)
                 pseudo = {"id": meeting_id, "what": "bolted", "joins": [{"line": end_line, "at_m": end_at}, {"line": other, "at_m": theirs["at_m"]}]}
                 ran = _run_on(s, folder, pseudo, m)
                 if ran and ran[0].get("command"):
@@ -1284,7 +1429,7 @@ def _harm(s: Structure, trial: Structure, moved: set, pair: tuple, mean_into: bo
     out = [f for f in structure.faults(trial) if f not in was]
     out += _kinks(s, trial, moved)
     regions = _moved_regions(s, trial, moved)
-    found = find(s)  # the search, already made
+    found = find(s, only=set(moved) | set(pair))  # the search, already made: of the pairs with a moved line, all that is read here
     before = [x for x in found if x["gap_m"] < -TOUCH_M and any(e["line"] in regions and math.dist(x["at"], regions[e["line"]][0]) <= regions[e["line"]][1] for e in x["between"])]
     after = _found_near(trial, regions, TOUCH_M)  # only what passes into another timber is counted: looked for no further than touching
 
@@ -1822,18 +1967,51 @@ def _run_on(s: Structure, folder, st: dict, m: dict) -> list:
     copies = sorted(moved - {end_id})
     if _table_has("extend"):  # the table runs a timber on at an end and keeps all stated along it where it is in space: one offer, two commands, tried through the maker's check too
         added = structure.as_filed(next(x for x in trial.lines if x.id == end_id)).path.length - end_line.path.length
-        lap_now = {"id": st["id"], "what": "lap", "cut_share": 0.5, "joins": [{"line": la, "at_m": round(ats[la], 4)}, {"line": lb, "at_m": round(ats[lb], 4)}],
-                   **{k: st[k] for k in ("with", "count", "holds") if st.get(k) is not None}}  # as the join restates it: its fixings kept
+        from . import table as T  # the table's own run-on, straight along the end's way, so that what is tried is what `extend` makes
+
+        end_member = next(x for x in s.lines if x.id == end_id)
+        ran = replace(end_member, path=T._run_on(structure.as_filed(end_member).path, at_start, added))
+        trial = replace(s, lines=[ran if x.id == end_id else x for x in s.lines])
+        here = _pair_at(trial, la, lb, m["at"], max(NEAR_M, PIECE_M))
+        if here is None or _as_stated(lap, here)[0] == "no":
+            return [{"at": m["at"], "words": f"Run on {_mm(added)} straight along its way, as the table runs a timber on, {end_id} does not pass into {other_id} where a lap could be cut, tried: move one of them, or restate it as another kind."}]
+        ats = {e["line"]: e["at_m"] for e in here["between"]}
+        restate = f"python -m bower.table join {folder} {st['id']} {la}@{ats[la]:.4f} {lb}@{ats[lb]:.4f} --what=lap --cut=half"
         pair = {la, lb}
-        lapped = replace(trial, lines=[x for x in trial.lines if x.id in pair], meetings=[lap_now], cables=[], living_members=[], bonds=[], sensors=[], ties=[],
-                         feet=[f for f in trial.feet if isinstance(f, dict) and f.get("line") in pair], modules=[])  # the two alone: the maker's check of this one meeting
-        maker = _kept_or("faces", _disk_key("maker", lap_now, [_stable(x) for x in lapped.lines], lapped.feet), lambda: {"nos": _maker_nos(lapped, st["id"])})["nos"]
-        if maker:
-            return [{"at": m["at"], "words": f"Running {end_id} on {_mm(added)} past {other_id} and lapping them passes this check, but not the maker's: " + "; ".join(maker) + "."}]
+        lapped_of = lambda lap: replace(trial, lines=[x for x in trial.lines if x.id in pair], meetings=[lap], cables=[], living_members=[], bonds=[], sensors=[], ties=[],  # noqa: E731
+                                        feet=[f for f in trial.feet if isinstance(f, dict) and f.get("line") in pair], modules=[])  # the two alone: the maker's check of this one meeting
+        base = {"id": st["id"], "what": "lap", "cut_share": 0.5, "joins": [{"line": la, "at_m": round(ats[la], 4)}, {"line": lb, "at_m": round(ats[lb], 4)}],
+                **{k: st[k] for k in ("holds",) if st.get(k) is not None}}  # as the join restates it
+        bolts = [st.get("with")] if st.get("with") else [None]
+        try:
+            from . import pieces
+            book = pieces.details_book() or {}
+            listed = book.get("bolts") or {}
+            listed = list(listed) if isinstance(listed, dict) else [x.get("id") for x in listed if isinstance(x, dict)]
+            bolts += [x for x in listed if x and x not in bolts]
+        except Exception:  # noqa: BLE001 - no catalogue: only the stated bolt is asked about
+            pass
+        maker, fits, count = [], None, None
+        stated_count = st.get("count") if isinstance(st.get("count"), int) and st["count"] > 0 else None
+        tries = [(bolt, n) for bolt in bolts for n in ([stated_count] + list(range(stated_count - 1, 0, -1)) if stated_count and bolt else [stated_count])]
+        for bolt, n in tries:  # the stated bolts first, then fewer of them, then each other bolt in the catalogue: the first the maker's check says no to nothing of
+            lap_now = {**base, **({"with": bolt} if bolt else {}), **({"count": n} if n else {})}
+            lapped = lapped_of(lap_now)
+            nos = _kept_or("faces", _disk_key("maker", lap_now, [_stable(x) for x in lapped.lines], lapped.feet), lambda: {"nos": _maker_nos(lapped, st["id"])})["nos"]
+            if not nos:
+                fits, count = bolt, n
+                break
+            maker = maker or nos
+        if fits is None and maker:
+            return [{"at": m["at"], "words": f"Running {end_id} on {_mm(added)} past {other_id} and lapping them passes this check, but not the maker's with any bolt in the catalogue ({', '.join(b for b in bolts if b)}): " + "; ".join(maker) + "."}]
+        if fits is not None and (fits != st.get("with") or count != stated_count):
+            restate += f" --with={fits}" + (f" --count={count}" if count else "")
         command = f"python -m bower.table extend {folder} {end_id} --{'start' if at_start else 'end'}={added:.4f}"
+        stated_said = f"{stated_count or ''} {st.get('with') or ''}".strip()
+        bolted = "" if not fits else (f", held with {count or ''} {fits}".replace("  ", " ") + ("" if (fits, count) == (st.get("with"), stated_count) else f", not the stated {stated_said}, for which the maker's check finds too little wood" if st.get("with") else ""))
         words = (f"Run {end_id} on {_mm(added)} past {other_id} at its {'start' if at_start else 'end'}, everything stated along it kept where it is{' (its copies ' + ', '.join(copies) + ' with it)' if copies else ''}: "
                  f"it then crosses the whole of {other_id} and the middle of its end stands {_mm(proud)} proud of {other_id}'s far side, where the look changes; then lap the two flush on one layer, cut half from each "
-                 f"(a lap {_mm(-here['gap_m'])} deep in all). Tried against this check, the stems' room, the table's own rules and the maker's check (the notch fits, no hole lands in it). {command} Restate it then: {restate}")
+                 f"(a lap {_mm(-here['gap_m'])} deep in all){bolted}. Tried against this check, the stems' room, the table's own rules{_bent_too().replace(' and ', ', ')} and the maker's check (the notch fits, no hole lands in it, the bolts have their wood). {command} Restate it then: {restate}")
         return [{"do": "extend", "line": end_id, "end": "start" if at_start else "end", "by_m": round(added, 4), "then": "lap", "proud_mm": round(proud * 1000.0), "at": m["at"],
                  "command": command, "and_then": restate, "words": words}]
     words = (f"Run {end_id} on past {other_id}: nudge its end anchor {k} {_mm(by_m)} along its own way{' (its copies ' + ', '.join(copies) + ' with it)' if copies else ''}, "
@@ -1948,11 +2126,21 @@ def _as_stated(stated: dict, m: dict) -> tuple[str, str]:
     return "no", f"{sid} says it is {what!r}, which is none of lap, bolted, bound or splice."
 
 
-def check(s: Structure, found: list | None = None, folder=None) -> tuple[list, list, dict]:
+@kinded
+def check(s: Structure, found: list | None = None, folder=None, only=None, cures: bool = True) -> tuple[list, list, dict]:
     """Where every timber meets another, set against the meetings the designer has stated: the check run, its notes, and paint along each line where its meetings are.
 
-    `found` is what `find` gave for this structure, where it has already been searched. `folder` is the working folder as it is to be named in a move's command (the structure's name where none is given)."""
-    found = find(s) if found is None else found
+    `found` is what `find` gave for this structure, where it has already been searched. `folder` is the working folder as it is to be named in a move's command (the structure's name where none is given).
+    With `only` (line ids, as for a timber being dragged), only the pairs with one of those lines (or their copies, whose offers are shared) are worked out, and only the notes whose `about`
+    names one of those lines are given, with the paint of those lines: the same notes, to the byte, as the whole answer's that name them. Its counts are of what was worked out.
+    With `cures` False, no cure is tried and no meeting offered: each note says what it says and why, as in the whole answer, and where cures would be looked for it carries
+    CURES_KEY: CURES_NOT_YET and only its plain moves. The same call with `cures` True gives the whole answer."""
+    asked = None if only is None else set(only)
+    comp = None if asked is None else asked | {c for lid in asked for c in _copy_map(s).get(lid, ())}
+    if found is None:
+        found = find(s, only=comp)
+    elif comp is not None:
+        found = [m for m in found if any(e["line"] in comp for e in m["between"])]
     folder = s.name if folder is None else folder
     _FAULTS.clear()  # kept only for the length of one look: a structure changed in place is never served what was kept of it
     _REST.clear()
@@ -1978,6 +2166,8 @@ def check(s: Structure, found: list | None = None, folder=None) -> tuple[list, l
     done, copies = {}, _copy_map(s)  # the moves worked out for each found meeting, so that a copy of it is not tried again
     for st in stated:
         ends = _ends_of(st)
+        if comp is not None and (ends is None or not any(line in comp for line, _ in ends)):  # not about the lines asked of
+            continue
         if ends is None:
             notes.append(_short(N.note(CHECK, [st.get("id", "?")], "no", f"{st.get('id', 'A stated meeting')} does not name the two lines it joins and how far along each."), "a stated meeting that names no timbers"))
             continue
@@ -2037,8 +2227,12 @@ def check(s: Structure, found: list | None = None, folder=None) -> tuple[list, l
             figures["notch_m"] = [round(LAP_SHARE * -m["gap_m"], 4), round((1 - LAP_SHARE) * -m["gap_m"], 4)]
         a, b = m["between"]
         text, figures = _while(s, m, text, figures)
-        cures = _judged(lambda: (_run_on(s, folder, st, m) if facing is not None else _cures(s, folder, st, m)) if says == "no" else [], m)
-        notes.append(_short(_placed(N.note(CHECK, [st["id"]] + list(dict.fromkeys([a["line"], b["line"]])), says, text, figures, moves=cures), m), _stated_short(st.get("what"), says, facing is not None, m)))
+        late = says == "no" and not cures
+        tried = _judged(lambda: (_run_on(s, folder, st, m) if facing is not None else _cures(s, folder, st, m)) if says == "no" and cures else [], m)
+        note = _short(_placed(N.note(CHECK, [st["id"]] + list(dict.fromkeys([a["line"], b["line"]])), says, text, figures, moves=tried), m), _stated_short(st.get("what"), says, facing is not None, m))
+        if late:
+            note[CURES_KEY] = CURES_NOT_YET
+        notes.append(note)
         for end in m["between"]:
             heard(end["line"], end["from_m"], end["to_m"], says)
 
@@ -2054,23 +2248,38 @@ def check(s: Structure, found: list | None = None, folder=None) -> tuple[list, l
             figures["notch_m"] = [round(LAP_SHARE * depth, 4), round((1 - LAP_SHARE) * depth, 4)]
             figures["lap"] = m["lap"]
         text, figures = _while(s, m, text, figures)
-        if m["word"] == "near":
+        between = _filled_by(s, m, found) if m["word"] == "near" else None
+        if between:  # a third timber lies between the two and meets both there: three stacked, not a near miss
+            says, moves = "fine", []
+            text = (f"{a['line']} and {b['line']} pass {_mm(m['gap_m'])} apart, {a['at_m']:.2f} m along {a['line']} and {b['at_m']:.2f} m along {b['line']}, with {between} between them, "
+                    f"meeting both there: nothing to ask.")
+            figures["between"] = between
+        elif m["word"] == "near":
             text, more = _near_miss(s, m)
             figures.update(more)
             moves = [{"words": f"If they are not meant to meet, draw them at least {_mm(figures['reach_m'])} apart."}]
         twin = _twin(m, done, copies) if m["word"] == "near" or m["gap_m"] < -TOUCH_M else None
-        if twin is not None:  # a copy of one already worked out: its nudges move this one with it, so they are offered again as they are, not tried twice
+        if between:  # nothing to cure
+            offers = []
+        elif not cures:  # the offers are their own stage
+            offers = None
+        elif twin is not None:  # a copy of one already worked out: its nudges move this one with it, so they are offered again as they are, not tried twice
             x, y, theirs = twin
             offers = [{**mv, "words": f"As for {x} and {y}, of which these are copies: " + mv["words"]} for mv in theirs if mv.get("do") == "nudge" or "command" not in mv and not mv.get("in_the_way")] + _offer(s, folder, m, taken, nudges=False)
         else:
             offers = _judged(lambda: _offer(s, folder, m, taken), m)
             done[(a["line"], b["line"])] = (m["gap_m"], offers)
-        notes.append(_short(_placed(N.note(CHECK, about, says, text, figures, moves=moves + offers), m), _found_short(m)))
+        note = _short(_placed(N.note(CHECK, about, says, text, figures, moves=moves + (offers or [])), m), _found_short(m))
+        if offers is None:
+            note[CURES_KEY] = CURES_NOT_YET
+        notes.append(note)
         for end in m["between"]:
             heard(end["line"], end["from_m"], end["to_m"], says)
     counts = {word: 0 for word in N.SAYS}
     paint = {}
     for line in s.lines:
+        if comp is not None and line.id not in comp:
+            continue
         if line.id not in swept:
             counts["unknown"] += 1
             notes.append(_short(N.note(CHECK, line.id, "unknown", "The way its section faces is not known, so where it meets other timbers cannot be worked out."), "a timber whose facing is not known"))
@@ -2091,5 +2300,9 @@ def check(s: Structure, found: list | None = None, folder=None) -> tuple[list, l
     tally = {word: sum(1 for m in found if m["word"] == word) for word in ("crossing", "touching", "running_together", "near")}
     checks = [{"id": CHECK, "asks": ASKS, "book": None, "lines": counts, "meetings": tally}] if s.lines else []
     for n in notes:  # who must answer: where timbers meet is the designer's to change at the table
-        n.setdefault("waits_on", "designer")
+        stated_cost = n["says"] == "costs" and str((n.get("figures") or {}).get("what")) in ("lap", "bolted", "bound", "splice")
+        n.setdefault("waits_on", "engineer" if stated_cost else "designer")  # a stated meeting that costs is drawn: whether it is enough (what a notch leaves, which bolt, what binds) is the engineer's
+    if asked is not None:
+        notes = [n for n in notes if asked & set(n["about"])]
+        paint = {lid: v for lid, v in paint.items() if lid in asked}
     return checks, notes, paint

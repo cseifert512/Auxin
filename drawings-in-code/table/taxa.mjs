@@ -9,6 +9,12 @@
 // model for it. `<word>` keeps the plants whose id or any name (botanical, common, synonym) holds it, case and accents
 // ignored: "honeysuckle" finds the Lonicera. Every figure is the library's (taxon.json, model.json, observations.json);
 // nothing about a plant is written here. It prints UTF-8.
+//
+// It also holds how a voice's note is known across answers (kindOf, identityOf). Every note of the plants, sun and
+// gives voices has a `kind`. Where a note has a `group` (what it gathers by: a missing figure's name, a kind of plant,
+// a support, a face, "planting"; never the plants themselves), its identity is check + kind + group, and `about` is who
+// it gathers today: so planting one more plant grows its `about` and leaves it the same note. Where it has none, its
+// identity is check + kind + its `about` sorted.
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -139,4 +145,38 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const all = heldTaxa();
   const out = lines.length ? lines : [`The plant library holds no plant whose id or name holds "${word}".${(() => { const n = nearestTaxa(word, all); return n.length ? ` The nearest: ${n.join(', ')}.` : ''; })()}`];
   process.stdout.write(Buffer.from(`${out.join('\n')}\n`, 'utf8'));
+}
+
+/**
+ * A note's kind: a short fixed word for what it says, never a figure or a year. Where the note gives none of its own, it
+ * is made from its `short` (the same words for every note of one kind from one check, with no ids or figures), else
+ * from whether it is a measure, else from its word. A note is known across answers by check + kind + about, the about
+ * list sorted: so a note told once for many plants is one note whatever order they come in, and a note whose figures or
+ * wording alone change keeps its identity (bower-blender's table matches kept and fresh answers so).
+ */
+export function kindOf(note) {
+  if (typeof note.kind === 'string' && note.kind) return note.kind;
+  const base = typeof note.short === 'string' && note.short ? note.short : note.measure ? 'measure' : String(note.says ?? 'note');
+  return base.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+}
+/** Every note given its kind, in place; the notes back. */
+export function withKinds(notes) {
+  for (const n of notes) n.kind = kindOf(n);
+  return notes;
+}
+/** A note's identity within an answer and across answers: check, kind, and what it is about, sorted. */
+export const identityOf = (note) => (typeof note.group === 'string' && note.group ? `${note.check}|${kindOf(note)}|group:${note.group}` : `${note.check}|${kindOf(note)}|${[...(note.about ?? [])].map(String).sort().join(',')}`);
+
+/**
+ * Where two notes of one answer would share check + kind + group, each group is made apart by what else it is about
+ * than plants (the supports, sorted): never by the plants. The notes back, changed in place.
+ */
+export function apartGroups(notes, plantIds = new Set()) {
+  const seen = new Map();
+  for (const n of notes) if (n.group) (seen.get(identityOf(n)) ?? seen.set(identityOf(n), []).get(identityOf(n))).push(n);
+  for (const same of seen.values()) {
+    if (same.length < 2) continue;
+    for (const n of same) n.group = `${n.group}|on:${(n.about ?? []).filter((id) => !plantIds.has(id)).map(String).sort().join(',')}`;
+  }
+  return notes;
 }

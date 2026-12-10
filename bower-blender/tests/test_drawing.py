@@ -103,7 +103,7 @@ def test_a_line_with_things_on_it_is_removed_only_with_them():
         for phase_id, year in (("y0", 0), ("y10", 10)):
             table.phase(working, phase_id, year, f"Year {year}")
         table.string(working, "P.1", cable_id="P.1.c1")
-        table.plant(working, "P.vine", "a-vine", "P.bed", "P.1,P.2")  # climbs the line itself, and another
+        table.plant(working, "P.vine", "a-vine", "P.bed", "P.1,P.2", unknown_kind=True)  # climbs the line itself, and another
         table.plant(working, "P.willow", "salix-alba", "P.bed", "-", stock={"diameter_mm": 30, "length_m": 3.0, "age_years": 3})
         table.train(working, "P.LM1", "P.willow", "P.1", side="width+", counts=(60, "y10"))
         table.train(working, "P.LM2", "P.willow", "P.2", from_m=0.5, after="P.LM1", counts=(60, "y10"))
@@ -444,7 +444,9 @@ def test_an_offered_move_is_taken_by_its_number_or_its_command():
         words = table.in_words(found, folder=working)
         many = "moves are" if len(offers) != 1 else "move is"  # however many the checks offer
         assert f"could [{joined['n']}]: " in words and words.splitlines()[-1] == f"{len(offers)} {many} offered: python -m bower.table take {working} <n>"
-        assert table.take(working, joined["n"]) == ["MT.1"] and [m["what"] for m in table.read(working).meetings] == ["lap"]
+        offered = joined["command"].split()[5]  # the meeting the offer names, by its pair: two offers taken one after the other can never restate each other's
+        assert offered.startswith("MT.") and all(line in offered for line in note["about"] if line in {m.id for m in table.read(working).lines}), (offered, note["about"])
+        assert table.take(working, joined["n"]) == [offered] and [(m["id"], m["what"]) for m in table.read(working).meetings] == [(offered, "lap")]
         assert table.journal(working)[-1]["did"] == "join"
         _refused(lambda: table.take(working, joined["n"]), "the folder has changed since the look whose numbers these are", "look again")  # the notes are now stale
         table.back(working)
@@ -457,8 +459,13 @@ def test_an_offered_move_is_taken_by_its_number_or_its_command():
         _refused(lambda: table.take(working, command.replace("python -m bower.table", "node -e")), "only a table move")
         _refused(lambda: table.take(working, f"python -m bower.table freeze {working} x"), "'freeze' is not a move that changes the folder")
         assert _files(working) == before
-        assert table.take(working, command) == ["MT.1"]  # a command, as a note gives it, is taken without a number
-        table.look(working, a_book(), registry={})
+        assert table.take(working, command) == [offered]  # a command, as a note gives it, is taken without a number
+        again = table.look(working, a_book(), registry={})
+        second = next((o for o in again["offers"] if " join " in o["command"] and o["command"].split()[5] != offered), None)  # one that restates this meeting (its cut) is named by it
+        if second is not None:  # a second offer, of another pair, taken after it makes a second meeting, not the first restated
+            table.take(working, second["n"])
+            assert len({m["id"] for m in table.read(working).meetings}) == 2
+            table.look(working, a_book(), registry={})
         _refused(lambda: table.take(working, 99), "no move 99 is offered")
 
 
@@ -517,7 +524,7 @@ def test_several_offers_are_taken_from_one_look_and_taken_back_one_at_a_time():
     with tempfile.TemporaryDirectory() as tmp:
         working = Path(tmp) / "working" / "willows"
         table.start(REPO.parent / "releases" / "crossed-willows-v1", working)
-        table.plant(working, "T.oak", "quercus-robur", "bed.A", "-", stock={"diameter_mm": 40, "length_m": 3.0, "age_years": 4})  # a tree waiting for its first stem: one more offer
+        table.plant(working, "T.oak", "quercus-robur", "bed.A", "-", stock={"diameter_mm": 40, "length_m": 3.0, "age_years": 4}, unknown_kind=True)  # a tree waiting for its first stem: one more offer
         table.journal(working)  # its plant is the first entry
         before = _files(working)
         found = table.look(working, a_book(), registry={})
@@ -1487,7 +1494,7 @@ def test_a_span_is_changed_in_place_and_a_stating_move_says_what_it_stated():
             table.span(working, "P.1", 1.0, "P.2", 1.0, cable_id="S9", diameter_mm=6.0, fixing="eye-1", why="holds the rose off the post")
             said = table.did_words(table.journal(working)[-1])
             assert "Now stated: S9: a span from P.1 at 1.00 m to P.2 at 1.00 m, 6 mm, fixed with eye-1 (why: holds the rose off the post)" in said, said
-            table.plant(working, "P.rose", "rosa", "P.bed", "S9", only=True)
+            table.plant(working, "P.rose", "rosa", "P.bed", "S9", only=True, unknown_kind=True)
             _refused(lambda: table.span(working, "P.1", 1.02, "P.2", 1.0, cable_id="S9"), "S9 is already there: `restring` changes it in place")
             code, printed = run("restring", str(working), "S9", "--from=P.1@1.02", "--wait=0")
             assert code == 0 and "Now stated: S9: a span from P.1 at 1.02 m to P.2 at 1.00 m, 6 mm, fixed with eye-1" in printed, printed
@@ -1619,6 +1626,10 @@ def test_a_move_that_breaks_a_want_says_so_first():
     words = table.wants_moved_words({**before, "_lengths": {"P1.c1": 3.099, "P2.c1": 2.8}}, {**after, "_lengths": {"P1.c1": 3.01, "P2.c1": 2.41}}, "F")
     said = next(w for w in words if "covP2 asked" in w)
     assert "it lost 14% of its length, more than 5% (this tool's own figure), so take the move back first (python -m bower.table back F). Or restate it as a share, which accepts 98.2% of a cable 0.39 m shorter: 0.38 m less cover than was asked: python -m bower.table want F covP2 cover P2.c1 --least=98.2%" in said, said
+    # a want whose voice has not answered for this state is judged once it has: not yet known, never flipped and flipped back within one move
+    waiting = {**after, "notes": after["notes"] + [{"check": "voice.plants", "about": [], "says": "unknown", "text": "still working", "voice": "plants", "unanswered": "waiting", "left_out": 3, "left_out_checks": ["plants.cover"]}]}
+    words = table.wants_moved_words(before, waiting, "F")
+    assert not any("covP1" in w and "no longer hold" in w for w in words) and words[-1].startswith("Not yet known, until the voice that feeds it has answered for this state: covP1"), words
 
 
 def test_a_tie_holds_a_line_to_a_block_and_is_kept_through_every_move():
@@ -1742,6 +1753,38 @@ def test_stops_groups_notes_by_their_short_name_and_counts_an_echo_once():
     assert any("MT.9: no room for the bolt." in w for w in words) and not any("MT.1: no room" in w for w in words)
     every = table.stops_words(found, "F", everything=True).splitlines()
     assert sum(1 for w in every if "the hole is 0 mm from its end" in w) == 4  # --all prints each in full
+
+
+def test_a_branch_is_put_through_the_meetings_check_before_it_is_written():
+    import test_table
+
+    with tempfile.TemporaryDirectory() as tmp:
+        working = test_table._started(tmp)
+        table.branch(working, "B1", "P.1@2.0", (0.5, -1.0, 2.6), book=a_book())
+        before = _files(working)
+        # the same fork again sits on B1 on every face and station near, as both go to the same point: refused, the nearest offered, nothing written
+        said = _refused(lambda: table.branch(working, "B2", "P.1@2.0", (0.5, -1.0, 2.6), book=a_book()), "B2 would cut into B1 by", "no other face, nor any station within 0.3 m, is clear", "The nearest: python -m bower.table branch")
+        assert _files(working) == before, said
+        # asked where B1 already is, it is drawn on the first face and station near that is clear, and says which and why
+        table.branch(working, "B2", "P.1@2.0", (0.9, -1.4, 3.1), book=a_book())
+        words = table.journal(working)[-1]["words"]
+        assert "it was asked on P.1's width+ face at 2 m, where it would cut into B1 by" in words and "the first place near that is clear" in words, words
+        s = table.read(working)
+        for made in [m for m in s.lines if m.id in ("B2", "Q.B2")]:  # it and its copy in the mirrored module cut into nothing
+            assert table._branch_clashes(s, structure.as_filed(made), "P.1") == [], made.id
+
+
+def test_parts_of_one_line_says_what_plain_parts_says_of_two_that_run_together():
+    import test_table
+
+    with tempfile.TemporaryDirectory() as tmp:
+        working = test_table._started(tmp)
+        table.branch(working, "B1", "P.1@2.0", (1.2, -1.0, 2.6), book=a_book())
+        plain = next(x for x in table.parts(working)["near"] if set(x["lines"]) == {"P.1", "B1"})
+        one = next(x for x in table.parts(working, "P.1")["nearest"] if x["line"] == "B1")
+        assert one["measured"] == "search" and abs(one["gap_m"] * 1000.0 - plain["gap_mm"]) < 0.05, (one, plain)
+        mine = plain["at_m"][plain["lines"].index("P.1")]
+        assert abs(one["at_m"] - mine) < 1e-6, (one, plain)
 
 
 if __name__ == "__main__":  # at the end, so that every test above is run

@@ -131,9 +131,9 @@ def answers(found) -> str:
 
 
 WAS = {  # room.check's checks, notes and paint, taken before lines could come and go
-    REPO.parent / "releases" / "crossed-willows-v1": "87030c6204ee7786",  # retaken when room.bonds came to tell whether a bond's two touch (room.stems' answer unchanged), and when each note came to say who it waits on
+    REPO.parent / "releases" / "crossed-willows-v1": "a8057bf43c1bbcff",  # retaken when room.bonds came to tell whether a bond's two touch (room.stems' answer unchanged), and when each note came to say who it waits on
     REPO.parent / "releases" / "trial-grove-stop1": "f8898481b7116f14",
-    REPO / "work" / "room-slow" / "grove-trees-1": "e929bf5dc4daa676",  # retaken when each open note came to carry a short name (short, nothing else changed), and when each note came to say who it waits on (waits_on, nothing else changed); before that when offers came to be tried against the check (only the offers and a together_m figure changed). The grove with a stem on each line: a working folder, not in git, passed over where absent
+    REPO / "work" / "room-slow" / "grove-trees-1": "18eaf785371cf12b",  # retaken when each open note came to carry a short name (short, nothing else changed), and when each note came to say who it waits on (waits_on, nothing else changed); before that when offers came to be tried against the check (only the offers and a together_m figure changed). The grove with a stem on each line: a working folder, not in git, passed over where absent
 }
 
 
@@ -149,7 +149,7 @@ def test_room_is_asked_against_the_timber_there_in_its_year_and_a_stem_whose_tim
 
     s = crossed()
     s.living_members[0]["side"] = "width+"  # on a side face LM.A meets the rib R.B that crosses
-    assert [n["about"] for n in room.check(s)[1] if n["says"] == "no" and n["check"] == room.CHECK] == [["LM.A"]]  # the bond, drawn apart, is room.bonds' to tell
+    assert [n["about"] for n in room.check(s)[1] if n["says"] == "no" and n["check"] == room.CHECK] == [["LM.A", "R.B"]]  # the bond, drawn apart, is room.bonds' to tell
     s.line_phases = {"R.B": {"from": None, "until": "y10"}}  # R.B taken away in year 10, the year LM.A is to be 80 mm by
     checks, notes, _ = room.check(s)
     assert not any(n["says"] == "no" for n in notes if n["check"] == room.CHECK) and checks[0]["stems"] == {"fine": 2, "costs": 0, "no": 0, "unknown": 0}
@@ -157,7 +157,7 @@ def test_room_is_asked_against_the_timber_there_in_its_year_and_a_stem_whose_tim
     assert [n["about"] for n in gone] == [["LM.B"]] and gone[0]["text"].startswith("From year 10 LM.B has no timber along it: R.B is taken away then.") and gone[0]["phase"] == "y10"
     assert gone[0]["waits_on"] == "engineer" and all(n["waits_on"] == "designer" for n in notes if n is not gone[0])  # what then holds it up is the engineer's
     s.line_phases = {"R.B": {"from": None, "until": None}, "R.A": {"from": "y5", "until": None}}  # there in year 10: the clash stands, and nothing is named
-    assert [n["about"] for n in room.check(s)[1] if n["says"] != "fine" and n["check"] == room.CHECK] == [["LM.A"]]
+    assert [n["about"] for n in room.check(s)[1] if n["says"] != "fine" and n["check"] == room.CHECK] == [["LM.A", "R.B"]]
 
 
 def side_by_side():
@@ -511,7 +511,7 @@ def hung(**c):
     s = tied()
     s.ties = []
     s.phases = [{"id": "y0", "name": "Planted", "year": 0}, {"id": "y5", "name": "Five", "year": 5}, {"id": "y10", "name": "Ten", "year": 10}]
-    s.containers = [{"id": "C1", "on": {"line": "P", "at_m": 1.5, "side": "width+"}, "volume_l": 60, "size_mm": [400, 300, 300], "from": "y0", "until": "y5", "until_bond": None, "watered_by": None, **c}]
+    s.containers = [{"id": "C1", "on": {"line": "P", "at_m": 1.5, "side": "width+"}, "volume_l": 60, "size_mm": [400, 300, 300], "from": "y0", "until": "y5", "until_bond": None, **c}]
     return s
 
 
@@ -528,6 +528,26 @@ def test_a_clear_container_is_measured_by_how_high_it_hangs_and_a_box_with_no_si
 
 
 def test_a_timber_through_a_container_is_a_no_with_a_tried_commanded_place_that_clears():
+    from bower import table as T
+    was = T.MOVES
+    T.MOVES = tuple(T.MOVES) + ("container",) if "container" not in T.MOVES else T.MOVES  # as the table takes it once its container move is in, whether or not it is in this checkout
+    try:
+        _timber_through_a_container()
+    finally:
+        T.MOVES = was
+
+
+def test_a_container_with_no_face_is_judged_on_the_first_face_that_clears_and_one_missing_a_thing_names_it():
+    s = hung(size_mm=None)
+    s.containers[0]["on"] = {"line": "P", "at_m": 1.5}
+    (measure,) = of(s, room.CONTAINERS)
+    assert measure["says"] == "fine" and "no face given in the file: judged on its depth+ face, the first of the four where it is clear" in measure["text"]
+    s.containers[0]["on"] = {"line": "P"}
+    (unknown,) = of(s, room.CONTAINERS)
+    assert unknown["says"] == "unknown" and "has no distance along P (at_m)" in unknown["text"]
+
+
+def _timber_through_a_container():
     s = hung()
     box = room.container_box(s, s.containers[0])
     x, y, z = box["centre"]
@@ -610,3 +630,27 @@ if __name__ == "__main__":
         fn()
         print(f"ok  {fn.__name__}")
     print(f"{len(tests)} passed")
+
+
+def test_asked_about_one_timber_room_gives_the_whole_answers_notes_touching_it_to_the_byte():
+    import json
+    from pathlib import Path
+    from bower import structure
+    cases = [structure.read(Path(__file__).parents[2] / "releases" / "crossed-willows-v1", sound=False), hung(), routed()]
+    for s in cases:
+        whole = room.check(s, "here")[1]
+        for lid in [x.id for x in s.lines][:3]:
+            ids = room.touching(s, {lid})
+            part = room.check(s, "here", only=(lid,))[1]
+            assert json.dumps(part, sort_keys=True) == json.dumps([n for n in whole if ids & set(n["about"])], sort_keys=True), (s.name, lid)
+
+
+def test_clear_face_gives_the_first_face_where_a_container_is_clear_by_the_containers_test():
+    s = hung(size_mm=None)
+    face, words = room.clear_face(s, "P", 1.5, volume_l=60)
+    s.containers[0]["on"] = {"line": "P", "at_m": 1.5}
+    (measure,) = [n for n in of(s, room.CONTAINERS) if n["says"] == "fine"]
+    assert face in structure.SIDES and f"{face} face" in words and f"judged on its {face} face" in measure["text"]
+    face, words = room.clear_face(s, "P", 1.5)
+    assert face is None and ("volume" in words or "size" in words), words
+    assert room.clear_face(s, "nowhere", 1.0, volume_l=60) == (None, "There is no timber nowhere.")

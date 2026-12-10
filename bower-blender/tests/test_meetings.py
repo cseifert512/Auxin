@@ -130,8 +130,8 @@ def joins(a, at_a, b, at_b):
 def test_a_found_meeting_with_nothing_stated_offers_the_join_that_would_state_it():
     _, notes, _ = M.check(crossed(), folder="work")
     (offer,) = [mv for mv in notes[0]["moves"] if mv.get("do") == "join"]
-    assert offer["what"] == "lap" and offer["meeting"] == "MT.1"
-    assert offer["command"] == "python -m bower.table join work MT.1 X@1.0000 Y@1.0000 --what=lap"
+    assert offer["what"] == "lap" and offer["meeting"] == "MT.X+Y.1"  # named from the pair, so that what one meeting is offered never turns on another
+    assert offer["command"] == "python -m bower.table join work MT.X+Y.1 X@1.0000 Y@1.0000 --what=lap"
     up = (0.0, 0.0, 1.0)
     side = Structure("side", [straight("P", (0.0, 0.0, 0.0), (2.0, 0.0, 0.0), up), straight("Q", (0.5, SIDE, 0.0), (2.5, SIDE, 0.0), up)])
     (offer,) = [mv for mv in M.check(side, folder="work")[1][0]["moves"] if mv.get("do") == "join"]
@@ -218,7 +218,7 @@ def answers(found) -> str:
     return hashlib.sha256(json.dumps(found, sort_keys=True).encode()).hexdigest()[:16]
 
 
-WAS = {"crossed-willows-v1": "508859f17f03c629", "trial-grove-stop1": "b56e89b1453086e2"}  # meetings.at_table's checks, notes and paint, taken before lines could come and go; the grove's retaken when offers came to be tried against the check (only its offered joins changed), and again when a gap came to be the larger of the pieces' and the fine boxes' (two near meetings, 3.5 mm apart now 3.8 mm), and again when timbers passing within a section's depth came to be asked about, each with its tried nudges, and again when bound came to mean side by side, and again when the nudges came to say what they do once and plainly, and again when each note came to say who it waits on (waits_on, nothing else changed), and both again when each open note came to carry a short name (short, nothing else changed), and again when a nudge came to be tried against the maker's bending rule, measured as the table makes it, and to offer the statement to make after it
+WAS = {"crossed-willows-v1": "7bcaa0bde1535867", "trial-grove-stop1": "7d26496aad9628c6"}  # meetings.at_table's checks, notes and paint, taken before lines could come and go; the grove's retaken when offers came to be tried against the check (only its offered joins changed), and again when a gap came to be the larger of the pieces' and the fine boxes' (two near meetings, 3.5 mm apart now 3.8 mm), and again when timbers passing within a section's depth came to be asked about, each with its tried nudges, and again when bound came to mean side by side, and again when the nudges came to say what they do once and plainly, and again when each note came to say who it waits on (waits_on, nothing else changed), and both again when each open note came to carry a short name (short, nothing else changed), and again when a nudge came to be tried against the maker's bending rule, measured as the table makes it, and to offer the statement to make after it, and the willows again when an offered meeting came to be named from its pair (MT.R.A+R.B.1, not MT.1), and the grove with it (nothing else changed), and both when each note came to carry its kind (kind, nothing else changed)
 
 
 def test_with_no_line_phases_the_answer_is_as_it_was():
@@ -501,14 +501,26 @@ def test_once_the_table_can_run_a_timber_on_the_lap_offer_is_two_commands_tried_
     T.MOVES = tuple(T.MOVES) + ("extend",)
     asked = []
     try:
+        M._FACES_SEEN.clear()  # a new fake maker: nothing it did not say is served
         M._maker_nos = lambda s_, mid: asked.append(mid) or []
         (note,) = [n for n in M.check(s, folder="here")[1] if "MT.1" in n["about"]]
         (move,) = note["moves"]
         assert move["do"] == "extend" and move["command"].startswith("python -m bower.table extend here Y --start=") and move["and_then"].endswith("--what=lap --cut=half") and asked == ["MT.1"]
         assert f"stands {move['proud_mm']} mm proud" in move["words"] and "maker's check" in move["words"]
+        M._FACES_SEEN.clear()  # a new fake maker: nothing it did not say is served
         M._maker_nos = lambda s_, mid: ["MT.1: no hole fits"]
         (note,) = [n for n in M.check(s, folder="here")[1] if "MT.1" in n["about"]]
-        assert "command" not in note["moves"][0] and "not the maker's: MT.1: no hole fits" in note["moves"][0]["words"]
+        assert "command" not in note["moves"][0] and "not the maker's with any bolt in the catalogue" in note["moves"][0]["words"] and "MT.1: no hole fits" in note["moves"][0]["words"]
+        from bower import pieces
+        was_book = pieces.details_book
+        pieces.details_book = lambda: {"bolts": {"M10": {}, "M12": {}}}  # a catalogue of two, so that the test needs no book of details
+        s.meetings[0].update({"with": "M12", "count": 2})
+        M._FACES_SEEN.clear()  # a new fake maker: nothing it did not say is served
+        M._maker_nos = lambda s_, mid: [] if s_.meetings[0].get("with") == "M10" else ["MT.1: an M12 has too little wood"]  # the maker's check: M12 too big, M10 fits
+        (note,) = [n for n in M.check(s, folder="here")[1] if "MT.1" in n["about"]]
+        (move,) = note["moves"]
+        assert move["and_then"].endswith("--with=M10 --count=2") and "held with 2 M10, not the stated 2 M12" in move["words"]
+        pieces.details_book = was_book
     finally:
         T.MOVES, M._maker_nos = was
 
@@ -538,6 +550,17 @@ def test_every_open_note_has_a_short_name_with_no_ids_or_figures():
     for n in M.check(s, folder="here")[1]:
         if n["says"] != "fine":
             assert n.get("short") and len(n["short"].split()) <= 8 and not re.search(r"\d", n["short"]) and not any(x in n["short"] for x in n["about"]), n
+
+
+def test_how_near_finds_the_true_nearest_of_two_that_run_alongside_and_two_that_near_at_one_end():
+    up = (0.0, 0.0, 1.0)
+    for gap, far in ((0.0007, 2.0), (0.3, 2.0), (0.9, 2.0)):  # side by side, 0.7 mm apart, then further: the search where it reaches, the boxes beyond
+        s = Structure("alongside", [straight("A", (0.0, 0.0, 1.0), (4.0, 0.0, 1.0), up), straight("B", (far, SIDE + gap, 1.0), (far + 3.0, SIDE + gap, 1.0), up)])
+        near = M.how_near(s, "A", "B")
+        assert abs(near["clear_m"] - gap) < 2e-3 and far - 1e-3 <= near["at_m"] <= 4.0 + 1e-3 and near["other_at_m"] <= 2.0 + 1e-3, (gap, near)
+    s = Structure("ends", [straight("A", (0.0, 0.0, 1.0), (3.0, 0.0, 1.0), up), straight("B", (3.4, 0.0, 1.0), (5.0, 1.6, 1.0), up)])  # B starts 0.4 m past A's end, and turns away
+    near = M.how_near(s, "A", "B")
+    assert abs(near["at_m"] - 3.0) < 1e-3 and near["other_at_m"] < 1e-3 and 0.25 < near["clear_m"] < 0.4, near
 
 
 if __name__ == "__main__":
@@ -743,3 +766,108 @@ def test_a_bolt_says_how_far_in_it_takes_for_touching():
     s = Structure(s.name, s.lines, meetings=[{"id": "MT.1", "what": "bolted", "joins": [{"line": "X", "at_m": 1.0}, {"line": "Y", "at_m": 1.0}]}])
     (note,) = [n for n in M.check(s, None, "work/crossed")[1] if "MT.1" in n["about"]]
     assert "more than 1.0 mm in, this tool's own tolerance for touching" in note["text"]
+
+
+def test_asked_about_one_timber_it_gives_the_whole_answers_notes_on_it_to_the_byte_and_counts_fewer_pairs():
+    import json
+    from pathlib import Path
+    from bower import structure
+    up = (0.0, 0.0, 1.0)
+    cases = [structure.read(Path(__file__).parents[2] / "releases" / name, sound=False) for name in ("crossed-willows-v1", "trial-grove-stop1")]
+    cases.append(Structure("three", [straight("A", (0.0, 0.0, 1.0), (3.0, 0.0, 1.0), up), straight("B", (1.0, -1.0, 1.0 + SIDE), (1.0, 1.0, 1.0 + SIDE), up), straight("C", (2.5, -1.0, 1.05), (2.5, 1.0, 1.05), up)]))
+    for s in cases:
+        whole = M.check(s, folder="here")
+        M.WORK["pairs"] = 0
+        M.find(s)
+        all_pairs = M.WORK["pairs"]
+        for lid in [x.id for x in s.lines][:3]:
+            M.WORK["pairs"] = 0
+            part = M.check(s, folder="here", only=(lid,))
+            assert json.dumps(part[1], sort_keys=True) == json.dumps([n for n in whole[1] if lid in n["about"]], sort_keys=True), (s.name, lid)
+            assert part[2] == {k: v for k, v in whole[2].items() if k == lid}
+            assert M.WORK["pairs"] <= all_pairs and (len(s.lines) < 3 or M.WORK["pairs"] < all_pairs or s.made), (s.name, lid, M.WORK["pairs"], all_pairs)
+
+
+def test_a_first_pass_without_cures_says_the_same_and_marks_what_is_to_come_and_the_cures_give_the_whole_answer(tmp_path):
+    import json
+    from bower import structure
+    up = (0.0, 0.0, 1.0)
+    s = stated(Structure("cures", [straight("A", (0.0, 0.0, 1.0), (3.0, 0.0, 1.0), up), straight("B", (1.0, -1.0, 1.05), (1.0, 1.0, 1.05), up),
+                                   straight("C", (2.0, -1.0, 1.0), (2.0, 1.0, 1.0), up)]),
+               {"id": "MT.1", "what": "bolted", "joins": joins("A", 1.0, "B", 1.0)})  # B passes 50 mm into A: no bolt holds that
+    whole = M.check(s, folder="w")
+    first = M.check(s, folder="w", cures=False)
+    assert [(n["about"], n["says"], n["text"], n["figures"]) for n in first[1]] == [(n["about"], n["says"], n["text"], n["figures"]) for n in whole[1]]
+    late = [n for n in first[1] if n.get(M.CURES_KEY) == M.CURES_NOT_YET]
+    assert late and not any("command" in mv for n in first[1] for mv in n["moves"])
+    assert any(n["says"] == "no" for n in late) and all(M.CURES_KEY not in n for n in whole[1])
+    then = M.check(s, folder="w", cures=True)
+    assert json.dumps(then, sort_keys=True) == json.dumps(whole, sort_keys=True)
+    M._DISK.clear()
+    folder = tmp_path / "cures"  # kept answers: a first pass is never kept as the whole one, and the whole look after it has its cures
+    structure.write(s, folder)
+    s = structure.read(folder, sound=False)
+    M._PAIRS.clear(), M._NUDGES.clear()
+    M.at_table(s, folder)
+    kept = json.loads((folder / M.KEPT_FILE).read_text(encoding="utf-8"))
+    M._PAIRS.clear(), M._NUDGES.clear()
+    M.at_table(s, folder, cures=False)
+    assert set(json.loads((folder / M.KEPT_FILE).read_text(encoding="utf-8"))["nudges"]) >= set(kept["nudges"])
+    M._PAIRS.clear(), M._NUDGES.clear()
+    again = M.at_table(s, folder)
+    assert M.at_table.asked == 0 and any("command" in mv for n in again[1] for mv in n["moves"]) and all(M.CURES_KEY not in n for n in again[1])
+
+
+def test_every_note_has_a_kind_and_check_kind_about_names_it_once_and_stays_while_figures_change():
+    from collections import Counter
+    from pathlib import Path
+    from bower import room, structure, places, travel, reach
+    up = (0.0, 0.0, 1.0)
+
+    def bowed(lift):  # B bows across A twice, passing `lift` into it each time: two faults of one kind about the same two timbers
+        pts = [(0.5, -0.6, 1.0 + SIDE - lift), (1.5, 0.6, 1.0 + SIDE - lift), (2.5, -0.6, 1.0 + SIDE - lift)]
+        anchors = []
+        for k, p in enumerate(pts):
+            q, r = pts[max(k - 1, 0)], pts[min(k + 1, 2)]
+            d = tuple((b - a) / 6.0 for a, b in zip(q, r))
+            anchors.append(Anchor(p, tuple(c - e for c, e in zip(p, d)), tuple(c + e for c, e in zip(p, d)), up))
+        return Structure("bowed", [straight("A", (0.0, 0.0, 1.0), (3.0, 0.0, 1.0), up), Member("B", "primary", SIDE, SIDE, BezierPath(tuple(anchors)), family="rib")])
+
+    def keys(notes):
+        return [(n["check"], n["kind"], tuple(sorted(n["about"]))) for n in notes]
+
+    one, other = M.check(bowed(0.03), folder="w")[1], M.check(bowed(0.04), folder="w")[1]
+    pair = [k for k in keys(one) if k[2] == ("A", "B")]
+    assert len(pair) >= 2 and len(set(keys(one))) == len(one), keys(one)
+    assert keys(one) == keys(other) and [n["text"] for n in one] != [n["text"] for n in other]  # figures changed, identities did not
+    assert all(n["kind"] and not any(c.isdigit() for c in n["kind"].split(".")[0]) for n in one)
+    work = Path(__file__).parents[1] / "work"
+    for name in ("finish-1/hedgescreen", "facade-1/facade", "check-d9-fable-24/trial-d9-seat"):  # the screen, the facade and the seat, where they are
+        if not (work / name / "structure.json").exists():
+            continue
+        s = structure.read(work / name, sound=False)
+        notes = M.check(s, folder="w")[1] + room.check(s, "w")[1] + (places.check(s)[1] if s.places else []) + travel.check(s, None, None, folder="w")[1] + reach.check(s, None, "w")[1]
+        assert all("kind" in n for n in notes) and not [k for k, c in Counter(keys(notes)).items() if c > 1], name
+
+
+def test_a_stated_meeting_that_costs_waits_on_the_engineer_and_a_fault_on_the_designer():
+    up = (0.0, 0.0, 1.0)
+    s = stated(Structure("w", [straight("A", (0.0, 0.0, 1.0), (3.0, 0.0, 1.0), up), straight("B", (1.0, -1.0, 1.05), (1.0, 1.0, 1.05), up)]),
+               {"id": "MT.1", "what": "lap", "joins": joins("A", 1.0, "B", 1.0)})
+    (lap,) = [n for n in M.check(s, folder="w")[1] if "MT.1" in n["about"]]
+    assert lap["says"] == "costs" and lap["waits_on"] == "engineer" and "nobody has asked whether what is left" in lap["text"]
+    s.meetings[0]["what"] = "bolted"
+    (bolt,) = [n for n in M.check(s, folder="w")[1] if "MT.1" in n["about"]]
+    assert bolt["says"] == "no" and bolt["waits_on"] == "designer"
+
+
+def test_two_timbers_with_a_third_between_them_meeting_both_are_not_asked_about_as_a_near_miss():
+    up = (0.0, 0.0, 1.0)
+    thin = 0.06
+    s = Structure("stack", [straight("A", (0.0, 0.0, 1.0), (3.0, 0.0, 1.0), up), straight("M", (0.5, SIDE / 2 + thin / 2, 1.0), (2.5, SIDE / 2 + thin / 2, 1.0), up, side=thin),
+                            straight("C", (1.0, SIDE + thin, 1.0), (2.0, SIDE + thin, 1.0), up)])  # M laid along A, C along M: A and C 60 mm apart, M between
+    (ac,) = [n for n in M.check(s, folder="w")[1] if sorted(n["about"]) == ["A", "C"]]
+    assert ac["says"] == "fine" and "with M between them" in ac["text"] and ac["figures"]["between"] == "M" and not ac["moves"]
+    s.lines = [x for x in s.lines if x.id != "M"]
+    (ac,) = [n for n in M.check(s, folder="w")[1] if sorted(n["about"]) == ["A", "C"]]
+    assert ac["says"] == "unknown" and "did you mean them to meet" in ac["text"]

@@ -56,6 +56,7 @@ import shlex
 import sys
 from pathlib import Path
 
+from . import meetings
 from . import notes as N
 from . import structure
 from .book import Book, BookError, read as read_book
@@ -114,7 +115,11 @@ def _over(s: Structure, p) -> str | None:
     return None
 
 
+WORK = {"places": 0}  # places measured in this process, each once a look: read by the tests, which count work, never time
+
+
 def _place(s: Structure, level: float, pid: str, what: str, of: str, p, along: float | None = None) -> dict:
+    WORK["places"] += 1
     out = {"id": pid, "what": what, "of": of, "at": [round(c, 4) + 0.0 for c in p], "height_m": round(p[2] - level, 4) + 0.0, "over": _over(s, p)}
     if along is not None:
         out["along_m"] = round(along, 4) + 0.0
@@ -399,6 +404,7 @@ def _first_and_last(s: Structure, places: list, members: dict):
     return out if out[0][1] != out[1][1] else None
 
 
+@meetings.kinded
 def check(s: Structure, book: Book | None, folder=None) -> tuple[list, list, dict]:
     """Every tended place and what reaching it takes: the check run, its notes, and paint along each living member.
 
@@ -487,7 +493,12 @@ def check(s: Structure, book: Book | None, folder=None) -> tuple[list, list, dic
         if figs is None:
             text = f"{cid} is fixed {_and_m(own)} up; what reaching it takes is not known."
         else:
-            text = f"{cid} is fixed " + " and ".join(f"{p['height_m']:.2f} m up, {SHORT[p['band']]}" for p in own) + ": a climber is tied to it there."
+            if len(own) == 1:
+                text = f"{cid} is fixed {own[0]['height_m']:.2f} m up, {SHORT[own[0]['band']]}: a climber is tied to it there."
+            elif len({p["band"] for p in own}) == 1:
+                text = f"{cid}'s ends are fixed {_and_m(own)} up, both {SHORT[own[0]['band']]}: a climber is tied to it there."
+            else:
+                text = f"{cid}'s ends are fixed " + " and ".join(f"{p['height_m']:.2f} m up ({SHORT[p['band']]})" for p in own) + ": a climber is tied to it there."
         moves = []
         if figs is not None and says == "no":
             moves.append({"words": f"Fix {cid} lower, within {figs['reach.planned_limit_m'].value:g} m of the ground (its end on its timber moved down: span --at or restring), or let the plant stop short of its top end."})

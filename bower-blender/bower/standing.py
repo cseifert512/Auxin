@@ -146,6 +146,8 @@ PUSH_WAYS = ((1.0, 0.0, 0.0), (-1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, -1.0, 0.0
 PUSH_WORDS = ("east", "west", "north", "south")
 WHISKERS = (1e-12, 1e-11)  # the two whiskers of stiffness added to every freedom, as shares of its own stiffness
 FREE_SHARE = 0.5  # a motion that grows by more than this share between the two whiskers is free (a pure one grows by 0.9)
+NEARLY_SHARE = 0.1  # where nothing is bent to its strength, a piece moving more than this share of the whole's size is taken as not held too (this tool's own)
+NOT_HELD_SHARE = 0.25  # a piece that moves more than this share of the whole frame's size (or of its own length, where longer) in a case is not held in it: a mechanism or nearly one, and no figure is given; a tenth catches posts merely bent past their strength, which the strength already says (a line of this tool's own)
 MOVES_SHARE = 1e-3  # a line whose free motion is more than this share of the most any line moves is named as moving
 TOPPLE_SHARE = 1e-6  # a free motion that shifts points of the centrelines by more than this share of (its turn x the structure's size) is not a spin in place
 LOST_S = 14000  # beams' worth of losing joints one at a time, shared out by the model's size (the lines are always tried): fixed, so the same folder gives the same answer
@@ -188,6 +190,8 @@ class Frame:
     feet: list = field(default_factory=list)  # points that are feet
     stated_feet: dict = field(default_factory=dict)  # point -> "stiff" or "pin", where the foot's detail states how it holds
     joint_holds: dict = field(default_factory=dict)  # (point, point) of a joined pair -> "stiff" or "pin", where its meeting states how it holds
+    moments: dict = field(default_factory=dict)  # point -> (Mx, My, Mz), N m: what a load hung off the centre line turns it by
+    containers: dict = field(default_factory=dict)  # container id -> {"point", "weight_n", "arm_m", "face_m2", "beam"}: wet soil hung on it, in its years
     held_to: dict = field(default_factory=dict)  # point -> a stated tie to a block (a wall, a building): {"id", "line", "at_m", "to", "point", "holds"}, a support in every case
     forces: dict = field(default_factory=dict)  # point -> (Fx, Fy, Fz), N
     push_share: float | None = None  # where given, the share of its weight also pushed sideways, each of four ways in turn (loads 1 to 4 after its weight)
@@ -280,7 +284,7 @@ class Solved:
     stands: bool
     free_lines: list  # lines that move freely in the motion the load drives, or would topple in (where it falls)
     loose_lines: list  # lines free only to spin about their own length, which the load does not drive
-    how: str = "stands"  # stands | falls (the load drives a free motion) | topples (a free motion the load would drive once moved)
+    how: str = "stands"  # stands | falls (the load drives a free motion) | topples (a free motion the load would drive once moved) | not held (it moves more than NOT_HELD_SHARE of a piece's length)
     shifts: np.ndarray | None = None  # (points, 6): each point's three shifts (m) and three turns (rad)
     ends: np.ndarray | None = None  # (beams, 12): the forces and moments at each beam's two ends, in its own axes
     sections: dict = field(default_factory=dict)  # A, Wy, Wz per beam
@@ -366,6 +370,8 @@ def assemble(frame: Frame, mat: dict) -> dict:
         f_loc = _even_load(np.einsum("mij,mj->mi", R, qq), L)
         F_ = np.zeros(6 * n)
         np.add.at(F_, dofs.ravel(), np.einsum("mji,mj->mi", T, f_loc).ravel())
+        for i, moment in frame.moments.items():
+            F_[6 * i + 3 : 6 * i + 6] += moment
         for i, force in frame.forces.items():
             F_[6 * i : 6 * i + 3] += force
             if point_share is not None:  # a share of a point load's weight pushed sideways too
@@ -508,7 +514,31 @@ def _tipping(frame: Frame, X: np.ndarray, g: np.ndarray, loose_lines: list):
     return sorted(line for line, v in by_line.items() if v > MOVES_SHARE * most)
 
 
+_SOLVED = None  # within one answer: each frame solved under each case once, kept by the frame's own content (see _frame_key), and read by every check that asks it again
+
+
+def _frame_key(frame: Frame, *more) -> str:
+    """What a frame is, every field of it, and how it is asked (material, joints, holds), as one short digest: two frames alike in all of it are solved alike."""
+    import hashlib
+
+    h = hashlib.sha1()
+    for name in frame.__dataclass_fields__:
+        h.update(name.encode())
+        h.update(repr(getattr(frame, name)).encode())
+    h.update(repr(more).encode())
+    return h.hexdigest()
+
+
 def solve(frame: Frame, mat: dict, stiff_joints: bool, held: dict, built: dict | None = None) -> Solved:
+    if _SOLVED is None:
+        return _solve(frame, mat, stiff_joints, held, built)
+    key = _frame_key(frame, sorted(mat.items()), bool(stiff_joints), sorted(held.items()))
+    if key not in _SOLVED:
+        _SOLVED[key] = _solve(frame, mat, stiff_joints, held, built)
+    return _SOLVED[key]
+
+
+def _solve(frame: Frame, mat: dict, stiff_joints: bool, held: dict, built: dict | None = None) -> Solved:
     """Solve the frame for the timber's own weight and its loads, with every joint stiff or a pin and each held point held as `held` says.
 
     `held` maps a point to six true-or-false: whether each of its three shifts and three turns
@@ -570,9 +600,75 @@ def solve(frame: Frame, mat: dict, stiff_joints: bool, held: dict, built: dict |
         ufull = Tf @ u
         ue = ufull[dofs]
         ends = np.einsum("mij,mj->mi", k, np.einsum("mij,mj->mi", T, ue)) - f_local
+        loose_go = not_held(frame, ufull.reshape(n, 6))
+        if not loose_go:  # past a tenth of the whole, with nothing bent to its strength to explain it: a mechanism nearly, not timber bending
+            bent_most = float(bending_share(Solved(True, [], [], ends=ends, sections=built["sections"]), mat["fmk"], mat["km"]).max(initial=0.0))
+            loose_go = not_held(frame, ufull.reshape(n, 6), NEARLY_SHARE) if bent_most < 1.0 else []
+        if loose_go:
+            answers.append(Solved(False, loose_go, loose_lines if loose else [], how="not held"))
+            continue
         answers.append(Solved(True, [], loose_lines if loose else [], shifts=ufull.reshape(n, 6), ends=ends, sections=built["sections"], reduced=(Kr, Tc, free)))
     answers[0].by_load = answers
     return answers[0]
+
+
+def not_held(frame: Frame, shifts, share: float | None = None) -> list:
+    """The pieces that move more than NOT_HELD_SHARE of their own length under a load: where any
+    does, the case is a mechanism or nearly one, held only by the stiffness's last digits, and
+    its figures (metres of movement, hundreds of kilonewtons) mean nothing."""
+    if shifts is None or not len(frame.node_line):
+        return []
+    lengths = frame.__dict__.get("_lengths")
+    if lengths is None or len(lengths[1]) != len(frame.node_line):
+        span = {}
+        for line, at in zip(frame.node_line, frame.node_at):
+            lo, hi = span.get(line, (at, at))
+            span[line] = (min(lo, at), max(hi, at))
+        size = _size(frame)  # a short arm on a tall post may swing far with the post and still be held: it is the whole that says what is far
+        lengths = ({l: max(hi - lo, size, 1e-3) for l, (lo, hi) in span.items()}, list(frame.node_line))
+        frame.__dict__["_lengths"] = lengths
+    move = np.linalg.norm(np.asarray(shifts)[:, :3], axis=1)
+    most = {}
+    for line, m in zip(frame.node_line, move):
+        most[line] = max(most.get(line, 0.0), float(m))
+    share = NOT_HELD_SHARE if share is None else share
+    return sorted(l for l, m in most.items() if m > share * lengths[0].get(l, 1.0))
+
+
+def let_go(frame: Frame, lines, stiff: bool) -> list:
+    """In words, what holds the pieces `lines` to the rest and to the ground: the joints between
+    them and the pieces that stay, and the ties and feet on them, each with how it is taken. One
+    of these lets them go."""
+    lines = set(lines)
+    on = {i for i, l in enumerate(frame.node_line) if l in lines}
+    out = []
+    for pair, label in zip(frame.joints, frame.joint_labels):
+        a, b = pair
+        if (a in on) != (b in on):
+            hold = (frame.joint_holds or {}).get(pair) or (frame.joint_holds or {}).get((b, a))
+            words = f"{label} ({'stated ' + hold if hold else 'not stated, taken ' + ('stiff' if stiff else 'as a pin')})"
+            if words not in out:
+                out.append(words)
+    for i, tie in sorted(frame.held_to.items()):
+        if i in on:
+            out.append(f"the tie {tie['id']} ({tie.get('holds') or 'pin'})")
+    for i in frame.feet:
+        if i in on and i not in frame.held_to:
+            hold = (frame.stated_feet or {}).get(i)
+            out.append(f"{frame.node_line[i]}'s foot ({'stated ' + hold if hold else 'not stated'})")
+    return out
+
+
+def _sig(v: float) -> str:
+    """A figure to two significant figures, never as 6.6e+02."""
+    v = float(v)
+    if v == 0 or not math.isfinite(v):
+        return "0" if v == 0 else str(v)
+    digits = 1 - int(math.floor(math.log10(abs(v))))
+    r = round(v, digits)
+    if digits <= 0:
+        return f"{int(r)}"
+    return f"{r:.{digits}f}".rstrip("0").rstrip(".")
 
 
 def quick(frame: Frame, built: dict, Kr, Fr, Tf, lines_of) -> dict:
@@ -609,6 +705,9 @@ def quick(frame: Frame, built: dict, Kr, Fr, Tf, lines_of) -> dict:
     out = {"stands": True, "shifts": (Tf @ u[:, 0]).reshape(n, 6)}
     if rhs.shape[1] > 2:
         out["more"] = [(Tf @ u[:, c]).reshape(n, 6) for c in range(1, rhs.shape[1] - 1)]
+    go = not_held(frame, out["shifts"])  # its own weight decides; a load after it that is not held is the caller's to tell (see not_held)
+    if go:
+        return {"stands": False, "falls_lines": go, "how": "not held"}
     return out
 
 
@@ -903,6 +1002,9 @@ def frame_of(s: Structure, meetings=(), loads=(), places: dict | None = None) ->
     ties = block_ties(s)
     for tie in ties:
         extras[tie["line"]].append(tie["at_m"])
+    hung = [c for c in containers_now(s) if c["line"] in extras]
+    for c in hung:
+        extras[c["line"]].append(c["at_m"])
     frame, along = Frame(), {}
     frame.sources = sources
     for m in s.lines:
@@ -935,6 +1037,13 @@ def frame_of(s: Structure, meetings=(), loads=(), places: dict | None = None) ->
                 frame.stated_feet[frame.feet[-1]] = detail["holds"]
     for tie in ties:
         frame.held_to[nearest(tie["line"], tie["at_m"])] = tie
+    for c in hung:  # its weight at its station, and the turn of hanging it off the centre line on one face
+        i = nearest(c["line"], c["at_m"])
+        frame.push(i, (0.0, 0.0, -c["weight_n"]))
+        r = np.asarray(c["arm"], dtype=float)
+        frame.moments[i] = tuple(np.asarray(frame.moments.get(i, (0.0, 0.0, 0.0))) + np.cross(r, [0.0, 0.0, -c["weight_n"]]))
+        b = next((k for k, bm in enumerate(frame.beams) if i in (bm[0], bm[1])), None)
+        frame.containers[c["id"]] = {"point": i, "weight_n": c["weight_n"], "arm_m": c["arm_m"], "face_m2": c["face_m2"], "beam": b, "line": c["line"], "at_m": c["at_m"]}
     beams_of = {}
     for b, beam in enumerate(frame.beams):
         beams_of.setdefault(beam[5], []).append(b)
@@ -1046,7 +1155,7 @@ def _mm(m: float) -> str:
 
 
 def _pct(x: float) -> str:
-    return f"{x * 100:.2g}%" if x < 0.1 else f"{x * 100:.0f}%"
+    return f"{_sig(x * 100)}%" if x < 0.1 else f"{x * 100:.0f}%"
 
 
 def _names(lines: list, most: int = 6) -> str:
@@ -1062,6 +1171,8 @@ def _case_sentence(case: dict, line: str | None = None) -> str:
         moving = case["falls_lines"] if line is None else [line]
         if case.get("how") == "topples":
             return f"{head}: a mechanism ({_names(moving)} can tip with nothing resisting), counted as falling."
+        if case.get("how") == "not held":
+            return f"{head}: not held ({_names(moving)} would move more than {NEARLY_SHARE * 100:.0f}% of the whole's size with nothing bent to its strength, or {NOT_HELD_SHARE * 100:.0f}% in any case, a mechanism or nearly one), counted as falling; no figure is given."
         return f"{head}: falls as a mechanism ({_names(moving)} {'moves' if len(moving) == 1 else 'move'} with nothing resisting)."
     lm, ls = (line, line) if line else (case["worst_move"], case["worst_stress"])
     mv, st = case["lines"][lm], case["lines"][ls]
@@ -1467,9 +1578,14 @@ def in_phase(s: Structure, ids) -> Structure:
     def keeps(bond) -> bool:
         return all((e.get("line") in ids) if "line" in e else (e.get("living") in kept) for e in bond.get("joins") or [] if isinstance(e, dict))
 
-    return replace(s, lines=[m for m in s.lines if m.id in ids], feet=[f for f in s.feet if isinstance(f, dict) and f.get("line") in ids],
-                   meetings=[m for m in s.meetings if isinstance(m, dict) and all(isinstance(j, dict) and j.get("line") in ids for j in m.get("joins") or [])],
-                   living_members=members, bonds=[b for b in s.bonds if isinstance(b, dict) and keeps(b)], line_phases={})
+    out = replace(s, lines=[m for m in s.lines if m.id in ids], feet=[f for f in s.feet if isinstance(f, dict) and f.get("line") in ids],
+                  meetings=[m for m in s.meetings if isinstance(m, dict) and all(isinstance(j, dict) and j.get("line") in ids for j in m.get("joins") or [])],
+                  living_members=members, bonds=[b for b in s.bonds if isinstance(b, dict) and keeps(b)], line_phases={})
+    for key in ("containers", "_phases", "_without"):  # what is hung on it, and the years it is asked in, go with it
+        if key in vars(s) and key not in vars(out):
+            object.__setattr__(out, key, vars(s)[key])
+    out.__dict__["_order"] = [p_.get("id") for p_ in sorted((p_ for p_ in s.phases if isinstance(p_, dict) and isinstance(p_.get("year"), int)), key=lambda p_: p_["year"])]
+    return out
 
 
 def meetings_in(meetings, ids) -> list:
@@ -1897,9 +2013,14 @@ FLOOR_WORDS = "Under its own weight and the sideways share alone: no wind, snow 
 COMPASS = ("east", "north-east", "north", "north-west", "west", "south-west", "south", "south-east")
 
 
+def free_id(s, prefix: str, also=()) -> str:
+    """The structure's own free id (structure.free_id), also clear of the ties a file keeps."""
+    return structure.free_id(s, prefix, set(also) | {t_["id"] for t_ in block_ties(s)})
+
+
 def _kn(newtons: float) -> str:
     v = abs(newtons) / 1000.0
-    return f"{v:.2g}" if v >= 0.01 else f"{v:.1g}" if v >= 1e-6 else "0"
+    return _sig(v) if v >= 1e-6 else "0"
 
 
 def _compass(x: float, y: float) -> str:
@@ -2068,16 +2189,31 @@ def feet_and_forces(s: Structure, keep: dict, book: Book) -> tuple[list, list]:
     first, last = ids[0], ids[-1]
     name = {p["id"]: p.get("name") or p["id"] for p in phases}
     rests = [book.get(f) for f in FIGURES] + ([book.get(PUSH_FIGURE)] if PUSH_FIGURE in book else [])
+    hung = containers_of(s, book)
+    def carried(pid):
+        return tuple(c["id"] for c in hung if c["years"] is None or pid in c["years"])
     readings = [(first, "lower", "timber alone")]
+    for before, pid in zip(ids, ids[1:]):  # a year a container is hung or taken off is read too: what the feet carry changes with it
+        if carried(pid) != carried(before) and keep.get(pid, {}).get("lower"):
+            readings.append((pid, "lower", "timber alone"))
     if keep.get(last, {}).get("upper"):
-        readings += [(last, "lower", "timber alone"), (last, "upper", "the trees at their most")]
+        readings += [r for r in [(last, "lower", "timber alone")] if r not in readings] + [(last, "upper", "the trees at their most")]
+    def with_words(pid, words):
+        cs = carried(pid)
+        return words + (f", with {_and(list(cs))} hung on it" if cs else ", no container hung" if hung else "")
+    readings = [(pid, bound, with_words(pid, words)) for pid, bound, words in readings]
     case = ("stiff", "fixed")
-    held = {}
+    held, tied = {}, {}
     for pid, bound, words in readings:
         cases, built, solved_by, _, _, frame = keep[pid][bound]
         sv = solved_by.get(case)
         if sv is None or not sv.stands:
             continue
+        if frame.held_to:  # what each tie carries under its own weight, in the same readings as the feet
+            holds = _holds_by_load(frame, built, sv)
+            for i, tie in frame.held_to.items():
+                if 0 in holds.get(i, {}):
+                    tied.setdefault(tie["id"], (tie, []))[1].append((pid, words, _tie_force(tie, frame.points[i], holds[i][0])))
         for i, rows in foot_holds(frame, built, sv).items():
             held.setdefault(_foot_name(s, frame, i), []).append((pid, words, rows, [round(float(c), 4) for c in frame.points[i]]))
     feet_notes = []
@@ -2108,6 +2244,15 @@ def feet_and_forces(s: Structure, keep: dict, book: Book) -> tuple[list, list]:
     feet_notes.sort(key=lambda n: not n["lifts"])
     for n in feet_notes:
         n.pop("lifts")
+    for tid, (tie, said) in tied.items():
+        bits, figures = [], {}
+        for pid, words, f_ in said:
+            when = f"{name.get(pid, pid) if pid else 'as drawn'}, {words}"
+            bits.append(f"{when}: pulled {_sig(f_['pulled_kn'])} kN, pushed {_sig(f_['pushed_kn'])} kN, sheared {_sig(f_['sheared_kn'])} kN")
+            figures[f"{pid or 'as drawn'}.{words}"] = {k: round(v, 4) for k, v in f_.items()}
+        text = (f"{tid} ({tie['line']} at {tie['at_m']:.2f} m to the {tie['to']}, {'stiff' if tie.get('holds') == 'stiff' else 'a pin'}) under its own weight: "
+                + "; ".join(bits) + ". A floor: no wind, snow or people.")
+        feet_notes.append(N.note(FEET, [tid], "fine", text, figures, rests) | {"measure": True, "more": [FLOOR_WORDS]})
 
     force_notes, unstated = [], 0
     for pid, bound in ((first, "lower"), (last, "upper")):
@@ -2227,7 +2372,7 @@ def spare(s: Structure, meetings, plants, book: Book, keep: dict | None = None, 
     if not counting:
         text = ("No stem counts as structure in any year, so no timber can be handed over to the trees yet. A stem counts once it has a thickness to reach by a year (its counts) "
                 f"and a bond to it is stated and planned tested: python -m bower.table bond {where} <bond id> <member>@<at_m> <member or line:<line>>@<at_m> --how= --held= --bark= --plan=held@<phase>,tested@<phase> --test=<what>.")
-        return [head], [N.note(SPARE, [], "fine", text, {}, rests) | {"measure": True}]
+        return [head], [N.note(SPARE, [], "fine", text, {}, rests) | {"measure": True, "kind": "nothing_to_try"}]
     mat, ratio = material(book), shear_ratio_figure(book).value
     name = {p["id"]: p.get("name") or p["id"] for p in phases}
     years = {p["id"]: p["year"] for p in phases}
@@ -2327,7 +2472,7 @@ def spare(s: Structure, meetings, plants, book: Book, keep: dict | None = None, 
         sv1 = got[2].get(KINDEST[0]) if got else None
         move["would"] = _would(before_move, up, first_frequency(sv0, with_all[1]) if sv0 is not None and sv0.stands else None,
                                first_frequency(sv1, got[1]) if sv1 is not None and sv1.stands else None)
-        notes.append(N.note(SPARE, [line], "unknown", f"{text} {SPARE_WORDS}", figures, rests, [move], phase=pid))
+        notes.append(N.note(SPARE, [line], "unknown", f"{text} {SPARE_WORDS}", figures, rests, [move], phase=pid) | {"kind": "could_take_over"})
     parts = []
     if not handed:
         parts.append(SPARE_NONE)
@@ -2353,10 +2498,10 @@ def spare(s: Structure, meetings, plants, book: Book, keep: dict | None = None, 
         said = "falls as a mechanism" if without is None else f"moves {_mm(without)}"
         said += "" if with_it is None else f", against {_mm(with_it)} with it"
         parts.append(f"{line} is already taken away at {name[pid]}: then, {'with the trees at their most' if upper else 'with timber alone'}, it {said}" + ("" if with_it is not None else " (with it, not tried)") + ".")
-    notes.append(N.note(SPARE, [], "fine", " ".join(parts) + (" " + SPARE_WORDS if handed else ""), {"handed_over": [h[1] for h in handed], "needed": needed, "tried": tried, "of": len(order)}, rests) | {"measure": True})  # what was tried: each offer is its own note
+    notes.append(N.note(SPARE, [], "fine", " ".join(parts) + (" " + SPARE_WORDS if handed else ""), {"handed_over": [h[1] for h in handed], "needed": needed, "tried": tried, "of": len(order)}, rests) | {"measure": True, "kind": "tried"})  # what was tried: each offer is its own note
     if spare_alone:
         notes.append(N.note(SPARE, [], "fine", f"Under its own weight alone the rest stands without any one of {_and(spare_alone)} (with timber alone, every joint stiff and every foot held, moving no more than twice as far): "
-                            "no wind, snow or people are in that, so it is no reason to leave one out.", {"spare_alone": spare_alone}, rests) | {"measure": True})
+                            "no wind, snow or people are in that, so it is no reason to leave one out.", {"spare_alone": spare_alone}, rests) | {"measure": True, "kind": "spare_alone"})
     if every:
         head["more"].append(f"Every timber tried: it took {time.perf_counter() - began:.1f} s.")
     return [head], notes
@@ -2752,7 +2897,8 @@ def joins(s: Structure, found, book: Book, folder=None, budget_s: float = JOINS_
 
     began = time.perf_counter()
     found = list(found or ())
-    offers, open_, candidates = _join_candidates(s, found, folder)
+    offers, open_, candidates = _join_candidates(s, found, folder, quick_offers=True)  # the room's own join offer for each open meeting, without its whole look: the same offers
+    # (asked side by side on every working folder at hand), without the maker's check of every stated meeting, which took all of the 128 s this check took on a screen
     rests = [book.get(f) for f in FIGURES] + ([book.get(PUSH_FIGURE)] if PUSH_FIGURE in book else [])
     more = ["A sieve's ranking under the timber's own weight and the sideways push, each join taken as stiff: what holds two timbers, and whether they are held at all, is the designer's to state."]
     head = {"id": JOINS, "asks": ASKS_JOINS, "book": book.name, "more": more}
@@ -2831,6 +2977,8 @@ def joins(s: Structure, found, book: Book, folder=None, budget_s: float = JOINS_
         out = {"stands": True, "shifts": (Tf @ y[:, 0]).reshape(n, 6)}
         if all_loads:
             out["more"] = [(Tf @ y[:, k]).reshape(n, 6) for k in range(1, rhs.shape[1] - 1)]
+        if not_held(frame, out["shifts"]):
+            return {"stands": False, "how": "not held"}
         return out
 
     base = ask(True, "fixed", [], True)
@@ -3010,8 +3158,12 @@ def wind_loads(frame: Frame, pressure: float) -> list:
         except Exception:  # noqa: BLE001  all in one line as the wind sees it: no outline but the timbers' own
             outline = 0.0
         sheet_m2 = max(outline, bare_m2)
-        out.append({"from": name, "toward": w, "bare": bare_per_m[:, None] * w[None, :], "sheet": np.tile(pressure * sheet_m2 / total * w, (len(L), 1)),
-                    "bare_m2": bare_m2, "sheet_m2": sheet_m2})
+        sheet = np.tile(pressure * sheet_m2 / total * w, (len(L), 1))
+        for c in (getattr(frame, "containers", None) or {}).values():  # a container's face catches the wind as a sheet too, on the timber it hangs from
+            if c["beam"] is not None:
+                sheet[c["beam"]] += pressure * c["face_m2"] * w / arc[c["beam"]]
+                sheet_m2 += c["face_m2"]
+        out.append({"from": name, "toward": w, "bare": bare_per_m[:, None] * w[None, :], "sheet": sheet, "bare_m2": bare_m2, "sheet_m2": sheet_m2})
     return out
 
 
@@ -3079,7 +3231,8 @@ def _foot_wind(rows: dict, bound: str) -> dict:
     return {"down_kn": round(min(mine[up][2], 0.0) / 1000, 4), "pulled_up_kn": round(max(-mine[up][2], 0.0) / 1000, 4), "up_from": COMPASS[_wind_at(up)[0]],
             "pushed_down_kn": round(max(mine[down][2], 0.0) / 1000, 4), "down_from": COMPASS[_wind_at(down)[0]],
             "side_kn": round(math.hypot(sx, sy) / 1000, 4), "side_way": _compass(sx, sy), "side_from": COMPASS[_wind_at(side)[0]],
-            "weight_kn": round(rows[0][2] / 1000, 4) if 0 in rows else None}
+            "weight_kn": round(rows[0][2] / 1000, 4) if 0 in rows else None,
+            "turning_knm": round(max(math.hypot(r[3], r[4]) for r in mine.values()) / 1000, 4) if all(len(r) >= 5 for r in mine.values()) else None}  # the most it is turned, about a level axis: nothing on a pin
 
 
 def _feet_in_wind(feet_notes: list, wind_feet: dict) -> None:
@@ -3104,10 +3257,10 @@ def _feet_in_wind(feet_notes: list, wind_feet: dict) -> None:
             n["figures"][key] = {"down_kn": fw["down_kn"], "side_kn": fw["side_kn"], "side_way": fw["side_way"], "up_from": fw["up_from"], "side_from": fw["side_from"], "load": f"own weight and wind {WIND_BOUND_WORDS[b]}"}
             if fw["down_kn"] < worst[0]:
                 worst = (fw["down_kn"], f"own weight and wind {WIND_BOUND_WORDS[b]} from the {fw['up_from']}")
-            parts.append(f"{WIND_BOUND_WORDS[b]}, " + (f"held down by {fw['pulled_up_kn']:.2g} kN (from the {fw['up_from']})" if fw["pulled_up_kn"] > 0 else "never held down") + f" and {fw['side_kn']:.2g} kN sideways")
+            parts.append(f"{WIND_BOUND_WORDS[b]}, " + (f"held down by {_sig(fw['pulled_up_kn'])} kN (from the {fw['up_from']})" if fw["pulled_up_kn"] > 0 else "never held down") + f" and {_sig(fw['side_kn'])} kN sideways")
         n["figures"]["hold_down"] = {"down_kn": round(worst[0], 4), "by": worst[1]}
         if parts:
-            n["text"] = n["text"].replace("; never held down.", "; never held down under its own weight.").replace(" A floor: no wind, snow or people.", "") + f" With a steady wind of {pressure} (standing.wind): " + "; ".join(parts) + f". The most it must be held down by is {abs(worst[0]):.2g} kN, under {worst[1]}. No snow or people."
+            n["text"] = n["text"].replace("; never held down.", "; never held down under its own weight.").replace(" A floor: no wind, snow or people.", "") + f" With a steady wind of {pressure} (standing.wind): " + "; ".join(parts) + f". The most it must be held down by is {_sig(abs(worst[0]))} kN, under {worst[1]}. No snow or people."
 
 
 def _bent(built: dict, shifts, c: int, mat: dict) -> np.ndarray:
@@ -3207,6 +3360,11 @@ def wind(s: Structure, meetings, book: Book, folder: str | None = None) -> tuple
         cs = [c for c in range(1, len(fixed.by_load)) if _wind_at(c)[1] == bound]
         falls = [COMPASS[_wind_at(c)[0]] for c in cs if not fixed.by_load[c].stands]
         pin_falls = [COMPASS[_wind_at(c)[0]] for c in cs if not solved["pinned"].by_load[c].stands]
+        not_held_ = {}
+        for c in cs:
+            a = fixed.by_load[c]
+            if not a.stands and a.how == "not held":
+                not_held_.setdefault(tuple(a.free_lines), []).append(COMPASS[_wind_at(c)[0]])
         worst, share, bent = None, 0.0, None
         for c in cs:
             a = fixed.by_load[c]
@@ -3221,6 +3379,7 @@ def wind(s: Structure, meetings, book: Book, folder: str | None = None) -> tuple
             if worst is None or move[km] > worst["move_m"]:
                 worst = {"move_m": float(move[km]), "line": frame.node_line[km], "at_m": round(frame.node_at[km], 3), "from": COMPASS[_wind_at(c)[0]], "c": c}
         by[bound] = {"worst": worst, "share": share, "bent": bent, "falls_from": falls, "pinned_falls_from": pin_falls,
+                     "not_held": [{"lines": list(ls), "from": ways, "let_go": let_go(frame, ls, True)} for ls, ways in not_held_.items()],
                      "area_m2": {w["from"]: round(w[f"{bound}_m2"], 3) for w in winds}}
     holds = _holds_by_load(frame, built, fixed)
     for bound in WIND_BOUNDS:
@@ -3243,7 +3402,13 @@ def wind(s: Structure, meetings, book: Book, folder: str | None = None) -> tuple
     def bound_words(b: str) -> str:
         r = by[b]
         if r["falls_from"]:
-            return f"{WIND_BOUND_WORDS[b]}, it falls with the wind from the {_and(r['falls_from'])}, even with every joint stiff and every foot held"
+            loose = {w for x in r["not_held"] for w in x["from"]}
+            falls = [w for w in r["falls_from"] if w not in loose]
+            bits = ([f"it falls with the wind from the {_and(falls)}"] if falls else []) + [
+                f"it is not held with the wind from the {_and(x['from'])}: {_and(x['lines'])} would move more than {NEARLY_SHARE * 100:.0f}% of the whole's size with nothing bent to its strength, or {NOT_HELD_SHARE * 100:.0f}% in any case, "
+                f"so no figure is given; what holds {'it' if len(x['lines']) == 1 else 'them'} is {_and(x['let_go']) if x['let_go'] else 'nothing'}, and one of these lets {'it' if len(x['lines']) == 1 else 'them'} go"
+                for x in r["not_held"]]
+            return f"{WIND_BOUND_WORDS[b]}, " + "; ".join(bits) + ", even with every joint and foot not stated held fully"
         w = r["worst"]
         return f"{WIND_BOUND_WORDS[b]}, it moves at most {_mm(w['move_m'])} ({w['line']}, {w['at_m']:.2f} m along, the wind from the {w['from']}) and is bent to {_pct(r['share'])} of the characteristic strength"
 
@@ -3253,9 +3418,9 @@ def wind(s: Structure, meetings, book: Book, folder: str | None = None) -> tuple
         up = max(feet, key=lambda f: feet[f][b].get("pulled_up_kn", 0.0))
         side = max(feet, key=lambda f: feet[f][b].get("side_kn", 0.0))
         fu, fs = feet[up][b], feet[side][b]
-        pulled = (f"{feet[up]['short']} is pulled up {fu['pulled_up_kn']:.2g} kN (the wind from the {fu['up_from']})" if fu.get("pulled_up_kn", 0.0) > 0
+        pulled = (f"{feet[up]['short']} is pulled up {_sig(fu['pulled_up_kn'])} kN (the wind from the {fu['up_from']})" if fu.get("pulled_up_kn", 0.0) > 0
                   else "no foot is pulled up")
-        return f"{WIND_BOUND_WORDS[b][0].upper() + WIND_BOUND_WORDS[b][1:]}, {pulled}, and {feet[side]['short']} is pushed {fs['side_kn']:.2g} kN sideways (the wind from the {fs['side_from']})."
+        return f"{WIND_BOUND_WORDS[b][0].upper() + WIND_BOUND_WORDS[b][1:]}, {pulled}, and {feet[side]['short']} is pushed {_sig(fs['side_kn'])} kN sideways (the wind from the {fs['side_from']})."
 
     def pin_words() -> str:
         bare, sheet = by["bare"]["pinned_falls_from"], by["sheet"]["pinned_falls_from"]
@@ -3271,10 +3436,12 @@ def wind(s: Structure, meetings, book: Book, folder: str | None = None) -> tuple
     sheet_no = bool(by["sheet"]["falls_from"]) or by["sheet"]["share"] >= 1.0
     says = "no" if bare_no else "unknown" if sheet_no else "fine"
     def end(b):
-        return "it falls" if by[b]["falls_from"] else f"it is bent to {_pct(by[b]['share'])} of the timber's characteristic strength"
+        if by[b]["falls_from"]:
+            return "it is not held" if set(by[b]["falls_from"]) <= {w for x in by[b]["not_held"] for w in x["from"]} else "it falls"
+        return f"it is bent to {_pct(by[b]['share'])} of the timber's characteristic strength"
 
     lead = {"no": f"Even bare, {end('bare')}{'' if by['bare']['falls_from'] else ', past it'}: no. ",
-            "unknown": (f"Bare it stands and as a sheet it falls: the two bounds straddle standing, so it is not known. " if by["sheet"]["falls_from"] else
+            "unknown": (f"Bare it stands and as a sheet {end('sheet')}: the two bounds straddle standing, so it is not known. " if by["sheet"]["falls_from"] else
                         f"Bent to {_pct(by['bare']['share'])} of the strength bare and {_pct(by['sheet']['share'])} as a sheet: the two bounds straddle the strength, so it is not known. "),
             "fine": ""}[says]
     sentences = [f"{lead}{p_words}: {bound_words('bare')}; {bound_words('sheet')}."]
@@ -3282,7 +3449,7 @@ def wind(s: Structure, meetings, book: Book, folder: str | None = None) -> tuple
     def tie_words(b: str) -> str:
         if by[b]["falls_from"] or not ties:
             return ""
-        each = [f"{tid} pulled {v[b]['pulled_kn']:.2g} kN (the wind from the {v[b]['pulled_from']}), pushed {v[b]['pushed_kn']:.2g} kN ({v[b]['pushed_from']}), sheared {v[b]['sheared_kn']:.2g} kN ({v[b]['sheared_from']})"
+        each = [f"{tid} pulled {_sig(v[b]['pulled_kn'])} kN (the wind from the {v[b]['pulled_from']}), pushed {_sig(v[b]['pushed_kn'])} kN ({v[b]['pushed_from']}), sheared {_sig(v[b]['sheared_kn'])} kN ({v[b]['sheared_from']})"
                 for tid, v in ties.items() if v[b]]
         return f"Ties {WIND_BOUND_WORDS[b]}: " + "; ".join(each) + "."
 
@@ -3299,6 +3466,8 @@ def wind(s: Structure, meetings, book: Book, folder: str | None = None) -> tuple
     moves, tried = _wind_offers(here, met, book, pressure, by, frame, built, solved, folder, rests)
     if moves:
         sentences.append("What would help most against the wind as a sheet, best first: " + "; ".join(m["said"] for m in moves) + ".")
+    if tried.get("left_out"):
+        sentences.append("Not offered, since each would put timbers into each other's space where a meeting holds them: " + "; ".join(tried["left_out"]) + ".")
     sentences.append(WIND_WORDS)
     figures = {"pressure_pa": pressure, "pressure": fig.cited(), "phase": pid,
                **{b: {"falls_from": r["falls_from"], "pinned_falls_from": r["pinned_falls_from"], "share_of_strength": round(r["share"], 4), "area_m2": r["area_m2"],
@@ -3318,13 +3487,41 @@ def wind(s: Structure, meetings, book: Book, folder: str | None = None) -> tuple
         blocks = sorted({v["to"] for v in ties.values()})
         notes.append(N.note(WIND, list(ties), "unknown",
                             f"Held to {_and(['the ' + b for b in blocks])} by {_and(list(ties))}: whether one may fix to {'it' if len(blocks) == 1 else 'them'}, and whether {'it' if len(blocks) == 1 else 'they'} can take "
-                            f"what the ties carry (at most, {worst} as a sheet: pulled {ties[worst]['sheet'].get('pulled_kn', 0):.2g} kN, pushed {ties[worst]['sheet'].get('pushed_kn', 0):.2g} kN, "
-                            f"sheared {ties[worst]['sheet'].get('sheared_kn', 0):.2g} kN), is not this tool's to say. Here each block is taken as rigid and able to hold it.",
+                            f"what the ties carry (at most, {worst} as a sheet: pulled {_sig(ties[worst]['sheet'].get('pulled_kn', 0))} kN, pushed {_sig(ties[worst]['sheet'].get('pushed_kn', 0))} kN, "
+                            f"sheared {_sig(ties[worst]['sheet'].get('sheared_kn', 0))} kN), is not this tool's to say. Here each block is taken as rigid and able to hold it.",
                             {"ties": list(ties), "blocks": blocks}, rests) | {"waits_on": "site"})
     for n in notes:
         if pid:
             n["phase"] = pid
     return [head], notes, {f: {"phase": pid, **{b: v[b] for b in WIND_BOUNDS}} for f, v in feet.items()} | ({"_pressure": f"{pressure:g} Pa, {fig.status}"} if feet else {})
+
+
+CLASH_M = 0.001  # the room's own tolerance for touching: two timbers more than this far into each other are in each other's space
+
+
+def section_clashes(s: Structure, sections: dict) -> list:
+    """Where a new section (line -> (width, depth), m) would put two timbers into each other's space that were not: [(line, line, mm into each other)].
+    A section that does is not offered: a stated meeting would then hold two timbers that pass through each other, which no maker can make."""
+    from dataclasses import replace as _replace
+
+    from . import meetings as M
+
+    if not sections:
+        return []
+    def gaps(x):
+        out = {}
+        for m in M.find(x):
+            pair = tuple(sorted(e["line"] for e in m.get("between") or [])) or tuple(sorted(m.get("lines") or []))
+            if len(pair) == 2 and isinstance(m.get("gap_m"), (int, float)):
+                out[pair] = min(out.get(pair, math.inf), float(m["gap_m"]))
+        return out
+    before = gaps(s)
+    after = gaps(_replace(s, lines=[_replace(m, width=sections[m.id][0], depth=sections[m.id][1]) if m.id in sections else m for m in s.lines]))
+    return sorted((a, b, round(-g * 1000)) for (a, b), g in after.items() if g < -CLASH_M and before.get((a, b), math.inf) >= -CLASH_M and (a in sections or b in sections))
+
+
+def _clash_words(clashes: list) -> str:
+    return _and([f"{a} and {b} {mm} mm" for a, b, mm in clashes])
 
 
 def _section_tries(w: float, d: float) -> list:
@@ -3346,14 +3543,15 @@ def _wind_offers(s: Structure, meetings, book: Book, pressure: float, by: dict, 
 
     def asked(fr, bl, held, joints=None, col=None):
         """(most it moves, its shifts under its weight, the most it is bent) under the one wind, or None where it falls."""
-        col = c if col is None else col
+        cols = [c if col is None else col] if not isinstance(col, (list, tuple, range)) else list(col)  # several: every way the wind comes from, the worst of them
         red = reduce(fr, bl, True, held, joints)
-        F = np.column_stack([bl["loads"][0][0], bl["loads"][col][0]])
+        F = np.column_stack([bl["loads"][0][0]] + [bl["loads"][k_][0] for k_ in cols])
         q = quick(fr, bl, red["Kr"], red["Tf"].T @ F, red["Tf"], red["lines_of"])
-        if not q["stands"]:
+        if not q["stands"] or any(not_held(fr, u_) for u_ in q["more"]):  # not held under the wind: no figure
             return None
-        share = _bent(bl, q["more"][0], col, mat)
-        return float(np.linalg.norm(q["more"][0][:, :3], axis=1).max()), q["shifts"], float(share.max()), share
+        shares = [_bent(bl, u_, k_, mat) for u_, k_ in zip(q["more"], cols)]
+        w_ = int(np.argmax([float(sh.max()) for sh in shares]))
+        return max(float(np.linalg.norm(u_[:, :3], axis=1).max()) for u_ in q["more"]), q["shifts"], float(shares[w_].max()), shares[w_]
 
     def entry(kind, base, got, base_hz, hz_built, **more):
         r = {"kind": kind, "base": base[0] if base else None, "base_share": base[2] if base else None, "base_hz": base_hz,
@@ -3366,16 +3564,17 @@ def _wind_offers(s: Structure, meetings, book: Book, pressure: float, by: dict, 
     # a foot held stiff, where the feet are pins
     pinned = solved["pinned"]
     base_pin = None
-    if pinned.stands and pinned.by_load[c].stands:
-        a = pinned.by_load[c]
-        base_pin = (float(np.linalg.norm(a.shifts[:, :3], axis=1).max()), pinned.shifts, float(bending_share(a, mat["fmk"], mat["km"]).max()))
+    sheet_cols = [1 + 2 * j_ + WIND_BOUNDS.index("sheet") for j_ in range(len(COMPASS))]  # every way, as a sheet: an offer promises the worst of them
+    if pinned.stands and all(pinned.by_load[c_].stands for c_ in sheet_cols):
+        a_s = [pinned.by_load[c_] for c_ in sheet_cols]
+        base_pin = (max(float(np.linalg.norm(a.shifts[:, :3], axis=1).max()) for a in a_s), pinned.shifts, max(float(bending_share(a, mat["fmk"], mat["km"]).max()) for a in a_s))
     base_pin_hz = _rayleigh_hz(built, pinned.shifts) if pinned.stands else None
     open_feet = [i for i in frame.feet if i not in (frame.stated_feet or {})] if pinned.stands else []  # where it falls on pins under its own weight, that is standing.timber's to say, not the wind's
     for i in open_feet:
         held = held_feet(frame, "pinned")
         held[i] = (True,) * 6
         ident, short = _foot_name(s, frame, i)
-        results.append(entry("foot", base_pin, asked(frame, built, held), base_pin_hz, built, id=ident, short=short))
+        results.append(entry("foot", base_pin, asked(frame, built, held, col=sheet_cols), base_pin_hz, built, id=ident, short=short))
 
     # a join of an open meeting, every foot held
     offers, open_, candidates = _join_candidates(s, meetings, folder, quick_offers=True)
@@ -3385,10 +3584,11 @@ def _wind_offers(s: Structure, meetings, book: Book, pressure: float, by: dict, 
         for _, pairs in candidates:
             for (la, a_), (lb, b_) in pairs:
                 places.setdefault(la, []).append(a_), places.setdefault(lb, []).append(b_)
-        fr2, along2, _ = _wind_frame(s, (), pressure, places, ways=[(k, "sheet")])
+        fr2, along2, _ = _wind_frame(s, (), pressure, places, ways=[(j_, "sheet") for j_ in range(len(COMPASS))])
         bl2 = assemble(fr2, mat)
         held2 = held_feet(fr2, "fixed")
-        base2 = asked(fr2, bl2, held2, fr2.joints, col=1)
+        every_way = range(1, 1 + len(COMPASS))
+        base2 = asked(fr2, bl2, held2, fr2.joints, col=every_way)
         allowed = max(WIND_LEAST, WIND_BEAMS // max(len(fr2.beams), 1))
         untried = max(0, len(candidates) - allowed)
 
@@ -3398,10 +3598,10 @@ def _wind_offers(s: Structure, meetings, book: Book, pressure: float, by: dict, 
         for m, pairs in candidates[:allowed]:
             extra = [(nearest(la, a_), nearest(lb, b_)) for (la, a_), (lb, b_) in pairs]
             tried_joins += 1
-            results.append(entry("join", base2, asked(fr2, bl2, held2, fr2.joints + extra, col=1), _rayleigh_hz(bl2, base2[1]) if base2 else None, bl2, m=m))
+            results.append(entry("join", base2, asked(fr2, bl2, held2, fr2.joints + extra, col=every_way), _rayleigh_hz(bl2, base2[1]) if base2 else None, bl2, m=m))
 
     # a deeper section for the piece bent most, and for every piece bent past its strength, every foot held: the whole line, since a line has one section
-    tried_sections = 0
+    tried_sections, left_out = 0, []
     if bent:
         held = held_feet(frame, "fixed")
         a_ = solved["fixed"].by_load[c]
@@ -3418,11 +3618,15 @@ def _wind_offers(s: Structure, meetings, book: Book, pressure: float, by: dict, 
                 for line in lines:
                     first = next(bm for bm in frame.beams if bm[5] == line)
                     sections[line] = _section_tries(first[3], first[4])[way]
+                clash = section_clashes(s, sections)
+                if clash:  # it would put timbers into each other: no cure
+                    left_out.append(f"{_and([f'{l} at {round(w_ * 1000)}x{round(d_ * 1000)} mm' for l, (w_, d_) in sections.items()]) if len(sections) <= 3 else f'{len(sections)} timbers half as deep or wide again'} ({_clash_words(clash)} into each other)")
+                    continue
                 fr3 = Frame(**{f: getattr(frame, f) for f in frame.__dataclass_fields__})
                 fr3.beams = [(bm[0], bm[1], bm[2], *sections[bm[5]], bm[5], bm[6]) if bm[5] in sections else bm for bm in frame.beams]
-                fr3.wind = [wind_loads(fr3, pressure)[k]["sheet"]]
+                fr3.wind = [w["sheet"] for w in wind_loads(fr3, pressure)]  # every way it comes from: what the offer promises is the worst of them, as the check finds it again
                 bl3 = assemble(fr3, mat)
-                got = asked(fr3, bl3, held, None, col=1)
+                got = asked(fr3, bl3, held, None, col=range(1, 1 + len(fr3.wind)))
                 tried_sections += 1
                 r = entry("section", base, got, base_hz, bl3, lines=lines, sections=sections, own_before=max(by_line[l] for l in lines))
                 if got is not None:
@@ -3430,8 +3634,9 @@ def _wind_offers(s: Structure, meetings, book: Book, pressure: float, by: dict, 
                 mark = "own" if len(lines) == 1 else "share"  # one piece: what it does for that piece; several: for the whole
                 if best is None or (r.get(mark) is not None and (best.get(mark) is None or r[mark] < best[mark])):
                     best = r
-            best["always"] = True
-            results.append(best)
+            if best is not None:  # none, where every section tried would put timbers into each other
+                best["always"] = True
+                results.append(best)
 
     # a tie to a block within reach of the piece bent most, at three heights, every foot as it is held
     tried_ties = 0
@@ -3451,24 +3656,25 @@ def _wind_offers(s: Structure, meetings, book: Book, pressure: float, by: dict, 
             if not reach or reach[0][0][1] > TIE_REACH_M:
                 continue
             (point, gap), to = reach[0]
-            tid = next(f"T{n}" for n in range(1, 10000) if f"T{n}" not in used)
+            tid = free_id(s, "T", used)
             tie = {"id": tid, "line": line, "at_m": at, "to": to, "point": point, "holds": "pin"}
-            fr4, along4, _ = _wind_frame(s, meetings, pressure, {line: [at]}, ways=[(k, "sheet")])
+            fr4, along4, _ = _wind_frame(s, meetings, pressure, {line: [at]}, ways=[(j_, "sheet") for j_ in range(len(COMPASS))])  # every way: the worst, as the check finds it again
             i = min(along4[line], key=lambda pi: abs(pi[0] - at))[1]
             fr4.held_to[i] = tie
             bl4 = assemble(fr4, mat)
             held4 = held_feet(fr4, "fixed")
             red = reduce(fr4, bl4, True, held4)
-            F = np.column_stack([bl4["loads"][0][0], bl4["loads"][1][0]])
+            F = np.column_stack([bl4["loads"][0][0]] + [bl4["loads"][j_][0] for j_ in range(1, 1 + len(COMPASS))])
             q = quick(fr4, bl4, red["Kr"], red["Tf"].T @ F, red["Tf"], red["lines_of"])
             tried_ties += 1
             got, force = None, None
-            if q["stands"]:
-                u = q["more"][0]
-                share_ = _bent(bl4, u, 1, mat)
-                got = (float(np.linalg.norm(u[:, :3], axis=1).max()), q["shifts"], float(share_.max()), share_)
-                R = (bl4["K"] @ u.ravel() - bl4["loads"][1][0])[6 * i:6 * i + 3]
-                force = _tie_force(tie, fr4.points[i], R)
+            if q["stands"] and not any(not_held(fr4, u_) for u_ in q["more"]):
+                shares = [_bent(bl4, u_, j_ + 1, mat) for j_, u_ in enumerate(q["more"])]
+                w_ = int(np.argmax([float(sh.max()) for sh in shares]))
+                u, share_ = q["more"][w_], shares[w_]
+                got = (max(float(np.linalg.norm(u_[:, :3], axis=1).max()) for u_ in q["more"]), q["shifts"], float(share_.max()), share_)
+                forces = [_tie_force(tie, fr4.points[i], (bl4["K"] @ u_.ravel() - bl4["loads"][j_ + 1][0])[6 * i:6 * i + 3]) for j_, u_ in enumerate(q["more"])]
+                force = {key_: max(f_[key_] for f_ in forces) for key_ in ("pulled_kn", "pushed_kn", "sheared_kn")}  # the most it carries, from any way
             r = entry("tie", base, got, base_hz, bl4, tie=tie, gap=gap, force=force, own_before=bent["share"])
             if got is not None:
                 r["own"] = max(float(got[3][bi].max()) for bi, bm in enumerate(fr4.beams) if bm[5] == line)
@@ -3476,6 +3682,7 @@ def _wind_offers(s: Structure, meetings, book: Book, pressure: float, by: dict, 
             results.append(r)
 
     doing = [r for r in results if r["stops"] or r["cut"] >= MEASURABLE or r["cut_move"] >= MEASURABLE or r.get("always")]
+    doing = [r for r in doing if r["stops"] or r["share"] is None or r["base_share"] is None or r["share"] <= r["base_share"] or r["share"] < 1.0]  # nothing that bends it harder, past its strength, is offered, whatever it does to the movement
     doing.sort(key=lambda r: (not r["stops"], round(r["share"], 3) if r["share"] is not None else math.inf, r.get("own", math.inf), r["kind"], str(r.get("id") or r.get("lines") or (r["tie"]["at_m"] if r.get("tie") else None) or r["m"]["id"])))
     out = []
     for r in doing[:WIND_OFFERED] + [x for x in doing[WIND_OFFERED:] if x["kind"] in ("section", "tie")]:
@@ -3497,7 +3704,7 @@ def _wind_offers(s: Structure, meetings, book: Book, pressure: float, by: dict, 
             move = {"do": "tie", "command": command, "tie": tie["id"], "line": tie["line"], "at_m": tie["at_m"], "to": tie["to"],
                     "words": f"Tie {tie['line']} to the {tie['to']} at {tie['at_m']:.2f} m ({r['gap']:.2f} m from it; the {tie['to']} taken as rigid and able to hold it, which is not this tool's to say): {command}"}
             f_ = r["force"]
-            said = f"{tie['line']} tied to the {tie['to']} at {tie['at_m']:.2f} m: {did}" + (f" ({tie['line']} {_pct(r['own_before'])} -> {_pct(r['own'])} itself)" if r.get("own") is not None else "") + (f", the tie pulled {f_['pulled_kn']:.2g} kN, pushed {f_['pushed_kn']:.2g} kN, sheared {f_['sheared_kn']:.2g} kN" if f_ else "")
+            said = f"{tie['line']} tied to the {tie['to']} at {tie['at_m']:.2f} m: {did}" + (f" ({tie['line']} {_pct(r['own_before'])} -> {_pct(r['own'])} itself)" if r.get("own") is not None else "") + (f", the tie pulled {_sig(f_['pulled_kn'])} kN, pushed {_sig(f_['pushed_kn'])} kN, sheared {_sig(f_['sheared_kn'])} kN" if f_ else "")
         else:
             secs = {l: f"{round(w * 1000):d}x{round(d * 1000):d}" for l, (w, d) in r["sections"].items()}
             now = {l: next(f"{round(bm[3] * 1000):d}x{round(bm[4] * 1000):d}" for bm in frame.beams if bm[5] == l) for l in secs}
@@ -3512,7 +3719,316 @@ def _wind_offers(s: Structure, meetings, book: Book, pressure: float, by: dict, 
                              **({"tie_kn": {k: round(v, 4) for k, v in r["force"].items()}} if r.get("force") else {}))
         move["words"] = f"{said[0].upper() + said[1:]}. " + move["words"]
         out.append({"move": move, "said": said})
-    return out, {"feet": len(open_feet), "joins": tried_joins, "joins_untried": untried, "sections": tried_sections, "ties": tried_ties, "measurable": len(doing)}
+    return out, {"feet": len(open_feet), "joins": tried_joins, "joins_untried": untried, "sections": tried_sections, "ties": tried_ties, "measurable": len(doing), "left_out": left_out}
+
+
+# --- containers of wet soil hung on it ---------------------------------------------------------
+
+CONTAINERS = "standing.containers"
+ASKS_CONTAINERS = "What does each container of wet soil do to what carries it?"
+CONTAINER_FIGURES = {"soil": ("soil.wet_density_kg_m3", 1600.0), "empty": ("container.empty_kg_per_l", 0.1)}  # the book's figure, and this tool's own guess where the book has none
+SIDES = {"width+": ("width", 1), "width-": ("width", -1), "depth+": ("depth", 1), "depth-": ("depth", -1)}
+CONTAINER_WORDS = ("Saturated growing media vary widely in weight: the maker of the container says what it holds wet. It hangs at its station off the centre line, half the timber's "
+                   "section and half the container's depth out on the face it is on, so it bends and twists the timber.")
+
+
+def _container_figure(book: Book | None, key: str) -> tuple[float, str]:
+    name, guess = CONTAINER_FIGURES[key]
+    if book is not None and name in book:
+        f = book.get(name)
+        return float(f.value), f"{f.status}, the book's {name}"
+    return guess, f"guess, this tool's own: the book has no {name}"
+
+
+def _phase_order(s: Structure) -> list:
+    got = [p.get("id") for p in sorted((p for p in s.phases if isinstance(p, dict) and isinstance(p.get("year"), int)), key=lambda p: p["year"])]
+    return got or list(vars(s).get("_order") or [])
+
+
+def containers_of(s: Structure, book: Book | None = None) -> list:
+    """Each container hung on a timber: {"id", "line", "at_m", "side", "volume_l", "size_mm", "weight_n", "arm", "arm_m", "face_m2", "years": phase ids it is carried in or None (always), "kept"}.
+    One on a block loads nothing of ours and is left out."""
+    raw = getattr(s, "containers", None)
+    if raw is None:
+        raw = (getattr(s, "kept", None) or {}).get("top", {}).get("containers") or []
+    lines = {m.id: m for m in s.lines}
+    soil, _ = _container_figure(book or _BOOK_CACHE(), "soil")
+    empty, _ = _container_figure(book or _BOOK_CACHE(), "empty")
+    order = _phase_order(s)
+    out = []
+    for c in raw:
+        on = c.get("on") if isinstance(c, dict) else None
+        if not isinstance(on, dict) or on.get("line") not in lines or not isinstance(on.get("at_m"), (int, float)):
+            continue
+        m = lines[on["line"]]
+        at = min(max(float(on["at_m"]), 0.0), m.path.length)
+        st = m.path.station_at(at)
+        side = on.get("side") if on.get("side") in SIDES else "width+"
+        axis, sign = SIDES[side]
+        normal = np.asarray(st.width_axis if axis == "width" else st.depth_axis, dtype=float) * sign
+        size = [float(v) / 1000 for v in (c.get("size_mm") or [300, 300, 300])][:3] + [0.3] * max(0, 3 - len(c.get("size_mm") or []))
+        arm_m = (m.width if axis == "width" else m.depth) / 2 + size[1] / 2
+        volume = float(c.get("volume_l") or 0.0)
+        weight = (volume / 1000 * soil + volume * empty) * 9.81
+        if c.get("until"):
+            took = "until its phase says"
+        elif c.get("until_bond"):
+            took = "for good: its bond has no year yet, so it is taken to stay"
+        else:
+            took = "for good"
+        start = order.index(c["from"]) if c.get("from") in order else 0
+        stop = order.index(c["until"]) if c.get("until") in order else len(order)
+        years = order[start:stop] if order else None
+        out.append({"id": str(c.get("id") or f"C{len(out) + 1}"), "line": m.id, "at_m": at, "side": side, "volume_l": volume, "size_m": size, "weight_n": weight,
+                    "arm": normal * arm_m, "arm_m": arm_m, "face_m2": size[0] * size[2], "years": years, "took": took,
+                    "given": {k: c.get(k) for k in ("size_mm", "from", "until", "until_bond", "why") if c.get(k) is not None}, "first_phase": order[0] if order else None})
+    return out
+
+
+_BOOKS = {}
+
+
+def _BOOK_CACHE():
+    """The book at BOOK_PATH, read once (None where there is none: this tool's own guesses)."""
+    key = str(BOOK_PATH)
+    if key not in _BOOKS:
+        try:
+            _BOOKS[key] = read_book(BOOK_PATH)
+        except Exception:  # noqa: BLE001
+            _BOOKS[key] = None
+    return _BOOKS[key]
+
+
+def containers_now(s: Structure) -> list:
+    """The containers hung on it in the years it is asked in (`_phases`, set by the year by year bounds), less any asked without (`_without`); with no years given, every one, as in its years at once."""
+    asked = vars(s).get("_phases")
+    without = set(vars(s).get("_without") or ())
+    return [c for c in containers_of(s) if c["id"] not in without and (asked is None or c["years"] is None or set(asked) & set(c["years"]))]
+
+
+def with_years(s: Structure, phases=None, without=()) -> Structure:
+    """The same structure, asked in these years only (None: every container at once), and without these containers."""
+    import copy
+
+    out = copy.copy(s)
+    out.__dict__["_phases"] = list(phases) if phases is not None else None
+    out.__dict__["_without"] = list(without)
+    return out
+
+
+def _carried_words(c: dict, names: dict) -> str:
+    if c["years"] is None:
+        return "always (no phases)"
+    if not c["years"]:
+        return "in no year"
+    g = c.get("given", {})
+    first = c.get("first_phase")
+    on = f"from {names.get(g['from'], g['from'])}" if g.get("from") and g["from"] != first else "from the start"  # as the table and the plants say it: the year it goes on, the year it comes off
+    if g.get("until"):
+        return f"{on}, off at {names.get(g['until'], g['until'])}"
+    if g.get("until_bond"):
+        return f"{on}, until {g['until_bond']} joins it ({c['took']})"
+    return f"{on}, for good"
+
+
+def _line_bound(frame: Frame, built: dict, mat: dict, stiff: bool, held: dict, line: str):
+    """Its own weight in one bound: None where it falls, else (the most its line moves, the most its line is bent, the most anything is bent)."""
+    red = reduce(frame, built, stiff, held)
+    q = quick(frame, built, red["Kr"], (red["Tf"].T @ built["loads"][0][0])[:, None], red["Tf"], red["lines_of"])
+    if not q["stands"]:
+        return None
+    u = q["shifts"]
+    share = _bent(built, u, 0, mat).max(axis=1)
+    mine = [i for i, l in enumerate(frame.node_line) if l == line]
+    beams = [b for b, bm in enumerate(frame.beams) if bm[5] == line]
+    return float(np.linalg.norm(u[mine, :3], axis=1).max()), float(share[beams].max()), float(share.max())
+
+
+def containers(s: Structure, meetings, book: Book, folder: str | None = None, stated_open: bool = False) -> tuple[list, list]:
+    """standing.containers: for each container, in the first year it is carried, its timber with it and without it, in both bounds (as stated where stated); the worst leads."""
+    hung = containers_of(s, book)
+    if not hung:
+        return [], []
+    soil, s_said = _container_figure(book, "soil")
+    empty, e_said = _container_figure(book, "empty")
+    rests = [book.get(f) for f in FIGURES] + [book.get(CONTAINER_FIGURES[k][0]) for k in CONTAINER_FIGURES if CONTAINER_FIGURES[k][0] in book]
+    more = [f"Its weight: its volume of wet soil at {soil:g} kg/m3 ({s_said}) and the empty container at {empty:g} kg a litre ({e_said}). {CONTAINER_WORDS}",
+            "Each is asked in the first year it is carried, on the timber there that year, with every container carried then; and again without it. "
+            "The timber, wind and people checks take every container on at once, as in its years; the year by year bounds take each only in its years.",
+            "As a sheet the wind also catches each container's broad face, whichever way it blows (a ceiling)."]
+    head = {"id": CONTAINERS, "asks": ASKS_CONTAINERS, "book": book.name, "more": more}
+    mat = material(book)
+    names = {p.get("id"): p.get("name") or p.get("id") for p in s.phases if isinstance(p, dict)}
+    spans = stretches(s)
+    rows = []
+    for c in hung:
+        if c["years"] == []:
+            continue
+        pid = c["years"][0] if c["years"] else None
+        base = s if spans is None or pid is None else in_phase(s, structure.lines_in(s, pid))
+        if c["line"] not in {m.id for m in base.lines}:
+            continue
+        met = meetings if spans is None or pid is None else meetings_in(meetings, {m.id for m in base.lines})
+        got = {}
+        for key, here in (("with", with_years(base, [pid] if pid else None)), ("without", with_years(base, [pid] if pid else None, [c["id"]]))):
+            frame, along = frame_of(here, met, (), {c["line"]: [c["at_m"]]})
+            built = assemble(frame, mat)
+            bounds = {"stated": (True, "fixed")} if _all_stated(frame) else PEOPLE_BOUNDS
+            got[key] = {b: _line_bound(frame, built, mat, stiff, held_feet(frame, feet), c["line"]) for b, (stiff, feet) in bounds.items()}
+            if key == "with":
+                got["frame"], got["built"] = frame, built
+        rows.append({"c": c, "pid": pid, **got})
+    if not rows:
+        return [head], []
+
+    def share(r, key, b):
+        v = r[key].get(b)
+        return None if v is None else v[1]
+
+    first = next(iter(rows[0]["with"]))
+    rows.sort(key=lambda r: -(share(r, "with", first) or math.inf))
+    notes = []
+    for r in rows:
+        c = r["c"]
+        bounds = list(r["with"])
+        top = r["with"][bounds[0]]
+        low = r["with"].get("worst", top)
+        if top is None:
+            says = "no" if r["without"][bounds[0]] is not None else "unknown"
+        elif top[1] >= 1.0:
+            says = "no"
+        elif low is None or low[1] >= 1.0:
+            says = "unknown"
+        else:
+            says = "fine"
+        echo = stated_open and low is None and top is not None
+        bits = []
+        for b in bounds:
+            w, wo = r["with"][b], r["without"][b]
+            words = PEOPLE_BOUND_WORDS[b]
+            if w is None:
+                bits.append(f"{words}, it falls" + (" with it and without it" if wo is None else " with it, and stands without it"))
+            else:
+                bits.append(f"{words}, {c['line']} moves {_mm(wo[0]) if wo else 'nothing (it falls)'} -> {_mm(w[0])} and is bent to {_pct(wo[1]) if wo else '?'} -> {_pct(w[1])} of the strength")
+        text = (f"{c['id']}, {c['volume_l']:g} litres of wet soil on {c['line']} at {c['at_m']:.2f} m ({c['side']} face), weighs {_sig(c['weight_n'] / 1000)} kN, hung {c['arm_m'] * 1000:.0f} mm off the centre line "
+                f"(it turns the timber by {_sig(c['weight_n'] * c['arm_m'] / 1000)} kNm); carried {_carried_words(c, names)}. Without it and with it: " + "; ".join(bits) + "."
+                + (f" At worst it falls with its joints as pins, which waits on stating them ({STATING})." if echo else ""))
+        moves, tried = _container_offers(s, meetings, book, r, folder)
+        if moves:
+            text += " What would help most, best first: " + "; ".join(m["said"] for m in moves) + "."
+        figures = {"weight_kn": round(c["weight_n"] / 1000, 4), "arm_m": round(c["arm_m"], 4), "years": c["years"], "took": c["took"], "line": c["line"], "at_m": c["at_m"],
+                   "bounds": {b: {"with": None if r["with"][b] is None else {"move_m": round(r["with"][b][0], 6), "share": round(r["with"][b][1], 4)},
+                                  "without": None if r["without"][b] is None else {"move_m": round(r["without"][b][0], 6), "share": round(r["without"][b][1], 4)}} for b in bounds},
+                   "tried": tried}
+        n = N.note(CONTAINERS, [c["id"], c["line"]], says, text, figures, rests, [m["move"] for m in moves])
+        if says == "fine":
+            n["measure"], n["waits_on"] = True, None
+        else:
+            n["waits_on"] = "designer" if moves else "engineer"
+            n["short"] = "a container may break what carries it" if says == "no" else "a container's timber may break at worst"
+        if echo:
+            n["echo_of"] = STATING
+        if r["pid"]:
+            n["phase"] = r["pid"]
+        notes.append(n)
+    return [head], notes
+
+
+def _container_offers(s: Structure, meetings, book: Book, r: dict, folder) -> tuple[list, dict]:
+    """For one container, tried with every joint and foot not stated held fully: a station nearer a foot or a joint, the other face, a tie, a deeper section. Best first by how hard its timber is then bent."""
+    mat = material(book)
+    c, pid = r["c"], r["pid"]
+    where = folder or "<working folder>"
+    frame = r["frame"]
+    base = r["with"].get("best") or r["with"].get("stated")
+    if base is None:
+        return [], {"tried": 0}
+    spans = stretches(s)
+    timber = s if spans is None or pid is None else in_phase(s, structure.lines_in(s, pid))
+    raw = [dict(x) for x in (getattr(s, "containers", None) or (s.kept or {}).get("top", {}).get("containers") or [])]
+
+    def tried(change, extra=None, tweak=None):
+        here = with_years(timber, [pid] if pid else None)
+        mine = [dict(x, on=dict(x["on"])) if isinstance(x, dict) and x.get("id") == c["id"] else x for x in raw]
+        for x in mine:
+            if isinstance(x, dict) and x.get("id") == c["id"]:
+                change(x)
+        here.__dict__["containers"] = mine
+        if "kept" in vars(here) and here.kept:
+            here.kept = dict(here.kept, top=dict(here.kept.get("top", {}), containers=mine))
+        line = next(x for x in mine if isinstance(x, dict) and x.get("id") == c["id"])["on"]["line"]
+        fr, along = frame_of(here, meetings if spans is None else meetings_in(meetings, {m.id for m in timber.lines}), (), extra or {})
+        if tweak:
+            tweak(fr, along)
+        bl = assemble(fr, mat)
+        stiff, feet = (True, "fixed")
+        return _line_bound(fr, bl, mat, stiff, held_feet(fr, feet), c["line"])
+
+    results = []
+    m = next(x for x in s.lines if x.id == c["line"])
+    stations = sorted({frame.node_at[i] for pr in frame.joints for i in pr if frame.node_line[i] == c["line"]}
+                      | {frame.node_at[i] for i in frame.feet if frame.node_line[i] == c["line"]})
+    near = sorted((st for st in stations if abs(st - c["at_m"]) > 0.05), key=lambda st: abs(st - c["at_m"]))[:1]
+    for st in near:
+        at = round(min(max(st + (0.15 if st < m.path.length / 2 else -0.15), 0.0), m.path.length), 3)  # beside the joint or foot, not on it
+        got = tried(lambda x, at=at: x["on"].__setitem__("at_m", at))
+        if got:
+            results.append({"kind": "station", "at_m": at, "got": got})
+    other = {"width+": "width-", "width-": "width+", "depth+": "depth-", "depth-": "depth+"}[c["side"]]
+    got = tried(lambda x: x["on"].__setitem__("side", other))
+    if got:
+        results.append({"kind": "face", "side": other, "got": got})
+    blocks = [b_ for b_ in s.blocks if isinstance(b_, dict) and b_.get("id")]
+    if blocks:
+        X = np.asarray(m.path.station_at(c["at_m"]).point, dtype=float)
+        (point, gap), to = min(((block_nearest(s, b_, X), b_["id"]) for b_ in blocks), key=lambda q: (q[0][1], q[1]))
+        if gap <= TIE_REACH_M:
+            used = {t_["id"] for t_ in block_ties(s)}
+            tid = free_id(s, "T", used)
+            tie = {"id": tid, "line": c["line"], "at_m": c["at_m"], "to": to, "point": point, "holds": "pin"}
+
+            def tie_on(fr, along, tie=tie):
+                fr.held_to[min(along[c["line"]], key=lambda pi: abs(pi[0] - c["at_m"]))[1]] = tie
+            got = tried(lambda x: None, {c["line"]: [c["at_m"]]}, tie_on)
+            if got:
+                results.append({"kind": "tie", "tie": tie, "gap": gap, "got": got})
+    first = next(bm for bm in frame.beams if bm[5] == c["line"])
+    w, d = _section_tries(first[3], first[4])[0]
+
+    def deeper(fr, along):
+        fr.beams = [(bm[0], bm[1], bm[2], w, d, bm[5], bm[6]) if bm[5] == c["line"] else bm for bm in fr.beams]
+    got = None if section_clashes(s, {c["line"]: (w, d)}) else tried(lambda x: None, None, deeper)  # one that puts timbers into each other is no cure
+    if got:
+        results.append({"kind": "section", "w": w, "d": d, "got": got})
+    def cut(q):
+        return max(1 - q["got"][1] / base[1] if base[1] else 0.0, 1 - q["got"][0] / base[0] if base[0] else 0.0)
+
+    results = [q for q in results if cut(q) >= MEASURABLE and (not base[1] or q["got"][1] <= base[1] or q["got"][1] < 1.0)]  # what does nothing measurable, or bends it harder past its strength, is not offered
+    results.sort(key=lambda q: (round(q["got"][1], 4), round(q["got"][0], 6), q["kind"]))
+    out = []
+    g = c.get("given", {})
+    keep = f" --volume={c['volume_l']:g}" + (f" --size={'x'.join(f'{v:g}' for v in g['size_mm'])}" if g.get("size_mm") else "") + "".join(
+        f" --{k.replace('_', '-')}={g[k]}" for k in ("from", "until", "until_bond") if g.get(k))  # the move given again changes it: all it was, but where it hangs
+    for q in results:
+        did = f"{c['line']} bent to {_pct(base[1])} -> {_pct(q['got'][1])}, moving {_mm(base[0])} -> {_mm(q['got'][0])}"
+        if q["kind"] == "station":
+            command = f"python -m bower.table container {where} {c['id']} {c['line']}@{q['at_m']:.2f} --side={c['side']}{keep}"
+            said, move = f"{c['id']} moved to {q['at_m']:.2f} m along {c['line']}, beside a joint or foot: {did}", {"do": "container", "command": command}
+        elif q["kind"] == "face":
+            command = f"python -m bower.table container {where} {c['id']} {c['line']}@{c['at_m']:.2f} --side={q['side']}{keep}"
+            said, move = f"{c['id']} on the {q['side']} face: {did}", {"do": "container", "command": command}
+        elif q["kind"] == "tie":
+            tie = q["tie"]
+            command = f"python -m bower.table tie {where} {tie['id']} {tie['line']}@{tie['at_m']:.2f} --to={tie['to']}"
+            said, move = f"{c['line']} tied to the {tie['to']} at {c['id']}: {did}", {"do": "tie", "command": command}
+        else:
+            sec = f"{round(q['w'] * 1000):d}x{round(q['d'] * 1000):d}"
+            command = f"python -m bower.table reshape {where} {c['line']} --section={sec}"
+            said, move = f"{c['line']} at {sec} mm: {did}", {"do": "reshape", "command": command}
+        move["words"] = f"{said[0].upper() + said[1:]}. {command}"
+        move["would"] = dict(_would(base[0], q["got"][0], None, None), against=f"{c['id']} hung on {c['line']}", share_before=round(base[1], 4), share_after=round(q["got"][1], 4))
+        out.append({"move": move, "said": said})
+    return out, {"tried": len(results)}
 
 
 # --- what people do to it -------------------------------------------------------------------
@@ -3725,11 +4241,12 @@ def people(s: Structure, meetings, book: Book, folder: str | None = None, stated
     if feet:
         up = max(feet, key=lambda f: feet[f]["pulled_up_kn"])
         turn = max(feet, key=lambda f: feet[f]["turned_knm"])
-        sentences.append(f"A person gives a foot at most: {feet[up]['short']} pulled up {feet[up]['pulled_up_kn']:.2g} kN, {feet[turn]['short']} turned {feet[turn]['turned_knm']:.2g} kNm (every joint stiff, every foot held fully).")
+        sentences.append(f"A person gives a foot at most: {feet[up]['short']} pulled up {_sig(feet[up]['pulled_up_kn'])} kN, {feet[turn]['short']} turned {_sig(feet[turn]['turned_knm'])} kNm (every joint stiff, every foot held fully).")
     if ties:
         tw = max(ties, key=lambda t_: max(ties[t_].values()))
-        sentences.append(f"And a tie at most: {tw} pulled {ties[tw]['pulled_kn']:.2g} kN, pushed {ties[tw]['pushed_kn']:.2g} kN, sheared {ties[tw]['sheared_kn']:.2g} kN, the block taken as rigid and able to hold it.")
-    moves, tried = _people_offers(here, met, book, got, top, folder)
+        sentences.append(f"And a tie at most: {tw} pulled {_sig(ties[tw]['pulled_kn'])} kN, pushed {_sig(ties[tw]['pushed_kn'])} kN, sheared {_sig(ties[tw]['sheared_kn'])} kN, the block taken as rigid and able to hold it.")
+    moves, tried = ([], {}) if says == "fine" or low is None and top["share"] < 1.0 else _people_offers(here, met, book, got, top, folder)
+    # a measure offers nothing; nor does a note that holds a person at best and is unknown only because at worst it falls under its own weight: that cure is the timber's (stating its joints or feet), said there
     if moves:
         sentences.append(f"What would help most against {top['line']} {PEOPLE_KIND_WORDS[top['kind']]} at {top['at_m']:.2f} m, best first: " + "; ".join(m["said"] for m in moves) + ".")
     sentences.append(PEOPLE_WORDS)
@@ -3779,6 +4296,8 @@ def _people_offers(s: Structure, meetings, book: Book, got: dict, top: dict, fol
     first = next(bm for bm in got["frame"].beams if bm[5] == line)
     best = None
     for w, d in _section_tries(first[3], first[4]):
+        if section_clashes(s, {line: (w, d)}):  # it would put timbers into each other: no cure
+            continue
         fr, along = _people_frame(s, meetings, [col])
         fr.beams = [(bm[0], bm[1], bm[2], w, d, bm[5], bm[6]) if bm[5] == line else bm for bm in fr.beams]
         r = tried(fr, along)
@@ -3799,7 +4318,7 @@ def _people_offers(s: Structure, meetings, book: Book, got: dict, top: dict, fol
         (point, gap), to = min(((block_nearest(s, b_, X), b_["id"]) for b_ in blocks), key=lambda r: (r[0][1], r[1]))
         if gap > TIE_REACH_M:
             continue
-        tid = next(f"T{n}" for n in range(1, 10000) if f"T{n}" not in used)
+        tid = free_id(s, "T", used)
         tie = {"id": tid, "line": line, "at_m": at, "to": to, "point": point, "holds": "pin"}
         fr, along = _people_frame(s, meetings, [col], {line: [at]})
         i = min(along[line], key=lambda pi: abs(pi[0] - at))[1]
@@ -3827,7 +4346,7 @@ def _people_offers(s: Structure, meetings, book: Book, got: dict, top: dict, fol
         if r:
             results.append({"kind": "join", "share": r[0]["share"], "move": r[0]["move_m"], "m": mt})
 
-    doing = [r for r in results if r["kind"] in ("section", "tie") or (1 - r["share"] / base[1]) >= MEASURABLE]
+    doing = [r for r in results if (r["kind"] in ("section", "tie") or (1 - r["share"] / base[1]) >= MEASURABLE) and (r["share"] <= base[1] or r["share"] < 1.0)]  # nothing that bends it harder past its strength
     doing.sort(key=lambda r: (round(r["share"], 3), r["kind"], str(r.get("line") or (r["tie"]["at_m"] if r.get("tie") else r["m"]["id"]))))
     out = []
     against = f"one person {PEOPLE_KIND_WORDS[top['kind']]} {top['line']} at {top['at_m']:.2f} m"
@@ -3844,7 +4363,7 @@ def _people_offers(s: Structure, meetings, book: Book, got: dict, top: dict, fol
             move = {"do": "tie", "command": command, "tie": tie["id"], "line": tie["line"], "at_m": tie["at_m"], "to": tie["to"],
                     "words": f"Tie {tie['line']} to the {tie['to']} at {tie['at_m']:.2f} m ({r['gap']:.2f} m from it; the {tie['to']} taken as rigid and able to hold it, which is not this tool's to say): {command}"}
             f_ = r["force"]
-            said = f"{tie['line']} tied to the {tie['to']} at {tie['at_m']:.2f} m: {did}, the tie pulled {f_['pulled_kn']:.2g} kN, pushed {f_['pushed_kn']:.2g} kN, sheared {f_['sheared_kn']:.2g} kN"
+            said = f"{tie['line']} tied to the {tie['to']} at {tie['at_m']:.2f} m: {did}, the tie pulled {_sig(f_['pulled_kn'])} kN, pushed {_sig(f_['pushed_kn'])} kN, sheared {_sig(f_['sheared_kn'])} kN"
         else:
             move = dict(offers[r["m"]["id"]])
             move["at"] = r["m"]["at"]
@@ -3957,6 +4476,8 @@ def _tested_bonds(s: Structure, phase_year: int) -> list:
 
 def bound_of(s: Structure, meetings, mat: dict, plants: dict, phase: str, year: int, upper: bool, shear_ratio: float, whole: Structure | None = None, push: float | None = None, diameters: dict | None = None, cases=None):
     """One bound at one phase: the frame, solved four ways. Gives (cases, frame, along, built, solved by case)."""
+    if phase is not None and vars(s).get("_phases") is None:  # a container is carried only in its years
+        s = with_years(s, [phase], vars(s).get("_without") or ())
     members = {m["id"]: m for m in s.living_members if isinstance(m, dict) and isinstance(m.get("id"), str)}
     taxa = {p.get("id"): p.get("taxon") for p in s.plants if isinstance(p, dict)}
     counting = counts.planned(s).get(phase, []) if upper else []
@@ -4613,6 +5134,50 @@ def _after_from_the_others(notes: list) -> None:
     stated["text"] = stated["text"].replace(old, new, 1)
 
 
+WORST_NAMED = (PEOPLE, LOST, LIVING)  # one note each, whose `about` named the timbers worst off in it: they are kept in "names", and the note is about the whole
+
+
+def kind_of(note: dict) -> str:
+    """The note's own kind, a short fixed word: never a figure, a year or a case. With its check and what it is about (sorted), it names the
+    note within one answer, and stays the same when only its figures change (a different timber moving most is the same note, its figures
+    naming the timber)."""
+    if note.get("kind"):
+        return note["kind"]
+    check, about, fig = note.get("check"), note.get("about") or [], note.get("figures") if isinstance(note.get("figures"), dict) else {}
+    if check == CHECK:
+        return "could_not_work_it_out" if (note.get("text") or "").startswith("The standing sieve could not") else "moves_or_bends_most" if about else "stands"
+    if check == WIND:
+        return "site" if about else "wind"
+    if check == FEET:
+        return "tie" if any(isinstance(v, dict) and "pulled_kn" in v for v in fig.values()) else "foot"
+    if check == SENSORS:
+        return "where_to_sense" if "tell_apart" in fig else "sees" if about else "nowhere_reads"
+    if check == BONDS:
+        return "bonds" if not about else "stem_unjoined" if isinstance(fig.get("tried"), bool) else "bond_does"
+    return {STATING: "stating", LOST: "one_lost", PEOPLE: "people", CONTAINERS: "weight", FORCES: "carries", LIVING: "trees_add", ENGINEER: "unseen",
+            JOINS: "join_most", SPARE: "spare"}.get(check, "note")
+
+
+def _kinds(notes: list) -> None:
+    """Every note its kind (in place); a check that says one kind for several stretches of years takes each stretch's first phase on it
+    (stands.y0, stands.y10: a phase's name, which a change of figures leaves alone)."""
+    for n in notes:
+        if n.get("check") in WORST_NAMED and n.get("about"):
+            n["names"], n["about"] = list(n["about"]), []
+        n["kind"] = kind_of(n)
+    phases = {}
+    for n in notes:
+        phases.setdefault((n["check"], n["kind"]), set()).add(n.get("phase"))
+    for n in notes:
+        if len(phases[(n["check"], n["kind"])]) > 1 and n.get("phase"):
+            n["kind"] = f"{n['kind']}.{n['phase']}"
+
+
+def note_key(note: dict) -> tuple:
+    """What names a note within one answer: its check, its kind, what it is about."""
+    return (note.get("check"), note.get("kind"), tuple(sorted(note.get("about") or [])))
+
+
 def short_of(note: dict) -> str | None:
     """The kind of trouble an open note is about, in at most eight plain words, with no ids or figures: the same words for every note of that kind from that check. None for a fine note."""
     if note.get("says") not in ("no", "costs", "unknown"):
@@ -4642,6 +5207,8 @@ def short_of(note: dict) -> str | None:
         return "even bare, a wind may break it" if says == "no" else "a wind as a sheet may break it"
     if check == ENGINEER:
         return "no engineer has seen it"
+    if check == CONTAINERS:
+        return note.get("short") or "a container may break what carries it"
     if check == PEOPLE:
         if says == "no":
             return "one person may break it"
@@ -4675,16 +5242,83 @@ def waits_on(note: dict) -> str | None:
     return "engineer"
 
 
-def answer(folder, every_spare: bool = False, part: str | None = None) -> dict:
-    """The voice's answer about a working folder: the whole, or one part of it (`part` "is" or "would"). Whatever goes wrong is told as one unknown note, in words."""
+ONLY_KEYS = {CHECK: "timber", LOST: "timber", STATING: "timber", JOINS: "joins", LIVING: "living", SENSORS: "sensors", SPARE: "spare", BONDS: "bonds",
+             FEET: "feet", FORCES: "feet", WIND: "wind", PEOPLE: "people", CONTAINERS: "containers", ENGINEER: "engineer"}  # a check named in --only, and the work it is part of
+
+
+def only_keys(only) -> set | None:
+    """The works asked for by `only` (check ids such as standing.timber, or bare words such as timber), and what they cannot be said without:
+    people and containers read the timber's (whether stating is open), feet read the year-by-year bounds and the wind. None where everything is asked."""
+    if only is None:
+        return None
+    words = [w.strip() for w in (only.split(",") if isinstance(only, str) else only) if w and w.strip()]
+    keys = set()
+    for w in words:
+        key = ONLY_KEYS.get(w) or ONLY_KEYS.get(f"standing.{w}") or (w if w in set(ONLY_KEYS.values()) else None)
+        if key is None:
+            raise StandingError(f"--only names checks of this voice ({', '.join(sorted(ONLY_KEYS))}), not {w!r}")
+        keys.add(key)
+    return keys
+
+
+NEEDS = {"timber": {"wind"}, "people": {"timber"}, "containers": {"timber"}, "feet": {"wind", "living"}, "spare": {"living"}, "bonds": {"spare", "living"}, "sensors": {"living"}}
+# what each work reads of another's, so that a check asked alone gives the very note it gives with the rest: what stating settles (a timber note) says what the
+# wind would then say; people and containers say whether stating is open; the feet carry the wind's figures and the year-by-year bounds
+
+
+def needed_by(asked: set) -> set:
+    """`asked` and everything it reads, all the way down."""
+    out, todo = set(asked), list(asked)
+    while todo:
+        for k in NEEDS.get(todo.pop(), ()):
+            if k not in out:
+                out.add(k)
+                todo.append(k)
+    return out
+
+
+def answer(folder, every_spare: bool = False, part: str | None = None, only=None) -> dict:
+    """The voice's answer about a working folder: the whole, or one part of it (`part` "is" or "would"). Whatever goes wrong is told as one unknown note, in words.
+
+    `only` asks a named few of its checks (standing.timber,standing.people), running nothing else that they do not read: each note is the
+    note the whole would give, asked on its own (what it reads of another check's work is worked out too, and named in `pulled_in`), and
+    `took_by` says how long each work took. Within one answer a frame asked again under the same case is solved once (see _SOLVED)."""
     import json
     import subprocess
     import time
 
+    global _SOLVED
     began = time.perf_counter()
     _counted_work_reset()
+    _SOLVED = {}  # emptied again on the way out: nothing kept from one answer to the next
+    try:
+        return _answer(folder, every_spare, part, only, began)
+    finally:
+        _SOLVED = None
+
+
+def _answer(folder, every_spare, part, only, began) -> dict:
+    import json
+    import subprocess
+    import time
+
     folder = Path(folder)
     is_, would = part in (None, "is"), part in (None, "would")
+    asked = only_keys(only)
+    run = None if asked is None else needed_by(asked)
+    took_by = {}
+
+    def want(*keys) -> bool:  # worked out: asked, or read by what was asked
+        return run is None or any(k in run for k in keys)
+
+    def said_out(key) -> bool:  # given back
+        return asked is None or key in asked
+
+    def timed(key, fn):
+        t0 = time.perf_counter()
+        out = fn()
+        took_by[key] = round(time.perf_counter() - t0, 3)
+        return out
     try:
         of = N.state(folder)
     except OSError:
@@ -4701,7 +5335,8 @@ def answer(folder, every_spare: bool = False, part: str | None = None) -> dict:
             from . import meetings, voices
 
             s = structure.read(folder, sound=False)
-            if s.living_members and s.phases and voices.VOICES.get("plants"):  # the plants' voice is asked at once, and heard after the timber is solved
+            needs_plants = (is_ and want("living", "feet")) or (would and want("sensors", "spare", "bonds"))
+            if s.living_members and s.phases and voices.VOICES.get("plants") and needs_plants:  # the plants' voice is asked at once, and heard after the timber is solved
                 try:
                     asking = subprocess.Popen([*voices.VOICES["plants"]["run"], str(folder)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **voices._quiet())
                 except OSError as error:
@@ -4710,13 +5345,13 @@ def answer(folder, every_spare: bool = False, part: str | None = None) -> dict:
             found = meetings.find(s)
             said = {}  # each check's (checks, notes), put in the whole's order at the end
 
-            if is_:
-                c, n, paint = check(s, found, book=book, folder=_folder_words(folder))
+            if is_ and want("timber"):
+                c, n, paint = timed("timber", lambda: check(s, found, book=book, folder=_folder_words(folder)))
                 said["timber"] = (c, n)
-            if would:
+            if would and want("joins"):
                 spans = stretches(s)
                 last_timber = s if spans is None else in_phase(s, spans[-1][1])
-                said["joins"] = joins(last_timber, found if spans is None else meetings_in(found, spans[-1][1]), book, _folder_words(folder), None if every_spare else JOINS_BUDGET_S)
+                said["joins"] = timed("joins", lambda: joins(last_timber, found if spans is None else meetings_in(found, spans[-1][1]), book, _folder_words(folder), None if every_spare else JOINS_BUDGET_S))
             plants, kept = None, None
             if asking is not None:
                 if isinstance(asking, str):
@@ -4731,21 +5366,32 @@ def answer(folder, every_spare: bool = False, part: str | None = None) -> dict:
                     except ValueError:
                         plants = "it did not print one JSON object"
                 kept = {}
-                said["living"] = living(s, found, plants, book, kept, _folder_words(folder), of)  # what would change it reads the bounds too
-            if would and (s.sensors or s.living_members):
+                said["living"] = timed("living", lambda: living(s, found, plants, book, kept, _folder_words(folder), of))  # what would change it reads the bounds too
+            if would and want("sensors") and (s.sensors or s.living_members):
                 said["sensors"] = sensors(s, found, plants, book, kept, _folder_words(folder))
-            if would and plants is not None:
+            if would and plants is not None and want("spare", "bonds"):
                 spare_cache = {}
                 said["spare"] = spare(s, found, plants, book, kept, _folder_words(folder), of, every_spare, spare_cache)
                 said["bonds"] = bonds(s, found, plants, book, kept, _folder_words(folder), of, every_spare, spare_cache, None, said["spare"][1])
             if is_:
-                said["feet"] = feet_and_forces(s, kept or timber_bounds(s, found, book), book)
-                wc, wn, wind_feet = wind(s, found, book, _folder_words(folder))
-                said["wind"] = (wc, wn)
-                _feet_in_wind(said["feet"][1], wind_feet)
-                said["people"] = people(s, found, book, _folder_words(folder), stated_open=any(n.get("check") == STATING for n in said.get("timber", ([], []))[1]))
-            mine = ("timber", "wind", "people", "living", "feet") if part == "is" else ("joins", "sensors", "spare", "bonds") if part == "would" else ("timber", "wind", "people", "joins", "living", "sensors", "spare", "bonds", "feet")
+                if want("feet"):
+                    said["feet"] = timed("feet", lambda: feet_and_forces(s, kept or timber_bounds(s, found, book), book))
+                if want("wind"):
+                    wc, wn, wind_feet = timed("wind", lambda: wind(s, found, book, _folder_words(folder)))
+                    said["wind"] = (wc, wn)
+                    if "feet" in said:
+                        _feet_in_wind(said["feet"][1], wind_feet)
+                open_ = any(n.get("check") == STATING for n in said.get("timber", ([], []))[1])
+                if want("people"):
+                    said["people"] = timed("people", lambda: people(s, found, book, _folder_words(folder), stated_open=open_))
+                if want("containers"):
+                    said["containers"] = timed("containers", lambda: containers(s, found, book, _folder_words(folder), stated_open=open_))
+            mine = ("timber", "wind", "people", "containers", "living", "feet") if part == "is" else ("joins", "sensors", "spare", "bonds") if part == "would" else ("timber", "wind", "people", "containers", "joins", "living", "sensors", "spare", "bonds", "feet")
+            if is_:  # what stating settles reads the wind's and the loss's notes: put in before any is left out
+                _after_from_the_others([n for key in mine for n in said.get(key, ([], []))[1]])
             for key in mine:
+                if not said_out(key):  # read by what was asked, not asked itself
+                    continue
                 c, n = said.get(key, ([], []))
                 checks, notes = checks + c, notes + n
         except Exception as error:  # noqa: BLE001  a voice answers in words, never with a traceback
@@ -4758,18 +5404,20 @@ def answer(folder, every_spare: bool = False, part: str | None = None) -> dict:
     if trouble is not None:
         notes = [N.note(CHECK, [], "unknown", trouble)]
         checks = [{"id": CHECK, "asks": ASKS, "book": None, "lines": {w: 0 for w in N.SAYS}}]
-    if is_ and trouble is None and checks:  # once, for the whole: whatever this sieve finds, the engineer's look is still to come
-        _after_from_the_others(notes)
+    if is_ and trouble is None and (checks if asked is None else "engineer" in asked):  # once, for the whole: whatever this sieve finds, the engineer's look is still to come
         checks.append({"id": ENGINEER, "asks": ASKS_ENGINEER, "book": None})
         notes.append(N.note(ENGINEER, [], "unknown", "No engineer has seen it. Every figure here is a rough sieve's: an engineer checks the whole, its joints, its feet and the loads on it, before it is built.",
                             {}) | {"waits_on": "engineer", "short": "no engineer has seen it"})
+    _kinds(notes)
     for n in notes:
         n.pop("_after", None)
+        if n.get("echo_of") == STATING and n.get("says") == "unknown":  # unknown only for want of stating: it waits on whoever states, as standing.stated does
+            n["waits_on"] = "designer"
         if "waits_on" not in n:  # a note that names who it waits on (the site, for a tie) keeps it
             n["waits_on"] = waits_on(n)
         if "short" not in n and short_of(n):
             n["short"] = short_of(n)
-    return {"schema": VOICE_SCHEMA, "voice": PARTS.get(part, VOICE), "of": of, "made_by": made_by(part), "took_s": round(time.perf_counter() - began, 3), "work": dict(WORK), "checks": checks, "notes": notes, "paint": paint if is_ else {}}
+    return {"schema": VOICE_SCHEMA, "voice": PARTS.get(part, VOICE), "of": of, "made_by": made_by(part), "took_s": round(time.perf_counter() - began, 3), "took_by": took_by, **({"only": sorted(asked), "pulled_in": sorted(run - asked)} if asked is not None else {}), "work": dict(WORK), "checks": checks, "notes": notes, "paint": paint if is_ else {}}
 
 
 def main(argv) -> int:
@@ -4778,14 +5426,20 @@ def main(argv) -> int:
 
     every = "--spare=all" in argv
     part = next((a.split("=", 1)[1] for a in argv if a.startswith("--part=")), None)
-    argv = [a for a in argv if a != "--spare=all" and not a.startswith("--part=")]
+    only = next((a.split("=", 1)[1] for a in argv if a.startswith("--only=")), None)
+    argv = [a for a in argv if a != "--spare=all" and not a.startswith("--part=") and not a.startswith("--only=")]
     if len(argv) != 1 or part not in (None, *PARTS):
-        print("python bower/standing.py <working folder> [--part=is|would] [--spare=all]", file=sys.stderr)
+        print("python bower/standing.py <working folder> [--part=is|would] [--spare=all] [--only=standing.timber,standing.people]", file=sys.stderr)
+        return 2
+    try:
+        only_keys(only)
+    except StandingError as error:
+        print(error, file=sys.stderr)
         return 2
     if MISSING is not None:
         print(f"The standing sieve needs numpy and scipy, and the Python that ran it lacks one: {MISSING}", file=sys.stderr)
         return 1
-    print(json.dumps(answer(argv[0], every, part)))
+    print(json.dumps(answer(argv[0], every, part, only)))
     return 0
 
 

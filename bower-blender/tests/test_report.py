@@ -135,7 +135,7 @@ def test_no_text_from_the_design_reaches_the_page_as_markup():
 
 # --- a stub of the table's live server (bower/serve.py), with a /state written by hand: the live page tried against it ---
 
-STATE = {"schema": "bower.live/1", "name": "stub", "state": "s1", "version": "v1", "busy": True, "model_state": "m1", "model_ready": True, "model": None,
+STATE = {"schema": "bower.live/1", "name": "stub", "state": "s1", "version": "v1", "busy": True, "fresh": True, "model_state": "m1", "model_ready": True, "model": None,
          "stops": {"line": "Of 3 things open, 2 are yours with a move and 1 waits on a growth run.", "echoes": 1,
                    "groups": [{"who": "designer", "title": "Yours, with a move", "count": 2,
                                "rows": [{"short": "a hole too near a timber's end", "count": 2, "about": ["P1.c1", "B1.c1"], "check": "making.send", "word": "no", "text": "", "offers": [1]},
@@ -159,6 +159,33 @@ MODEL = {"schema": "bower.model/1", "units": "m", "frame": "site", "years": [{"i
          "handles": [{"line": "P1", "anchor": 0, "at": [0, 0, 0], "kind": "end"}, {"line": "P1", "anchor": 1, "at": [0, 0, 1.5], "kind": "middle"}, {"line": "P1", "anchor": 2, "at": [0, 0, 3], "kind": "end"},
                      {"line": "B1", "anchor": 0, "at": [0, 0, 2.05], "kind": "end"}, {"line": "B1", "anchor": 1, "at": [2, 0, 2.05], "kind": "end"}]}
 
+STUB_STAGES = [("meetings", "Where timbers meet"), ("room", "Room"), ("making", "The maker's"), ("standing", "How it stands"), ("plants", "The plants"), ("sun", "Sun"), ("making.send", "The maker's send")]
+STUB_STEP_S = 1.5  # the stub says one stage each this many seconds
+
+
+def _trying_now(tried: dict, now: float | None = None) -> dict:
+    """The stub's "trying" record and version: one stage said each STUB_STEP_S since the try began; the version moves with each."""
+    if not tried:
+        return {"trying": None}
+    k = len(STUB_STAGES) if tried["cancelled"] else int(((now or time.time()) - tried["at"]) / STUB_STEP_S)
+    stages = []
+    for i, (check, title) in enumerate(STUB_STAGES):
+        said = i < k and not tried["cancelled"]
+        stages.append({"check": check, "title": title, "state": "said" if said else "asking" if i == k else "waiting",
+                       "before": {"no": 0, "costs": 1, "unknown": 0, "fine": 3} if said else None, "after": ({"no": 1, "costs": 1, "unknown": 0, "fine": 2} if check == "meetings" else {"no": 0, "costs": 1, "unknown": 0, "fine": 3}) if said else None,
+                       "came": ["[no] B1: " + HOSTILE] if said and check == "meetings" else [], "went": []})
+    done = k >= len(STUB_STAGES)
+    record = {"id": f"try-{tried['n']}", "what": tried["what"], "since_s": round(time.time() - tried["at"], 1), "stages": stages, "quick_done": k >= 3, "done": done, "would_keep": (False if done else None), "answer": "`take` would take it back: a new no of B1." if done else ""}
+    if tried["cancelled"]:
+        record["cancelled"] = True
+    return {"trying": record, "version": f"v1-{tried['n']}-{min(k, len(STUB_STAGES))}-{int(tried['cancelled'])}"}
+
+
+def model_answer() -> dict:
+    """/model as bower/serve.py answers it: the model, the handles and the points along each timber beside it (tests/test_serve.py holds the real one to this shape)."""
+    return {"state": "m1", "model": {k: v for k, v in MODEL.items() if k != "handles"}, "handles": MODEL["handles"],
+            "along": {"B1": {"length": 2.0, "points": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]]}}}
+
 
 def stub(port: int = 0):
     """A server shaped as bower/serve.py's: the page with a fresh nonce and its policy, /state and /model with the token, the POSTs answered in words."""
@@ -166,7 +193,7 @@ def stub(port: int = 0):
     import secrets
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     from urllib.parse import parse_qs, urlparse
-    token, posted = "stub-token", []
+    token, posted, tried = "stub-token", [], {}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -190,9 +217,9 @@ def stub(port: int = 0):
             if (query.get("t") or [""])[0] != token:
                 return self.send(403, {"ok": False, "answer": "refused: no token"})
             if url.path == "/state":
-                return self.send(200, STATE)
+                return self.send(200, {**STATE, **_trying_now(tried)})
             if url.path == "/model":
-                return self.send(200, MODEL)
+                return self.send(200, model_answer())
             self.send(404, {"ok": False, "answer": "no such"})
 
         def do_POST(self):
@@ -204,6 +231,10 @@ def stub(port: int = 0):
             out = {"ok": True, "answer": f"{url.path[1:]} {json.dumps(body)}: done (a stub)", "state": "s1"}
             if url.path == "/try":
                 out["ghost"] = {"schema": "bower.model/1", "bodies": [_box("B1", "timber", [0, -0.05, 2.3], [2, 0.05, 2.4])], "lines": ["B1"]}
+                tried.update({"n": tried.get("n", 0) + 1, "at": time.time(), "what": body.get("move") or f"offer {body.get('n')}", "cancelled": False})
+                out["trying"] = f"try-{tried['n']}"
+            if url.path == "/try/cancel" and body.get("id") == f"try-{tried.get('n')}":
+                tried["cancelled"] = True
             self.send(200, out)
 
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
@@ -227,9 +258,15 @@ def test_the_live_page_is_served_with_its_nonce_and_the_stub_answers_as_the_tabl
             raise AssertionError("a /state without the token was answered")
         except HTTPError as error:
             assert error.code == 403
-        assert json.loads(urlopen(f"{base}/state?t={token}").read())["model"] is None and json.loads(urlopen(f"{base}/model?t={token}").read())["bodies"]
+        assert json.loads(urlopen(f"{base}/state?t={token}").read())["model"] is None and json.loads(urlopen(f"{base}/model?t={token}").read())["model"]["bodies"]
         said = json.loads(urlopen(Request(f"{base}/try?t={token}", data=b'{"n": 1}', headers={"Content-Type": "application/json"})).read())
-        assert said["ok"] and said["ghost"]["lines"] == ["B1"] and posted == [("/try", {"n": 1})]
+        assert said["ok"] and said["ghost"]["lines"] == ["B1"] and posted == [("/try", {"n": 1})] and said["trying"] == "try-1"
+        rec = json.loads(urlopen(f"{base}/state?t={token}").read())
+        assert rec["trying"]["id"] == "try-1" and rec["trying"]["stages"][0]["state"] in ("asking", "said")
+        urlopen(Request(f"{base}/try/cancel?t={token}", data=b'{"id": "try-1"}', headers={"Content-Type": "application/json"})).read()
+        assert json.loads(urlopen(f"{base}/state?t={token}").read())["trying"]["cancelled"]
+        later = _trying_now({"n": 2, "at": 0.0, "what": "x", "cancelled": False}, now=STUB_STEP_S * 3.5)["trying"]
+        assert later["quick_done"] and [st["state"] for st in later["stages"]][:5] == ["said", "said", "said", "asking", "waiting"]
     finally:
         server.shutdown()
 

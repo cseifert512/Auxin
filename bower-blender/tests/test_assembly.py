@@ -7,7 +7,6 @@ from __future__ import annotations
 import json
 import sys
 import tempfile
-import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -218,17 +217,25 @@ def test_pieces_joined_in_the_shop_go_up_as_one_lift():
     assert "as one lift (joined in the shop: MT.1)" in text
 
 
-def test_the_grove_is_ordered_in_under_four_seconds():  # each step solved in two cases, and two removals in two bounds each
-    folder = REPO / "work" / "trial-d9-grove"
-    standing_book = REPO / "book" / "standing.json"
-    if not folder.exists() or not standing_book.exists():
-        print("    passed over: no trial-d9-grove or standing book on this machine")
-        return
-    s = structure.read(folder, sound=False)
-    began = time.perf_counter()
-    found = A.order(s, books.read(standing_book), None)
-    assert time.perf_counter() - began < 4.0 and not found["never"]
+def _worked(s, book, most_mm=None):
+    was = dict(A.WORK)
+    found = A.order(s, book, most_mm)
+    return found, {k: A.WORK[k] - was[k] for k in was}
 
+
+def test_each_step_is_assembled_once_and_solved_once_in_each_case_of_the_feet():  # held to the work done, never to a time: a busy laptop is slower
+    for s in (two_posts_and_a_beam(), tripod()):
+        found, work = _worked(s, a_book())
+        steps = len(found["steps"])
+        assert work["solved"] <= len(A.FEET) * work["assembled"]  # a part-built timber asked in its other case is not assembled again
+        assert work["assembled"] <= steps * (A.TRIED_PER_STEP + 1) + sum(len(v) for v in found["still_propped"].values()) + 1, (work, steps)
+    folder, standing_book = REPO / "work" / "trial-d9-grove", REPO / "book" / "standing.json"
+    if not folder.exists() or not standing_book.exists():
+        print("    passed over for the grove: no trial-d9-grove or standing book on this machine")
+        return
+    found, work = _worked(structure.read(folder, sound=False), books.read(standing_book))
+    assert work["solved"] <= len(A.FEET) * work["assembled"] and work["assembled"] <= len(found["steps"]) * (A.TRIED_PER_STEP + 1)
+    print(f"    the grove: {len(found['steps'])} steps, {work['assembled']} part-built frames assembled, {work['solved']} cases solved")
 
 def main() -> None:
     tests = [(name, f) for name, f in sorted(globals().items()) if name.startswith("test_") and callable(f)]

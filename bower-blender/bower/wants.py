@@ -337,6 +337,24 @@ def _cover(s, want, mine):
             "on": on, "rests": rests}
 
 
+def _cover_verdict(s, want: dict, reading: dict, says: str):
+    """A cover want's verdict in words that keep what is known: the plants' figures are the most a stem can do (a ceiling),
+    so short of the want even at the fastest pace is a plain no, and reaching it is not a promise. None where it does not apply."""
+    if reading.get("judged") or not reading.get("ceiling") or not reading.get("band") or want.get("least") is None or want.get("most") is not None:
+        return None
+    slow, fast = reading["band"]
+    least, length, year = want["least"], reading.get("length"), _year(s, want.get("by"))
+    if says == "no":
+        return f"short even at the fastest pace: {_fmt(fast, 'm')} of {_fmt(least, 'm')}{year}"
+    if says == "unknown":
+        if slow < least - EPS:
+            return None  # the ends fall either side of it: said so as it was
+        whole = _num(length) and fast >= length - 0.005
+        got = f"to the end of {want['of']}" if whole else f"{_fmt(fast, 'm')} along {want['of']}"
+        return f"not known: at the library's pace the stems can get {got}{year} (the most they can do, so not a promise); a growth run settles it"
+    return None
+
+
 def _as_share(want: dict, reading):
     """A reading of cover in metres as shares of the cable's or line's own length, with both said; words where its length is not known."""
     if isinstance(reading, str):
@@ -885,6 +903,9 @@ def check(s: Structure, notes: list, folder=None) -> tuple[list, list, dict]:
             verdict = {"fine": "held", "no": "not held"}.get(says)
             if reading.get("judged"):  # judged by the one-grown-run rule: its own word and verdict
                 says, verdict = reading["judged"]
+            cover_words = _cover_verdict(s, want, reading, says) if want["what"] == "cover" and want.get("as") != "share" else None
+            if cover_words:  # where no growth run is made: what the library's pace does tell, never fine from a ceiling
+                verdict = cover_words
             if verdict is None:
                 band = reading.get("band")
                 edges = [x for x in (want.get("least"), want.get("most")) if x is not None]
@@ -898,6 +919,8 @@ def check(s: Structure, notes: list, folder=None) -> tuple[list, list, dict]:
                        "low": None if math.isinf(reading["lo"]) else round(reading["lo"], 6), "high": None if math.isinf(reading["hi"]) else round(reading["hi"], 6)}
             if reading.get("band"):
                 figures["band"] = [round(x, 6) for x in reading["band"]]
+            if verdict not in ("held", "not held"):
+                figures["verdict"] = verdict  # its own words, for a line too short for the whole text (the page's want line)
             if reading.get("guess_low") is not None:
                 figures["guess_low"] = round(reading["guess_low"], 6)
             if want.get("as") == "share" and _num(reading.get("length")):

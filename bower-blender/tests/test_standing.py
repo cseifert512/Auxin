@@ -14,8 +14,10 @@ import json
 import math
 import os
 import sys
+import shutil
 import tempfile
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -45,7 +47,7 @@ def a_book(folder, wind: float | None = 600.0) -> Path:
         "timber.density_kg_per_m3": figure(420), "timber.fm_k_n_per_m2": figure(24e6), "timber.km": figure(0.7), "gravity_m_per_s2": figure(9.81), "push.share": figure(0.005), "sensor.share": figure(0.2, "guess")}}
     if wind is not None:
         record["figures"]["wind.pressure_pa"] = figure(wind, "guess")
-    for key, value in (("people.weight_kn", 1.0), ("people.reach_m", 2.3), ("people.push_kn", 0.5)):
+    for key, value in (("people.weight_kn", 1.0), ("people.reach_m", 2.3), ("people.push_kn", 0.5), ("soil.wet_density_kg_m3", 1600.0), ("container.empty_kg_per_l", 0.1)):
         record["figures"][key] = figure(value, "guess")
     path = Path(folder) / "standing.json"
     path.write_text(json.dumps(record), encoding="utf-8")
@@ -871,7 +873,7 @@ def test_which_join_would_do_most():
     assert checks[0]["id"] == standing.JOINS and note["says"] == "unknown" and any("designer's to state" in m for m in checks[0]["more"])
     move = note["moves"][0]
     offered = next(mv for n in M.check(s, found, "work/pass")[1] for mv in n.get("moves") or [] if mv.get("do") == "join")
-    assert move["command"] == offered["command"] and move["command"].startswith("python -m bower.table join work/pass MT.1 A@3.1623 B@3.1623 --what=") and len(move["at"]) == 3
+    assert move["command"] == offered["command"] and move["command"].startswith("python -m bower.table join work/pass ") and " A@3.1623 B@3.1623 --what=" in move["command"] and len(move["at"]) == 3
     joined = note["figures"]["ranked"][0]["move_m"]
     # the same place stated as a joint, and solved as the timber check solves it: the spring across the join gives the same
     stated = structure.Structure("pass", s.lines, feet=s.feet, meetings=[{"id": "MT.1", "what": "bolted", "joins": [{"line": "A", "at_m": 3.1623}, {"line": "B", "at_m": 3.1623}]}])
@@ -1254,7 +1256,7 @@ def test_no_stated_foot_changes_nothing():
     finally:
         standing.held_feet = plain
     def untimed(x):  # how long a part took is not part of the answer
-        return {k: untimed(v) for k, v in x.items() if k != "took_s"} if isinstance(x, dict) else [untimed(v) for v in x] if isinstance(x, list) else x
+        return {k: untimed(v) for k, v in x.items() if k not in ("took_s", "took_by")} if isinstance(x, dict) else [untimed(v) for v in x] if isinstance(x, list) else x
 
     timber = [[n for n in x if n["check"] == standing.CHECK] for x in (notes, before)]  # the timber's answer (what is lost is tried against the clock)
     assert timber[0] and json.dumps(untimed(timber[0]), sort_keys=True, default=str) == json.dumps(untimed(timber[1]), sort_keys=True, default=str)
@@ -1444,7 +1446,7 @@ def test_the_same_answer_under_two_hash_seeds():
             got = subprocess.run([sys.executable, str(REPO / "bower" / "standing.py"), str(Path(tmp) / "tripod")], capture_output=True, text=True, env=env)
             assert got.returncode == 0, got.stderr
             out = json.loads(got.stdout)
-            out.pop("took_s")
+            out.pop("took_s"), out.pop("took_by", None)
             runs.append(out)
     late = [r for r in runs if any("could not be asked" in n["text"] for n in r["notes"] if n["check"] == standing.LIVING)]
     if late:  # the plants' voice did not answer in time for one of them (a busy laptop): there is nothing to compare
@@ -1620,6 +1622,30 @@ def test_a_tie_offered_to_a_wall_within_reach():
     assert not [m for m in standing.wind(far, [], _windy_book(1000.0), "post")[1][0]["moves"] if m["do"] == "tie"]
 
 
+def test_an_offered_tie_takes_a_free_name():
+    # a timber called T1 and one called S1: a tie offered must not take either name (the table refuses a name already used)
+    s = structure.Structure("post", [upright("T1", 0.0, 0.0, 3.0, width=0.08, depth=0.1), upright("S1", 3.0, 0.0, 3.0, width=0.08, depth=0.1)],
+                            feet=[foot("T1", 0.0), foot("S1", 3.0)], blocks=[dict(WALL)])
+    assert standing.free_id(s, "T") == "T2" and standing.free_id(s, "S") == "S2" and standing.free_id(s, "T", {"T2"}) == "T3"
+    n = standing.wind(s, [], _windy_book(1000.0), "post")[1][0]
+    ties = [m for m in n["moves"] if m["do"] == "tie"]
+    assert ties and all(" T2 T1@" in m["command"] for m in ties), [m["command"] for m in ties]
+    p = standing.people(s, [], BOOK, "post")[1][0]
+    assert all(" T1 T1@" not in m.get("command", "") for m in p.get("moves", [])), p.get("moves")
+
+
+def test_a_piece_moving_past_a_quarter_of_the_whole_is_not_held():
+    # a cantilever 2 m long, 20 mm square, under a heavy push at its tip: it would move metres, so it is not held and no figure is given
+    s = structure.Structure("reed", [upright("P", 0.0, 0.0, 2.0, width=0.02, depth=0.02)], feet=[foot("P", 0.0)])
+    s_ok = structure.Structure("reed", [upright("P", 0.0, 0.0, 2.0, width=0.02, depth=0.02)], feet=[foot("P", 0.0)])
+    far = standing.run_cases(s, loads=[{"line": "P", "at_m": 2.0, "force_n": [2000.0, 0.0, 0.0], "standing": {"status": "guess", "source": "a test"}}], book=BOOK)
+    near = standing.run_cases(s_ok, loads=[{"line": "P", "at_m": 2.0, "force_n": [1.0, 0.0, 0.0], "standing": {"status": "guess", "source": "a test"}}], book=BOOK)
+    best = far["cases"][0]
+    assert not best["stands"] and best["how"] == "not held" and best["falls_lines"] == ["P"], best
+    assert near["cases"][0]["stands"], near["cases"][0]
+    assert standing._sig(660.4) == "660" and standing._sig(0.0682) == "0.068" and standing._sig(3.0) == "3" and "e+" not in standing._kn(6.6e5)
+
+
 def test_a_post_tied_to_a_wall():
     s = _post_by_a_wall([{"id": "T1", "line": "P", "at_m": 2.4, "to": "wall", "holds": "pin"}])
     (tie,) = standing.block_ties(s)
@@ -1644,7 +1670,9 @@ def test_a_post_tied_to_a_wall():
     with tempfile.TemporaryDirectory() as d:  # through the voice: the site's note keeps who it waits on
         structure.write(s, Path(d) / "post", replace=True, sound=False)
         got = standing.answer(Path(d) / "post", part="is")
-        assert [n_["waits_on"] for n_ in got["notes"] if n_["about"] == ["T1"]] == ["site"], [(n_["check"], n_["about"], n_.get("waits_on")) for n_ in got["notes"]]
+        assert [n_["waits_on"] for n_ in got["notes"] if n_["about"] == ["T1"] and n_["check"] != standing.FEET] == ["site"], [(n_["check"], n_["about"], n_.get("waits_on")) for n_ in got["notes"]]
+        (tie_feet,) = [n_ for n_ in got["notes"] if n_["check"] == standing.FEET and n_["about"] == ["T1"]]  # what the tie carries under its own weight, a measure
+        assert tie_feet["text"].startswith("T1 (P at 2.40 m to the wall, a pin) under its own weight: ") and tie_feet["waits_on"] is None, tie_feet
 
 
 
@@ -1663,11 +1691,10 @@ def test_someone_leans_on_a_post():
     assert n["figures"]["bounds"]["worst"] == {"falls": True}  # on a pin it falls under its own weight
     assert n["says"] == "unknown" and n["waits_on"] == "engineer" and "the bounds straddle it" in n["text"] and "no swinging" in n["text"], n["text"]
     assert abs(n["figures"]["feet"]["P.foot"]["turned_knm"] - 0.5) < 0.01 and n["figures"]["feet"]["P.foot"]["pulled_up_kn"] == 0.0, n["figures"]["feet"]
-    (move,) = [m for m in n["moves"] if m["do"] == "reshape"]
-    assert move["would"]["share_after"] < move["would"]["share_before"] and move["would"]["against"].startswith("one person leaned on P") and " -> " in move["words"].split(". ")[0]
-    # the work: one frame for every station, and one for each section tried; at best and at worst one factorisation each, all the people its right-hand sides; one for each section
-    assert work == {"assembled": 3, "factorised": 4, "solved": work["solved"], "modes": 0, "largest": work["largest"]}, work
-    assert work["solved"] == 2 * (len(standing.people_stations(s, BOOK)) + 2) + 2 * 3  # in each bound its weight, every person and the probe, solved together; each section, its weight, one person and the probe
+    assert not n["moves"]  # it holds a person at best and falls on a pin under its own weight: the cure is stating the foot, the timber's to say
+    # the work: one frame for every station; at best and at worst one factorisation each, all the people its right-hand sides
+    assert work == {"assembled": 1, "factorised": 2, "solved": work["solved"], "modes": 0, "largest": work["largest"]}, work
+    assert work["solved"] == 2 * (len(standing.people_stations(s, BOOK)) + 2)  # in each bound its weight, every person and the probe, solved together
     print(f"    {n['text'].split('Someone leaning on it: ')[1].split(';')[0]}")
 
 
@@ -1761,6 +1788,178 @@ def test_a_measure_is_not_an_open_question():
     eng = [n for n in got["notes"] if n["check"] == standing.ENGINEER]
     assert len(eng) == 1 and eng[0]["waits_on"] == "engineer" and eng[0]["short"] == "no engineer has seen it" and eng[0]["text"].startswith("No engineer has seen it.")
     assert [n["check"] for n in got["notes"] if n["says"] != "fine"] == [standing.ENGINEER], [(n["check"], n["says"]) for n in got["notes"]]
+
+
+
+def _post_with_a_container(phases=False):
+    """One post 3 m tall, 80 by 100 mm, on a foot, with 60 litres of wet soil on its width+ face at 2.5 m (in its years where `phases`: y0 until y5)."""
+    s = structure.Structure("post", [upright("P", 0.0, 0.0, 3.0, width=0.08, depth=0.1)], feet=[foot("P", 0.0)],
+                            phases=[{"id": "y0", "year": 0, "name": "year 0"}, {"id": "y5", "year": 5, "name": "year 5"}, {"id": "y10", "year": 10, "name": "year 10"}] if phases else [])
+    s.__dict__["containers"] = [{"id": "C1", "on": {"line": "P", "at_m": 2.5, "side": "width+"}, "volume_l": 60, "size_mm": [400, 300, 300],
+                                 "from": "y0" if phases else None, "until": "y5" if phases else None, "until_bond": None}]
+    return s
+
+
+def test_a_container_on_a_post():
+    # 60 litres at 1600 kg/m3 and 0.1 kg a litre, hung 40 + 150 mm off the centre line: a constant turn down the post, the closed form at its foot
+    s = _post_with_a_container()
+    took, work, (checks, notes) = _counted(lambda: standing.containers(s, [], BOOK, "post"))
+    n = notes[0]
+    weight = (0.06 * 1600 + 60 * 0.1) * 9.81
+    assert checks[0]["id"] == standing.CONTAINERS and checks[0]["asks"] == standing.ASKS_CONTAINERS and any("maker of the container" in m for m in checks[0]["more"])
+    assert abs(n["figures"]["weight_kn"] - weight / 1000) < 1e-3 and abs(n["figures"]["arm_m"] - 0.19) < 1e-9
+    best = n["figures"]["bounds"]["best"]
+    assert abs(best["with"]["share"] / (weight * 0.19 / (0.1 * 0.08 ** 2 / 6) / 24e6) - 1) < 0.02 and best["without"]["share"] < 1e-3, best
+    assert "hung 190 mm off the centre line" in n["text"] and "carried always" in n["text"]
+    assert n["says"] == "unknown" and n["figures"]["bounds"]["worst"]["with"] is None  # on a pin the post falls with it or without it: the bounds straddle
+    kinds = [m["do"] for m in n["moves"]]
+    assert kinds[0] == "reshape" and "container" in kinds and all(m["would"]["share_after"] <= m["would"]["share_before"] for m in n["moves"]), n["moves"]  # the other face does nothing here: not offered
+    # the work: a frame with it and one without, each in two bounds; a frame for each offer tried (a station, the other face, a section), one factorisation each
+    assert work == {"assembled": 5, "factorised": 7, "solved": work["solved"], "modes": 0, "largest": work["largest"]}, work
+    print(f"    {n['text'].split(' What would')[0]}")
+
+
+def test_every_check_asked_alone_gives_the_note_it_gives_with_the_rest():
+    # --only: each check asked alone gives the very notes the whole gives for it; what it reads of another's work is pulled in, and said so
+    s = _ell(None)  # MT.1 not stated: stating is open, so what stating settles reads the wind and the loss
+    s.containers = [{"id": "C1", "on": {"line": "B", "at_m": 1.0, "side": "width+"}, "volume_l": 30, "size_mm": [300, 250, 250], "from": None, "until": None, "until_bond": None}]
+    with tempfile.TemporaryDirectory() as d:
+        structure.write(s, Path(d) / "ell", replace=True, sound=False)
+        whole = {part: standing.answer(Path(d) / "ell", part=part) for part in ("is", "would")}
+        try:
+            standing.answer(Path(d) / "ell", part="is", only="standing.nothing")
+            assert False, "an unknown check is refused"
+        except standing.StandingError:
+            pass
+        def same(n):
+            return json.dumps(n, sort_keys=True)
+        asked = 0
+        for part, ids in (("is", (standing.CHECK, standing.LOST, standing.STATING, standing.WIND, standing.PEOPLE, standing.CONTAINERS, standing.FEET, standing.FORCES, standing.ENGINEER)),
+                          ("would", (standing.JOINS,))):
+            for cid in ids:
+                mine = [same(n) for n in whole[part]["notes"] if n["check"] == cid]
+                assert mine, (part, cid)  # the whole has something to say of it, so the test asks something
+                alone = standing.answer(Path(d) / "ell", part=part, only=cid)
+                got = [same(n) for n in alone["notes"] if n["check"] == cid]
+                assert got == mine, (cid, [json.loads(x)["text"][:200] for x in got], [json.loads(x)["text"][:200] for x in mine])
+                key = standing.ONLY_KEYS[cid]
+                assert alone["only"] == [key] and set(alone["pulled_in"]) == standing.needed_by({key}) - {key}, alone
+                assert all(standing.ONLY_KEYS.get(n["check"]) == key for n in alone["notes"]), [n["check"] for n in alone["notes"]]
+                asked += 1
+    assert asked == 10
+    assert standing.needed_by({"people"}) == {"people", "timber", "wind"} and standing.needed_by({"wind"}) == {"wind"}
+
+
+def test_solved_once_and_joins_without_the_room_s_whole_look_say_the_same():
+    # within one answer a frame asked again under the same case is solved once: the same notes, fewer factorisations, nothing kept after
+    s = _ell(None)
+    with tempfile.TemporaryDirectory() as d:
+        structure.write(s, Path(d) / "ell", replace=True, sound=False)
+        shared = standing.answer(Path(d) / "ell", part="is")
+        standing._counted_work_reset()
+        alone = standing._answer(Path(d) / "ell", False, "is", None, time.perf_counter())
+    def bare(a):
+        return json.dumps({k: v for k, v in a.items() if k not in ("took_s", "took_by", "work")}, sort_keys=True)
+    assert bare(shared) == bare(alone) and shared["work"]["factorised"] < alone["work"]["factorised"] and standing._SOLVED is None, (shared["work"], alone["work"])
+    # the joins: the room's own join offer for each open meeting, as its whole look gives it
+    p = structure.Structure("pass", [bar("A", (0, 0, 0), (1.0, 0, 3)), bar("B", (2.0, 0.14, 0), (1.0, 0.14, 3))], feet=[foot("A", 0.0), foot("B", 2.0, 0.14)])
+    from bower import meetings as M
+    found = M.find(p)
+    quick, full = (standing._join_candidates(p, found, "work/pass", quick_offers=q) for q in (True, False))
+    assert json.dumps(quick, sort_keys=True, default=str) == json.dumps(full, sort_keys=True, default=str) and quick[0]
+
+
+def test_every_note_has_a_kind_that_names_it():
+    # check + kind + about (sorted) is unique within one answer, and the same when only the figures change: a timber made deeper, the same notes
+    def ell(depth):
+        s = _ell(None)
+        s.lines = [replace(m, depth=depth) if m.id == "B" else m for m in s.lines]
+        s.containers = [{"id": "C1", "on": {"line": "B", "at_m": 1.0, "side": "width+"}, "volume_l": 30, "size_mm": [300, 250, 250], "from": None, "until": None, "until_bond": None}]
+        return s
+    keys = []
+    with tempfile.TemporaryDirectory() as d:
+        for depth in (0.1, 0.11):
+            structure.write(ell(depth), Path(d) / "ell", replace=True, sound=False)
+            got = [n for part in ("is", "would") for n in standing.answer(Path(d) / "ell", part=part)["notes"]]
+            ks = [standing.note_key(n) for n in got]
+            assert len(ks) == len(set(ks)) and all(n["kind"] and not any(ch.isdigit() for ch in n["kind"].split(".")[0]) for n in got), ks
+            keys.append(set(ks))
+    assert keys[0] == keys[1], keys[0] ^ keys[1]
+    here = Path(__file__).resolve().parents[1] / "work"
+    for name in ("finish-1/hedgescreen", "facade-1/facade"):  # where the folders are there: they are local, not in git
+        if (here / name / "structure.json").exists():
+            with tempfile.TemporaryDirectory() as d:
+                shutil.copytree(here / name, Path(d) / Path(name).name)
+                got = standing.answer(Path(d) / Path(name).name, part="is")["notes"]
+            ks = [standing.note_key(n) for n in got]
+            assert len(ks) == len(set(ks)), [k for k in ks if ks.count(k) > 1]
+            print(f"    {name}: {len(ks)} notes, each named once")
+
+
+def test_an_offer_does_what_its_line_says_when_taken():
+    # each wind offer, taken, gives what it promised as the check finds it again (every way the wind comes from), and none bends it harder
+    book = _windy_book(1000.0)
+    n = standing.wind(_post_by_a_wall(), [], book, "post")[1][0]
+    assert n["moves"]
+    for m in n["moves"]:
+        w = m["would"]
+        assert w["share_after"] <= w["share_before"] or w["share_after"] < 1.0, m["words"]
+        s = _post_by_a_wall()
+        if m["do"] == "tie":
+            s.ties = [{"id": m["tie"], "line": m["line"], "at_m": m["at_m"], "to": m["to"], "holds": "pin"}]
+        else:
+            wd, dp = (float(x) / 1000 for x in m["command"].split("--section=")[1].split("x"))
+            s.lines = [replace(x, width=wd, depth=dp) for x in s.lines]
+        again = standing.wind(s, [], book, "post")[1][0]["figures"]["sheet"]["share_of_strength"]
+        assert abs(again - w["share_after"]) <= 0.005 + 0.01 * w["share_after"], (m["words"], again, w["share_after"])
+
+
+def test_unknown_only_for_want_of_stating_waits_on_the_designer_and_offers_nothing_else():
+    s = _ell(None)
+    with tempfile.TemporaryDirectory() as d:
+        structure.write(s, Path(d) / "ell", replace=True, sound=False)
+        got = standing.answer(Path(d) / "ell", part="is")["notes"]
+    echoes = [n for n in got if n.get("echo_of") == standing.STATING and n["says"] == "unknown"]
+    assert echoes and all(n["waits_on"] == "designer" for n in echoes), [(n["check"], n["waits_on"]) for n in echoes]
+    people = [n for n in got if n["check"] == standing.PEOPLE]
+    assert all(not n["moves"] for n in people if n.get("echo_of") == standing.STATING), people  # stating is its cure, said once in standing.stated
+    stout = structure.Structure("stout", [upright("P", 0.0, 0.0, 2.0, width=0.2, depth=0.2)], feet=[dict(foot("P", 0.0), detail={"holds": "stiff", "what": "a test's"})])
+    (fine,) = standing.people(stout, [], BOOK, "stout")[1]
+    assert fine["says"] == "fine" and not fine["moves"], fine["moves"]  # a measure offers nothing
+    loose = structure.Structure("stout", [upright("P", 0.0, 0.0, 2.0, width=0.2, depth=0.2)], feet=[foot("P", 0.0)])
+    (open_,) = standing.people(loose, [], BOOK, "stout")[1]
+    assert open_["says"] == "unknown" and not open_["moves"], open_["moves"]  # it falls on a pin under its own weight: the timber's to cure, by stating the foot
+
+
+def test_a_section_that_puts_timbers_into_each_other_is_no_cure():
+    # a post 80 mm square and a bar crossing 20 mm clear of it: the post at 200 mm square would be 40 mm into the bar, at 120 mm still clear
+    s = structure.Structure("cross", [upright("A", 0.0, 0.0, 2.0, width=0.08, depth=0.08), bar("B", (0.12, -0.5, 1.0), (0.12, 0.5, 1.0))], feet=[foot("A", 0.0)])
+    assert standing.section_clashes(s, {"A": (0.2, 0.2)}) == [("A", "B", 40)]
+    assert standing.section_clashes(s, {"A": (0.12, 0.12)}) == [] and standing.section_clashes(s, {}) == []
+
+
+def test_a_container_comes_off():
+    s = _post_with_a_container(phases=True)
+    (c,) = standing.containers_of(s, BOOK)
+    assert c["years"] == ["y0"] and c["took"] == "until its phase says"
+    with_it = standing.frame_of(standing.with_years(s, ["y0"]))[0]
+    gone = standing.frame_of(standing.with_years(s, ["y10"]))[0]
+    assert list(with_it.containers) == ["C1"] and not gone.containers and not gone.moments  # the year by year bounds take it only in its years
+    n = standing.containers(s, [], BOOK, "post")[1][0]
+    assert "carried from the start, off at year 5" in n["text"] and n["phase"] == "y0", n["text"]  # as the table and the plants say it
+    winds = standing.wind_loads(with_it, 600.0)
+    bare = standing.wind_loads(gone, 600.0)
+    assert abs(winds[0]["sheet_m2"] - bare[0]["sheet_m2"] - 0.4 * 0.3) < 1e-9  # its broad face catches the wind as a sheet
+    # the foot, read in a year it hangs and a year it is gone: the difference is its weight, and its weight on its arm
+    f = standing.feet_and_forces(s, standing.timber_bounds(s, [], BOOK), BOOK)[1][0]["figures"]
+    on, off = f["y0.timber alone, with C1 hung on it"]["by_load"][0], f["y10.timber alone, no container hung"]["by_load"][0]
+    weight = (0.06 * 1600 + 60 * 0.1) * 9.81 / 1000
+    assert abs(on[2] - off[2] - weight) < 1e-3 and abs(abs(on[3] - off[3]) - weight * 0.19) < 1e-3, (on, off)
+
+
+def test_no_container_no_note():
+    s = structure.Structure("post", [upright("P", 0.0, 0.0, 3.0)], feet=[foot("P", 0.0)])
+    assert standing.containers(s, [], BOOK) == ([], [])
 
 
 if __name__ == "__main__":

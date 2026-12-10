@@ -51,7 +51,7 @@ Pure Python (no bpy).
     python -m bower.table span <working folder> <cable id> <line>@<m> <line>@<m> [--diameter=<mm, 1 to 60>] [--fixing=<id>] [--why=<words>] [--through=<line>[,<line>]]   a straight cable across a gap, from a point on one line to a point on another (--through: the timbers it is meant to pass through, each drilled for it; refused where it does not pass inside one)
     python -m bower.table restring <working folder> <cable> [--side= --off=<m> --diameter=<mm> --from=<m> --to=<m> --fixing=<id> --why=<words>]   (a span: --from=<line>@<m> --to=<line>@<m>, in place, all else and its plants kept; --through=<line>[,<line>] or --through=none)
     python -m bower.table unstring <working folder> <cable>
-    python -m bower.table plant <working folder> <plant id> <taxon> <bed> <climbs,comma,separated or -> [--stock-diameter= --stock-length= --stock-age= --cut=] [--only]   on each copy of its module too, unless --only; its line says its route
+    python -m bower.table plant <working folder> <plant id> <taxon> <bed> <climbs,comma,separated or -> [--stock-diameter= --stock-length= --stock-age= --cut=] [--only] [--unknown-kind]   on each copy of its module too, unless --only; its line says its route. A kind the plant library does not hold is refused, naming the nearest it holds, unless --unknown-kind
     python -m bower.table unplant <working folder> <plant id> [--with] [--only]   (--with takes the stems trained from it too; --only leaves its copies)
     python -m bower.table taxa [<word>]                        the plants the library holds (that word in their names)
     python -m bower.table phase <working folder> <phase id> <year> <name>
@@ -63,6 +63,8 @@ Pure Python (no bpy).
     python -m bower.table place <working folder> <id> --at=<x,y> --size=<w>x<d> [--turned=<deg>] [--headroom=<m>] [--note=]   what the design is for: a box on the ground; and unplace <folder> <id>
     python -m bower.table block <working folder> <id> --at=<x,y> --size=<w>x<d> --height=<m> [--turned=<deg>] [--base=<m>] [--note=]   a neighbour, not ours (a wall, a building); and unblock <folder> <id> [--with] (--with takes the ties to it too)
     python -m bower.table tie <working folder> <tie id> <line>@<m> --to=<block id> [--at=<x,y,z>] [--holds=pin|stiff] [--why=<words>]   a line held to a block at a station (--at left out: the nearest point of the block's faces); its copies get their own; and untie <folder> <tie id>
+    python -m bower.table container <working folder> <id> <line>@<m> --volume=<litres> [--side=<face> --size=WxDxH --from=<phase> --until=<phase> --until-bond=<bond> --why=]   soil hung at height for adding plants, taken off when they have joined those below (or --on-block=<block> --at=x,y,z in place of <line>@<m>); its copies get their own; and uncontainer <folder> <id>. A plant's bed may name a container
+    python -m bower.table route <working folder> <id> --what=water|nutrient|sensor|power --along=<line>:<from>-<to>[:channel|bore|clipped][@<face>][,<line>:...] --serves=<id,id> [--from=x,y,z --diameter=<mm>]   a conduit through or on the members, each stretch following on from the last within 0.3 m; and unroute <folder> <id>
     python -m bower.table extend <working folder> <line> --start=<m> | --end=<m> [--with]   run a timber on at one end, straight along its way there (below nothing cuts it back); everything stated along it keeps its place in space (--with takes what would fall off a cut)
     python -m bower.table want <working folder> <id> <what> <of> [--by=<phase>] [--least=<n>] [--most=<n>] [--note=]   (a percent on cover is a share of what is to be covered, 100% to its end)   what it is for, as a figure a measure gives (bower/wants.py says which); and unwant <folder> <id>
     python -m bower.table try <working folder> <n> [<n> ...] | '<command>' ['<command>' ...] [--each] [--wait=]   a command whole or short ('reshape R4 --turn=30'); several are made in order, each on top of the last, or with --each each alone, a line each: what moves would do, made on a scratch copy and thrown away: the folder is not touched
@@ -85,6 +87,7 @@ Pure Python (no bpy).
     python -m bower.table reshape <working folder> <line> --flat   its curve laid in one plane by the making check's rule, its ends kept, on its copies too
     python -m bower.table reshape <working folder> <line> --turn=<degrees>   its section turned that much about its centre line at every anchor, its twist kept (the turn the making check offers)
     python -m bower.table reshape <working folder> <line> [--anchors='<json>'] [--depth-towards=...]   a new curve (an anchor giving its own facing keeps it; the rest carried with least turn); --depth-towards sets the facing at the START only, carried with least turn as draw does, which is not --turn. What hangs on it stays
+    python -m bower.table look <working folder> --only=<check id>[,<check id>...] [--lines=<line>,...] [--fresh]   ask those checks alone (in-process checks by their ids, as timber.meet or room.spans; a voice by voice.<id> or a check it gives), nothing else run, no voice not named started, nothing written: their notes as JSON. --lines: the lines one move changed, for a check that can answer for those alone. --fresh on any look: every check asked again, nothing kept
     python -m bower.table look <working folder> --stops [--all] [--json]   what stops it, under who must answer: you (with a move, or none), a growth run, the plant library, the fabricator, an engineer, the site; and what no rule sorts (said takes it too)
     python -m bower.table details <working folder>   what the book of details holds: bolts (join --with=), cable fixings (string, span, restring --fixing=), foot shoes (foot --shoe=)
     python -m bower.table grow <working folder> [--drawing] [--planting-year=] [--seed=]   grow its planting (drawings-in-code/table/grow.mjs): minutes; not a move, nothing in the design changes; the plants' voice is asked again after
@@ -168,7 +171,7 @@ def _book_path(name: str, variable: str) -> Path:
     return (Path(folder) if folder else BOOKS) / name
 JOURNAL_FILE = "journal.jsonl"
 MORE_MAKING = (lambda s, book, folder: making.send_check(s, book, folder),)  # checks on making beyond making.check, run in the look beside it and kept with it: making.send, the maker's verdict as a check at the table
-KEPT_FILES = (making.KEPT_FILE, "meetings.kept.json", "travel.kept.json")  # the checks' kept answers in a working folder (each written through a .part): cleared by start, carried by a try
+KEPT_FILES = (making.KEPT_FILE, "meetings.kept.json", "travel.kept.json", "checks.kept.json")  # the checks' kept answers in a working folder (each written through a .part): cleared by start, carried by a try
 SOUND = "file.sound"
 ASKS_SOUND = "Does the description hold together?"
 CABLE_DEFAULTS = {"from_m": 0.0, "to_m": None, "side": "depth+", "off_m": 0.05, "diameter_mm": 4.0}  # a cable put along a line where nothing else is said
@@ -345,11 +348,57 @@ def _numbered(notes: list, pairs: dict | None = None) -> list:
     return offers
 
 
+def _refused_offers(folder, notes: list) -> int:
+    """Put each commanded offer through its move's own refusals before it is numbered: made on a scratch copy of the folder's two files (no voices, no look, nothing kept), one at a time.
+    An offer that `take` would refuse is a fault of the tool, not the designer's to find: it is not numbered (its command is taken off it, kept as `refused_command`), and its words say the table
+    would refuse it and why, so it is said among the tool's own gaps. Gives back how many were refused."""
+    import tempfile as _tempfile
+
+    tried, count = {}, 0
+    moves = [m for n in notes for m in n.get("moves") or [] if isinstance(m, dict) and _takeable(m.get("command"))]
+    if not moves:
+        return 0
+    scratch = Path(_tempfile.mkdtemp(prefix="bower-offer-")) / read(folder).name
+    try:
+        scratch.mkdir()
+        files = {name: (Path(folder) / name).read_bytes() for name in (structure.STRUCTURE_FILE, structure.TIMBER_FILE)}
+        for name, data in files.items():
+            (scratch / name).write_bytes(data)
+        for move in moves:
+            commands = tuple(c for c in move.get("commands") or [] if isinstance(c, str)) or (move["command"],)
+            if any("<" in c for c in commands):
+                continue
+            if commands not in tried:
+                why = None
+                try:
+                    for c in commands:
+                        args = _command_args(folder, c, offered=True)
+                        _move([args[0], str(scratch)] + list(args[2:]))
+                except (TableError, StructureError, R.RecordError, BookError) as error:
+                    why = str(error).replace(str(scratch), str(folder))
+                except Exception as error:  # noqa: BLE001 - a move that breaks is refused all the same, and said
+                    why = f"the move broke ({type(error).__name__}: {error})"
+                finally:
+                    for name, data in files.items():
+                        (scratch / name).write_bytes(data)
+                    (scratch / JOURNAL_FILE).unlink(missing_ok=True)
+                tried[commands] = why
+            if tried[commands] is not None:
+                count += 1
+                move["refused_command"] = move.pop("command")
+                move.pop("commands", None)
+                move["words"] = f"{move.get('words', '')} The table would refuse it as it stands, so it is not offered (a gap of the tool's own): {tried[commands]}".strip()
+    finally:
+        shutil.rmtree(scratch.parent, ignore_errors=True)
+    return count
+
+
 SHELL_SIGNS = set("();<>|&`$")  # anything a shell would do more with than pass on as words
 
 
-def _command_args(folder, command: str) -> list:
-    """The words of a table command for this folder, after `python -m bower.table`, split as a shell splits them. Refused, in words, for anything else; no shell is ever run."""
+def _command_args(folder, command: str, offered: bool = False) -> list:
+    """The words of a table command for this folder, after `python -m bower.table`, split as a shell splits them. Refused, in words, for anything else; no shell is ever run.
+    `offered`: the command of an offer in this folder's notes. Its folder word is only how somebody once named the folder (another name for it, or the folder it was copied from), so this folder is put in its place, always: nothing is ever made in the folder it names. What guards a wrong take is that the notes are of this folder's state."""
     import shlex
 
     try:
@@ -367,6 +416,8 @@ def _command_args(folder, command: str) -> list:
         raise TableError(f"only a table move (python -m bower.table <move> <folder> ...) is taken, not: {command}")
     if words[3] not in MOVES:
         raise TableError(f"{words[3]!r} is not a move that changes the folder: the moves taken are {', '.join(sorted(MOVES))}")
+    if offered:
+        return [words[3], str(folder)] + words[5:]
     if Path(words[4]).resolve() != Path(folder).resolve():
         raise TableError(f"the command is for {words[4]}, not for this folder ({folder}): a move is taken only in the folder it was offered for")
     return words[3:]
@@ -462,7 +513,7 @@ def _commands_for(folder, what) -> list:
             commands.append((_whole_command(folder, str(item)), None))
     for command, offer in commands:
         for one in (offer or {}).get("commands") or [command]:
-            _command_args(folder, one)  # each refused, in words, before anything is made
+            _command_args(folder, one, offered=offer is not None)  # each refused, in words, before anything is made
     return commands
 
 
@@ -489,7 +540,7 @@ def trying(folder, moves, told: dict | None = None):
             results = []
             try:
                 for one in (offer or {}).get("commands") or [command]:  # a move of several commands is tried whole
-                    args = _command_args(folder, one)
+                    args = _command_args(folder, one, offered=offer is not None)
                     results.append(_move([args[0], str(scratch)] + list(args[2:])))
             except (TableError, StructureError) as error:
                 for _ in results:
@@ -530,7 +581,7 @@ def try_moves(folder, what, wait_s: float | None = 2.0, book: Book | None = None
         for n, item in enumerate(what, 1):
             alone = try_moves(folder, [item], wait_s, book).splitlines()
             did = alone[0].split("If made: ", 1)[-1]
-            guard = next((x for x in alone if x.startswith("`take` would take") or x.startswith("Move 1 was refused")), None)
+            guard = next((x for x in alone if x.startswith("`take` would take") or x.startswith("`take` would keep") or x.startswith("Move 1 was refused")), None)
             guard = guard.replace("Move 1 was refused, so the rest were tried without it: ", "refused: ").replace("move 1 ", "it ") if guard else "`take` would keep it."
             weighed = [x.strip() for x in alone[alone.index("What it would weigh, before -> after:") + 1:]] if "What it would weigh, before -> after:" in alone else []
             lines.append(f"Move {n} alone: {did} {guard}" + (f" Weighs: {'; '.join(weighed)}." if weighed else " No weighed figure moved."))
@@ -548,8 +599,7 @@ def try_moves(folder, what, wait_s: float | None = 2.0, book: Book | None = None
     several = len(list(what)) > 1
     first = "Tried on a copy; the folder is as it was. " + (f"The {len(list(what))} moves were made in order, each on top of the last. " if several else "") + "If made: " + (" ".join(told["did"]) if told["did"] else "no move would be made.")
     guard = []
-    was_no = {(x["check"], tuple(x["about"])) for x in (found or {}).get("notes", []) if x["says"] == "no"}
-    worse = [x for x in after["notes"] if x["says"] == "no" and (x["check"], tuple(x["about"])) not in was_no]
+    worse, staying = noes_set_against((found or {}).get("notes", []), after["notes"])
     for n in sorted(set(told["faulty"]) | set(told["touched"])):
         if n in told["faulty"]:
             guard = [f"`take` would take move {n} back at once, and make none after it: it would leave the description faulty ({'; '.join(told['faulty'][n])})."]
@@ -559,6 +609,10 @@ def try_moves(folder, what, wait_s: float | None = 2.0, book: Book | None = None
             guard = [f"`take` would take move {n} back, and make none after it: after it, " + ("a check says" if len(theirs) == 1 else f"{len(theirs)} notes say") + " no of what it touched, where none did before: "
                      + " ".join(f"[no] {', '.join(x['about'])}: {x['text'].split('. ')[0]}." for x in theirs[:3]) + (f" (and {len(theirs) - 3} more)" if len(theirs) > 3 else "") + " (--keep keeps it.)"]
             break
+    if not guard and not told["refused"]:
+        kept = staying_words(staying, set().union(*told["touched"].values()) if told["touched"] else None)
+        if kept:  # a no that was there before and still is is not new: which changed, and how
+            guard = ["`take` would keep it: no new no of what it touched. " + " ".join(kept)]
     weighed = _weighed_words(found, after)
     tail = (["What it would weigh, before -> after:"] + weighed) if weighed else ["None of the figures a try weighs (glue lines, the largest piece, movement and first frequency, a place's sun) moved."]
     return "\n".join([line.replace(str(scratch), str(folder)) for line in wants_moved_words(found_facts, after_facts, folder)] + [first] + told["refused"] + guard + report + tail)  # what the design is for leads
@@ -597,7 +651,7 @@ def _take_one(folder, offer, found, stop):
     results = []
     for command in commands:
         try:
-            results.append(_move(_command_args(folder, command)))
+            results.append(_move(_command_args(folder, command, offered=offer.get("n") != "")))
         except (TableError, StructureError) as error:
             for _ in results:
                 back(folder, by="take")
@@ -619,6 +673,55 @@ def _take_one(folder, offer, found, stop):
     return result, touched
 
 
+def note_key(n: dict) -> tuple:
+    """Which note a note is: its check, what it is about (in any order), its year where it has one, and its own kind of fault (its kind, else its short, as the plants' voice reads them). Never its words: the same no, its figures changed, is the same note."""
+    kind = n.get("kind") if isinstance(n.get("kind"), str) and n.get("kind") else (n.get("short") if isinstance(n.get("short"), str) and n.get("short") else "measure" if n.get("measure") else str(n.get("says", "note")))
+    kind = re.sub(r"^_+|_+$", "", re.sub(r"[^a-z0-9]+", "_", kind.lower()))  # as the plants' voice makes a note's kind (drawings-in-code/table/taxa.mjs kindOf), so its notes and ours match alike
+    if isinstance(n.get("group"), str) and n.get("group"):  # a note gathering many things under one trouble is known by its group; its about is only who it gathers today
+        return (n.get("check"), ("group", n["group"]), n.get("phase"), kind)
+    return (n.get("check"), tuple(sorted(str(a) for a in n.get("about") or [])), n.get("phase"), kind)
+
+
+_FIGURE = re.compile(r"-?\d+(?:\.\d+)?(?:\s?(?:mm|m|kg|degrees|%|litres|years?))?(?![\w.])")
+
+
+def _how_changed(was: str, now: str) -> str:
+    """How a standing note's words moved, by its figures where its words are otherwise the same: "24 mm where it was 27 mm"; else its first sentence now."""
+    a, b = _first_sentence(was), _first_sentence(now)
+    if a == b:
+        return "its words the same"
+    fa, fb = _FIGURE.findall(a), _FIGURE.findall(b)
+    if len(fa) == len(fb) and _FIGURE.sub("#", a) == _FIGURE.sub("#", b):
+        pairs = [(x, y) for x, y in zip(fa, fb) if x != y]
+        return "; ".join(f"{y} where it was {x}" for x, y in pairs[:3]) + (f" (and {len(pairs) - 3} more figures)" if len(pairs) > 3 else "")
+    return f"now: {b}"
+
+
+def noes_set_against(before: list, after: list) -> tuple[list, list]:
+    """The noes after a move set against the noes before it, each note matched by `note_key`: (new, staying). A no is new only where no note of its check about those same things said no before; one that was there and still is is staying, given as (was, now)."""
+    was = {}
+    for x in before or []:
+        if x.get("says") == "no":
+            was.setdefault(note_key(x), x)
+    new, staying = [], []
+    for x in after or []:
+        if x.get("says") != "no":
+            continue
+        k = note_key(x)
+        if k in was:
+            staying.append((was[k], x))
+        else:
+            new.append(x)
+    return new, staying
+
+
+def staying_words(staying: list, touched=None, most: int = 3) -> list:
+    """One line for each standing no a move changed the words of (of what it touched, where given): "The no on S11, B1, P2 stays (room.spans): 24 mm where it was 27 mm.". A standing no whose words did not change is not said."""
+    moved = [(a, b) for a, b in staying if _first_sentence(a.get("text", "")) != _first_sentence(b.get("text", "")) and (touched is None or set(b.get("about") or []) & set(touched))]
+    out = [f"The no on {', '.join(b.get('about') or []) or 'the structure'} stays ({b.get('check')}): {_how_changed(a.get('text', ''), b.get('text', ''))}." for a, b in moved[:most]]
+    return out + ([f"And {len(moved) - most} more standing noes changed their figures."] if len(moved) > most else [])
+
+
 def _judged(folder, found, made: list, stop, book=None, steps: dict | None = None) -> None:
     """After moves made in a row (each (n, result, touched)), ONE look: where any check then says a new no of what one of them touched, that move and every one after it are taken back, the first such named with what was said."""
     if not made:
@@ -626,9 +729,8 @@ def _judged(folder, found, made: list, stop, book=None, steps: dict | None = Non
     steps = steps or {}
     notes_file = Path(folder) / N.NOTES_FILE
     numbered = notes_file.read_bytes() if notes_file.exists() else None
-    was_no = {(x["check"], tuple(x["about"])) for x in found["notes"] if x["says"] == "no"}
     now = look(folder, book, ask=False, numbered=False)
-    worse = [x for x in now["notes"] if x["says"] == "no" and (x["check"], tuple(x["about"])) not in was_no]
+    worse, _ = noes_set_against(found["notes"], now["notes"])  # a no that stands, its figures changed, is not new
     blamed = {}  # each new no laid at the last move that touched what it is about: the moves before it were made before it was
     for x in worse:
         last = max((k for k, (_, _, touched) in enumerate(made) if set(x["about"]) & touched), default=None)
@@ -682,7 +784,7 @@ def take_offers(folder, numbers=(), check: str | None = None, by: str = "agent",
         for offer in chosen:  # each refused, in words, before any is made: one that is not a move of this folder (grow is not) makes none
             try:
                 for command in offer.get("commands") or [offer["command"]]:
-                    _command_args(folder, command)
+                    _command_args(folder, command, offered=True)
             except TableError as error:
                 raise TableError(f"move {offer['n']} cannot be taken: {error}. None were made") from None
         for offer in chosen:  # faults move by move; the checks once, at the end
@@ -900,7 +1002,7 @@ def _now() -> str:
 # --- the checks ---------------------------------------------------------------------------
 
 
-def look(folder, book: Book | None = None, ask: bool = True, registry: dict | None = None, timeout_s: float | None = None, wait_s: float | None = None, numbered: bool = True, tried: bool = True) -> dict:
+def look(folder, book: Book | None = None, ask: bool = True, registry: dict | None = None, timeout_s: float | None = None, wait_s: float | None = None, numbered: bool = True, tried: bool = True, fresh: bool = False, only=None, lines=None) -> dict:
     """Run every check on the working copy as it stands and write what they say beside it.
 
     The checks here are run in this process. Checks that live outside it (`voices`) are asked
@@ -919,6 +1021,10 @@ def look(folder, book: Book | None = None, ask: bool = True, registry: dict | No
         s = read(folder)
         now, record_now = N.state(folder), N.record_state(folder)
     registry = voices.VOICES if registry is None else registry
+    if only is not None:  # a named few: no voice is asked, or gathered, that is not named (by voice.<id>, its id, or a check its last answer gave)
+        named = {str(x) for x in only}
+        registry = {v: e for v, e in registry.items() if v in named or f"voice.{v}" in named
+                    or named & {c.get("id") for c in (voices.answer_of(folder, v) or {}).get("checks") or [] if isinstance(c, dict)}}
     still, changed, asked_again = set(), set(), set()
     if ask and wait_s is None:
         voices.ask(folder, registry, s, timeout_s)
@@ -933,35 +1039,47 @@ def look(folder, book: Book | None = None, ask: bool = True, registry: dict | No
             time.sleep(0.05)
             still = unanswered()
     book = book or book_of_making()
-    checks, found, paint = making.check(s, book, folder=folder) if book is not None else _no_book(s)
-    for more in MORE_MAKING:  # further checks on making (making.send, the maker's verdict, when it is registered): each (s, book, folder) -> (checks, notes, paint)
-        if book is not None and callable(more):
-            more_checks, more_notes, more_paint = more(s, book, folder)
-            checks, found, paint = checks + more_checks, found + more_notes, merged_paint(paint, more_paint)
+    kept = _Kept(folder, fresh=fresh, line_ids=[m.id for m in s.lines])
+    runs = check_runs(s, folder, book, tried=tried, lines=lines)
+    groups = None if only is None else _groups_for(only, kept)
+
+    def asked(name):
+        return groups is None or name in groups
+
+    def ask(name, empty=([], [], {})):
+        return kept(name, runs[name], extra=runs.extra(name)) if asked(name) else copy.deepcopy(empty)
+
+    checks, found, paint = ask("making") if book is not None else (_no_book(s) if asked("making") else ([], [], {}))
+    if book is not None and "making.send" in runs:
+        more_checks, more_notes, more_paint = ask("making.send")
+        checks, found, paint = checks + more_checks, found + more_notes, merged_paint(paint, more_paint)
     by_check = {}
     _kept_apart(by_check, checks, paint, "making")
-    more_checks, more_found, _ = room.check(s, folder, tried=tried)  # after a move its offers are not tried (a second a pair): the next look tries them
+    more_checks, more_found, _ = ask("room")  # after a move its offers are not tried (a second a pair): the next look tries them
     checks, found = checks + more_checks, found + more_found
     if s.living_members or s.plants:  # can a gardener get to every tie, join and tip: with no book of care it answers unknown, in words
-        care = _book_path("care.json", CARE_BOOK_VARIABLE)
-        reach_checks, reach_notes, reach_paint = reach.check(s, read_book(care) if care.exists() else None, folder)
+        reach_checks, reach_notes, reach_paint = ask("reach")
         checks, found, paint = checks + reach_checks, found + reach_notes, merged_paint(paint, reach_paint)
         _kept_apart(by_check, reach_checks, reach_paint, "care")
-    met_checks, met_notes, met_paint, met = meetings.at_table(s, folder)  # where timbers meet, found once: kept in hand for the checks that read it, and written beside the notes
-    checks, found, paint = checks + met_checks, found + met_notes, merged_paint(paint, met_paint)
-    _kept_apart(by_check, met_checks, met_paint, "meetings")
-    travel_checks, travel_notes, travel_paint = travel.check(s, travel.book(_book_path("travel.json", TRAVEL_BOOK_VARIABLE)), met, folder=folder)  # how each module goes to site on a lorry: in this process, with the meetings already found
+    met = []
+    if asked("meetings") or asked("travel"):  # where timbers meet, found once: kept in hand for the checks that read it (travel asks it too), and written beside the notes
+        met_checks, met_notes, met_paint, met = kept("meetings", runs["meetings"], extra=runs.extra("meetings"))
+        if asked("meetings"):
+            checks, found, paint = checks + met_checks, found + met_notes, merged_paint(paint, met_paint)
+            _kept_apart(by_check, met_checks, met_paint, "meetings")
+    runs.met = met
+    travel_checks, travel_notes, travel_paint = ask("travel")  # how each module goes to site on a lorry: in this process, with the meetings already found
     checks, found, paint = checks + travel_checks, found + travel_notes, merged_paint(paint, travel_paint)
     _kept_apart(by_check, travel_checks, travel_paint, "travel")
-    if places_check is not None and s.places:  # what the design is for: in this process, where bower/places.py is there
-        place_checks, place_notes, place_paint = places_check(s)
+    if "places" in runs:  # what the design is for: in this process, where bower/places.py is there
+        place_checks, place_notes, place_paint = ask("places")
         checks, found, paint = checks + place_checks, found + place_notes, merged_paint(paint, place_paint)
         _kept_apart(by_check, place_checks, place_paint, "places")
-    if blocks_check is not None and s.blocks:  # a neighbour: in this process
-        block_checks, block_notes, block_paint = blocks_check(s, folder)
+    if "blocks" in runs:  # a neighbour: in this process
+        block_checks, block_notes, block_paint = ask("blocks")
         checks, found, paint = checks + block_checks, found + block_notes, merged_paint(paint, block_paint)
         _kept_apart(by_check, block_checks, block_paint, "blocks")
-    counted_checks, counted_notes, counted = C.check(s, folder)
+    counted_checks, counted_notes, counted = ask("counts", ([], [], None))
     checks, found = checks + counted_checks, found + counted_notes
     by_phase, stems = {}, {}
     known, faults = structure.things(s), structure.faults(s)
@@ -1031,7 +1149,7 @@ def look(folder, book: Book | None = None, ask: bool = True, registry: dict | No
                                                                          "left_out": sum(1 for n in earlier if n.get("says") in ("no", "unknown")), "left_out_checks": sorted({c["id"] for c in answer.get("checks") or [] if isinstance(c, dict) and isinstance(c.get("id"), str)} if not wrong else set())})  # what `--stops` says of it in place of its notes
         checks.append({"id": f"voice.{voice_id}", "asks": voice["asks"], "book": None, "answered": False})
         heard[voice_id] = {"answered": False, "took_s": took, "why": why}
-    if s.wants:  # what it is for: judged last, from every other check's and voice's figures for this state
+    if s.wants and (only is None or WANTS_CHECK in {str(x) for x in only}):  # what it is for: judged last, from every other check's and voice's figures for this state
         if wants_module is None:
             checks.append({"id": WANTS_CHECK, "asks": "Is it doing what it is for?", "book": None, "answered": False})
             found.append(N.note(WANTS_CHECK, [w.get("id") for w in s.wants if isinstance(w, dict)], "unknown", f"There are {len(s.wants)} wants, but {WANTS_UNJUDGED}: bower/wants.py is not in this checkout."))
@@ -1040,11 +1158,21 @@ def look(folder, book: Book | None = None, ask: bool = True, registry: dict | No
             checks, found = checks + want_checks, found + want_notes
     checks.append({"id": SOUND, "asks": ASKS_SOUND, "book": None, "faults": len(faults)})
     phases = [{"id": p.get("id"), "name": p.get("name"), "year": p.get("year")} for p in s.phases if isinstance(p, dict)]
+    kept.save()
+    if only is not None:  # a named few: their notes alone, of the state read; nothing written, nothing numbered, the look's own notes left as they are
+        named = {str(x) for x in only}
+        mine = {c["id"] for c in checks}
+        dropped = {x for x in (SOUND, EMPTY, WAITING) if x not in named}  # the look's own housekeeping, unless named
+        checks = [c for c in checks if c["id"] not in dropped]
+        found = [n for n in found if n.get("check") not in dropped]
+        return {"of": now, "only": sorted(named), "checks": checks, "notes": found, "paint": paint, "asked": kept.asked, "kept": kept.kept, "voices": heard,
+                "not_known": sorted(n for n in named if n not in mine and not any(c.startswith(n + ".") for c in mine))}
     out = N.record(folder, checks, found, paint, time.perf_counter() - began, heard, phases=phases, paint_by_phase=by_phase, stems=stems, counts=counted if phases else None)
     out.update({"of": now, "record_of": record_now})  # about the state that was read, so a move that landed meanwhile leaves them stale
     out["meetings"] = met
     out["paint_by_check"] = by_check
     if numbered:
+        _refused_offers(folder, out["notes"])
         out["offers"] = _numbered(out["notes"], _pairs(s))
     else:  # a look after a move: its offers are shown as words, so no number is ever taken from a look that was not printed as one
         out["offers"], out["unnumbered"] = [], True
@@ -1054,6 +1182,155 @@ def look(folder, book: Book | None = None, ask: bool = True, registry: dict | No
     part.write_bytes((json.dumps(out, indent=1) + "\n").encode("utf-8"))
     structure._put_in_place(part, Path(folder) / N.NOTES_FILE)
     return out
+
+
+class _Runs(dict):
+    """The in-process checks of a look, by name, each a call of nothing: what `look` asks (through what is kept) and what a test asks fresh. `extra(name)` is what else its answer rests on."""
+
+    def __init__(self, extras: dict):
+        super().__init__()
+        self.extras, self.met = extras, []
+
+    def extra(self, name: str):
+        return self.extras.get(name)
+
+
+def check_runs(s: Structure, folder, book: Book | None, tried: bool = True, lines=None) -> _Runs:
+    """Every in-process check a look asks of this structure, by name (the names of CHECK_READS). `lines`: the line ids one move changed, passed to a check that can answer for those alone (the meetings check's `only`)."""
+    book_key = None if book is None else [book.name, sorted((k, repr(v)) for k, v in book.figures.items())]  # the book it was asked with: a test's own, or the checkout's
+    lines = tuple(lines) if lines else None
+    runs = _Runs({"making": book_key, "making.send": book_key, "room": tried, "counts": N.record_state(folder) if folder is not None and Path(folder).is_dir() else None, "meetings": lines})
+    if book is not None:
+        runs["making"] = lambda: making.check(s, book, folder=folder)
+        for more in MORE_MAKING[:1]:  # making.send, the maker's verdict as a check at the table
+            runs["making.send"] = lambda: more(s, book, folder)
+    runs["room"] = lambda: room.check(s, folder, tried=tried)
+    care = _book_path("care.json", CARE_BOOK_VARIABLE)
+    runs["reach"] = lambda: reach.check(s, read_book(care) if care.exists() else None, folder)
+    takes_only = "only" in inspect.signature(meetings.at_table).parameters
+    runs["meetings"] = (lambda: meetings.at_table(s, folder, only=lines)) if lines and takes_only else (lambda: meetings.at_table(s, folder))
+    runs["travel"] = lambda: travel.check(s, travel.book(_book_path("travel.json", TRAVEL_BOOK_VARIABLE)), runs.met, folder=folder)
+    if places_check is not None and s.places:
+        runs["places"] = lambda: places_check(s)
+    if blocks_check is not None and s.blocks:
+        runs["blocks"] = lambda: blocks_check(s, folder)
+    runs["counts"] = lambda: C.check(s, folder)
+    return runs
+
+
+CHECK_IDS = {  # the check ids each in-process check gives, by the start of each: `look --only=` names checks by these
+    "making": ("making.laminate", "making.twist", "making.length", "making.count", "making.unknown"),
+    "making.send": ("making.send",),
+    "room": ("room.",),
+    "reach": ("care.",),
+    "meetings": ("timber.meet",),
+    "travel": ("make.travel",),
+    "places": ("place.",),
+    "blocks": ("site.blocks", "block."),
+    "counts": ("counts.",),
+}
+
+
+def _groups_for(only, kept=None) -> set:
+    """The in-process checks a look --only= asks: those whose check ids (as CHECK_IDS starts them, or as their last answer gave them) are named, or that are named themselves."""
+    named = {str(x) for x in only}
+    out = set()
+    for group, starts in CHECK_IDS.items():
+        given = [c.get("id") for c in ((kept.store.get(group) or {}).get("out") or [[]])[0] if isinstance(c, dict)] if kept is not None else []
+        if group in named or any(n.startswith(st) or st.startswith(n + ".") for n in named for st in starts) or set(given) & named:
+            out.add(group)
+    return out
+
+
+CHECKS_KEPT_FILE = "checks.kept.json"  # each in-process check's last answer, by a key made from what it reads: asked again only when that changes
+CHECK_READS = {  # what of the structure each in-process check reads (top-level keys of structure.json; "lines" is the timber, when each line is there, and how lines are copied); None: everything.
+    # Found by changing each key in turn on a facade of 20 timbers, 20 ties and 11 plants, and widened where the module plainly reads more; kept honest by tests/test_table.py
+    "making": ("lines", "meetings", "cables", "ties", "feet", "modules", "phases", "containers", "routes", "living_members", "bonds", "sensors", "site"),
+    "making.send": ("lines", "meetings", "cables", "ties", "feet", "modules", "phases", "containers", "routes", "living_members", "bonds", "sensors", "site"),
+    "room": ("lines", "meetings", "cables", "ties", "feet", "modules", "phases", "blocks", "places", "beds", "plants", "living_members", "bonds", "sensors", "containers", "routes", "site"),
+    "reach": ("lines", "meetings", "cables", "ties", "feet", "modules", "phases", "blocks", "places", "beds", "plants", "living_members", "bonds", "sensors", "containers", "routes", "site"),
+    "meetings": ("lines", "meetings", "modules", "phases", "site"),
+    "travel": ("lines", "meetings", "cables", "ties", "feet", "modules", "phases", "containers", "routes", "site"),
+    "places": None,
+    "blocks": None,
+    "counts": ("lines", "phases", "modules", "living_members", "bonds", "plants", "sensors", "feet", "meetings", "cables", "ties"),
+}
+LINE_KEYS = ("timber", "lines")  # what "lines" stands for in structure.json: the timber file's hash and when each line is there
+LEAVABLE_KEYS = frozenset(structure.KINDS) | frozenset(LINE_KEYS)  # the only top-level keys a check's list can leave out of its key; every other (made, with the table's copies; planted_on, name, site, anything new) is in every key
+
+
+@functools.lru_cache(maxsize=1)
+def _sources_key(stamp: tuple) -> str:
+    """Every module of bower/ and every book, by its bytes: a builder's edit, or a new figure in a book, asks every check again."""
+    import hashlib
+
+    h = hashlib.sha256()
+    for path in sorted(Path(__file__).parent.glob("*.py")) + sorted(p for folder in {BOOKS, *(Path(os.environ[v]) for v in (MAKING_BOOK_VARIABLE, CARE_BOOK_VARIABLE, TRAVEL_BOOK_VARIABLE, "BOWER_DETAILS_BOOK_DIR") if os.environ.get(v))} if folder.is_dir() for p in folder.glob("*.json")):
+        h.update(str(path.name).encode() + b"\0" + path.read_bytes())
+    return h.hexdigest()
+
+
+def _sources_stamp() -> tuple:
+    paths = list(Path(__file__).parent.glob("*.py")) + [p for folder in {BOOKS, *(Path(os.environ[v]) for v in (MAKING_BOOK_VARIABLE, CARE_BOOK_VARIABLE, TRAVEL_BOOK_VARIABLE, "BOWER_DETAILS_BOOK_DIR") if os.environ.get(v))} if folder.is_dir() for p in folder.glob("*.json")]
+    return tuple(sorted((str(p), p.stat().st_mtime_ns, p.stat().st_size) for p in paths))
+
+
+class _Kept:
+    """The in-process checks' answers kept beside the notes, each by a key made from what it reads (CHECK_READS), the folder's own name for nothing, every source and book.
+    A check is asked again only where its key has changed, or with `fresh`. What a check gives back is kept as JSON, and given back the same whether it was asked now or kept."""
+
+    def __init__(self, folder, fresh: bool = False, line_ids=()):
+        self.folder, self.fresh, self.changed, self.line_ids = Path(folder), fresh, False, set(line_ids)
+        try:
+            self.record = json.loads((self.folder / structure.STRUCTURE_FILE).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            self.record = None
+        try:
+            self.store = json.loads((self.folder / CHECKS_KEPT_FILE).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            self.store = {}
+        self.sources = _sources_key(_sources_stamp())
+        try:  # the record of tests and joins, by its bytes: a check that reads it (counts) is asked again when it changes; kept in every key as a floor
+            import hashlib
+            self.records = hashlib.sha256((self.folder / R.RECORD_FILE).read_bytes()).hexdigest()
+        except OSError:
+            self.records = None
+        self.asked, self.kept = [], []
+
+    def key(self, name: str, extra=None) -> str | None:
+        import hashlib
+
+        if self.record is None:
+            return None
+        reads = CHECK_READS.get(name)
+        if reads is None:
+            parts = {k: v for k, v in self.record.items()}
+        else:
+            parts = {k: self.record.get(k) for k in reads if k != "lines"}
+            if "lines" in reads:
+                parts.update({k: self.record.get(k) for k in LINE_KEYS})
+            # the floor: a check leaves out only the kinds (and the timber) its list does not name; every other top-level key, known or added tomorrow, is read by every check until proven otherwise
+            parts.update({k: v for k, v in self.record.items() if k not in LEAVABLE_KEYS})
+        return hashlib.sha256(json.dumps([name, parts, self.sources, self.records, extra], sort_keys=True, default=str).encode()).hexdigest()
+
+    def __call__(self, name: str, run, extra=None):
+        key = self.key(name, extra)
+        had = self.store.get(name)
+        if not self.fresh and key is not None and isinstance(had, dict) and had.get("key") == key:
+            self.kept.append(name)
+            return had["out"]
+        out = json.loads(json.dumps(run(), default=str))
+        self.asked.append(name)
+        if key is not None:
+            self.store[name] = {"key": key, "out": out}
+            self.changed = True
+        return out
+
+    def save(self) -> None:
+        if self.changed:
+            part = self.folder / (CHECKS_KEPT_FILE + ".part")
+            part.write_bytes(json.dumps(self.store, separators=(",", ":")).encode("utf-8"))
+            structure._put_in_place(part, self.folder / CHECKS_KEPT_FILE)
 
 
 def paint_for(found: dict, phase_id: str | None = None) -> dict:
@@ -1153,6 +1430,8 @@ def _waits_on(note: dict, offered: list, notes: list | None = None) -> str:
         return "growth"
     if offered:
         return "designer"
+    if any(isinstance(m, dict) and m.get("refused_command") for m in note.get("moves") or []):  # an offer the table would refuse: a gap of the tool's own
+        return "designer_no_move"
     if check == WANTS_CHECK and notes is not None:
         fed = _want_waits_on(note, notes)
         if fed:
@@ -1677,7 +1956,7 @@ def reshape(folder, line_id: str, anchors=None, depth_towards=None, by: str = "a
         if other in lines and line_id in homes and other in homes:
             new[other] = _carried(path, homes[line_id], homes[other], sense)
     hangs = _hanging(s, set(new))
-    own = set(new) | set(hangs["cables"]) | set(hangs["members"]) | set(hangs["bonds"]) | set(hangs["meetings"]) | set(hangs["sensors"]) | set(hangs["ties"])
+    own = set(new) | set(hangs["cables"]) | set(hangs["members"]) | set(hangs["bonds"]) | set(hangs["meetings"]) | set(hangs["sensors"]) | set(hangs["ties"]) | set(hangs["containers"]) | set(hangs["routes"])
     seen = _replace(s, lines=[_replace(m, path=new[m.id]) if m.id in new else m for m in s.lines])
     entry["faces"] = _faces_words(seen, line_id)
     on_faces = [c for c in s.cables if isinstance(c, dict) and c.get("line") == line_id and c.get("side") in structure.SIDES] + [x for x in s.living_members if isinstance(x, dict) and x.get("along") == line_id and x.get("side") in structure.SIDES]
@@ -1713,7 +1992,7 @@ def _kept_along(s: Structure, new: dict) -> tuple[dict, str]:
         if abs(moved - value) > most[0]:
             most = (abs(moved - value), who, value, moved)
         return moved
-    for kind, key in (("cables", "cables"), ("living_members", "living_members"), ("bonds", "bonds"), ("meetings", "meetings"), ("sensors", "sensors"), ("ties", "ties")):
+    for kind, key in (("cables", "cables"), ("living_members", "living_members"), ("bonds", "bonds"), ("meetings", "meetings"), ("sensors", "sensors"), ("ties", "ties"), ("containers", "containers"), ("routes", "routes")):
         for x in getattr(s, key):
             if not isinstance(x, dict):
                 continue
@@ -1732,6 +2011,12 @@ def _kept_along(s: Structure, new: dict) -> tuple[dict, str]:
                 y["at_m"] = at(y["on"], y.get("at_m"), y["id"])
             if kind == "ties" and y.get("line") in scale:  # its station on the piece; where it is held on the block stays
                 y["at_m"] = at(y["line"], y.get("at_m"), y["id"])
+            if kind == "containers" and isinstance(y.get("on"), dict) and y["on"].get("line") in scale:
+                y["on"]["at_m"] = at(y["on"]["line"], y["on"].get("at_m"), y["id"])
+            if kind == "routes":
+                for x in y.get("along") or []:
+                    if isinstance(x, dict) and x.get("line") in scale:
+                        x["from_m"], x["to_m"] = at(x["line"], x.get("from_m"), y["id"]), at(x["line"], x.get("to_m"), y["id"])
             if y != x:
                 things[y["id"]] = (kind, y, None)
     if not things:
@@ -1752,7 +2037,7 @@ def _resectioned(folder, s: Structure, line_id: str, section: str, by: str) -> l
     # what the description then finds faulty about any of them refuses it, in words, through `own`
     things = {i: ("lines", structure.as_filed(_replace(lines[i], width=width, depth=depth)), None) for i in ids}
     hangs = _hanging(s, set(ids))
-    own = set(ids) | {i for kind in ("cables", "members", "bonds", "meetings", "sensors", "ties") for i in hangs[kind]}
+    own = set(ids) | {i for kind in ("cables", "members", "bonds", "meetings", "sensors", "ties", "containers", "routes") for i in hangs[kind]}
     words = f"{line_id}" + (f" and its cop{'y' if len(ids) == 2 else 'ies'} {', '.join(ids[1:])}" if len(ids) > 1 else "") + f": its section is now {width * 1000:g} x {depth * 1000:g} mm (was {old.width * 1000:g} x {old.depth * 1000:g}), its curve and facing kept"
     return _put(folder, s, {}, {"by": by, "did": "resection", "thing": line_id, "words": words}, things, pairs, own=own)
 
@@ -1974,6 +2259,46 @@ BRANCH_STEP_M = 0.1  # anchors along the shared stretch, this far apart, so the 
 BRANCH_LONGER = (1.0, 1.25, 1.5, 1.75, 2.0)  # the departure's handles, as so many times a third of the run to the next point, tried in turn until its bend is within the laminate rule
 
 
+BRANCH_SHIFTS_M = (0.1, 0.2, 0.3)  # how far along its parent a fork is moved, each way, to find a place where it cuts into nothing. A choice of this tool
+BRANCH_INTO_M = 0.002  # a fork this far into another timber, or less, is taken as touching it, not cutting it. A choice of this tool
+
+
+def _branch_places(parent: Member, asked: tuple, over: float) -> list:
+    """Where a fork is tried, in order: as asked, then the other faces at that station, then each face at stations a little either way."""
+    face, at = asked
+    faces = [face] + [f for f in structure.SIDES if f != face]
+    out = [(f, at) for f in faces]
+    for shift in BRANCH_SHIFTS_M:
+        for there in (at - shift, at + shift):
+            if over <= there <= parent.path.length + 1e-9:
+                out += [(f, round(there, 4)) for f in faces]
+    return out
+
+
+def _branch_clashes(s: Structure, made: Member, parent_id: str) -> list:
+    """Where a fork as drawn would cut into a timber, by the meetings check's own search: each (line, how far into it, m), deepest first. The parent beside its stretch is touched, not cut, and is held to the same."""
+    try:
+        mine = meetings._line(made)
+    except ValueError:
+        return []
+    out = []
+    for m in s.lines:
+        if m.id == made.id:
+            continue
+        try:
+            theirs = meetings._line(m)
+        except ValueError:
+            continue
+        reach = (mine.diag + theirs.diag) / 2.0 + mine.coarse_step + theirs.coarse_step + meetings.NEAR_M
+        if min(math.dist(a.point, b.point) for a in mine.coarse for b in theirs.coarse) > reach:
+            continue
+        found = meetings._between(mine, theirs, meetings.NEAR_M, meetings.TOUCH_M)
+        deepest = min((x["gap_m"] for x in found), default=1.0)
+        if deepest < -BRANCH_INTO_M:
+            out.append((m.id, -deepest))
+    return sorted(out, key=lambda x: -x[1])
+
+
 def _branch_side(s: Structure, parent: Member, at: float, to, side: str | None) -> str:
     """The face of the parent a branch runs on: as given (a face, or a word for one), else the one nearest the way to the target."""
     if side is not None:
@@ -2079,17 +2404,56 @@ def branch(folder, line_id: str, parent_at: str, to, over_m: float | None = None
     width, depth = (parent.width, parent.depth) if section is None else _section(section) if isinstance(section, str) else tuple(float(v) for v in section)
     face = _branch_side(s, parent, at, target, side)
     book = book or book_of_making()
-    shown, tries = None, []
-    for longer in BRANCH_LONGER:
-        path, shared = _branch_path(parent, at - over, at, face, width, depth, then, longer)
-        made = Member(line_id, parent.role, width, depth, path, None, parent.family, ())
-        tight = _too_tight(made, shared, book)
-        if shown is None:
-            shown = tight
-        tries.append((sum(max(0.0, (least or 0.0) - r) for _, r, least in tight), longer, path, shared, made, tight))
-        if not tight:
+
+    def drawn_at(face, at):
+        shown, tries = None, []
+        for longer in BRANCH_LONGER:
+            path, shared = _branch_path(parent, at - over, at, face, width, depth, then, longer)
+            made = Member(line_id, parent.role, width, depth, path, None, parent.family, ())
+            tight = _too_tight(made, shared, book)
+            if shown is None:
+                shown = tight
+            tries.append((sum(max(0.0, (least or 0.0) - r) for _, r, least in tight), longer, path, shared, made, tight))
+            if not tight:
+                break
+        return (shown,) + min(tries, key=lambda x: (x[0], x[1]))[1:]  # within the rule, or else the nearest to it
+
+    asked = (face, at)
+    clear, nearest, first_clash = None, None, None
+    module_here = structure.home(s)[parent_id]["id"] if parent_id in structure.home(s) else None
+    for face_here, at_here in _branch_places(parent, asked, over):  # what it would make, and its copies in the other modules, is put through the meetings check before it is written
+        shown, longer, path, shared, made, tight = drawn_at(face_here, at_here)
+        try:
+            _, drawn_group, _, seen_then = _drawn(s, _replace(made, parent=module_here), module_here)
+        except (TableError, StructureError, KeyError):
+            drawn_group, seen_then = [(line_id, 1)], None
+        if seen_then is None:
+            clashes = _branch_clashes(s, made, parent_id)
+        else:
+            new_lines = {m.id: m for m in seen_then.lines if m.id in {i for i, _ in drawn_group}}
+            clashes, said_pairs = [], set()
+            for new_id, new_line in new_lines.items():
+                for other, depth in _branch_clashes(seen_then, new_line, parent_id):
+                    pair = frozenset((new_id, other))
+                    if pair not in said_pairs:
+                        said_pairs.add(pair)
+                        clashes.append((other if new_id == line_id else f"{other} (from its copy {new_id})", depth))
+        if first_clash is None:
+            first_clash = clashes
+        if not clashes:
+            clear = (face_here, at_here)
             break
-    _, longer, path, shared, made, tight = min(tries, key=lambda x: (x[0], x[1]))  # within the rule, or else the nearest to it
+        worst = sum(d for _, d in clashes)
+        if nearest is None or worst < nearest[0]:
+            nearest = (worst, face_here, at_here, clashes)
+    if clear is None:
+        _, f, a_m, clashes = nearest
+        raise TableError(f"{line_id} would cut into " + ", ".join(f"{o} by {d * 1000:.0f} mm" for o, d in first_clash) + f" on {parent_id}'s {face} face at {at:g} m, and no other face, nor any station within {BRANCH_SHIFTS_M[-1]:g} m, is clear (this tool's own reach). "
+                         f"The nearest: python -m bower.table branch {folder} {line_id} {parent_id}@{a_m:g} --to={','.join(f'{c:g}' for c in target)} --side={f}" + (f" --via={','.join(f'{c:g}' for c in then[0])}" if via is not None else "")
+                         + f" (still into " + ", ".join(f"{o} by {d * 1000:.0f} mm" for o, d in clashes) + "); or move --to, or give --via")
+    moved_to = None if clear == asked else clear
+    if moved_to is not None:
+        face, at = moved_to
     homes = structure.home(s)
     module = homes[parent_id]["id"] if parent_id in homes else None
     known = structure.things(s)
@@ -2104,6 +2468,11 @@ def branch(folder, line_id: str, parent_at: str, to, over_m: float | None = None
     if met_pairs is not None:
         pairs = met_pairs
     looks = structure.faces(s, parent_id, at)["faces"][face]
+    if moved_to is not None:
+        words_moved = (f"; it was asked on {parent_id}'s {asked[0]} face at {asked[1]:g} m, where it would cut into " + ", ".join(f"{o} by {d * 1000:.0f} mm" for o, d in first_clash)
+                       + f", so it was drawn on the {face} face at {at:g} m, the first place near that is clear")
+    else:
+        words_moved = ""
     words = (f"branched {line_id} from {parent_id}: flank to flank on its {face} face ({looks['compass']}) from {at - over:.2f} to {at:.2f} m along it, faced as {parent_id} there, "
              f"then away with no kink to ({', '.join(f'{c:g}' for c in target)})" + (f" through ({', '.join(f'{c:g}' for c in then[0])})" if via is not None else ""))
     if book is None:
@@ -2115,6 +2484,7 @@ def branch(folder, line_id: str, parent_at: str, to, over_m: float | None = None
                   + ("" if longer > 1.0 else ", and lengthening its departure did not ease it") + ": move --to further off, or give --via")
     else:
         words += "; its departure is within its own laminate rule"
+    words += words_moved
     words += f"; stated the stretch as {meeting_id}, bound over {over:g} m, made in the shop" + (f", with its copies {', '.join(i for i in met if i != meeting_id)}" if len(met) > 1 else "")
     if len(group) > 1:
         words += f"; drawn in each copy of {module} too: {', '.join(i for i, _ in group[1:])}"
@@ -2300,9 +2670,11 @@ def _hanging(s: Structure, gone_lines: set) -> dict:
     meetings = [m["id"] for m in s.meetings if isinstance(m, dict) and any(isinstance(e, dict) and e.get("line") in gone_lines for e in m.get("joins") or [])]
     sensors = [x["id"] for x in s.sensors if isinstance(x, dict) and x.get("on") in gone_lines | set(members) | set(bonds)]
     ties = [t["id"] for t in s.ties if isinstance(t, dict) and t.get("line") in gone_lines]
-    gone = gone_lines | set(feet) | set(cables) | set(members) | set(bonds) | set(meetings) | set(sensors) | set(ties)
+    containers = [c["id"] for c in s.containers if isinstance(c, dict) and (c.get("on") or {}).get("line") in gone_lines]
+    routes = [r["id"] for r in s.routes if isinstance(r, dict) and any(isinstance(x, dict) and x.get("line") in gone_lines for x in r.get("along") or [])]
+    gone = gone_lines | set(feet) | set(cables) | set(members) | set(bonds) | set(meetings) | set(sensors) | set(ties) | set(containers) | set(routes)
     modules = {m["id"]: [x for x in m["members"] if x not in gone] for m in s.modules if isinstance(m, dict) and isinstance(m.get("members"), list) and any(x in gone for x in m["members"])}
-    return {"feet": feet, "cables": cables, "members": members, "bonds": bonds, "meetings": meetings, "sensors": sensors, "ties": ties, "plants": plants, "modules": modules}
+    return {"feet": feet, "cables": cables, "members": members, "bonds": bonds, "meetings": meetings, "sensors": sensors, "ties": ties, "containers": containers, "routes": routes, "plants": plants, "modules": modules}
 
 
 @_locked
@@ -2325,7 +2697,7 @@ def remove(folder, line_id: str, take_with: bool = False, by: str = "agent") -> 
     hangs = _hanging(s, {line_id})
     if not take_with:
         told = []
-        for kind, words in (("cables", "cables strung on it"), ("members", "living members along it"), ("bonds", "bonds to it or to those members"), ("meetings", "meetings stated with it"), ("sensors", "sensors on it or on those"), ("ties", "ties holding it to a block")):
+        for kind, words in (("cables", "cables strung on it"), ("members", "living members along it"), ("bonds", "bonds to it or to those members"), ("meetings", "meetings stated with it"), ("sensors", "sensors on it or on those"), ("ties", "ties holding it to a block"), ("containers", "containers hung on it"), ("routes", "routes along it")):
             if hangs[kind]:
                 told.append(f"{words}: {', '.join(hangs[kind])}")
         if hangs["plants"]:
@@ -2338,8 +2710,14 @@ def remove(folder, line_id: str, take_with: bool = False, by: str = "agent") -> 
     hangs = _hanging(s, gone_lines)
     trained = {m.get("plant") for m in s.living_members if isinstance(m, dict) and m.get("id") not in hangs["members"]}
     things = {}
-    for kind, ids in (("sensors", hangs["sensors"]), ("living_members", hangs["members"]), ("bonds", hangs["bonds"]), ("meetings", hangs["meetings"]), ("cables", hangs["cables"]), ("feet", hangs["feet"]), ("ties", hangs["ties"])):
+    for kind, ids in (("sensors", hangs["sensors"]), ("living_members", hangs["members"]), ("bonds", hangs["bonds"]), ("meetings", hangs["meetings"]), ("cables", hangs["cables"]), ("feet", hangs["feet"]), ("ties", hangs["ties"]), ("containers", hangs["containers"]), ("routes", hangs["routes"])):
         things.update({i: (kind, None, None) for i in ids})
+    in_gone = [p["id"] for p in s.plants if isinstance(p, dict) and p.get("bed") in hangs["containers"]]
+    if in_gone:
+        raise TableError(f"{line_id} cannot be removed while plants are planted in a container on it ({', '.join(hangs['containers'])}): {', '.join(in_gone)}. Unplant them first, or plant them in a bed")
+    for r in s.routes:  # a route left serving a container that goes serves it no longer
+        if isinstance(r, dict) and r.get("id") not in hangs["routes"] and any(x in hangs["containers"] for x in r.get("serves") or []):
+            things[r["id"]] = ("routes", {**r, "serves": [x for x in r["serves"] if x not in hangs["containers"]]}, None)
     plants = {p["id"]: p for p in s.plants if isinstance(p, dict)}
     for plant_id, left in hangs["plants"].items():
         things[plant_id] = ("plants", None if not left and plant_id not in trained else {**plants[plant_id], "climbs": left}, None)
@@ -2841,11 +3219,79 @@ def unstring(folder, cable_id: str, by: str = "hand") -> list:
     return _put(folder, s, {}, {"by": by, "did": "unstring", "cable": cable_id}, {i: ("cables", None, None) for i in gone}, pairs)
 
 
+def _library_dir() -> Path:
+    """The plant library the plants' voice reads: HORTI_DIR where set, else Horti-code-ture beside this part (drawings-in-code/table/taxa.mjs LIBRARY)."""
+    return Path(os.environ["HORTI_DIR"]) if os.environ.get("HORTI_DIR") else voices.REPO_ROOT / "Horti-code-ture"
+
+
+def _library_taxa() -> dict | None:
+    """The kinds the plant library holds, as the plants' voice lists them (species folders with a taxon file), each with every name it goes by; None where there is no library here. Read only."""
+    species = _library_dir() / "species"
+    if not species.is_dir():
+        return None
+    held = {}
+    for folder in sorted(species.iterdir()):
+        f = folder / "taxon.json"
+        if not f.is_file():
+            continue
+        try:
+            n = (json.loads(f.read_text(encoding="utf-8")) or {}).get("names") or {}
+        except (OSError, ValueError, AttributeError):
+            n = {}
+        names = [n.get("label"), (n.get("rhs") or {}).get("name") if isinstance(n.get("rhs"), dict) else None, n.get("kew"), *(n.get("common") or []), *(n.get("synonyms") or [])]
+        held[folder.name] = [x for x in dict.fromkeys(names) if isinstance(x, str) and x.strip()]
+    return held
+
+
+def _fold(word: str) -> str:
+    """A word folded for matching, as the plants' voice folds it (taxa.mjs fold): lower case, accents off, quotes and dots dropped."""
+    import unicodedata
+    w = "".join(c for c in unicodedata.normalize("NFD", str(word or "")) if not unicodedata.combining(c))
+    return " ".join(re.sub("[‘’\"“”.×']", " ", w).split()).lower()
+
+
+def _far(a: str, b: str) -> int:
+    row = list(range(len(b) + 1))
+    for i in range(1, len(a) + 1):
+        diag, row[0] = row[0], i
+        for j in range(1, len(b) + 1):
+            up = row[j]
+            row[j] = min(row[j] + 1, row[j - 1] + 1, diag + (a[i - 1] != b[j - 1]))
+            diag = up
+    return row[len(b)]
+
+
+def nearest_taxa(name: str, held: dict) -> list:
+    """The ids nearest a name the library does not hold, nearest first, at most three, as the plants' voice finds them (taxa.mjs nearestTaxa): a name holding it or held in it first, then a slip of the keys within a third of its letters. A reading aid, not a figure about plants."""
+    w = _fold(str(name).replace("-", " "))
+    if not w:
+        return []
+    scored = []
+    for tid, names in held.items():
+        folded = [_fold(x) for x in [tid.replace("-", " "), *names]]
+        hit = any(w in x or (len(w) >= 4 and x in w) for x in folded)
+        scored.append((-1 if hit else min(_far(w, x) for x in folded), tid))
+    return [tid for d, tid in sorted(scored) if d <= max(2, math.ceil(len(w) / 3))][:3]
+
+
+def _held_kind(taxon: str) -> None:
+    """Refused, in the plants' voice's words, where the plant library does not hold `taxon`, naming the nearest names it holds. Said nothing where there is no library here to read."""
+    held = _library_taxa()
+    if held is None or taxon in held:
+        return
+    near = nearest_taxa(taxon, held)
+    listed = near[0] if len(near) < 2 else ", ".join(near[:-1]) + " and " + near[-1]
+    raise TableError(f'The plant library holds no plant called "{taxon}".' + (f" The nearest names it holds: {listed}." if near else "")
+                     + " Plant it by one of those, or with --unknown-kind to plant it all the same (the plants' voice will say no of it until the library holds it).")
+
+
 @_locked
-def plant(folder, plant_id: str, taxon: str, bed: str, climbs, by: str = "hand", note: str | None = None, stock: dict | None = None, cut: str | None = None, only: bool = False) -> list:
+def plant(folder, plant_id: str, taxon: str, bed: str, climbs, by: str = "hand", note: str | None = None, stock: dict | None = None, cut: str | None = None, only: bool = False, unknown_kind: bool = False) -> list:
     """Plant a plant in a bed, or change one, and say what it is given to climb, in order from the ground.
 
-    `taxon` is the plant library's id for it and is not checked here. `climbs` is cables, or
+    `taxon` is the plant library's id for it: one the library does not hold (its species folders,
+    read only) is refused with the nearest names it holds, unless `unknown_kind`; a plant changed
+    in place keeping its kind is not asked again. `climbs` is cables, or
     lines where it is to climb the timber itself, as a list or as one string split by commas
     ("-" for nothing, for a tree that is trained as a living member). `stock` is what goes in
     the ground (diameter_mm, length_m, age_years): where it has no standing it is given by
@@ -2860,6 +3306,8 @@ def plant(folder, plant_id: str, taxon: str, bed: str, climbs, by: str = "hand",
     known = structure.things(s)
     if plant_id in known and known[plant_id][0] != "plants":
         raise TableError(f"{plant_id!r} is already the name of something in {s.name} that is not a plant")
+    if not unknown_kind and not (plant_id in known and isinstance(known[plant_id][1], dict) and known[plant_id][1].get("taxon") == taxon):
+        _held_kind(taxon)  # a kind new to this plant is one the library holds; a plant changed in place keeps the kind it has
     thing = {"id": plant_id, "taxon": taxon, "bed": bed, "climbs": climbs}
     if stock is not None:
         thing["stock"] = {"diameter_mm": None, "length_m": None, "age_years": None, **stock}
@@ -2875,7 +3323,7 @@ def plant(folder, plant_id: str, taxon: str, bed: str, climbs, by: str = "hand",
             things[other] = ("plants", {**{k: v for k, v in copied.items() if k not in ("taxon", "stock", "cut", "note")}, **{k: copy.deepcopy(thing[k]) for k in ("taxon", "stock", "cut", "note") if k in thing}}, None)
     own = {plant_id}
     if not climbs:  # a tree to be trained is planted before its living members are drawn: told until then, not refused
-        wrong = [f"{plant_id}: {fault}" for fault in structure._plant_faults(thing)] + ([] if known.get(bed, ("",))[0] == "beds" else [f"{plant_id}: its bed {bed!r} is not a bed of {s.name}"])
+        wrong = [f"{plant_id}: {fault}" for fault in structure._plant_faults(thing)] + ([] if known.get(bed, ("",))[0] in ("beds", "containers") else [f"{plant_id}: its bed {bed!r} is not a bed or a container of {s.name}"])
         if wrong or not taxon:
             raise TableError("; ".join(wrong) or f"{plant_id}: a plant has a taxon, the plant library's id for it")
         own = set()
@@ -2955,9 +3403,11 @@ def _climb_points(s: Structure, climb: str) -> list:
         path = structure.as_filed(line).path
         return [(st.point, st.s) for st in path.stations(s.sample_spacing_m)]
     cable = next((c for c in s.cables if isinstance(c, dict) and c.get("id") == climb), None)
+    if cable is None:  # neither a line nor a cable: the move's own check says so, in words
+        return []
     try:
-        points = structure.cable_points(s, cable) if cable is not None else []
-    except StructureError:
+        points = structure.cable_points(s, cable) or []
+    except (StructureError, KeyError, TypeError, ValueError):
         return []
     out, along = [], float(cable.get("from_m") or 0.0) if cable.get("kind") == "along" else 0.0
     for k, q in enumerate(points):
@@ -3257,6 +3707,263 @@ def untie(folder, tie_id: str, by: str = "agent") -> list:
     return _put(folder, s, {}, {"by": by, "did": "untie", "thing": tie_id}, {i: ("ties", None, None) for i in gone}, pairs)
 
 
+def _phase_said(s: Structure, phase_id) -> str:
+    """A phase by its name, as a person says it (its id where it has none)."""
+    p = next((x for x in s.phases if isinstance(x, dict) and x.get("id") == phase_id), None)
+    return str((p or {}).get("name") or phase_id)
+
+
+def _container_words(s: Structure, c: dict) -> str:
+    """One line for a container: how much, where it hangs, when it is there, what waters it."""
+    on = c.get("on") or {}
+    out = f"{c['id']}: {c.get('volume_l'):g} litres"
+    if "line" in on:
+        line = next((m for m in s.lines if m.id == on.get("line")), None)
+        up = ""
+        if line is not None and isinstance(on.get("at_m"), (int, float)):
+            f = structure.as_filed(line)
+            level = s.site.get("ground", {}).get("level_m", 0.0) if isinstance(s.site, dict) else 0.0
+            up = f", {f.path.station_at(min(max(on['at_m'], 0.0), f.path.length)).point[2] - level:.1f} m above the ground"
+        if c.get("size_mm"):
+            out += f" ({' x '.join(f'{v:g}' for v in c['size_mm'])} mm)"
+        out += f" hung on {on.get('line')}'s {on['side'] + ' face' if on.get('side') else 'centre line'} {on.get('at_m', 0):.2f} m along it{up}"
+    else:
+        if c.get("size_mm"):
+            out += f" ({' x '.join(f'{v:g}' for v in c['size_mm'])} mm)"
+        level = s.site.get("ground", {}).get("level_m", 0.0) if isinstance(s.site, dict) else 0.0
+        point = on.get("point") or [0.0, 0.0, 0.0]
+        out += f" hung on {on.get('block')} at ({', '.join(f'{v:g}' for v in point)}), {point[2] - level:.1f} m above the ground"
+    out += f", from {_phase_said(s, c['from'])}" if c.get("from") else ", from the start"
+    if c.get("until"):
+        out += f", off at {_phase_said(s, c['until'])}"
+    if c.get("until_bond"):
+        out += f", off once {c['until_bond']} is recorded tested"
+    if not c.get("until") and not c.get("until_bond"):
+        out += ", for good"
+    by = [r["id"] for r in s.routes if isinstance(r, dict) and c["id"] in (r.get("serves") or [])]
+    out += f"; watered by {', '.join(by)}" if by else "; nothing waters it yet"
+    return out + (f" ({c['why']})" if c.get("why") else "")
+
+
+def _route_line_words(r: dict) -> str:
+    """One line for a route: what it carries, how long it runs along the timber, how much of that is channel, bore and clipped, its stretches, what it serves."""
+    stretches = [x for x in r.get("along") or [] if isinstance(x, dict) and isinstance(x.get("from_m"), (int, float)) and isinstance(x.get("to_m"), (int, float))]
+    how = {}
+    for x in stretches:
+        how[x.get("as")] = how.get(x.get("as"), 0.0) + abs(x["to_m"] - x["from_m"])
+    length = sum(how.values())
+    shares = ", ".join(f"{how[k]:.2f} m {k}" for k in ("channel", "bore", "clipped") if how.get(k))
+    runs = ", then ".join(f"{x['line']} {x['from_m']:.2f} to {x['to_m']:.2f} m" + (f" ({x['face']})" if x.get("face") else "") for x in stretches)
+    return (f"{r['id']}: carries {r.get('what')}" + (f" in {r['diameter_mm']:g} mm" if r.get("diameter_mm") else "") + f", {length:.2f} m along the timber ({shares}): {runs}"
+            + f"; serves {', '.join(r.get('serves') or []) or 'nothing'}")
+
+
+@_locked
+def container(folder, container_id: str, line_at: str | None = None, volume_l: float | None = None, side: str | None = None, size=None, from_phase: str | None = None, until: str | None = None,
+              until_bond: str | None = None, why: str | None = None, on_block: str | None = None, at=None, by: str = "agent") -> list:
+    """Hang a container (soil above the ground, for adding plants at height) on a line at a station (`line_at`, as P2@3.1), or on a block at a point. Given again, it is changed.
+    Where the line has copies in other modules, each gets a container of its own at its own station; what waters each is the copy of its route in that module, where there is one."""
+    s = read(folder)
+    _named_elsewhere(s, container_id, "containers")
+    lines = {m.id: m for m in s.lines}
+    blocks = {b.get("id"): b for b in s.blocks if isinstance(b, dict)}
+    if (line_at is None) == (on_block is None):
+        raise TableError(f"{container_id}: a container hangs on a line at a station (<line>@<m>) or on a block (--on-block=<block> --at=x,y,z), one of the two")
+    if not isinstance(volume_l, (int, float)) or volume_l <= 0:
+        raise TableError(f"{container_id}: --volume is how much soil it holds, in litres")
+    if line_at is not None:
+        line_id, _, at_text = str(line_at).partition("@")
+        if line_id not in lines:
+            raise TableError(f"{container_id}: {line_id!r} is not a line of {s.name}")
+        try:
+            at_m = float(at_text)
+        except ValueError:
+            raise TableError(f"{container_id}: where on {line_id} is <line>@<m>, metres along it, not {line_at!r}") from None
+        length = structure.as_filed(lines[line_id]).path.length
+        if not -1e-3 <= at_m <= length + 1e-3:
+            raise TableError(f"{container_id}: {at_m:g} m is not along {line_id}, which runs {length:.3f} m")
+        if side is not None and side not in structure.SIDES:
+            raise TableError(f"{container_id}: --side is one of {', '.join(structure.SIDES)}, not {side!r}")
+        on = {"line": line_id, "at_m": round(at_m, 4), **({"side": side} if side else {})}
+    else:
+        if on_block not in blocks:
+            raise TableError(f"{container_id}: {on_block!r} is not a block of {s.name}: its blocks are {', '.join(blocks) or 'none'}")
+        try:
+            point = [float(v) for v in (at.split(",") if isinstance(at, str) else at)]
+        except (TypeError, ValueError, AttributeError):
+            point = []
+        if len(point) != 3:
+            raise TableError(f"{container_id}: --at is where on {on_block} it hangs, x,y,z in metres")
+        _, off = _nearest_on_block(s, blocks[on_block], point)
+        if off > TIE_ON_BLOCK_M:
+            raise TableError(f"{container_id}: ({', '.join(f'{v:g}' for v in point)}) is {off:.2f} m off {on_block}'s faces, so it is not on it")
+        on = {"block": on_block, "point": point}
+    if size is not None:
+        try:
+            size = [float(v) for v in (size.lower().split("x") if isinstance(size, str) else size)]
+        except ValueError:
+            size = None
+        if not size or len(size) != 3:
+            raise TableError(f"{container_id}: --size is width x depth x height in millimetres, as 400x300x300")
+    years = structure.phase_years(s)
+    for key, value in (("--from", from_phase), ("--until", until)):
+        if value is not None and value not in years:
+            raise TableError(f"{container_id}: {key}={value} is not a phase of {s.name}: its phases are {', '.join(years) or 'none (phase <folder> <id> <year> <name> makes one)'}")
+    known = structure.things(s)
+    if until_bond is not None and known.get(until_bond, ("",))[0] != "bonds":
+        raise TableError(f"{container_id}: --until-bond={until_bond} is not a bond of {s.name}")
+    made = {"id": container_id, "on": on, "volume_l": float(volume_l), "size_mm": size, "from": from_phase, "until": until, "until_bond": until_bond}
+    if why:
+        made["why"] = why
+    things = {container_id: ("containers", made, None)}
+    pairs, homes = _pairs(s), structure.home(s)
+    new_pairs = None
+    if "line" in on:
+        old = {c.get("id"): c for c in s.containers if isinstance(c, dict)}
+        taken = set(known) | {container_id}
+        group = [(container_id, 1)]
+        filed = {i: structure.as_filed(m) for i, m in lines.items()}
+        for other, sense in pairs.get(on["line"], ()):
+            if other not in lines:
+                continue
+            there_length = filed[other].path.length
+            there = {**on, "line": other, "at_m": on["at_m"] if sense > 0 else round(there_length - on["at_m"], 4)}
+            if on.get("side") and on["line"] in homes and other in homes:
+                try:
+                    there["side"] = _side_of_copy(filed[on["line"]], filed[other], on["at_m"], on["at_m"], on["side"], sense, homes[on["line"]], homes[other])
+                except (KeyError, ValueError, IndexError):
+                    pass
+            mine = next((p for p, _ in pairs.get(container_id, ()) if p in old and (old[p].get("on") or {}).get("line") == other), None)
+            copy_id = mine or _copy_id(container_id, homes[on["line"]]["id"] if on["line"] in homes else on["line"], homes[other]["id"] if other in homes else other, taken)
+            taken.add(copy_id)
+            things[copy_id] = ("containers", {**copy.deepcopy(made), "id": copy_id, "on": there}, None)
+            group.append((copy_id, sense))
+        if len(group) > 1:
+            new_pairs = {**pairs}
+            _regroup(new_pairs, group)
+    words = _container_words(s, made) + (f"; and on each copy of {on['line']}: {', '.join(i for i in things if i != container_id)}" if len(things) > 1 else "")
+    return _put(folder, s, {}, {"by": by, "did": "container", "thing": container_id, "words": words}, things, new_pairs, own=set(things))
+
+
+@_locked
+def uncontainer(folder, container_id: str, by: str = "agent") -> list:
+    """Take a container away, and its copies. Refused, naming them, while plants are planted in it; a route that served it no longer names it."""
+    s = read(folder)
+    held = {c.get("id"): c for c in s.containers if isinstance(c, dict)}
+    if container_id not in held:
+        raise TableError(f"{container_id!r} is not a container of {s.name}: its containers are {', '.join(held) or 'none'}")
+    pairs = _pairs(s)
+    gone = [container_id] + [o for o, _ in pairs.get(container_id, ()) if o in held]
+    planted = [p["id"] for p in s.plants if isinstance(p, dict) and p.get("bed") in gone]
+    if planted:
+        raise TableError(f"{container_id} cannot be taken away while plants are planted in it: {', '.join(planted)}. Unplant them first, or plant them in a bed")
+    things = {i: ("containers", None, None) for i in gone}
+    served = [r for r in s.routes if isinstance(r, dict) and any(x in gone for x in r.get("serves") or [])]
+    for r in served:
+        things[r["id"]] = ("routes", {**r, "serves": [x for x in r["serves"] if x not in gone]}, None)
+    pairs = {thing: [p for p in likes if p[0] not in gone] for thing, likes in pairs.items() if thing not in gone}
+    words = f"took {container_id} away" + (f" and its copies {', '.join(gone[1:])}" if len(gone) > 1 else "") + (f"; {', '.join(r['id'] for r in served)} no longer serve{'s' if len(served) == 1 else ''} it" if served else "")
+    return _put(folder, s, {}, {"by": by, "did": "uncontainer", "thing": container_id, "words": words}, things, pairs)
+
+
+def _stretches(text: str) -> list:
+    """--along= as typed: <line>:<from>-<to>[:channel|bore|clipped][@<face>], several by commas."""
+    out = []
+    for part in [p.strip() for p in str(text).split(",") if p.strip()]:
+        face = None
+        if "@" in part:
+            part, face = part.rsplit("@", 1)
+        bits = part.split(":")
+        if len(bits) not in (2, 3) or "-" not in bits[1][1:]:
+            raise TableError(f"a stretch is <line>:<from>-<to>[:channel|bore|clipped][@<face>], not {part!r}")
+        cut = bits[1].index("-", 1)
+        try:
+            f, t = float(bits[1][:cut]), float(bits[1][cut + 1:])
+        except ValueError:
+            raise TableError(f"a stretch's from and to are metres along its line, not {bits[1]!r}") from None
+        how = bits[2] if len(bits) == 3 else ("channel" if face else "bore")
+        out.append({"line": bits[0], "from_m": f, "to_m": t, "as": how, **({"face": face} if face else {})})
+    return out
+
+
+@_locked
+def route(folder, route_id: str, what: str, along, serves, from_point=None, diameter_mm: float | None = None, by: str = "agent") -> list:
+    """Run a conduit (water, nutrient, sensor, power) through or on the members: its stretches, each along a line as a channel in a face, a bore along the middle or clipped on a face, each following on from the last; and what it serves. Given again, it is changed.
+    Where every line it runs along has a copy in another module, that module gets a route of its own along the copies, serving the copies of what it serves."""
+    s = read(folder)
+    _named_elsewhere(s, route_id, "routes")
+    stretches = _stretches(along) if isinstance(along, str) else list(along)
+    serves = [x.strip() for x in serves.split(",") if x.strip()] if isinstance(serves, str) else list(serves or [])
+    made = {"id": route_id, "what": what, "along": stretches, "serves": serves}
+    if from_point is not None:
+        try:
+            made["from"] = [float(v) for v in (from_point.split(",") if isinstance(from_point, str) else from_point)]
+        except ValueError:
+            raise TableError(f"{route_id}: --from is where it comes from, x,y,z in metres") from None
+    if diameter_mm is not None:
+        made["diameter_mm"] = float(diameter_mm)
+    known = structure.things(s)
+    filed = {m.id: structure.as_filed(m) for m in s.lines}
+    wrong = structure.route_faults(made, known, filed)
+    if wrong:
+        raise TableError(f"{route_id}: " + "; ".join(wrong))
+    things = {route_id: ("routes", made, None)}
+    pairs, homes = _pairs(s), structure.home(s)
+    new_pairs, missed = None, []
+    here = homes.get(stretches[0]["line"]) if stretches else None
+    if here is not None and all(homes.get(x["line"], {}).get("id") == here["id"] for x in stretches):
+        old = {r.get("id"): r for r in s.routes if isinstance(r, dict)}
+        had = _copies_by_module(s, pairs, homes, route_id)
+        taken, group = set(known) | {route_id}, [(route_id, 1)]
+        for there in [m for m in s.modules if isinstance(m, dict) and m is not here and m.get("type") == here.get("type")]:
+            mapped = []
+            for x in stretches:
+                found = _copies_by_module(s, pairs, homes, x["line"]).get(there["id"])
+                if not found:
+                    break
+                other, sense = found
+                length = filed[other].path.length
+                y = {**x, "line": other}
+                if sense < 0:
+                    y["from_m"], y["to_m"] = round(length - x["from_m"], 4), round(length - x["to_m"], 4)
+                if x.get("face"):
+                    try:
+                        y["face"] = _side_of_copy(filed[x["line"]], filed[other], min(x["from_m"], x["to_m"]), max(x["from_m"], x["to_m"]), x["face"], sense, here, there)
+                    except (KeyError, ValueError, IndexError):
+                        pass
+                mapped.append(y)
+            if len(mapped) != len(stretches):
+                missed.append(there["id"])
+                continue
+            served = [(_copies_by_module(s, pairs, homes, x).get(there["id"]) or (x if homes.get(x) is None else None, 1))[0] for x in serves]
+            copy_id = had[there["id"]][0] if there["id"] in had and had[there["id"]][0] in old else _copy_id(route_id, here["id"], there["id"], taken)
+            taken.add(copy_id)
+            things[copy_id] = ("routes", {**copy.deepcopy(made), "id": copy_id, "along": mapped, "serves": [x for x in served if x]}, None)
+            group.append((copy_id, 1))
+        if len(group) > 1:
+            new_pairs = {**pairs}
+            _regroup(new_pairs, group)
+    words = _route_line_words(made) + (f"; and on each copy of {here['id']}: {', '.join(i for i in things if i != route_id)}" if len(things) > 1 else "") + (f"; not on {', '.join(missed)}, which has no copy of every line it runs along" if missed else "")
+    return _put(folder, s, {}, {"by": by, "did": "route", "thing": route_id, "words": words}, things, new_pairs, own=set(things))
+
+
+@_locked
+def unroute(folder, route_id: str, by: str = "agent") -> list:
+    """Take a route away, and its copies; a container it served is then watered by nothing, and the line says so."""
+    s = read(folder)
+    held = {r.get("id"): r for r in s.routes if isinstance(r, dict)}
+    if route_id not in held:
+        raise TableError(f"{route_id!r} is not a route of {s.name}: its routes are {', '.join(held) or 'none'}")
+    pairs = _pairs(s)
+    gone = [route_id] + [o for o, _ in pairs.get(route_id, ()) if o in held]
+    things = {i: ("routes", None, None) for i in gone}
+    still = {x for r in s.routes if isinstance(r, dict) and r.get("id") not in gone for x in r.get("serves") or []}
+    dry = [c for c in s.containers if isinstance(c, dict) and any(c.get("id") in (held[g].get("serves") or []) for g in gone) and c.get("id") not in still]
+    pairs = {thing: [p for p in likes if p[0] not in gone] for thing, likes in pairs.items() if thing not in gone}
+    words = f"took {route_id} away" + (f" and its copies {', '.join(gone[1:])}" if len(gone) > 1 else "") + (f"; nothing waters {', '.join(c['id'] for c in dry)} now" if dry else "")
+    return _put(folder, s, {}, {"by": by, "did": "unroute", "thing": route_id, "words": words}, things, pairs)
+
+
 def _run_on(path: BezierPath, at_start: bool, by_m: float) -> BezierPath:
     """A path run on at one end by `by_m` (its end tangent carried straight, as one more anchor), or cut back where `by_m` is below nothing; the rest of the curve as it was, to the digit."""
     if at_start:
@@ -3298,11 +4005,18 @@ def _held_in_place(s: Structure, shifts: dict) -> tuple[dict, list, list]:
             fallen.append((who, line_id, new))
         return min(max(new, 0.0), length)
 
-    for kind in ("cables", "living_members", "bonds", "meetings", "sensors", "ties"):
+    for kind in ("cables", "living_members", "bonds", "meetings", "sensors", "ties", "containers", "routes"):
         for x in getattr(s, kind):
             if not isinstance(x, dict):
                 continue
             y = copy.deepcopy(x)
+            if kind == "containers":
+                if isinstance(y.get("on"), dict) and y["on"].get("line") in shifts:
+                    y["on"]["at_m"] = at(y["on"]["line"], y["on"].get("at_m"), y["id"])
+            if kind == "routes":
+                for st in y.get("along") or []:
+                    if isinstance(st, dict) and st.get("line") in shifts:
+                        st["from_m"], st["to_m"] = at(st["line"], st.get("from_m"), y["id"]), at(st["line"], st.get("to_m"), y["id"])
             line_key = "line" if kind in ("cables", "ties") else "along" if kind == "living_members" else "on" if kind == "sensors" else None
             line_id = y.get(line_key) if line_key else None
             if line_id in shifts and (kind != "cables" or y.get("kind") == "along"):
@@ -3368,7 +4082,7 @@ def extend(folder, line_id: str, start_m: float | None = None, end_m: float | No
              + (f"; {len(kept)} thing{'s' if len(kept) != 1 else ''} along it keep{'s' if len(kept) == 1 else ''} their place ({', '.join(kept[:8])}{' ...' if len(kept) > 8 else ''})" if kept else "; nothing stated along it moves")
              + (f"; taken with it: {', '.join(gone)}" if gone else ""))
     hangs = _hanging(s, set(new))
-    own = set(new) | {i for kind in ("cables", "members", "bonds", "meetings", "sensors", "ties") for i in hangs[kind]}
+    own = set(new) | {i for kind in ("cables", "members", "bonds", "meetings", "sensors", "ties", "containers", "routes") for i in hangs[kind]}
     return _put(folder, s, new, {"by": by, "did": "extend", "thing": line_id, "words": words}, things, own=own - set(gone))
 
 
@@ -4005,6 +4719,11 @@ def _carried_member(s: Structure, member: dict, pairs: dict, homes: dict, lines:
 
 def _bed_for_copy(s: Structure, homes: dict, plant: dict, here: dict, there: dict) -> str:
     """The bed a plant's copy goes in, in the copy's module: the copy of the plant's own bed, or the module's only bed. Refused, in words, where nothing says which."""
+    if any(isinstance(c, dict) and c.get("id") == plant.get("bed") for c in s.containers):  # in a container: the copy of that container in the copy's module
+        found = _copies_by_module(s, _pairs(s), homes, plant["bed"]).get(there["id"])
+        if found:
+            return found[0]
+        raise TableError(f"{there['id']} has no copy of the container {plant['bed']}, so the copy of {plant['id']} has nowhere to be planted. Hang the container again (its copies follow), or plant {plant['id']} --only")
     beds = [b for b in s.beds if isinstance(b, dict) and homes.get(b.get("id"), {}).get("id") == there["id"]]
     own = next((b for b in s.beds if isinstance(b, dict) and b.get("id") == plant.get("bed")), None)
     if own is not None and homes.get(own["id"], {}).get("id") == here["id"] and structure._point(own.get("at_m")):
@@ -4316,6 +5035,8 @@ def parts(folder, thing_id: str | None = None) -> dict:
         "blocks": [x for x in s.blocks if isinstance(x, dict)],
         "wants": [x for x in s.wants if isinstance(x, dict)],
         "ties": [{**x, "length_m": _tie_length(s, x)} for x in s.ties if isinstance(x, dict)],
+        "containers": [{**x, "words": _container_words(s, x)} for x in s.containers if isinstance(x, dict)],
+        "routes": [{**x, "words": _route_line_words(x)} for x in s.routes if isinstance(x, dict)],
     }
 
 
@@ -4331,8 +5052,24 @@ def _tie_length(s: Structure, tie: dict):
 def _nearest(s: Structure, line) -> list:
     """How near a line comes to every other line, surface to surface, where along each, and which way the other lies: the meetings module's own measure (meetings.how_near), never one of the table's."""
     out = []
+    searched = {}  # what the meetings search found between this line and each other, the nearest of each: the same figures plain `parts` says
+    for x in meetings.find(s):
+        ends = x.get("between") or []
+        if len(ends) == 2 and line.id in (ends[0]["line"], ends[1]["line"]) and ends[0]["line"] != ends[1]["line"]:
+            mine, theirs = (ends[0], ends[1]) if ends[0]["line"] == line.id else (ends[1], ends[0])
+            if theirs["line"] not in searched or x["gap_m"] < searched[theirs["line"]][0]["gap_m"]:
+                searched[theirs["line"]] = (x, mine, theirs)
+    lines = {m.id: m for m in s.lines}
     for m in s.lines:
         if m.id == line.id:
+            continue
+        if m.id in searched:
+            x, mine, theirs = searched[m.id]
+            try:
+                lie = meetings.lies(s, meetings._way(meetings._line(line), mine["at_m"], meetings._line(lines[m.id]), theirs["at_m"]))
+            except (ValueError, KeyError, AttributeError):
+                lie = None
+            out.append({"line": m.id, "gap_m": x["gap_m"], "at_m": mine["at_m"], "other_at_m": theirs["at_m"], "lies": lie, "word": x.get("word"), "measured": "search"})
             continue
         try:
             near = meetings.how_near(s, line.id, m.id)
@@ -4413,6 +5150,8 @@ def parts_in_words(told: dict) -> str:
         ("blocks", "Neighbours (not ours)", lambda x: f"{x['id']}  {x['size'][0]:g} by {x['size'][1]:g} m at ({x['at'][0]:g}, {x['at'][1]:g})" + (f", turned {x['turned']:g} deg" if x.get("turned") else "") + f", from {x.get('base_m') or 0:g} to {x['height_m']:g} m up" + (f"; {x['note']}" if x.get("note") else "")),
         ("wants", "What it is for", lambda x: f"{x['id']}  " + _want_words(x) + (f"; {x['note']}" if x.get("note") else "")),
         ("ties", "Ties (held to a block)", lambda x: f"{x['id']}  {x.get('line')} at {x.get('at_m', 0):.2f} m to {x.get('to')}, " + (f"{x['length_m']:.2f} m long" if isinstance(x.get("length_m"), (int, float)) else "its length not known") + f", {'stiff' if x.get('holds') == 'stiff' else 'as a pin'}" + (f"; why: {x['why']}" if x.get("why") else "")),
+        ("containers", "Containers (soil at height)", lambda x: x["words"].replace(": ", "  ", 1)),
+        ("routes", "Routes (conduits)", lambda x: x["words"].replace(": ", "  ", 1)),
         ("places", "Places", lambda x: (f"{x['id']}  {x['size'][0]:g} by {x['size'][1]:g} m at ({x['at'][0]:g}, {x['at'][1]:g})" + (f", turned {x['turned']:g} deg" if x.get("turned") else "") + f", {x.get('headroom_m') or structure.PLACE_HEADROOM_M:g} m of headroom" + (f"; {x['note']}" if x.get("note") else "")) if "size" in x else f"{x['id']}  {x.get('word')}, its surface {x.get('level_m')} m up"),
         ("views", "Views", lambda v: f"{v['id']}  from ({', '.join(f'{c:g}' for c in v.get('location_m') or [])}) towards ({', '.join(f'{c:g}' for c in v.get('target_m') or [])}), " + (f"{v['lens_mm']:g} mm" if v.get("lens_mm") else f"ortho {v.get('ortho_scale_m')} m") + (f", year {v['year']}" if v.get("year") is not None else "") + (f"; {v['note']}" if v.get("note") else "")),
         ("sensors", "Sensors", lambda x: f"{x['id']}  reads {x.get('reads')}, on {x.get('on')}" + (f" at {x['at_m']:g} m" if isinstance(x.get("at_m"), (int, float)) else "") + (f", {x['point_m'][2]:.2f} m up" if x.get("point_m") else "") + (f"; {x['note']}" if x.get("note") else "")),
@@ -4440,7 +5179,7 @@ def _line_words(line: dict) -> list:
     return [first, f"    faces: {faces}{turns}"]
 
 
-MOVES = ("planted", "nudge", "string", "unstring", "unplant", "plant", "phase", "train", "bond", "untrain", "unbond", "unphase", "record", "draw", "remove", "join", "unjoin", "site", "stays", "sense", "unsense", "span", "restring", "reshape", "retrain", "place", "unplace", "block", "unblock", "want", "unwant", "unmodule", "foot", "bed", "unbed", "view", "unview", "module", "branch", "tie", "untie", "extend", "back")  # what changes the folder, from the command line or taken as an offer
+MOVES = ("planted", "nudge", "string", "unstring", "unplant", "plant", "phase", "train", "bond", "untrain", "unbond", "unphase", "record", "draw", "remove", "join", "unjoin", "site", "stays", "sense", "unsense", "span", "restring", "reshape", "retrain", "place", "unplace", "block", "unblock", "want", "unwant", "unmodule", "foot", "bed", "unbed", "view", "unview", "module", "branch", "tie", "untie", "extend", "container", "uncontainer", "route", "unroute", "back")  # what changes the folder, from the command line or taken as an offer
 
 
 def _move(args: list):
@@ -4531,6 +5270,28 @@ def _move(args: list):
         return tie(args[1], args[2], line_id, at_m, given["to"], at=given.get("at"), holds=given.get("holds") or "pin", why=given.get("why"))
     if len(args) == 3 and name == "untie":
         return untie(args[1], args[2])
+    if len(args) >= 4 and name == "container":
+        on_line = None if args[3].startswith("--") else args[3]
+        given = _options(args[4 if on_line else 3:], {"volume": "volume", "side": "side", "size": "size", "from": "from", "until": "until", "until-bond": "until_bond", "why": "why", "on-block": "on_block", "at": "at"})
+        try:
+            volume = float(given["volume"])
+        except (KeyError, ValueError):
+            raise TableError("container is given --volume=<litres>: how much soil it holds") from None
+        return container(args[1], args[2], on_line, volume, side=given.get("side"), size=given.get("size"), from_phase=given.get("from"), until=given.get("until"),
+                         until_bond=given.get("until_bond"), why=given.get("why"), on_block=given.get("on_block"), at=given.get("at"))
+    if len(args) == 3 and name == "uncontainer":
+        return uncontainer(args[1], args[2])
+    if len(args) >= 4 and name == "route":
+        given = _options(args[3:], {"what": "what", "along": "along", "serves": "serves", "from": "from", "diameter": "diameter"})
+        if "what" not in given or "along" not in given:
+            raise TableError("route is given --what=water|nutrient|sensor|power and --along=<line>:<from>-<to>[:channel|bore|clipped][@<face>],...")
+        try:
+            diameter = float(given["diameter"]) if "diameter" in given else None
+        except ValueError:
+            raise TableError(f"--diameter is millimetres, not {given['diameter']!r}") from None
+        return route(args[1], args[2], given["what"], given["along"], given.get("serves", ""), from_point=given.get("from"), diameter_mm=diameter)
+    if len(args) == 3 and name == "unroute":
+        return unroute(args[1], args[2])
     if len(args) >= 4 and name == "extend":
         take_with = "--with" in args[3:]
         given = _options([a for a in args[3:] if a != "--with"], {"start": "start", "end": "end"})
@@ -4541,12 +5302,12 @@ def _move(args: list):
                     most=_share_or_number(given["most"]) if "most" in given else None, note=given.get("note"),
                     as_share=any(str(given.get(k, "")).strip().endswith("%") for k in ("least", "most")))
     if len(args) >= 6 and name == "plant":
-        only = "--only" in args[6:]
-        args = [a for a in args if a != "--only"]
+        only, unknown_kind = "--only" in args[6:], "--unknown-kind" in args[6:]
+        args = [a for a in args if a not in ("--only", "--unknown-kind")]
         given = _options(args[6:], {"stock-diameter": "diameter_mm", "stock-length": "length_m", "stock-age": "age_years", "cut": "cut"})
         cut = given.pop("cut", None)
         stock = {key: _number_or_none(value) for key, value in given.items()} or None
-        return plant(args[1], args[2], args[3], args[4], args[5], stock=stock, cut=cut, only=only)
+        return plant(args[1], args[2], args[3], args[4], args[5], stock=stock, cut=cut, only=only, unknown_kind=unknown_kind)
     if len(args) == 5 and name == "phase":
         return phase(args[1], args[2], int(args[3]), args[4])
     if len(args) >= 5 and name == "train":
@@ -4698,7 +5459,7 @@ def did_words(entry: dict, everything: bool = False) -> str:
     if gone or gone_feet:
         said.append(f"took away {', '.join(gone) or 'feet'}" + (f", with {'its foot' if len(gone_feet) == 1 else 'their feet'} ({', '.join(gone_feet)})" if gone and gone_feet else f" ({', '.join(gone_feet)})" if gone_feet else ""))
     listed = len(said)  # the clauses thing by thing, so far
-    if entry.get("did") in ("module", "unmodule", "foot", "resection", "branch", "tie", "extend") and entry.get("words"):
+    if entry.get("did") in ("module", "unmodule", "foot", "resection", "branch", "tie", "extend", "container", "uncontainer", "route", "unroute") and entry.get("words"):
         said = [entry["words"]]
         told = {}
     if entry.get("faces"):
@@ -4766,8 +5527,9 @@ def wants_moved_words(before: dict | None, after: dict, folder=None) -> list:
     def wants(found):
         return {next(iter(n.get("about") or []), ""): n for n in found.get("notes") or [] if n.get("check") == WANTS_CHECK}
     was, now = wants(before), wants(after)
-    broke = [w for w, n in now.items() if n.get("says") == "no" and w in was and was[w].get("says") != "no"]
-    mended = [w for w, n in now.items() if n.get("says") != "no" and w in was and was[w].get("says") == "no"]
+    pending = {w for w, n in now.items() if _want_pending(n, after)}  # judged once a move, when the voice that feeds it has answered: until then not yet known, never flipped
+    broke = [w for w, n in now.items() if w not in pending and n.get("says") == "no" and w in was and was[w].get("says") != "no"]
+    mended = [w for w, n in now.items() if w not in pending and n.get("says") != "no" and w in was and was[w].get("says") == "no"]
     first = lambda n: re.split(r"(?<=[.])\s", " ".join(str(n.get("text", "")).split()), 1)[0]
     out = []
     lengths_was, lengths_now = before.get("_lengths") or {}, after.get("_lengths") or {}
@@ -4810,7 +5572,23 @@ def wants_moved_words(before: dict | None, after: dict, folder=None) -> list:
         k = len(mended)
         out.append(f"{k} want{'s' if k != 1 else ''} that said no hold{'s' if k == 1 else ''} now, or {'is' if k == 1 else 'are'} no longer ruled out: {', '.join(mended)}.")
         out += [f"  {first(now[w])}" for w in mended]
+    waiting = sorted(w for w in pending if w in was)
+    if waiting:
+        out.append(f"Not yet known, until the voice that feeds {'it' if len(waiting) == 1 else 'them'} has answered for this state: {', '.join(waiting)} (said by the next said or look).")
     return out
+
+
+def _want_pending(note: dict, found: dict) -> bool:
+    """Whether a want's note waits on a voice that has not answered for the state the notes are of: it says so, or the check that feeds it is one a voice not yet answered would give."""
+    if WANT_WAITING.search(str(note.get("text", ""))):
+        return True
+    source = _want_from(note)
+    if not source:
+        return False
+    for n in found.get("notes") or []:
+        if n.get("unanswered") and (source in (n.get("left_out_checks") or []) or source.split(".")[0] == str(n.get("voice", "")).split(".")[0]):
+            return True
+    return False
 
 
 def changes_in_words(before: dict | None, after: dict, folder=None) -> str:
@@ -4901,8 +5679,11 @@ def _said_after(name: str, folder, result, entries: list, before: dict | None, e
         facts = _with_want_facts(after, read(folder)) if before and before.get("_lengths") is not None else after
     except (StructureError, OSError, ValueError):
         facts = after
-    for line in wants_moved_words(before, facts, folder) + did:
+    for line in did + wants_moved_words(before, facts, folder):  # the move's own line leads
         print(line)
+    if before is not None:  # a standing no is not new: which changed its figures, and how
+        for line in staying_words(noes_set_against(before.get("notes"), after.get("notes"))[1]):
+            print(line)
     if name == "planted":
         print(C.in_words(read(folder), C.check(read(folder), folder)[2]))
     print(in_words(after, folder=folder) if everything else changes_in_words(before, after, folder))
@@ -4939,7 +5720,9 @@ def _filters(args: list) -> tuple[dict, list]:
             given["stops"] = True
         elif a == "--json":
             given["json"] = True
-        elif a.startswith(("--about=", "--check=", "--phase=")):
+        elif a == "--fresh":
+            given["fresh"] = True
+        elif a.startswith(("--about=", "--check=", "--phase=", "--only=", "--lines=")):
             key, value = a[2:].split("=", 1)
             if key in given:
                 raise TableError(f"--{key} is given once")
@@ -4979,9 +5762,14 @@ if __name__ == "__main__":
     args = [a for a in args if a != "--keep"]
     waits = [a[len("--wait="):] for a in args if a.startswith("--wait=")]
     args = [a for a in args if a != "--all" and not a.startswith("--wait=")]
+    crash_folder = Path(args[1]) if len(args) > 1 and (Path(args[1]) / structure.STRUCTURE_FILE).is_file() else None
+    try:
+        crash_before = N.state(crash_folder) if crash_folder is not None else None
+    except Exception:  # noqa: BLE001 - only to prove afterwards that nothing was written
+        crash_before = None
     try:
         try:
-            wait_s = 2.0 if not waits else None if waits[-1] == "all" else max(0.0, float(waits[-1]))  # how long the command line waits for the voices; all: for every one, as long as each takes
+            wait_s = (0.0 if args and args[0] in MOVES + ("take",) else 2.0) if not waits else None if waits[-1] == "all" else max(0.0, float(waits[-1]))  # a move's answer never waits for a voice: what one has not said is "not yet", and follows  # how long the command line waits for the voices; all: for every one, as long as each takes
         except ValueError:
             raise TableError("--wait= is a number of seconds, or all") from None
         if len(args) in (3, 4) and args[0] == "start" and args[3:] in ([], ["--again"]):
@@ -4993,8 +5781,13 @@ if __name__ == "__main__":
             year = given.get("phase")
             if year is not None and year not in structure.phase_years(read(args[1])):
                 raise TableError(f"{year!r} is not a phase of {read(args[1]).name}: its phases are {', '.join(structure.phase_years(read(args[1]))) or 'none'}")
+            if args[0] == "look" and given.get("only"):  # a named few checks, nothing else run and nothing written: their notes as JSON
+                only = [x for x in given["only"].split(",") if x]
+                told = look(args[1], wait_s=wait_s, timeout_s=_timeout_for(wait_s), only=only, lines=[x for x in given.get("lines", "").split(",") if x] or None, fresh=bool(given.get("fresh")))
+                print(json.dumps(told, indent=1))
+                sys.exit(0)
             if args[0] == "look":
-                found, first = look(args[1], wait_s=wait_s, timeout_s=_timeout_for(wait_s)), []
+                found, first = look(args[1], wait_s=wait_s, timeout_s=_timeout_for(wait_s), fresh=bool(given.get("fresh"))), []
             else:  # said never runs a check: it prints the notes as they are, and says where they are of an earlier state
                 found = N.read(args[1])
                 if found is None:
@@ -5046,3 +5839,19 @@ if __name__ == "__main__":
             sys.exit(__doc__[__doc__.index("    python -m") :])
     except (StructureError, TableError, R.RecordError, BookError, json.JSONDecodeError, KeyboardInterrupt) as error:
         sys.exit(str(error))
+    except Exception as error:  # noqa: BLE001 - no move ends in a traceback: it is said in one line, the folder proved as it was, the traceback kept beside it
+        import traceback
+
+        kept = None
+        if crash_folder is not None:
+            kept = crash_folder / "table-traceback.txt"
+            try:
+                kept.write_text(f"{_now()}  python -m bower.table {' '.join(sys.argv[1:])}\n\n{traceback.format_exc()}", encoding="utf-8")
+            except OSError:
+                kept = None
+        try:
+            after = N.state(crash_folder) if crash_folder is not None else None
+        except Exception:  # noqa: BLE001
+            after = None
+        untouched = "the folder is as it was (its state is the same before and after)" if crash_before is not None and after == crash_before else "the folder may have changed: python -m bower.table back takes the last change back" if crash_folder is not None else "no folder was named"
+        sys.exit(f"{args[0] if args else 'the table'} broke, which is a fault of the tool, not of the design ({type(error).__name__}: {error}); {untouched}" + (f"; what broke is written in {kept}" if kept else ""))

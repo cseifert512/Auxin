@@ -8,7 +8,7 @@ import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { COVER, LEAD, REACH, lengthAfter, speak as plantsSpeak } from './plants.mjs';
+import { COVER, LEAD, LEADERS, LEAF, OFF, POT, REACH, WATER, lengthAfter, limbsOf, speak as plantsSpeak } from './plants.mjs';
 import { PLACE, SITTING_M, speak as sunSpeak } from './sun.mjs';
 import { LIBRARY, heldTaxa, nearestTaxa, taxaLines, voiceLine } from './taxa.mjs';
 
@@ -108,7 +108,11 @@ test('cover and reach rest on one sum: the first phase whose fast end gets to th
   s.phases = Array.from({ length: 11 }, (_, y) => ({ id: `y${y}`, year: y }));
   const out = await plantsSpeak(folderOf(s));
   const cover = out.notes.find((x) => x.check === COVER).figures;
-  const reach = out.notes.find((x) => x.check === REACH).figures;
+  // Graham Thomas has no length of stem in the library: its reach is told in the one note for that missing figure,
+  // each plant's own answer kept whole under figures.notes
+  const told = out.notes.find((x) => x.check === REACH);
+  assert.equal(told.figures.missing, 'architecture.maxStemLengthM');
+  const reach = told.figures.notes.find((x) => x.check === REACH && x.about[0] === 'P').figures;
   const first = (end) => s.phases.find((p) => cover.by_phase[p.id][end] >= cover.route_m)?.year ?? null;
   assert.equal(first('fast_m'), reach.seasons.fast_end);
   assert.equal(first('slow_m'), reach.seasons.slow_end);
@@ -219,10 +223,16 @@ test('a route is one path: the note says where a plant leaves each cable, and th
   const c3 = out.notes.find((n) => n.check === COVER && n.about[0] === 'c3');
   assert.equal(c3.figures.on_no_route_m, 2);
   assert.equal(c3.figures.on_routes_m, 1);
-  assert.ok(c3.moves.some((mv) => mv.words === 'Another plant on c3 alone would cover it.'));
+  // each offer is one the voice has tried on the route it would make: P's route ended on c3 climbs it to its far end
+  const end = c3.moves.find((mv) => /^End P's route on c3/.test(mv.words));
+  assert.match(end.command, /^python -m bower\.table plant .* P lonicera-periclymenum-graham-thomas E c3$/);
+  assert.match(end.words, /c4 would then be on no plant's route/);
+  const extra = c3.moves.find((mv) => /^Another plant would cover it/.test(mv.words));
+  assert.match(extra.command, / n1 lonicera-periclymenum-graham-thomas E c3$/);
+  assert.match(extra.words, /no length of stem for it/, 'Graham Thomas has none: not called longer than its stems');
   assert.ok(!out.notes.some((n) => n.check === COVER && n.about[0] === 'c4'), 'a cable climbed whole has no such note');
   const reach = out.notes.find((n) => n.check === REACH);
-  assert.match(reach.text, /leaving it where c4 comes nearest/);
+  assert.ok(reach.more.some((x) => /leaving it where c4 comes nearest/.test(x)), 'its own answer kept whole in the missing figure note');
 });
 
 test('lead: free stem from the bed past the library\'s unsupported reach is no, with the bed moved as a move; within it fine; no figure unknown', async () => {
@@ -236,15 +246,21 @@ test('lead: free stem from the bed past the library\'s unsupported reach is no, 
   const no = out.notes.find((n) => n.check === LEAD && n.about[0] === 'P');
   assert.equal(no.says, 'no');
   assert.ok(no.figures.free_m > reach);
-  assert.match(no.text, new RegExp(`the library gives ${reach} m .* as the farthest a shoot of it stands out unsupported`));
+  assert.match(no.text, new RegExp(`${reach} m \(.*\) is the farthest a shoot of it stands out unsupported: it needs a cane or a starter line`));
   const bed = no.moves.find((mv) => mv.do === 'bed');
   assert.ok(Math.hypot(bed.at[0] - 0, bed.at[1] - 0, 0.5) <= reach + 1e-9, 'the bed moved within reach of where it starts');
   assert.match(bed.command, /^python -m bower\.table bed .* E --at=/);
   assert.ok(no.moves.some((mv) => /A cane or a starter line/.test(mv.words)));
   const q = out.notes.find((n) => n.check === LEAD && n.about[0] === 'Q');
-  assert.equal(q.says, 'unknown');
-  assert.match(q.text, /mechanics\.searcherReachM/);
-  assert.deepEqual(out.checks.find((c) => c.id === LEAD).plants, { fine: 0, costs: 0, no: 1, unknown: 1 });
+  // no figure of its own: the library's generic one for a woody climber not measured, said as a guess, not this plant's
+  assert.equal(q.figures.reach_from, 'generic');
+  assert.match(q.text, /the library's generic figure for a woody climber not measured, not this plant's/);
+  assert.equal(q.says, q.figures.free_m > q.figures.reach_m ? 'no' : 'fine');
+  if (q.says === 'no') {
+    assert.equal(q.waits_on, 'designer');
+    assert.equal(q.short, 'needs a cane or starter line to its first support');
+    assert.ok(q.moves.some((mv) => mv.do === 'cane' && /the table has no cane move yet/.test(mv.words) && !mv.command));
+  }
 });
 
 test('thickness by phase: each trained stem\'s foot at every phase in the thickness note, with its standing or the library figure missing', async () => {
@@ -335,4 +351,541 @@ test('hides in the plants\' voice: from a grown run of this very state, the run 
   assert.equal(stale.says, 'unknown');
   assert.match(stale.text, /^The folder has changed since it was last grown, so that run's figures are stale/);
   assert.equal(stale.figures.hidden_with_leaves_by_year, undefined);
+});
+
+// --- containers: plants added at height ------------------------------------------------------
+
+const potted = (container = {}) => ({
+  phases: [{ id: 'y0', name: 'Year 0', year: 0 }, { id: 'y1', name: 'Year 1', year: 1 }, { id: 'y5', name: 'Year 5', year: 5 }],
+  beds: [{ id: 'E', at_m: [0, 0, 0] }],
+  cables: [{ id: 'c1', diameter_mm: 4, surface: 'smooth', points_m: [[0, 0, 0], [0, 0, 1], [0, 0, 2], [0, 0, 3]] }],
+  containers: [{ id: 'K', on: { line: 'L', at_m: 2, side: 'width+' }, volume_l: 60, from: 'y0', until: 'y5', ...container }],
+  plants: [
+    { id: 'G', taxon: 'lonicera-henryi', bed: 'E', climbs: ['c1'] },
+    { id: 'H', taxon: 'lonicera-henryi', bed: 'K', climbs: ['c1'] },
+  ],
+});
+const lineL = [{ id: 'L', width_m: 0.1, depth_m: 0.1, points_m: [[0, 0.1, 0], [0, 0.1, 3]] }];
+
+test('containers: a point along a line, the stretches a stem covers, and two plants on one stretch counted once', async () => {
+  const { pointAlong, coveredOn, unionLength, offOf, lifeOf } = await import('./containers.mjs');
+  assert.deepEqual(pointAlong([[0, 0, 0], [0, 0, 3]], 2), [0, 0, 2]);
+  assert.equal(pointAlong([[0, 0, 0], [0, 0, 3]], 4), null, 'past the end is no place');
+  const route = [{ on: null, from_m: 0, to_m: 0.1 }, { on: 'c1', from_m: 2, to_m: 3 }];
+  assert.deepEqual(coveredOn(route, 0.6), [{ on: 'c1', a: 2, b: 2.5 }]);
+  assert.equal(unionLength([{ a: 0, b: 2.2 }, { a: 2, b: 3 }]), 3, 'the 0.2 both cover counted once');
+  const phases = potted().phases;
+  const s = { ...potted({ until_bond: 'B' }), bonds: [{ id: 'B', joins: [{ living: 'LH' }, { living: 'LG' }], plan: [{ state: 'tested', by: 'y1' }] }], living_members: [{ id: 'LH', plant: 'H' }, { id: 'LG', plant: 'G' }] };
+  assert.deepEqual(offOf(s.containers[0], s, phases), { year: 1, phase: 'y1', by: 'until_bond', bond: 'B', problem: null }, 'off when its bond is tested');
+  const beds = new Map([['E', s.beds[0]], ['K', { id: 'K', container: s.containers[0] }]]);
+  assert.deepEqual(lifeOf(s.plants[1], beds, s, phases).bonds, ['B'], 'joined to a plant rooted in the ground');
+  assert.deepEqual(lifeOf(s.plants[1], beds, { ...s, bonds: [] }, phases).bonds, []);
+});
+
+test('a plant in a container starts its route there; cover shows each plant on a shared cable and the sum once; water, size and coming off are said', needs, async () => {
+  const f = folderOf(potted(), lineL);
+  const out = await plantsSpeak(f);
+  const coverH = out.notes.find((n) => n.check === COVER && n.about[0] === 'H');
+  assert.equal(coverH.figures.container, 'K');
+  assert.equal(coverH.figures.route.find((x) => x.on === 'c1').from_m, 2, 'it meets the cable where it comes nearest, partway up');
+  assert.ok(coverH.figures.route[0].to_m < 0.2, 'a short free stem from the container');
+  assert.equal(coverH.figures.by_phase.y5.gone, true, 'off at y5 with nothing to live through');
+  const lead = out.notes.find((n) => n.check === LEAD && n.about.includes('H'));
+  assert.equal(lead.says, 'fine');
+  const shared = out.notes.find((n) => n.check === COVER && n.about[0] === 'c1');
+  assert.ok(shared, 'a cover measure for the cable both climb');
+  assert.equal(shared.waits_on, 'growth');
+  const y1 = shared.figures.by_phase.y1;
+  assert.ok(y1.fast_m <= 3 + 1e-9, 'never more than the cable');
+  assert.ok(y1.fast_m <= y1.fast_sum_m + 1e-9 && y1.fast_m >= Math.max(y1.by_plant.G.fast_m, y1.by_plant.H.fast_m) - 1e-9, 'together: at least each one, at most their sum');
+  assert.ok(y1.by_plant.H.fast_span_m[0] >= 2 - 1e-9, 'the plant from the container covers the top');
+  const water = out.notes.find((n) => n.check === WATER && n.about[0] === 'K');
+  assert.equal(water.says, 'no');
+  assert.equal(water.waits_on, 'designer');
+  assert.equal(water.short, 'a container nothing waters');
+  assert.ok(water.moves.every((mv) => !mv.command), 'the move in words only');
+  const beds = out.notes.filter((n) => n.check === WATER && n.about.includes('E'));
+  assert.equal(beds.length, 1);
+  assert.equal(beds[0].says, 'unknown');
+  assert.equal(beds[0].waits_on, 'site');
+  const pot = out.notes.find((n) => n.check === POT);
+  assert.equal(pot.says, 'unknown');
+  assert.equal(pot.waits_on, 'library');
+  assert.match(pot.text, /60 litres, from Year 0 until Year 5, 5 growing seasons/);
+  assert.equal(pot.figures.missing.length, 2);
+  const off = out.notes.find((n) => n.check === OFF);
+  assert.equal(off.says, 'no');
+  assert.equal(off.text.split(':')[0], 'K comes off at Year 5 and nothing joins its plant H to one that stays');
+  const watered = await plantsSpeak(folderOf({ ...potted(), routes: [{ id: 'R1', what: 'water', serves: ['K'] }] }, lineL));
+  assert.equal(watered.notes.find((n) => n.check === WATER && n.about[0] === 'K').says, 'fine');
+  for (const n of [...out.notes, ...watered.notes]) if (['no', 'costs', 'unknown'].includes(n.says)) assert.ok(n.waits_on && n.short, `${n.check} carries waits_on and short`);
+});
+
+test('a container is watered exactly when a water route serves it: a name on the container, a route serving another, or a route not of water does not', needs, async () => {
+  const saysFor = async (s) => (await plantsSpeak(folderOf(s, lineL))).notes.find((n) => n.check === WATER && n.about[0] === 'K').says;
+  assert.equal(await saysFor({ ...potted({ watered_by: 'R1' }), routes: [{ id: 'R1', what: 'water', serves: [] }] }), 'no', 'a name on the container is not read');
+  assert.equal(await saysFor({ ...potted(), routes: [{ id: 'R1', what: 'water', serves: ['E'] }] }), 'no', 'a route serving another');
+  assert.equal(await saysFor({ ...potted(), routes: [{ id: 'R1', what: 'power', serves: ['K'] }] }), 'no', 'a route not of water');
+  assert.equal(await saysFor({ ...potted(), routes: [{ id: 'R1', what: 'water', serves: ['K'] }] }), 'fine');
+});
+
+test('a container on a side stands off the line by half its section and half its own depth on that face; with no side it is on the centre line, and says so', async () => {
+  const { containerBeds } = await import('./containers.mjs');
+  const things = new Map([['L', { points: lineL[0].points_m }]]);
+  const turned = { members: [{ ...lineL[0], width_m: 0.2, depth_m: 0.1, depth_axes: [[0, 1, 0], [0, 1, 0]] }] };
+  // tangent up (z), depth axis north (y): width = depth x tangent = east (x)
+  const sided = containerBeds(potted({ size_mm: [400, 300, 300] }), things, turned)[0];
+  assert.deepEqual(sided.at_m, [0.25, 0.1, 2], 'half of 0.2 m and half of 0.3 m, east');
+  assert.equal(sided.off_m, 0.25);
+  assert.match(sided.placed, /^on L's width\+ face, 2 m along: 0\.25 m out from its centre line/);
+  const deep = containerBeds(potted({ on: { line: 'L', at_m: 2, side: 'depth-' }, size_mm: [400, 300, 300] }), things, turned)[0];
+  assert.deepEqual(deep.at_m, [0, -0.1, 2], 'half of 0.1 m and half of 0.3 m, south of 0.1');
+  const unsized = containerBeds(potted(), things, turned)[0];
+  assert.equal(unsized.off_m, 0.1, 'no size: half the section only');
+  assert.match(unsized.placed, /depth of the container is not given/);
+  const centre = containerBeds(potted({ on: { line: 'L', at_m: 2 } }), things, turned)[0];
+  assert.deepEqual(centre.at_m, [0, 0.1, 2]);
+  assert.match(centre.placed, /centre line, 2 m along \(no side is given\)/);
+  const unturned = containerBeds(potted(), things, { members: lineL })[0];
+  assert.deepEqual(unturned.at_m, [0, 0.1, 2]);
+  assert.match(unturned.placed, /gives no turn of its faces/);
+});
+
+// --- a route that forks; one note a missing figure; a route within the stems' band -------------
+
+const steps = (a, b, n = 8) => Array.from({ length: n + 1 }, (_, i) => a.map((v, k) => Math.round((v + ((b[k] - v) * i) / n) * 1e4) / 1e4));
+const forking = (climbs = ['T', 'A', 'B']) => ({
+  phases: [{ id: 'y1', name: 'Year 1', year: 1 }, { id: 'y3', name: 'Year 3', year: 3 }, { id: 'y5', name: 'Year 5', year: 5 }],
+  beds: [{ id: 'E', at_m: [0, -0.1, 0] }],
+  cables: [
+    { id: 'T', diameter_mm: 6, surface: 'smooth', points_m: steps([0, 0, 0], [0, 0, 4]) },
+    { id: 'A', diameter_mm: 6, surface: 'smooth', points_m: steps([0, 0, 2], [1.2, 0, 3.6]) },
+    { id: 'B', diameter_mm: 6, surface: 'smooth', points_m: steps([0, 0, 2.5], [-1.2, 0, 4.1]) },
+  ],
+  plants: [{ id: 'P', taxon: 'lonicera-henryi', bed: 'E', climbs }],
+});
+
+test('limbsOf: a list end to end is one limb, as before; two cables leaving the one before split it', () => {
+  const s = forking();
+  const given = s.cables.map((c) => ({ id: c.id, s: { points: c.points_m } }));
+  assert.deepEqual(limbsOf(given).limbs.map((l) => l.map((g) => g.id)), [['T', 'A'], ['T', 'B']]);
+  assert.deepEqual(limbsOf(given).parents, [null, 'T', 'T']);
+  const chain = climbing().cables.map((c) => ({ id: c.id, s: { points: c.points_m } }));
+  assert.deepEqual(limbsOf(chain).limbs.map((l) => l.map((g) => g.id)), [['c1', 'c2']]);
+});
+
+test('a forking route: reach and cover along every limb, the season each limb\'s end is reached, and how many leaders it keeps', needs, async () => {
+  const out = await plantsSpeak(folderOf(forking()));
+  const reach = out.notes.filter((n) => n.check === REACH && n.about[0] === 'P');
+  const cover = out.notes.filter((n) => n.check === COVER && n.about[0] === 'P');
+  assert.equal(reach.length, 2);
+  assert.equal(cover.length, 2);
+  assert.deepEqual(cover.map((n) => n.figures.limb_climbs), [['T', 'A'], ['T', 'B']]);
+  for (const n of cover) {
+    assert.match(n.text, /^Limb [12] of 2 \(T, then [AB]\): /);
+    assert.equal(n.figures.route.filter((x) => x.on === null).length, 1, 'no air between the branches: each limb leaves the trunk where its branch does');
+    assert.ok(Number.isInteger(n.figures.end_reached.fast_season));
+  }
+  assert.ok(cover[1].figures.end_reached.fast_season >= cover[0].figures.end_reached.fast_season, 'the longer limb no sooner');
+  assert.equal(out.notes.filter((n) => n.check === LEAD).length, 1, 'one lead: the limbs share the trunk');
+  const leaders = out.notes.find((n) => n.check === LEADERS);
+  assert.equal(leaders.figures.leaders, 2);
+  assert.deepEqual(leaders.figures.forks_at, ['T']);
+  const starts = json(join(LIBRARY, 'species', 'lonicera-henryi', 'model.json')).params['architecture.trunkStemStartYears'].value;
+  assert.equal(leaders.figures.stems_most, starts.length);
+  assert.equal(leaders.says, starts.length >= 2 ? 'fine' : 'unknown');
+  assert.deepEqual(out.checks.find((c) => c.id === REACH).plants, { fine: 1, costs: 0, no: 0, unknown: 0 }, 'one plant, counted once');
+  const chain = await plantsSpeak(folderOf(forking(['T', 'A'])));
+  assert.ok(!chain.notes.some((n) => n.check === LEADERS), 'a chain keeps one leader: nothing to say');
+  assert.ok(!chain.notes.some((n) => /^Limb /.test(n.text)));
+});
+
+test('a figure the library is missing is one note, about every plant it is missing for, naming each kind; their own answers kept', needs, async () => {
+  const s = forking(['T']);
+  s.plants = [{ id: 'G1', taxon: 'lonicera-periclymenum-graham-thomas', bed: 'E', climbs: ['A'] }, { id: 'G2', taxon: 'lonicera-periclymenum-graham-thomas', bed: 'E', climbs: ['B'] }, { id: 'H', taxon: 'hedera-helix', bed: 'E', climbs: ['T'] }];
+  const out = await plantsSpeak(folderOf(s));
+  const missing = out.notes.filter((n) => n.figures?.missing === 'architecture.maxStemLengthM');
+  assert.equal(missing.length, 1);
+  const [n] = missing;
+  assert.equal(n.waits_on, 'library');
+  assert.equal(n.short, 'no figure for how long its stems get');
+  for (const id of ['G1', 'G2', 'H']) assert.ok(n.about.includes(id));
+  assert.deepEqual(n.figures.taxa.sort(), ['hedera-helix', 'lonicera-periclymenum-graham-thomas']);
+  assert.match(n.text, /^The plant library holds no length of stem \(architecture\.maxStemLengthM\) for /);
+  assert.equal(n.figures.notes.length, 3, 'each plant\'s own answer, whole');
+  assert.deepEqual(out.checks.find((c) => c.id === REACH).plants.unknown, 3, 'still counted a plant each');
+});
+
+test('a route between the shortest and longest stems the library gives is the designer\'s, not a missing figure', needs, async () => {
+  const stem = json(join(LIBRARY, 'species', 'lonicera-henryi', 'model.json')).params['architecture.maxStemLengthM'].value;
+  const s = forking(['T']);
+  const top = (stem[0] + stem[1]) / 2;
+  s.cables[0].points_m = steps([0, 0, 0], [0, 0, top]);
+  const n = (await plantsSpeak(folderOf(s))).notes.find((x) => x.check === REACH);
+  assert.equal(n.says, 'unknown');
+  assert.equal(n.waits_on, 'designer');
+  assert.equal(n.short, "a route within its stems' length band");
+});
+
+// --- how broad the cover is, and the leaf it makes ---------------------------------------------
+
+const modelOf = (id) => json(join(LIBRARY, 'species', id, 'model.json')).params;
+
+test('cover has its breadth by phase and pace, from the library\'s side shoots and leaves, thinner toward the tip, its figures named', needs, async () => {
+  const p = modelOf('lonicera-henryi');
+  const out = await plantsSpeak(folderOf(forking(['T'])));
+  const n = out.notes.find((x) => x.check === COVER && x.about[0] === 'P');
+  const leaf = p['organs.leafLengthM'].value;
+  const ss = p['sideShoots.lengthM'].value;
+  const age = p['sideShoots.bearingWoodAgeYears'].value;
+  const ssLeaf = (p['organs.sideShootLeafLengthM'] ?? p['organs.leafLengthM']).value;
+  const angle = p['sideShoots.branchAngleDeg']?.value;
+  const sin = (d) => Math.sin((d * Math.PI) / 180);
+  const base = [ss[0] * (angle ? sin(angle[0]) : 1) + ssLeaf[0], ss[1] * (angle ? sin(angle[1]) : 1) + ssLeaf[1]];
+  assert.equal(n.figures.breadth.same_all_along, false);
+  assert.equal(n.figures.breadth.bearing_wood_age_years, age);
+  assert.ok(n.figures.breadth.rests_on.includes('lonicera-henryi.model.sideShoots.lengthM'));
+  for (const ph of ['y3', 'y5']) {
+    const b = n.figures.by_phase[ph];
+    assert.deepEqual(b.breadth_m.slow, { base: Math.round(base[0] * 1000) / 1000, tip: leaf[0] });
+    assert.deepEqual(b.breadth_m.fast, { base: Math.round(base[1] * 1000) / 1000, tip: leaf[1] });
+    assert.deepEqual(b.depth_m, b.breadth_m, 'out from it taken as to the side, and said');
+    assert.ok(b.bearing_m.fast <= b.fast_m && b.bearing_m.slow <= b.slow_m, 'wood that bears side shoots is the older part of what is grown');
+  }
+  assert.match(n.text, /thinner toward the tip/);
+  assert.ok(n.rests_on.some((r) => r.id === 'lonicera-henryi.model.sideShoots.lengthM' && r.their_status === p['sideShoots.lengthM'].status), 'its status carried through');
+});
+
+test('where the library holds no side shoot length, the leaves alone give the breadth, the same all along, and the missing figure is one note a kind', needs, async () => {
+  const p = modelOf('clematis-armandi');
+  assert.ok(!Array.isArray(p['sideShoots.lengthM']?.value), 'the test needs a kind with no side shoot length');
+  const s = forking(['T']);
+  s.plants = [{ id: 'K1', taxon: 'clematis-armandi', bed: 'E', climbs: ['T'] }, { id: 'K2', taxon: 'clematis-armandi', bed: 'E', climbs: ['T', 'B'] }];
+  const out = await plantsSpeak(folderOf(s));
+  const n = out.notes.find((x) => x.check === COVER && x.about[0] === 'K1' && x.measure);
+  assert.equal(n.figures.breadth.same_all_along, true);
+  assert.deepEqual(n.figures.by_phase.y5.breadth_m.fast, { base: p['organs.leafLengthM'].value[1], tip: p['organs.leafLengthM'].value[1] });
+  const missing = out.notes.filter((x) => x.figures?.missing === 'sideShoots.lengthM');
+  assert.equal(missing.length, 1);
+  assert.deepEqual(missing[0].figures.taxa, ['clematis-armandi']);
+  assert.equal(missing[0].waits_on, 'library');
+  assert.ok(missing[0].about.includes('K1') && missing[0].about.includes('K2'));
+});
+
+test('the leaf the cover makes facing out, one measure by year, a stretch two plants share counted once', needs, async () => {
+  const one = await plantsSpeak(folderOf(forking(['T'])));
+  const a = one.notes.find((x) => x.check === LEAF);
+  assert.equal(a.measure, true);
+  assert.equal(a.waits_on, 'growth');
+  for (const ph of ['y1', 'y3', 'y5']) assert.ok(a.figures.by_phase[ph].slow_m2 <= a.figures.by_phase[ph].fast_m2);
+  assert.ok(a.figures.by_phase.y5.fast_m2 >= a.figures.by_phase.y1.fast_m2);
+  const n = one.notes.find((x) => x.check === COVER && x.about[0] === 'P');
+  const most = 2 * n.figures.by_phase.y5.breadth_m.fast.base * n.figures.by_phase.y5.fast_m;
+  assert.ok(a.figures.by_phase.y5.fast_m2 <= most + 0.05, 'never more than the broadest strip as long as the cover');
+  const s = forking(['T']);
+  s.plants.push({ id: 'Q', taxon: 'lonicera-henryi', bed: 'E', climbs: ['T'] });
+  const two = (await plantsSpeak(folderOf(s))).notes.find((x) => x.check === LEAF);
+  assert.deepEqual(two.figures.by_phase, a.figures.by_phase, 'a second plant on the same stretch adds no leaf');
+});
+
+// --- what a design gives back ------------------------------------------------------------------
+
+test('account geometry: the timber\'s volume, a block\'s faces, and the share of a face behind a band before it', async () => {
+  const { timberVolume, facesOf, wallShares } = await import('./account.mjs');
+  assert.deepEqual(timberVolume({ members: [{ id: 'a', length_m: 2, width_m: 0.1, depth_m: 0.2 }, { id: 'b', points_m: [[0, 0, 0], [0, 0, 1]] }] }), { volume_m3: 0.04, members: 2, unsized: ['b'] });
+  const faces = facesOf({ blocks: [{ id: 'H', at: [2, 2], size: [4, 4], turned: 0, height_m: 3 }] });
+  const south = faces.find((f) => f.face === 'south');
+  assert.deepEqual(south.origin, [0, 0]);
+  assert.deepEqual(south.out, [0, -1]);
+  const supports = new Map([['c', [[2, -0.5, 0], [2, -0.5, 3]]]]);
+  const route = [{ on: 'c', from_m: 0, to_m: 3 }];
+  const by_phase = { y1: { slow_m: 3, fast_m: 3, bearing_m: { slow: 0, fast: 0 }, breadth_m: { slow: { base: 0.5, tip: 0.5 }, fast: { base: 0.5, tip: 0.5 } } } };
+  const [w] = wallShares([south], [{ plant: 'P', route, by_phase }], supports, [{ id: 'y1' }]);
+  assert.equal(w.face, 'south');
+  assert.ok(Math.abs(w.by_phase.y1.fast - 0.25) < 0.04, `a band 1 m broad up the whole of a 4 m face is a quarter of it: ${w.by_phase.y1.fast}`);
+  assert.equal(wallShares([faces.find((f) => f.face === 'north')], [{ plant: 'P', route, by_phase }], supports, [{ id: 'y1' }]).length, 0, 'not before the north face');
+});
+
+const facade = () => ({
+  site: { latitude_deg: 51.5, north_deg: 0, ground: { type: 'flat', level_m: 0 } },
+  phases: [{ id: 'y1', name: 'Year 1', year: 1 }, { id: 'y5', name: 'Year 5', year: 5 }],
+  blocks: [{ id: 'house', at: [3, 4.5], size: [6, 9], turned: 0, height_m: 6 }],
+  places: [{ id: 'walk', at: [3, -2], size: [6, 2], turned: 0, headroom_m: 2.5 }],
+  beds: [{ id: 'E', at_m: [3, -0.8, 0] }],
+  cables: [{ id: 'c', diameter_mm: 6, surface: 'smooth', points_m: steps([3, -0.6, 0.1], [3, -0.6, 5]) }],
+  plants: [{ id: 'P', taxon: 'lonicera-henryi', bed: 'E', climbs: ['c'] }],
+});
+const lines6 = [{ id: 'R', width_m: 0.1, depth_m: 0.2, length_m: 5, points_m: [[2, -0.6, 0], [2, -0.6, 5]] }];
+
+test('gives: an account a client can read, each line a measure with what it rests on, nothing claimed past the figures', needs, async () => {
+  const { speak: givesSpeak } = await import('./gives.mjs');
+  const out = await givesSpeak(folderOf(facade(), lines6));
+  const by = (c) => out.notes.filter((n) => n.check === c);
+  const leaf = by('gives.leaf')[0];
+  assert.equal(leaf.measure, true);
+  assert.ok(leaf.figures.by_phase.y5.fast_m2 >= leaf.figures.by_phase.y1.fast_m2);
+  const shade = by('gives.shade');
+  assert.ok(shade.some((n) => n.measure && n.figures.place === 'walk' && n.figures.area_m2 === null), 'the hours at the place; the area not claimed');
+  assert.ok(shade.some((n) => n.says === 'unknown' && n.waits_on === 'library' && /organs.leafAreaIndex/.test(n.text)), 'what the cover adds: unknown, the figure named');
+  const wall = by('gives.wall')[0];
+  assert.equal(wall.figures.face, 'south');
+  assert.ok(wall.figures.by_phase.y5.slow <= wall.figures.by_phase.y5.fast);
+  assert.match(wall.text, /not leaves/);
+  const timber = by('gives.carbon').find((n) => n.about.includes('timber'));
+  assert.equal(timber.says, 'fine');
+  assert.equal(timber.measure, true);
+  assert.equal(timber.figures.volume_m3, 0.1);
+  assert.equal(timber.figures.mass_kg, Math.round(0.1 * timber.figures.density_kg_m3));
+  assert.deepEqual(timber.figures.carbon_kg, { at_most: Math.round(timber.figures.mass_kg * timber.figures.carbon_share), at_least: null }, 'a ceiling: the moisture that would set the floor is not held');
+  const share = timber.rests_on.find((r) => r.id === 'wood.carbon_share_of_dry_mass');
+  assert.equal(share.status, 'published');
+  assert.match(share.source, /IPCC/);
+  assert.doesNotMatch(share.source, /https?:/, 'the source named in words');
+  assert.match(timber.text, /moisture|how wet/i);
+  assert.match(timber.text, /\(a guess\)/);
+  assert.match(timber.text, /stored, not saved/);
+  assert.equal(by('gives.water').length, 1);
+  assert.equal(by('gives.water')[0].waits_on, 'library');
+  assert.equal(by('gives.wildlife').length, 1);
+  const account = by('gives.account')[0];
+  assert.equal(account.measure, true);
+  assert.ok(account.text.split(/\s+/).length <= 120);
+  assert.doesNotMatch(account.text, /good|great|rich|lush|green(?!house)|generous|excellent|significant|healthy/i, 'no adjectives of praise');
+  for (const n of out.notes) if (['no', 'costs', 'unknown'].includes(n.says)) assert.ok(n.short && n.waits_on, `${n.check} carries short and waits_on`);
+});
+
+// --- figures the library's session expects, read the day they land -------------------------------
+
+/** A copy of the plant library's code and of lonicera-henryi, with figures under the names the library's session expects. */
+async function libraryWith({ params = {}, taxon = {}, observations = [] } = {}) {
+  const { cpSync } = await import('node:fs');
+  const dir = mkdtempSync(join(tmpdir(), 'table-library-'));
+  cpSync(core, join(dir, 'packages', 'core', 'src'), { recursive: true });
+  const sp = join(dir, 'species', 'lonicera-henryi');
+  cpSync(join(LIBRARY, 'species', 'lonicera-henryi'), sp, { recursive: true });
+  const model = JSON.parse(readFileSync(join(sp, 'model.json'), 'utf8'));
+  writeFileSync(join(sp, 'model.json'), JSON.stringify({ ...model, params: { ...model.params, ...params } }));
+  const t = JSON.parse(readFileSync(join(sp, 'taxon.json'), 'utf8'));
+  writeFileSync(join(sp, 'taxon.json'), JSON.stringify({ ...t, ...taxon }));
+  if (observations.length) writeFileSync(join(sp, 'observations.json'), JSON.stringify({ schemaVersion: 1, taxonId: 'lonicera-henryi', observations }));
+  const { openLibrary } = await import('./plants.mjs');
+  return openLibrary(dir);
+}
+const sourced = (value, status = 'measured') => ({ value, status, source: 'a figure made in this test' });
+
+test('a figure under the name the library\'s session expects is read, with its status; without it the voice names that name', needs, async () => {
+  const { EXPECTS } = await import('./account.mjs');
+  const { speak: givesSpeak } = await import('./gives.mjs');
+  const { state } = await import('./plants.mjs');
+  const bare = await givesSpeak(folderOf(facade(), lines6), { library: await libraryWith() });
+  const want = (out, check) => out.notes.filter((n) => n.check === check && n.says === 'unknown').map((n) => JSON.stringify(n.figures?.missing ?? '') + n.text).join(' ');
+  assert.match(want(bare, 'gives.shade'), /organs\.leafAreaIndex/);
+  assert.match(want(bare, 'gives.water'), /water\.seasonTranspirationL/);
+  assert.match(want(bare, 'gives.carbon'), /wood\.basicDensityKgM3/);
+  assert.match(want(bare, 'gives.wildlife'), /wildlife in taxon\.json/);
+  assert.deepEqual(Object.values(EXPECTS).sort(), ['organs.leafAreaIndex', 'roots.soilVolumeL', 'water.seasonTranspirationL', 'wildlife', 'wood.basicDensityKgM3']);
+
+  const lib = await libraryWith({
+    params: { 'organs.leafAreaIndex': sourced([2, 4], 'provisional_design_assumption'), 'water.seasonTranspirationL': sourced([100, 200]), 'wood.basicDensityKgM3': sourced(500, 'peer_reviewed') },
+    taxon: { wildlife: sourced('a figure made in this test', 'published_plant_profile') },
+  });
+  const f = folderOf(facade(), lines6);
+  const file = join(f, 'bonds.json');
+  writeFileSync(file, JSON.stringify({ schema: 'drawings-in-code.bonds/1', of: state(f), members: [], feet: { from: 'a run made in this test', plants: { P: [{ phase: 'y1', year: 1, low: 4, as_modelled: 5, high: 6 }, { phase: 'y5', year: 5, low: 10, as_modelled: 12, high: 14 }] } } }));
+  const out = await givesSpeak(f, { library: lib, grown: file });
+  const one = (check, pred = () => true) => out.notes.find((n) => n.check === check && pred(n));
+  const shade = one('gives.shade', (n) => n.figures?.leaf_area_index);
+  assert.equal(shade.says, 'fine');
+  assert.deepEqual(shade.figures.leaf_area_index, { 'lonicera-henryi': [2, 4] });
+  assert.equal(shade.rests_on[0].status, 'guess', 'a provisional figure is said to be a guess');
+  const water = one('gives.water');
+  assert.equal(water.says, 'fine');
+  assert.deepEqual([water.figures.litres_low, water.figures.litres_high], [100, 200], 'one plant of the kind');
+  assert.equal(water.rests_on[0].their_status, 'measured');
+  const carbon = one('gives.carbon', (n) => n.about.includes('P') && n.figures?.by_phase);
+  assert.equal(carbon.says, 'fine');
+  assert.equal(carbon.figures.thickness_from, 'grown run');
+  assert.match(carbon.more[0], /from the grown run \(a run made in this test/);
+  const cover = (await plantsSpeak(f, lib)).notes.find((n) => n.check === COVER && n.about[0] === 'P').figures.by_phase.y5;
+  const rod = (d, L) => 500 * (Math.PI / 4) * (d / 1000) ** 2 * L * 0.5;
+  assert.equal(carbon.figures.by_phase.y5.carbon_low_kg, Math.round(rod(10, cover.slow_m) * 10) / 10);
+  assert.equal(carbon.figures.by_phase.y5.carbon_high_kg, Math.round(rod(14, cover.fast_m) * 10) / 10);
+  assert.equal(one('gives.wildlife').says, 'fine');
+  assert.equal(one('gives.wildlife').rests_on[0].their_status, 'published_plant_profile');
+
+  writeFileSync(file, JSON.stringify({ schema: 'drawings-in-code.bonds/1', of: 'an earlier state', members: [], feet: { from: 'x', plants: { P: [] } } }));
+  const stale = (await givesSpeak(f, { library: lib, grown: file })).notes.find((n) => n.check === 'gives.carbon' && n.about.includes('P') && n.waits_on === 'library');
+  assert.equal(stale.says, 'unknown', 'a run of another state gives no thickness');
+  assert.match(stale.text, /grown run of this state/);
+  assert.doesNotMatch(stale.text, /basicDensityKgM3/, 'the density is held, so not asked for');
+});
+
+test('a container judged on the soil a plant needs at its age, where the library holds that series (roots.soilVolumeL)', needs, async () => {
+  const lib = await libraryWith({ params: { 'water.seasonTranspirationL': sourced(150) }, observations: [{ id: 'test.soil', quantity: 'roots.soilVolumeL', value: [10, 20], unit: 'L', age: { years: [1, 5] }, subject: { name: 'Lonicera henryi', relation: 'this_taxon' }, status: 'measured', source: 'a figure made in this test' }] });
+  const pot = async (volume_l) => (await plantsSpeak(folderOf(potted({ volume_l }), lineL), lib)).notes.find((n) => n.check === POT);
+  const big = await pot(60);
+  assert.equal(big.says, 'fine');
+  assert.equal(big.figures.missing, undefined);
+  assert.equal(big.figures.water_l_per_season, 150);
+  assert.match(big.text, /needs 10 to 20 litres of soil \(measured\), against 60/);
+  assert.equal((await pot(15)).says, 'unknown', 'within the band');
+  const small = await pot(5);
+  assert.equal(small.says, 'no');
+  assert.equal(small.waits_on, 'designer');
+  assert.match(small.moves[0].words, /20 litres or more/);
+  const none = (await plantsSpeak(folderOf(potted(), lineL), await libraryWith())).notes.find((n) => n.check === POT);
+  assert.ok(none.figures.missing.some((x) => x.includes('roots.soilVolumeL')) && none.figures.missing.some((x) => x.includes('water.seasonTranspirationL')));
+});
+
+test('a grown run of this state with no feet: gives.carbon says plainly there is no foot thickness in this run, and nothing fails', needs, async () => {
+  const { speak: givesSpeak } = await import('./gives.mjs');
+  const { state } = await import('./plants.mjs');
+  const lib = await libraryWith({ params: { 'wood.basicDensityKgM3': sourced(500) } });
+  const f = folderOf(facade(), lines6);
+  const file = join(f, 'bonds.json');
+  writeFileSync(file, JSON.stringify({ schema: 'drawings-in-code.bonds/1', of: state(f), members: [] }));
+  const out = await givesSpeak(f, { library: lib, grown: file });
+  const carbon = out.notes.find((n) => n.check === 'gives.carbon' && n.about.includes('P') && n.waits_on === 'library');
+  assert.equal(carbon.says, 'unknown');
+  assert.match(carbon.text, /no foot thickness in this run/);
+  assert.ok(out.notes.some((n) => n.check === 'gives.account'), 'the account is still given');
+});
+
+test('every note of the plants, sun and gives voices has a kind, and check + kind + about (sorted) is unique in one answer', needs, async () => {
+  const { identityOf } = await import('./taxa.mjs');
+  const { speak: givesSpeak } = await import('./gives.mjs');
+  const unique = (out, where) => {
+    const ids = out.notes.map(identityOf);
+    for (const n of out.notes) {
+      assert.ok(typeof n.kind === 'string' && /^[a-z0-9_]+$/.test(n.kind), `${where}: ${n.check} has a kind`);
+      assert.doesNotMatch(n.kind, /\d/, `${where}: ${n.check}'s kind "${n.kind}" carries no figure or year`);
+    }
+    const dup = ids.filter((id, i) => ids.indexOf(id) !== i);
+    assert.deepEqual(dup, [], `${where}: identities told twice`);
+  };
+  const fork = await plantsSpeak(folderOf(forking()));
+  const reachP = fork.notes.filter((n) => n.check === REACH && n.about.includes('P'));
+  assert.equal(reachP.length, 2, 'two notes about the same plant from one check');
+  unique(fork, 'a forking route');
+  for (const [where, s, m] of [['containers', potted(), lineL], ['a facade', facade(), lines6]]) {
+    const f = folderOf(s, m);
+    unique(await plantsSpeak(f), `${where}, plants`);
+    unique(await sunSpeak(f), `${where}, sun`);
+    unique(await givesSpeak(f), `${where}, gives`);
+  }
+  // the same note keeps its identity when only the order of the plants it gathers changes
+  assert.equal(identityOf({ check: 'c', kind: 'k', about: ['b', 'a'] }), identityOf({ check: 'c', kind: 'k', about: ['a', 'b'] }));
+  const { existsSync } = await import('node:fs');
+  for (const w of ['facade-1/facade', 'finish-1/hedgescreen']) {
+    const f = resolve(here, '../../bower-blender/work', w);
+    if (!existsSync(join(f, 'structure.json'))) continue;
+    unique(await plantsSpeak(f), `${w}, plants`);
+    unique(await sunSpeak(f), `${w}, sun`);
+    unique(await givesSpeak(f), `${w}, gives`);
+  }
+});
+
+// --- the audit of 9 December: offers that would not do what they say, and notes no designer can answer -----------
+
+test('a cable out of every plant\'s reach is offered nothing, and says so; a last support that runs down from where it is met is climbed for none of it, and ending a route there is not offered', async () => {
+  const s = crossing();
+  s.cables.push({ id: 'hi', diameter_mm: 4, surface: 'smooth', points_m: [[6, 0, 3], [6, 0, 4]] }); // 3 m up, far from E and from c3 and c4
+  s.cables.push({ id: 'dn', diameter_mm: 4, surface: 'smooth', points_m: [[1, 0.2, 3], [1.5, 0.2, 2.5]] }); // runs down from beside c4's top
+  s.plants[0].climbs = ['c3', 'c4', 'dn'];
+  const out = await plantsSpeak(folderOf(s));
+  const hi = out.notes.find((n) => n.check === COVER && n.about[0] === 'hi');
+  assert.deepEqual(hi.moves, []);
+  assert.match(hi.text, /Nothing is offered/);
+  const p = out.notes.find((n) => n.check === COVER && n.about[0] === 'P');
+  assert.match(p.text, /none of dn \(0\.7 m long\): it meets it at its top end and the support runs down from there/);
+  const dn = out.notes.find((n) => n.check === COVER && n.about[0] === 'dn');
+  assert.doesNotMatch(dn.text, /P climbs it from 0\.0 m to 0\.0 m/, 'no climb of no length');
+  assert.ok(!dn.moves.some((mv) => /^End P's route on dn/.test(mv.words)), 'dn is already its last');
+});
+
+test('a route within its stems\' band offers the longest shorter route its supports allow, as a command; where there is none, it says so and offers nothing it cannot take', async () => {
+  const tall = (cables) => ({ phases: [{ id: 'y1', year: 1 }, { id: 'y5', year: 5 }], beds: [{ id: 'E', at_m: [0, -0.1, 0] }], cables, plants: [{ id: 'P', taxon: 'lonicera-henryi', bed: 'E', climbs: cables.map((c) => c.id) }] });
+  const one = await plantsSpeak(folderOf(tall([{ id: 'a', diameter_mm: 6, surface: 'smooth', points_m: steps([0, 0, 0], [0, 0, 7]) }])));
+  const r1 = one.notes.find((n) => n.check === REACH && n.about[0] === 'P');
+  assert.equal(r1.says, 'unknown');
+  assert.match(r1.moves[0].words, /^No route on these supports is 5 m or less: a alone, climbed to its top, is 7\.1 m/);
+  assert.ok(r1.moves.filter((mv) => !/kinds that would reach/.test(mv.words)).every((mv) => !mv.command), 'no shorter route is offered as if it could be taken');
+  const two = await plantsSpeak(folderOf(tall([{ id: 'a', diameter_mm: 6, surface: 'smooth', points_m: steps([0, 0, 0], [0, 0, 4]) }, { id: 'b', diameter_mm: 6, surface: 'smooth', points_m: steps([0, 0.05, 4], [0, 0.05, 7]) }])));
+  const r2 = two.notes.find((n) => n.check === REACH && n.about[0] === 'P');
+  assert.match(r2.moves[0].command, /^python -m bower\.table plant .* P lonicera-henryi E a$/);
+  assert.match(r2.moves[0].words, /leaves b with no plant/);
+});
+
+test('gives: the shade on a block\'s face, which no move answers, is said in the place\'s note and not told as an open note', needs, async () => {
+  const { speak: givesSpeak } = await import('./gives.mjs');
+  const out = await givesSpeak(folderOf(facade(), lines6));
+  assert.ok(!out.notes.some((n) => n.check === 'gives.shade' && n.says === 'unknown' && /block's face/.test(n.text)));
+  assert.match(out.notes.find((n) => n.check === 'gives.shade' && n.figures?.place === 'walk').text, /nor the shade on a block's face/);
+});
+
+test('a grown run in the folder: one line at the head of the plants\' answer says whether it is of this state, or behind by which moves', async () => {
+  const { state } = await import('./plants.mjs');
+  const f = folderOf(crossing());
+  const file = join(f, 'bonds.json');
+  writeFileSync(file, JSON.stringify({ schema: 'drawings-in-code.bonds/1', of: state(f), members: [] }));
+  const same = await plantsSpeak(f, null, { grown: file });
+  assert.equal(same.grown_run.same, true);
+  assert.match(same.grown_run.line, /is of this very state of the folder/);
+  writeFileSync(join(f, 'journal.jsonl'), [{ at: '2000-01-01T00:00:00+00:00', did: 'plant', thing: 'OLD' }, { at: '2999-01-01T00:00:00+00:00', did: 'plant', thing: 'Q' }, { at: '2999-01-02T00:00:00+00:00', did: 'string', thing: 'c9' }].map((e) => JSON.stringify(e)).join('\n') + '\n');
+  writeFileSync(file, JSON.stringify({ schema: 'drawings-in-code.bonds/1', of: 'an earlier state', members: [] }));
+  const behind = await plantsSpeak(f, null, { grown: file });
+  assert.equal(behind.grown_run.same, false);
+  assert.match(behind.grown_run.line, /of an earlier state of the folder, so it answers nothing here: 2 moves since: plant Q, string c9\./);
+  assert.equal((await plantsSpeak(folderOf(crossing()), null, { grown: join(f, 'none.json') })).grown_run, undefined, 'no run, no line');
+});
+
+test('a route longer than its kind\'s stems: the kinds that climb the same way and would reach are offered, shortest first, as plant moves keeping bed and route; none, and it says so', needs, async () => {
+  const { cpSync } = await import('node:fs');
+  const { openLibrary } = await import('./plants.mjs');
+  const withKinds = (akebiaStem) => {
+    const dir = mkdtempSync(join(tmpdir(), 'table-kinds-'));
+    cpSync(core, join(dir, 'packages', 'core', 'src'), { recursive: true });
+    for (const id of ['lonicera-henryi', 'akebia-quinata', 'clematis-armandi']) cpSync(join(LIBRARY, 'species', id), join(dir, 'species', id), { recursive: true });
+    const file = join(dir, 'species', 'akebia-quinata', 'model.json');
+    const model = JSON.parse(readFileSync(file, 'utf8'));
+    model.params['architecture.maxStemLengthM'] = { ...model.params['architecture.maxStemLengthM'], value: akebiaStem };
+    writeFileSync(file, JSON.stringify(model));
+    return openLibrary(dir);
+  };
+  const s = { phases: [{ id: 'y1', year: 1 }, { id: 'y5', year: 5 }], beds: [{ id: 'E', at_m: [0, -0.1, 0] }], cables: [{ id: 'a', diameter_mm: 6, surface: 'smooth', points_m: steps([0, 0, 0], [0, 0, 7]) }], plants: [{ id: 'P', taxon: 'lonicera-henryi', bed: 'E', climbs: ['a'] }] };
+  const reach = async (lib) => (await plantsSpeak(folderOf(s), lib)).notes.find((n) => n.check === REACH && n.about[0] === 'P');
+  const some = await reach(await withKinds([9, 12]));
+  const offer = some.moves.find((mv) => mv.do === 'plant' && / P akebia-quinata E a$/.test(mv.command));
+  assert.ok(offer, 'akebia twines as the honeysuckle does and its stems are longer than the route');
+  assert.match(offer.words, /stems are given as 9 to 12 m \(.+\), climbs as Lonicera henryi does \(stem_twining\)/);
+  assert.match(offer.words, /Picking a plant is the designer's choice: these are only the kinds that would reach\./);
+  assert.ok(!some.moves.some((mv) => /clematis-armandi/.test(mv.command ?? '')), 'a petiole twiner climbs another way');
+  const none = await reach(await withKinds([5, 6]));
+  assert.ok(!none.moves.some((mv) => mv.do === 'plant' && / P [a-z-]+ E a$/.test(mv.command ?? '')));
+  assert.match(none.moves.at(-1).words, /^The library holds no kind that climbs as Lonicera henryi does \(stem_twining\)/);
+});
+
+test('ending a route sooner says before it is taken which supports it leaves with no plant', async () => {
+  const tall = { phases: [{ id: 'y1', year: 1 }, { id: 'y5', year: 5 }], beds: [{ id: 'E', at_m: [0, -0.1, 0] }], cables: [{ id: 'a', diameter_mm: 6, surface: 'smooth', points_m: steps([0, 0, 0], [0, 0, 4]) }, { id: 'b', diameter_mm: 6, surface: 'smooth', points_m: steps([0, 0.05, 4], [0, 0.05, 7]) }], plants: [{ id: 'P', taxon: 'lonicera-henryi', bed: 'E', climbs: ['a', 'b'] }] };
+  const r = (await plantsSpeak(folderOf(tall))).notes.find((n) => n.check === REACH && n.about[0] === 'P');
+  assert.match(r.moves[0].words, /and leaves b with no plant\)/);
+});
+
+test('a grouped note keeps its identity when one more plant is planted, and its about grows by one', needs, async () => {
+  const { identityOf } = await import('./taxa.mjs');
+  const { speak: givesSpeak } = await import('./gives.mjs');
+  const two = facade();
+  two.plants.push({ id: 'Q', taxon: 'lonicera-henryi', bed: 'E', climbs: ['c'] });
+  const three = facade();
+  three.plants.push({ id: 'Q', taxon: 'lonicera-henryi', bed: 'E', climbs: ['c'] }, { id: 'Z', taxon: 'lonicera-henryi', bed: 'E', climbs: ['c'] });
+  for (const [voice, speak] of [['plants', (f) => plantsSpeak(f)], ['sun', (f) => sunSpeak(f)], ['gives', (f) => givesSpeak(f)]]) {
+    const a = (await speak(folderOf(two, lines6))).notes.filter((n) => n.group);
+    const b = new Map((await speak(folderOf(three, lines6))).notes.filter((n) => n.group).map((n) => [identityOf(n), n]));
+    if (voice !== 'sun') assert.ok(a.length, `${voice}: some grouped notes`);
+    for (const n of a) {
+      const m = b.get(identityOf(n));
+      assert.ok(m, `${voice}: ${identityOf(n)} is the same note with one more plant`);
+      if (n.about.includes('Q')) assert.deepEqual([...m.about].sort(), [...n.about, 'Z'].sort(), `${voice}: ${n.check} gathers Z too`);
+    }
+  }
 });

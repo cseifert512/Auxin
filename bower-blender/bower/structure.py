@@ -147,9 +147,9 @@ SCHEMA = "bower.structure/1"
 TIMBER_SCHEMA = "bower.centrelines/1"  # bower/snapshot.py's CENTRELINE_SCHEMA
 STRUCTURE_FILE, TIMBER_FILE = "structure.json", "centrelines.json"
 AXES = {"up": "+Z", "north": "+Y"}
-KINDS = ("places", "feet", "beds", "cables", "plants", "modules", "views", "phases", "living_members", "bonds", "meetings", "sensors", "blocks", "wants", "ties")  # each a list of things with IDs
-LATER_KINDS = ("phases", "living_members", "bonds", "meetings", "sensors", "blocks", "wants", "ties")  # written only where there are any, so a structure without them is written as it was before they came
-TO_COME = ("features", "containers", "routes", "temporaries")
+KINDS = ("places", "feet", "beds", "cables", "plants", "modules", "views", "phases", "living_members", "bonds", "meetings", "sensors", "blocks", "wants", "ties", "containers", "routes")  # each a list of things with IDs
+LATER_KINDS = ("phases", "living_members", "bonds", "meetings", "sensors", "blocks", "wants", "ties", "containers", "routes")  # written only where there are any, so a structure without them is written as it was before they came
+TO_COME = ("features", "temporaries")
 SENSOR_READS = ("movement", "strain", "moisture", "sap", "temperature", "light")  # what a sensor on the structure reads
 MEETING_WHATS = ("lap", "bolted", "bound", "splice")  # what the designer says holds two timbers together
 FOOT_HOLDS = ("stiff", "pin")  # what a foot's detail holds: stiff (fixed against turning) or as a pin; read by the standing sieve and the order of putting up
@@ -203,6 +203,8 @@ class Structure:
     sensors: list = field(default_factory=list)
     blocks: list = field(default_factory=list)  # what is not ours: a wall, a building, a kerb, as a box (see block_box); never in a module, never copied
     ties: list = field(default_factory=list)  # a line held to a block (a wall, a building) at a station: {"id", "line", "at_m", "to": block id, "point": [x, y, z] on the block, "holds": pin or stiff, "why"}
+    containers: list = field(default_factory=list)  # soil above the ground for adding plants at height, taken off when they have joined those below: {"id", "on": {"line", "at_m", "side"} or {"block", "point"}, "volume_l", "size_mm", "from", "until", "until_bond", "why"}: what waters it is said by a route's serves, nowhere else
+    routes: list = field(default_factory=list)  # a conduit through or on the members (water, nutrient, sensor, power): {"id", "what", "from", "along": [{"line", "from_m", "to_m", "as", "face"}], "serves", "diameter_mm"}
     wants: list = field(default_factory=list)  # what the design is for, as a figure some measure gives (bower/wants.py judges them)
     line_phases: dict = field(default_factory=dict)  # line id -> {"from": phase id or None, "until": phase id or None}: when it is there (see present)
     site: dict = field(default_factory=_site)
@@ -345,6 +347,13 @@ def _point(x, size: int = 3) -> bool:
     return isinstance(x, (list, tuple)) and len(x) == size and all(_number(c) for c in x)
 
 
+def free_id(s: Structure, prefix: str, also=()) -> str:
+    """The first of prefix1, prefix2, ... that names nothing in the structure, of any kind (lines, feet, ties, beds, containers, everything), nor any of `also`.
+    Every new id a check offers, or a move makes up, comes from here: an offer naming a tie T1 where a timber is called T1 is refused when taken."""
+    used = set(things(s)) | {str(x) for x in also}
+    return next(f"{prefix}{n}" for n in range(1, 1_000_000) if f"{prefix}{n}" not in used)
+
+
 def things(s: Structure) -> dict:
     """Every thing in the structure by ID, as (kind, thing). A line's thing is its member."""
     out = {m.id: ("lines", m) for m in s.lines}
@@ -436,8 +445,8 @@ def faults(s: Structure) -> list[str]:
         pid = plant.get("id")
         if not isinstance(plant.get("taxon"), str) or not plant["taxon"]:
             out.append(f"{pid}: a plant has a taxon, the plant library's id for it")
-        if not named(plant.get("bed"), "beds"):
-            out.append(f"{pid}: its bed {plant.get('bed')!r} is not a bed of this structure")
+        if not named(plant.get("bed"), "beds", "containers"):
+            out.append(f"{pid}: its bed {plant.get('bed')!r} is not a bed or a container of this structure")
         climbs = plant.get("climbs")
         if not isinstance(climbs, list) or (not climbs and pid not in trained and not isinstance(plant.get("stock"), dict)):  # a tree with its stock and no stem yet is to be trained: the table says so, as unknown
             out.append(f"{pid}: a plant is given at least one thing to climb (climbs), a cable or a line, or is trained as a living member")
@@ -457,6 +466,10 @@ def faults(s: Structure) -> list[str]:
     blocks = {b.get("id") for b in s.blocks if isinstance(b, dict)}
     for tie in s.ties:
         out += [f"{tie.get('id') if isinstance(tie, dict) else tie}: {fault}" for fault in tie_faults(tie, filed, blocks)]
+    for container in s.containers:
+        out += [f"{container.get('id')}: {fault}" for fault in container_faults(s, container, known, filed, blocks)]
+    for route in s.routes:
+        out += [f"{route.get('id')}: {fault}" for fault in route_faults(route, known, filed)]
 
     home = {}
     for module in s.modules:
@@ -1268,6 +1281,15 @@ def home(s: Structure) -> dict:
         modules = [out.get(line) if isinstance(line, str) else None for line in lines]
         if modules and all(m is not None for m in modules) and len({m.get("id") for m in modules}) == 1:
             out[cable["id"]] = modules[0]
+    for container in s.containers:  # hung on a line: in that line's module
+        on = container.get("on") if isinstance(container, dict) else None
+        if isinstance(container, dict) and isinstance(container.get("id"), str) and container["id"] not in out and isinstance(on, dict) and isinstance(on.get("line"), str) and on["line"] in out:
+            out[container["id"]] = out[on["line"]]
+    for route in s.routes:  # along lines of one module: in that module
+        lines = [x.get("line") for x in route.get("along") or [] if isinstance(x, dict)] if isinstance(route, dict) else []
+        modules = [out.get(line) if isinstance(line, str) else None for line in lines]
+        if isinstance(route, dict) and isinstance(route.get("id"), str) and route["id"] not in out and modules and all(m is not None for m in modules) and len({m.get("id") for m in modules}) == 1:
+            out[route["id"]] = modules[0]
     for plant in s.plants:
         if isinstance(plant, dict) and isinstance(plant.get("id"), str) and plant["id"] not in out and isinstance(plant.get("bed"), str) and plant["bed"] in out:
             out[plant["id"]] = out[plant["bed"]]
@@ -1594,6 +1616,109 @@ def tie_faults(tie, filed: dict, blocks: set) -> list:
     if tie.get("why") is not None and not isinstance(tie.get("why"), str):
         out.append("why is words, or is left out")
     out += [f"holds {key!r}, which a tie does not" for key in tie if key not in TIE_KEYS]
+    return out
+
+
+CONTAINER_KEYS = ("id", "on", "volume_l", "size_mm", "from", "until", "until_bond", "why")  # what waters it is a route's serves: said in one place
+ROUTE_KEYS = ("id", "what", "from", "along", "serves", "diameter_mm")
+STRETCH_KEYS = ("line", "from_m", "to_m", "as", "face")
+ROUTE_WHAT = ("water", "nutrient", "sensor", "power")  # what a route carries
+ROUTE_AS = ("channel", "bore", "clipped")  # a groove in a face, a hole along the middle, or fixed on a face
+ROUTE_FOLLOWS_M = 0.3  # how far the end of one stretch of a route may be from the start of the next and still follow on. A choice of this tool
+
+
+def container_faults(s, container, known: dict, filed: dict, blocks: set) -> list:
+    """What does not hold together in a container: where it hangs (a station on a face of a line, or a point on a block), its soil, when it is there and when it comes off, and what waters it, each in words."""
+    if not isinstance(container, dict):
+        return ["a container is soil hung above the ground: id, on, volume_l"]
+    out = []
+    on = container.get("on")
+    if isinstance(on, dict) and "line" in on:
+        line, at = on.get("line"), on.get("at_m")
+        if line not in filed:
+            out.append(f"it hangs on {line!r}, which is not a line of this structure")
+        elif not (_number(at) and -ON_LINE_M <= at <= filed[line].path.length + ON_LINE_M):
+            out.append(f"at_m {at!r} is not on {line}, which is {filed[line].path.length:.3f} m long")
+        if on.get("side") is not None and on["side"] not in SIDES:
+            out.append(f"its side is one of {', '.join(SIDES)}, or left out")
+        out += [f"on holds {key!r}, which a container hung on a line does not" for key in on if key not in ("line", "at_m", "side")]
+    elif isinstance(on, dict) and "block" in on:
+        if on.get("block") not in blocks:
+            out.append(f"it hangs on {on.get('block')!r}, which is not a block of this structure")
+        if not _point(on.get("point")):
+            out.append("point is where on the block it hangs, as x, y, z in metres")
+        out += [f"on holds {key!r}, which a container hung on a block does not" for key in on if key not in ("block", "point")]
+    else:
+        out.append('on is where it hangs: {"line", "at_m", "side"} or {"block", "point"}')
+    if not (_number(container.get("volume_l")) and container["volume_l"] > 0):
+        out.append("volume_l is how much soil it holds, in litres")
+    if container.get("size_mm") is not None and not (_point(container["size_mm"]) and all(v > 0 for v in container["size_mm"])):
+        out.append("size_mm is its width, depth and height in millimetres, or left out")
+    years = phase_years(s)
+    for key in ("from", "until"):
+        if container.get(key) is not None and container[key] not in years:
+            out.append(f"{key} {container[key]!r} is not a phase of this structure")
+    if container.get("from") in years and container.get("until") in years and years[container["until"]] <= years[container["from"]]:
+        out.append(f"it comes off ({container['until']}) no later than it goes up ({container['from']})")
+    if container.get("until_bond") is not None and known.get(container["until_bond"], ("",))[0] != "bonds":
+        out.append(f"until_bond {container['until_bond']!r} is not a bond of this structure")
+    if container.get("why") is not None and not isinstance(container["why"], str):
+        out.append("why is words, or is left out")
+    out += [f"holds {key!r}, which a container does not" for key in container if key not in CONTAINER_KEYS]
+    return out
+
+
+def route_faults(route, known: dict, filed: dict) -> list:
+    """What does not hold together in a route: what it carries, its stretches along the lines (each following on from the last), what it serves, each in words."""
+    if not isinstance(route, dict):
+        return ["a route is a conduit along the members: id, what, along, serves"]
+    out = []
+    if route.get("what") not in ROUTE_WHAT:
+        out.append(f"what it carries is one of {', '.join(ROUTE_WHAT)}")
+    if route.get("from") is not None and not _point(route["from"]):
+        out.append("from is where it comes from, as x, y, z in metres, or left out")
+    along = route.get("along")
+    if not isinstance(along, list) or not along:
+        out.append('along is its stretches, at least one: {"line", "from_m", "to_m", "as", "face"}')
+        along = []
+    ends = []
+    for n, stretch in enumerate(along, 1):
+        if not isinstance(stretch, dict):
+            out.append(f"stretch {n} is not a stretch along a line")
+            ends.append(None)
+            continue
+        line = stretch.get("line")
+        if line not in filed:
+            out.append(f"stretch {n} runs along {line!r}, which is not a line of this structure")
+            ends.append(None)
+            continue
+        length = filed[line].path.length
+        for key in ("from_m", "to_m"):
+            if not (_number(stretch.get(key)) and -ON_LINE_M <= stretch[key] <= length + ON_LINE_M):
+                out.append(f"stretch {n}: {key} {stretch.get(key)!r} is not on {line}, which is {length:.3f} m long")
+        if stretch.get("as") not in ROUTE_AS:
+            out.append(f"stretch {n}: as is one of {', '.join(ROUTE_AS)}")
+        if stretch.get("as") in ("channel", "clipped") and stretch.get("face") not in SIDES:
+            out.append(f"stretch {n}: a {stretch.get('as')} is on a face, one of {', '.join(SIDES)}")
+        if stretch.get("as") == "bore" and stretch.get("face") is not None:
+            out.append(f"stretch {n}: a bore runs along the middle, on no face")
+        out += [f"stretch {n} holds {key!r}, which a stretch does not" for key in stretch if key not in STRETCH_KEYS]
+        ok = all(_number(stretch.get(k)) and -ON_LINE_M <= stretch[k] <= length + ON_LINE_M for k in ("from_m", "to_m"))
+        ends.append((filed[line].path.station_at(min(max(stretch["from_m"], 0.0), length)).point, filed[line].path.station_at(min(max(stretch["to_m"], 0.0), length)).point) if ok else None)
+    for n in range(1, len(ends)):
+        if ends[n - 1] is not None and ends[n] is not None:
+            gap = math.dist(ends[n - 1][1], ends[n][0])
+            if gap > ROUTE_FOLLOWS_M:
+                a, b = along[n - 1], along[n]
+                out.append(f"it jumps {gap:.2f} m from {a['line']} at {a['to_m']:.2f} m to {b['line']} at {b['from_m']:.2f} m: one stretch follows on from the last within {ROUTE_FOLLOWS_M} m (this tool's own figure)")
+    serves = route.get("serves")
+    if not isinstance(serves, list):
+        out.append("serves names the containers, beds or sensors it serves")
+    else:
+        out += [f"it serves {x!r}, which is not a container, a bed or a sensor of this structure" for x in serves if known.get(x, ("",))[0] not in ("containers", "beds", "sensors")]
+    if route.get("diameter_mm") is not None and not (_number(route["diameter_mm"]) and route["diameter_mm"] > 0):
+        out.append("diameter_mm is its diameter in millimetres, or left out")
+    out += [f"holds {key!r}, which a route does not" for key in route if key not in ROUTE_KEYS]
     return out
 
 

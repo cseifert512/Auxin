@@ -128,11 +128,11 @@ function climbers(name, base, at, skip) {
       assert.equal(out.schema, 'bower.voice/1');
       assert.equal(out.voice, 'plants');
       assert.equal(typeof out.took_s, 'number');
-      assert.deepEqual(out.checks.map((c) => c.id), ['plants.taxon', 'plants.hold', 'plants.reach', 'plants.lead', 'plants.cover']);
+      assert.deepEqual(out.checks.map((c) => c.id).filter((id) => id !== 'plants.leaf_area'), ['plants.taxon', 'plants.hold', 'plants.reach', 'plants.lead', 'plants.cover']); // the leaf measure where there are phases to measure by
       for (const c of out.checks) assert.deepEqual(Object.keys(c.plants).sort(), ['costs', 'fine', 'no', 'unknown']);
       assert.deepEqual(out.checks[0].plants, { fine: 0, costs: 0, no: 1, unknown: 0 }, 'the one name the library does not hold');
       // cover and lead are asked only of a climber whose route can be measured, so the shrub is not in their counts
-      for (const c of out.checks.slice(1).filter((x) => x.id !== 'plants.cover' && x.id !== 'plants.lead')) assert.equal(Object.values(c.plants).reduce((a, b) => a + b, 0), PLANTS.length - 1, 'every plant the library holds counted once');
+      for (const c of out.checks.slice(1).filter((x) => x.id !== 'plants.cover' && x.id !== 'plants.lead' && x.id !== 'plants.leaf_area')) assert.equal(Object.values(c.plants).reduce((a, b) => a + b, 0), PLANTS.length - 1, 'every plant the library holds counted once');
       const order = ['no', 'costs', 'unknown', 'fine'];
       for (let i = 1; i < out.notes.length; i++) assert.ok(order.indexOf(out.notes[i - 1].says) <= order.indexOf(out.notes[i].says), 'most pressing first');
       for (const n of out.notes) {

@@ -63,10 +63,11 @@ def test_cover_a_band_either_side_is_unknown_a_ceiling_short_of_it_is_no_and_nev
     got = one(s, [COVER])
     assert got["end"]["says"] == "unknown" and "1.50 m and 4.00 m, fall either side" in got["end"]["text"], got["end"]["text"]
     assert got["end"]["figures"]["band"] == [1.5, 4.0] and got["end"]["about"] == ["end", "B"] and got["end"]["phase"] == "y2"
-    assert got["some"]["says"] == "unknown" and "not ruled out" in got["some"]["text"]  # the slow end gets there, but both are the furthest the figures allow
+    assert got["some"]["says"] == "unknown" and "not known: at the library's pace the stems can get to the end of B by year 2 (the most they can do, so not a promise); a growth run settles it" in got["some"]["text"], got["some"]["text"]  # the slow end gets there, but both are the furthest the figures allow
     assert "the furthest the plants' figures allow" in got["some"]["text"] and "rest on guesses" in got["some"]["text"]
-    assert got["first"]["says"] == "no" and "not held" in got["first"]["text"]  # by year 0 not a metre of B: even the furthest is short
+    assert got["first"]["says"] == "no" and "short even at the fastest pace: 0.00 m of 4.00 m by year 0" in got["first"]["text"], got["first"]["text"]  # by year 0 not a metre of B: even the furthest is short
     assert got["under"]["says"] == "fine"  # a ceiling can hold a most
+    assert got["some"]["figures"]["verdict"].startswith("not known: at the library's pace") and "verdict" not in got["under"]["figures"]  # its own words carried for the page's short line; held needs none
     assert abs(got["end"]["at"][0] - 2.0) < 1e-3  # at the furthest it reaches along B: its far end
 
 

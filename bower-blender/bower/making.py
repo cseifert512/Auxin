@@ -55,6 +55,11 @@ ASKS = {
     LENGTH: "Does each rib fit the bed it is formed on?",
 }
 SHORT_UNKNOWN = "a figure the making book does not give"
+KIND_CHECK = {  # each making note's kind, one fixed word: with its check and what it is about, it names the note before and after a move, whatever its figures
+    (LAMINATE, "no"): "too_tight", (LAMINATE, "costs"): "tight", (LAMINATE, "fine"): "fine", (LAMINATE, "unknown"): "no_figure",
+    (TWIST, "no"): "too_twisted", (TWIST, "costs"): "twisted", (TWIST, "fine"): "fine", (TWIST, "unknown"): "no_figure",
+    (LENGTH, "no"): "too_long", (LENGTH, "costs"): "long", (LENGTH, "fine"): "fine", (LENGTH, "unknown"): "no_figure",
+}
 SHORT_CHECK = {  # the kind of each trouble, in plain words: the same for every note of that kind
     (LAMINATE, "no"): "a rib bent tighter than lamellae allow",
     (LAMINATE, "costs"): "a rib bent tight enough to cost",
@@ -70,7 +75,7 @@ ONE_WAY_SLACK = 1e-4  # turns whose share of bending in one way is within this o
 ONE = {"lamellae": "lamella", "layers": "layer"}
 POINT_M = 0.1  # a stretch shorter than this is told as a point
 STEP_M = 0.1  # how far apart a line is looked at
-TWIST_WORTH_SAYING_DEG = 1.0  # a line that turns less than this along its whole length is not twisted
+TWIST_WORTH_SAYING_DEG = 5.0  # a line whose section swings less than this along its whole length is not asked about: too little twist for a maker to answer for, this tool's own guess until the book gives a figure
 TWISTING_DEG_PER_M = 0.5  # and a stretch is painted as twisting where it turns faster than this
 WAYS = (("deep", "depth", "lamella.standard_mm", "lamellae"), ("wide", "width", "layer.standard_mm", "layers"))
 
@@ -381,16 +386,26 @@ def flattened(line: Member, book: Book | None = None) -> Member:
     return in_one_plane(line, book)["member"]
 
 
+_RESHAPE_ARGS: dict = {}  # what table.py's reshape takes, kept by the file's size and time of change: read again whenever it changes
+
+
 def _reshape_takes(arg: str) -> bool:
     """Whether the table's reshape takes this argument yet: read from table.py's text, not imported."""
     import ast
     from pathlib import Path
 
+    path = Path(__file__).with_name("table.py")
     try:
-        tree = ast.parse((Path(__file__).with_name("table.py")).read_text(encoding="utf-8"))
+        st = path.stat()
+        key = (st.st_size, st.st_mtime_ns)
+        if _RESHAPE_ARGS.get("key") != key:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            args = {a.arg for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "reshape" for a in n.args.args + n.args.kwonlyargs}
+            _RESHAPE_ARGS.clear()
+            _RESHAPE_ARGS.update(key=key, args=args)
     except (OSError, SyntaxError):
         return False
-    return any(isinstance(n, ast.FunctionDef) and n.name == "reshape" and any(a.arg == arg for a in n.args.args + n.args.kwonlyargs) for n in tree.body)
+    return arg in _RESHAPE_ARGS["args"]
 
 
 def reshape_takes_section() -> bool:
@@ -594,6 +609,54 @@ def waits_on(check_id: str, says: str) -> str | None:
     return "maker" if says == "unknown" else "designer"
 
 
+def _reshaped(line: Member, move: dict, book: Book) -> Member | None:
+    """The line as a reshape move of this check makes it: turned, laid in its plane, or given its slimmer section."""
+    if move.get("turn_deg") is not None:
+        return turned(line, float(move["turn_deg"]))
+    if move.get("flat"):
+        return in_one_plane(line, book)["member"]
+    if move.get("section_mm"):
+        return replace(line, width=move["section_mm"][0] / 1000.0, depth=move["section_mm"][1] / 1000.0)
+    return None
+
+
+def _meetings_nos(s: Structure, line_id: str) -> dict:
+    from . import meetings
+
+    _, found, _ = meetings.check(s, only=[line_id])
+    return {(n["check"], n.get("kind") or n["says"], tuple(sorted(map(str, n["about"])))): n for n in found if n["says"] == "no"}
+
+
+def _tried_on_the_rest(s: Structure, line: Member, book: Book, text: str, moves: list) -> tuple[str, list]:
+    """Each reshape this check offers, tried against where the line meets the others: one that would make a new no there (a turned section passing into the
+    timber bound beside it) is not offered, and the note says why. The line alone is tried, as the meetings check asks of it."""
+    import copy
+
+    tried = [m for m in moves if m.get("do") == "reshape" and m.get("command")]
+    if not tried or len(s.lines) < 2:
+        return text, moves
+    before = _meetings_nos(s, line.id)
+    kept, refused = [], []
+    for m in moves:
+        member = _reshaped(line, m, book) if m in tried else None
+        if member is None:
+            kept.append(m)
+            continue
+        s2 = copy.copy(s)
+        s2.lines = [member if x.id == line.id else x for x in s.lines]
+        new = [n for k, n in _meetings_nos(s2, line.id).items() if k not in before]
+        if new:
+            head = m["words"].split(":")[0].rstrip(".")
+            refused.append(f"Tried, the move to {head[0].lower() + head[1:]} would make a new no where it meets the others ({new[0].get('short') or new[0]['text'][:120]}), so it is not offered")
+        else:
+            kept.append(m)
+    if refused:
+        text = text + " " + "; ".join(refused) + "."
+        if kept and all(m.get("do") == "ease" for m in kept) and kept[0]["words"].startswith("Or ease"):
+            kept[0] = dict(kept[0], words="E" + kept[0]["words"][4:])
+    return text, kept
+
+
 def check(s: Structure, book: Book, step: float = STEP_M, folder=None) -> tuple[list, list, dict]:
     """Every line of a structure against the making line: the checks run, their notes, and what is said along each line.
 
@@ -610,7 +673,7 @@ def check(s: Structure, book: Book, step: float = STEP_M, folder=None) -> tuple[
         if (check_id, text) in notes:
             notes[check_id, text]["about"].append(line.id)
         else:
-            notes[check_id, text] = N.note(check_id, line.id, says, text, figures, rests_on, moves) | {"waits_on": waits_on(check_id, says)} | (
+            notes[check_id, text] = N.note(check_id, line.id, says, text, figures, rests_on, moves) | {"waits_on": waits_on(check_id, says), "kind": KIND_CHECK.get((check_id, says), says)} | (
                 {"short": SHORT_CHECK.get((check_id, says)) or SHORT_UNKNOWN} if says in ("no", "costs", "unknown") else {})
 
     counts = {key: {word: 0 for word in N.SAYS} for key in ASKS}
@@ -636,6 +699,7 @@ def check(s: Structure, book: Book, step: float = STEP_M, folder=None) -> tuple[
             counts[check_id][says] += 1
         paint[line.id] = answer["paint"]
         for check_id, says, text, figures, rest, moves in answer["tells"]:
+            text, moves = _tried_on_the_rest(s, line, book, text, moves)
             tell(check_id, line, says, text, figures, rests[rest], moves)
     if kept_path is not None and (asked or set(kept) != set(now_kept)):
         _write_kept(kept_path, now_kept)
@@ -644,7 +708,7 @@ def check(s: Structure, book: Book, step: float = STEP_M, folder=None) -> tuple[
     out = list(notes.values())
     if len(s.lines) > 1:
         checks.append({"id": COUNT, "asks": ASKS_COUNT, "book": book.name, "structures": {"fine": 1, "costs": 0, "no": 0, "unknown": 0}})
-        out.append(N.note(COUNT, [], "fine", *count(weighed), rules) | {"measure": True, "waits_on": None})
+        out.append(N.note(COUNT, [], "fine", *count(weighed), rules) | {"measure": True, "waits_on": None, "kind": "measure"})
     return checks, out, paint
 
 
@@ -746,9 +810,9 @@ def _line_answer(line: Member, s: Structure, book: Book, step: float, folder, ca
     if twist_says != "fine":
         figures = {"swing_deg": round(swing, 1), "fastest_deg_per_m": round(fastest, 1)}
         if can_twist:
-            text = f"Its section swings through {swing:.0f} degrees along it, {fastest:.0f} degrees a metre at the fastest, and the line gives a rib {can_twist.value:.0f} a metre at most."
+            text = f"Its section swings through {swing:.0f} degrees along it, {fastest:.0f} degrees a metre at the fastest, and the line gives a rib {can_twist.value:.0f} degrees a metre at most."
         else:
-            text = f"Its section swings through {swing:.0f} degrees along it, {fastest:.0f} degrees a metre at the fastest. The book has no figure for how the line gives a rib twist, so nothing can be said."
+            text = f"Its section swings through {swing:.0f} degrees along it, {fastest:.0f} degrees a metre at the fastest. The book has no figure for how much twist the line can give a rib. Whether it can be made is the maker's to say."
         tells.append((TWIST, twist_says, text, figures, "twist", []))
     if length_says != "fine":
         pieces = math.ceil(line.path.length / bed.value)
@@ -1035,6 +1099,22 @@ SEND_KEPT_FILE = "making.send.kept.json"  # the maker's verdict, kept beside the
 SEND_KEPT_SCHEMA = "bower.making-send-kept/1"
 
 
+def _route_command(table: str, folder_word: str, r: dict, stretch, face=None, as_=None, lengths: dict | None = None) -> str:
+    """The table's route move that states a route again, one stretch changed (its face, how it runs) where given: given again, the table changes it."""
+    legs = []
+    for k, leg in enumerate(r.get("along") or []):
+        f_, a_ = (face, as_) if k == stretch else (leg.get("face"), leg.get("as"))
+        to = leg.get("to_m") if leg.get("to_m") is not None else (lengths or {}).get(leg["line"], 0.0)
+        part = f"{leg['line']}:{float(leg.get('from_m') or 0.0):g}-{float(to):g}"
+        legs.append(part + (f":{a_}" if a_ else "") + (f"@{f_}" if f_ else ""))
+    cmd = f"{table} route {folder_word} {r['id']} --what={r.get('what')} --along={','.join(legs)} --serves={','.join(r.get('serves') or [])}"
+    if isinstance(r.get("from"), list):
+        cmd += " --from=" + ",".join(f"{float(v):g}" for v in r["from"])
+    if isinstance(r.get("diameter_mm"), (int, float)):
+        cmd += f" --diameter={float(r['diameter_mm']):g}"
+    return cmd
+
+
 MEETINGS_CHECK = "timber.meet"  # the check that owns whether two bolted timbers face each other
 RESTRING_FAR_M = 0.10  # a cable's end moved further than this for a hole is a change to the design, said so: this tool's own figure
 
@@ -1109,7 +1189,7 @@ def _cable_note(s: Structure, cable: dict, ends: dict, feats_of: dict, filed_len
         text = f"{cid}: its fixing at {lid}@{at:.3f} m sits too near {lid}'s {'start' if at < filed_len[lid] / 2.0 else 'end'}"
     else:
         text = f"{cid}: " + "; ".join(f"its fixing at {lid}@{at:.3f} m: " + ", ".join(dict.fromkeys(x.get("short") or "in the way" for x in fs)) for (lid, at), fs in ends.items())
-    figures = {"faults": [x["text"] for x in xs], "move_mm": max(x["move_mm"] for x in xs)}
+    figures = {"faults": [x["text"] for x in xs], "move_mm": max(x["move_mm"] for x in xs), "has_end": any(x.get("short") == P.SHORT["end"] for x in xs)}
     moves = []
     if far(best) == math.inf:
         stuck = [(lid, at) for (lid, at), to in best.items() if to is None]
@@ -1126,14 +1206,90 @@ def _cable_note(s: Structure, cable: dict, ends: dict, feats_of: dict, filed_len
         if was is not None and now is not None:
             change = now - was
             words += f": {cid} would run {now:.2f} m, " + (f"{abs(change):.2f} m {'shorter' if change < 0 else 'longer'}" if abs(change) >= 0.005 else "the same length")
+        short_of = [w for w in s.wants if isinstance(w, dict) and w.get("what") == "cover" and w.get("of") == cid and w.get("as") is None
+                    and isinstance(w.get("least"), (int, float)) and now is not None and now < float(w["least"]) - 1e-6]
+        if short_of:  # a cable cut shorter than the cover a want asks of it: the cure would make a no of the want, so it is not offered
+            w = short_of[0]
+            words += f". That is shorter than {w['id']} asks of it (cover of at least {float(w['least']):.2f} m), so it is not offered: move what is in its way instead, or restate {w['id']}"
+            command = None
         if far(best) > RESTRING_FAR_M:
+            between = [f"{f.get('for')}'s {f['kind']}" for (lid, at), to in best.items() if to is not None and abs(to - at) > RESTRING_FAR_M
+                       for f in sorted(feats_of.get(lid, []), key=lambda f: f.get("at_m", 0.0)) if f.get("for") != cid and min(at, to) < f.get("at_m", -1.0) < max(at, to)]
             words += (f". That moves an end {far(best) * 1000.0:.0f} mm from where it is drawn, more than {RESTRING_FAR_M * 1000.0:.0f} mm (this tool's own figure): a change to the design for a hole"
+                      + (f", past {', '.join(dict.fromkeys(between))}" if between else "")
                       + ("; no other face of the timber clears nearer" if cable.get("kind") == "along" else ""))
         moves.append({"do": "restring", "words": words + "."} | ({"command": command} if command else {}))
+        figures["far_mm"] = round(far(best) * 1000.0)
+        figures["ends_only"] = all(x.get("short") == P.SHORT["end"] for x in xs) and not best_face and far(best) <= RESTRING_FAR_M
         figures["moved_m"] = {f"{lid}@{at:.4f}": to for (lid, at), to in best.items()}
         if best_face:
             figures["side"] = best_face
-    add([cid] + sorted({x["with"] for x in xs if x.get("with")}), "no", text, figures, moves, waits_on="designer", short=short)
+    add([cid] + sorted({x["with"] for x in xs if x.get("with")}), "no", text, figures, moves, waits_on="designer", short=short, kind="cable_in_way")
+
+
+def _moved_cable(cable: dict, moved: dict, length: float | None = None) -> dict:
+    """A cable with its ends moved: `moved` is {"<line>@<at>": new at}, as a cable note's figures give it; `length`, an along cable's timber's, for an end left at the timber's end."""
+    def to_of(line_id, at):
+        return next((v for k, v in moved.items() if k.rsplit("@", 1)[0] == line_id and abs(float(k.rsplit("@", 1)[1]) - at) < 1e-3), None)
+
+    c = dict(cable)
+    if c.get("kind") == "span":
+        c["ends"] = [dict(e, at_m=to_of(e.get("line"), float(e.get("at_m", -1))) or e.get("at_m")) for e in c.get("ends") or []]
+        return c
+    for key, unstated in (("from_m", 0.0), ("to_m", length)):
+        at = float(c[key]) if c.get(key) is not None else unstated
+        to = None if at is None else to_of(c.get("line"), at)
+        if to is not None:
+            c[key] = to
+    return c
+
+
+def _ends_together(s: Structure, notes: list, cables: dict, details, restrung) -> None:
+    """The cables whose only trouble is a fixing too near a timber's end, each moved in to its nearest clear place: one note for all of them with one offer that
+    moves them all, where all moved together were tried and every one then clears (two moved fixings can come near each other); else each keeps its own."""
+    import copy
+
+    from . import pieces as P
+    from .structure import as_filed
+
+    group = [n for n in notes if n.get("kind") == "cable_in_way" and n["figures"].get("ends_only") and any(m.get("command") for m in n["moves"])]
+    if len(group) < 2:
+        return
+    ids = [n["about"][0] for n in group]
+    s2 = copy.copy(s)
+    lengths = {m.id: as_filed(m).path.length for m in s.lines}
+    s2.cables = [_moved_cable(c, next(n for n in group if n["about"][0] == c.get("id"))["figures"]["moved_m"], lengths.get(c.get("line"))) if isinstance(c, dict) and c.get("id") in ids else c for c in s.cables]
+    on = sorted({k.rsplit("@", 1)[0] for n in group for k in n["figures"]["moved_m"]})
+    still = [x for lid in on for x in P.machine_features(s2, next(m for m in s2.lines if m.id == lid), details=details)["faults"] if x.get("clash") and x.get("for") in ids]
+    if still:
+        return
+    commands = [restrung(cables[i], {(k.rsplit("@", 1)[0], float(k.rsplit("@", 1)[1])): v for k, v in n["figures"]["moved_m"].items()}) for i, n in zip(ids, group)]
+    if not all(commands):
+        return
+    most = max(abs(v - float(k.rsplit("@", 1)[1])) for n in group for k, v in n["figures"]["moved_m"].items())
+    text = f"{_runs(ids)}: each has a fixing too near its timber's end, nearer than the catalogue allows"
+    import re
+
+    runs = [r.group(1) for n in group for r in [re.search(r"(\S+ would run \d+\.\d+ m, (?:\d+\.\d+ m (?:shorter|longer)|the same length))", n["moves"][0]["words"])] if r]
+    rest = [n for n in notes if n.get("kind") == "cable_in_way" and n["figures"].get("has_end") and n not in group]
+
+    def why_not(n) -> str:
+        cid, words = n["about"][0], n["moves"][0]["words"] if n["moves"] else ""
+        if "so it is not offered" in words:
+            return f"{cid}, which would then be shorter than its cover wants (not offered)"
+        if n["figures"].get("far_mm", 0) > RESTRING_FAR_M * 1000.0:
+            return f"{cid}, whose end moves {n['figures']['far_mm']:.0f} mm, a change to the design: its own offer can be taken after this one"
+        return f"{cid}, which is in another's way too: its own offer can be taken after this one"
+
+    told = f"This cures {len(group)} of the {len(group) + len(rest)} cables with a fixing too near a timber's end" + (f"; not {'; nor '.join(why_not(n) for n in rest)}" if rest else "") + ". "
+    move = {"do": "restring", "words": told + f"Move each of those fixings in from its timber's end to the nearest place that clears everything, at most {most * 1000.0:.0f} mm, all in one: tried together, every one then clears"
+            + (f" ({'; '.join(runs)})." if runs else "."),
+            "command": commands[0], "commands": commands}
+    first = notes.index(group[0])
+    for n in group:
+        notes.remove(n)
+    notes.insert(first, N.note(SEND, ids, "no", text, {"moved_m": {i: n["figures"]["moved_m"] for i, n in zip(ids, group)}, "faults": [f for n in group for f in n["figures"]["faults"]]}, (), [move])
+                 | {"waits_on": "designer", "kind": "cable_end", "short": P.SHORT["end"]})
 
 
 def _send(s: Structure, folder, details) -> tuple[list, list]:
@@ -1148,12 +1304,13 @@ def _send(s: Structure, folder, details) -> tuple[list, list]:
     notes, seen = [], set()
     meetings = {m.get("id"): m for m in s.meetings}
     cables = {c.get("id"): c for c in s.cables if isinstance(c, dict)}
+    routes = {r.get("id"): r for r in s.routes if isinstance(r, dict)}
 
-    def add(about, says, text, figures=None, moves=(), waits_on="designer", short=None, **more):
+    def add(about, says, text, figures=None, moves=(), waits_on="designer", short=None, *, kind, **more):
         key = (says, text)
         if key not in seen:
             seen.add(key)
-            notes.append(N.note(SEND, about, says, text, figures or {}, (), list(moves)) | {"waits_on": waits_on} | ({"short": short} if short else {}) | more)
+            notes.append(N.note(SEND, about, says, text, figures or {}, (), list(moves)) | {"waits_on": waits_on, "kind": kind} | ({"short": short} if short else {}) | more)
 
     def joined(m, **flags):
         ends = " ".join(f"{e['line']}@{float(e['at_m']):.4f}" for e in m["joins"])
@@ -1199,6 +1356,11 @@ def _send(s: Structure, folder, details) -> tuple[list, list]:
         if x.get("clash") and x["for"] in cables:
             by_cable.setdefault(x["for"], {}).setdefault((x["piece"], x["at_m"]), []).append(x)
     told = set()
+    word_of = {v: k for k, v in P.SHORT.items()}
+
+    def kind_of(x):
+        return word_of.get(x.get("short"), "fault")
+
     for piece, x in faults:
         if x.get("clash") and x["for"] in cables:
             cid = x["for"]
@@ -1206,14 +1368,26 @@ def _send(s: Structure, folder, details) -> tuple[list, list]:
                 told.add(cid)
                 _cable_note(s, cables[cid], by_cable[cid], feats_of, filed_len, details, add, restrung, run_of)
             continue
-        about = [a for a in (x.get("for"), x.get("with")) if a]
+        about = [a for a in (x.get("for"), x.get("with")) if a] + ([x["piece"]] if kind_of(x) == "loose" and x.get("piece") else [])  # a slot left loose is in one of the lap's two pieces
         moves, extra = [], {}
+        if x.get("route") and x["route"] in routes:
+            r = routes[x["route"]]
+            if x["says"] == "no" and x.get("clear"):
+                moves.append({"do": "route", "words": f"Run it down {x['piece']}'s {x['clear']} face there instead: tried, it clears.",
+                              "command": _route_command(table, folder_word, r, x["stretch"], face=x["clear"], as_="channel", lengths=filed_len)})
+            add(about, x["says"], x["text"], {}, moves, waits_on=x.get("waits_on", "designer"), short=x.get("short"), kind=kind_of(x))
+            continue
         if x.get("clash"):
             moves.append({"do": "move", "words": f"Move {x['for']}" + (f" or {x['with']}" if x.get("with") else "") + f" {x['move_mm']:.0f} mm along {x['piece']}."})
         elif x.get("would") is not None and x["for"] in meetings:
             m, w = meetings[x["for"]], x["would"]
-            if x.get("short") == P.SHORT["no_face"]:  # the meetings check owns this fact: said once, under it
-                about, extra = [x["for"]] + list(dict.fromkeys(x.get("lines") or [])), {"echo_of": MEETINGS_CHECK}
+            if x.get("short") == P.SHORT["no_face"]:  # the meetings check owns this fact: said once, under it; this note says only what it adds, the bolts' wants
+                from .meetings import kind_word
+
+                about = [x["for"]] + list(dict.fromkeys(x.get("lines") or []))
+                extra = {"echo_of": MEETINGS_CHECK, "echoes": {"check": MEETINGS_CHECK, "kind": kind_word({"short": P.SHORT["no_face"]}), "about": sorted(about)}}
+                if w.get("face_mm"):
+                    x = dict(x, text=f"{x['for']}: {m.get('count')} {m.get('with')} at the catalogue's distances want the two to face each other over {w['face_mm']:.0f} mm, seen along the bolt (that they do not is the meetings check's no)")
             if w.get("count"):
                 moves.append({"do": "join", "words": f"Bolt it with {w['count']} {m.get('with')}.", "command": joined(m, **{"with": m.get("with"), "count": w["count"]})})
             if w.get("bolt"):
@@ -1222,13 +1396,15 @@ def _send(s: Structure, folder, details) -> tuple[list, list]:
             if x_.get("widen"):
                 secs = [(w_["line"], f"{w_['section_mm'][0]:g}x{w_['section_mm'][1]:g}") for w_ in x_["widen"]]
                 moves.append({"do": "reshape", "words": "Make " + " and ".join(f"{lid} {sec} mm" for lid, sec in secs) + f", so {m.get('count')} {m.get('with')} have the wood they want each side: tried for the bolts, not for the rest of the design.",
-                              "command": " ; ".join(f"{table} reshape {folder_word} {lid} --section={sec}" for lid, sec in secs)})
+                              "command": f"{table} reshape {folder_word} {secs[0][0]} --section={secs[0][1]}",
+                              **({"commands": [f"{table} reshape {folder_word} {lid} --section={sec}" for lid, sec in secs]} if len(secs) > 1 else {})})  # the table takes each in turn
             if w.get("face_mm"):
                 end = [e for e in m["joins"] if min(float(e["at_m"]), filed_len.get(e["line"], 0.0) - float(e["at_m"])) <= P.END_MEETING_M]
                 other = [e["line"] for e in m["joins"] if e not in end]
                 moves.append({"do": "draw", "words": f"Give the two a longer overlap: {w['face_mm']:.0f} mm where they face each other, seen along the bolt"
                               + (f". The meetings check offers the move: run {end[0]['line']}'s end on past {other[0]} and lap it, flush on one layer." if end and other else ".")})
-        add(about, x["says"], x["text"], {k: x[k] for k in ("move_mm", "would") if k in x}, moves, waits_on="designer", short=x.get("short"), **extra)
+        add(about, x["says"], x["text"], {k: x[k] for k in ("move_mm", "would") if k in x}, moves, waits_on="designer", short=x.get("short"), kind=kind_of(x), **extra)
+    _ends_together(s, notes, cables, details, restrung)
     # what is not stated, of each meeting, cable and foot
     filed = {m.id: as_filed(m) for m in s.lines}
     for m in s.meetings:
@@ -1238,44 +1414,70 @@ def _send(s: Structure, folder, details) -> tuple[list, list]:
         if m.get("what") == "lap" and m.get("with") is not None and isinstance(m.get("count"), int):
             add([mid], "unknown", f"{mid}: the catalogue says nothing of how many bolts a notched lap needs, if any (its shoulders bear some of what a bolt would): "
                 f"{m['count']} {m['with']} is the design's word, for the engineer to confirm or the maker to say",
-                waits_on="engineer", short="bolts in a lap the book says nothing of")
+                waits_on="engineer", short="bolts in a lap the book says nothing of", kind="lap_bolts")
         if m.get("what") == "lap" and not isinstance(m.get("cut_share"), (int, float)):
-            add([mid], "unknown", f"{mid}: how the lap's pass is shared between the two timbers is not stated, so neither notch's depth is known", short="a lap's cut not stated",
+            add([mid], "unknown", f"{mid}: how the lap's pass is shared between the two timbers is not stated, so neither notch's depth is known", short="a lap's cut not stated", kind="lap_cut",
                 moves=[{"do": "join", "words": "State the lap's cut: half from each, or a share.", "command": joined(m, cut="half")}])
         elif m.get("what") == "bolted" or m.get("with") is not None:
             if m.get("with") is None or not isinstance(m.get("count"), int):
-                add([mid], "unknown", f"{mid}: which bolt and how many are not stated", short="a meeting's bolts not stated",
+                add([mid], "unknown", f"{mid}: which bolt and how many are not stated", short="a meeting's bolts not stated", kind="bolts_unstated",
                     moves=[{"do": "join", "words": f"Name the bolt and how many: {table} join {folder_word} {mid} ... --with={one_of['bolts']} --count=<n>"}])
             elif m.get("with") not in (cat.get("bolts") or {}):
-                add([mid], "unknown", f"{mid}: the bolt {m.get('with')!r} is not in the book of details", short="a bolt the book does not hold",
+                add([mid], "unknown", f"{mid}: the bolt {m.get('with')!r} is not in the book of details", short="a bolt the book does not hold", kind="bolt_unknown",
                     moves=[{"do": "join", "words": f"Name a bolt the book holds: --with={one_of['bolts']}"}])
         elif m.get("what") not in ("lap", "bolted") and not (m.get("what") == "bound" and m.get("made") == "shop"):
-            add([mid], "unknown", f"{mid}: a {m.get('what')} joint: what to cut for it is not stated", short="a joint with nothing stated to cut",
+            add([mid], "unknown", f"{mid}: a {m.get('what')} joint: what to cut for it is not stated", short="a joint with nothing stated to cut", kind="joint_unstated",
                 moves=[{"do": "join", "words": f"State it as a lap (--what=lap --cut=half) or bolted (--what=bolted --with={one_of['bolts']} --count=<n>)."}])
     for c in cables.values():
         if not c.get("fixing") or c["fixing"] not in (cat.get("fixings") or {}):
             what = "its fixing is not stated" if not c.get("fixing") else f"its fixing {c['fixing']!r} is not in the book of details"
-            add([c["id"]], "unknown", f"{c['id']}: {what}", short="a cable's fixing not stated" if not c.get("fixing") else "a fixing the book does not hold", moves=[{"do": "restring", "words": f"Name its fixing: {table} restring {folder_word} {c['id']} --fixing={one_of['fixings']}"}])
+            add([c["id"]], "unknown", f"{c['id']}: {what}", short="a cable's fixing not stated" if not c.get("fixing") else "a fixing the book does not hold", kind="cable_fixing", moves=[{"do": "restring", "words": f"Name its fixing: {table} restring {folder_word} {c['id']} --fixing={one_of['fixings']}"}])
         if c.get("kind") == "along" and c.get("side") not in SIDES:
-            add([c["id"]], "unknown", f"{c['id']}: the face it runs on is not stated", short="a cable's face not stated", moves=[{"do": "restring", "words": f"Name its face: {table} restring {folder_word} {c['id']} --side=<{'|'.join(SIDES)}>"}])
+            add([c["id"]], "unknown", f"{c['id']}: the face it runs on is not stated", short="a cable's face not stated", kind="cable_face", moves=[{"do": "restring", "words": f"Name its face: {table} restring {folder_word} {c['id']} --side=<{'|'.join(SIDES)}>"}])
     for f in s.feet:
         if isinstance(f, dict) and not P.foot_stated(f, details):
-            add([f.get("id")], "unknown", f"{f.get('id')}: how the foot holds and what holds it are not stated", short="a foot's hold not stated",
+            add([f.get("id")], "unknown", f"{f.get('id')}: how the foot holds and what holds it are not stated", short="a foot's hold not stated", kind="foot_hold",
                 moves=[{"do": "foot", "words": f"Choose its shoe: {table} foot {folder_word} {f.get('id')} --shoe={one_of['shoes']}"}])
         elif isinstance(f, dict) and isinstance(f.get("detail"), dict) and f["detail"].get("shoe") and f["detail"]["shoe"] not in (cat.get("shoes") or {}):
-            add([f.get("id")], "unknown", f"{f.get('id')}: the shoe {f['detail']['shoe']!r} is not in the book of details", short="a shoe the book does not hold",
+            add([f.get("id")], "unknown", f"{f.get('id')}: the shoe {f['detail']['shoe']!r} is not in the book of details", short="a shoe the book does not hold", kind="shoe_unknown",
                 moves=[{"do": "foot", "words": f"Choose a shoe the book holds: {table} foot {folder_word} {f.get('id')} --shoe={one_of['shoes']}"}])
     ties = P.ties_of(s)
+    anchors = sorted((cat.get("anchors") or {}).keys())
+    bare = [str(t.get("id")) for t in ties if not P.tie_fixing(t)]
+    if bare and anchors:
+        add(bare, "unknown", f"{_runs(bare)}: no fixing is stated for {'it' if len(bare) == 1 else 'them'}", short="a tie's fixing not stated", kind="tie_fixing",
+            moves=[{"do": "tie", "words": f"Name each one's fixing: {table} tie {folder_word} <tie> ... --with=<{'|'.join(anchors)}>"}])
+    elif bare:
+        add(bare, "unknown", f"{_runs(bare)}: no fixing is stated, and the catalogue holds none for fixing a timber to a wall or building: what it is, the hole or plate it asks of the timber, and what it carries are the maker's to give",
+            short="a tie's fixing not stated", waits_on="maker", kind="tie_fixing")
     for t in ties:
-        if not t.get("fixing") or t["fixing"] not in (cat.get("fixings") or {}):
-            what = "its fixing is not stated" if not t.get("fixing") else f"its fixing {t['fixing']!r} is not in the book of details"
-            add([t.get("id")], "unknown", f"{t.get('id')}: {what}", short="a tie's fixing not stated" if not t.get("fixing") else "a fixing the book does not hold", moves=[{"do": "tie", "words": f"Name its fixing: {table} tie {folder_word} {t.get('id')} ... --fixing={one_of['fixings']}"}])
+        named = P.tie_fixing(t)
+        if named and named not in (cat.get("anchors") or {}) and named not in (cat.get("fixings") or {}):
+            add([t.get("id")], "unknown", f"{t.get('id')}: its fixing {named!r} is not in the book of details", short="a fixing the book does not hold", kind="tie_fixing_unknown",
+                moves=[{"do": "tie", "words": f"Name a fixing the book holds: {table} tie {folder_word} {t.get('id')} ... --with=<{'|'.join(anchors) or 'none: the book holds no anchor'}>"}])
+    heavy = [c for c in s.containers if isinstance(c, dict) and isinstance(c.get("on"), dict) and c["on"].get("line")]
+    hangers = sorted((cat.get("hangers") or {}).values(), key=lambda h: h["holds_kg"])
+    unhung = [c for c in heavy if isinstance(c.get("volume_l"), (int, float)) and not any(h["holds_kg"] >= float(c["volume_l"]) * P.SOIL_WET_KG_PER_L for h in hangers)]
+    if unhung:
+        ids = [str(c.get("id")) for c in unhung]
+        most = max(float(c["volume_l"]) * P.SOIL_WET_KG_PER_L for c in unhung)
+        add(ids, "unknown", f"{_runs(ids)}: the catalogue holds no hanger made to carry {'it' if len(ids) == 1 else 'them'} (up to {most:.0f} kg, the soil wet at {P.SOIL_WET_KG_PER_L:g} kg a litre, this tool's own guess)"
+            + ("" if not hangers else f"; its strongest carries {hangers[-1]['holds_kg']:g} kg") + ": what hangs it and the holes it asks of the timber are the maker's to give",
+            short="a container with no hanger in the book", kind="no_hanger", waits_on="maker")
+    for c in heavy:
+        if c["on"].get("side") not in SIDES:
+            add([c.get("id")], "unknown", f"{c.get('id')}: the face it hangs on is not stated", short="a container's face not stated", kind="container_face",
+                moves=[{"do": "container", "words": f"Name its face: {table} container {folder_word} {c.get('id')} {c['on']['line']}@{float(c['on'].get('at_m') or 0.0):.4f} --volume={c.get('volume_l')} --side=<{'|'.join(SIDES)}>"}])
+    for r in routes.values():
+        if not isinstance(r.get("diameter_mm"), (int, float)):
+            add([r.get("id")], "unknown", f"{r.get('id')}: the pipe's diameter is not stated, so how wide a channel or bore it asks is not known", short="a route's diameter not stated", kind="route_diameter",
+                moves=[{"do": "route", "words": f"State it: {_route_command(table, folder_word, r, None, lengths={m.id: as_filed(m).path.length for m in s.lines})} --diameter=<mm>"}])
     for block in dict.fromkeys(str(t.get("to")) for t in ties):
         named = [str(t.get("id")) for t in ties if str(t.get("to")) == block]
-        add(named, "unknown", f"Whether {_runs(named)} may be fixed to {block}, and whether it can take them, is the site's to say.", waits_on="site", short="ties the site must allow")
+        add(named, "unknown", f"Whether {_runs(named)} may be fixed to {block}, and whether it can take them, is the site's to say.", waits_on="site", short="ties the site must allow", kind="site_ties")
     if details is None:
-        add([], "unknown", "There is no book of details (book/details.json), so no bolt, fixing or shoe can be sized", moves=[{"do": "book", "words": "Give the book of details."}], waits_on="maker", short="no book of details")
+        add([], "unknown", "There is no book of details (book/details.json), so no bolt, fixing or shoe can be sized", moves=[{"do": "book", "words": "Give the book of details."}], waits_on="maker", short="no book of details", kind="no_book")
     if not notes:
-        add([], "fine", "Every piece can be made from what is stated: nothing is in another's way, and every meeting, cable and foot is stated.", waits_on=None)
+        add([], "fine", "Every piece can be made from what is stated: nothing is in another's way, and every meeting, cable and foot is stated.", waits_on=None, kind="fine")
     counts = {w: sum(1 for n in notes if n["says"] == w) for w in N.SAYS}
     return [{"id": SEND, "asks": ASKS_SEND, "book": (details or {}).get("name"), "things": counts}], json.loads(json.dumps(notes))

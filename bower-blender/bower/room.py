@@ -602,7 +602,11 @@ def _and(words: list) -> str:
     return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
 
 
-def check(s: Structure, folder=None, tried: bool = True) -> tuple[list, list, dict]:
+PAIR_LOOK_TRIES = "A look (python -m bower.table look) tries a bond and each other face against this check, and offers those that clear the two."
+
+
+@meetings.kinded
+def check(s: Structure, folder=None, tried: bool = True, only=None, cures: bool | None = None) -> tuple[list, list, dict]:
     """Every living member's room at the thickness asked of it: the check run, its notes, and no paint (a stem is not a line).
 
     A note is about the stem; what it runs into is named in its text and kept in its figures. Two
@@ -615,7 +619,14 @@ def check(s: Structure, folder=None, tried: bool = True) -> tuple[list, list, di
     clears them, another face only where it clears them and runs into nothing new). A trial is
     remembered in this process by all it rests on, so a move tries again only the pairs it
     touched. With `tried` False none is tried and none offered: the note says a look offers them.
+
+    With `only` (line ids, as for a timber being dragged), only the notes that touch those lines are given (`touching`: the lines, and what is fixed on them), the same to the byte
+    as the whole answer's; the cables, ties, containers and routes that could not touch them are not looked at.
     """
+    if cures is not None:  # the same switch as meetings': cures=False is tried=False, each note whose cures are still to come marked so
+        tried = cures
+    if only is not None:
+        return _only(s, folder, tried, set(only))
     folder = s.name if folder is None else folder
     worked = _clashes(s, folder)
     members, meets, found = worked["members"], worked["meets"], worked["found"]
@@ -658,7 +669,7 @@ def check(s: Structure, folder=None, tried: bool = True) -> tuple[list, list, di
             moves.append({"do": "retrain", "living": mid, "side": "depth+", "words": LAP_MOVE})
         moves.append({"words": "Move it to another face, stand it further off (gap_m), or move what it meets."})
         figures = {"phase": by, "diameter_mm": d, "meets": [{"with": what, "at_m": round(at, 3), "into_mm": round(into, 1)} for what, at, into, _, _ in hard]}
-        note = _short(N.note(CHECK, mid, "no", f"{mid} would run into {said}, at {d:g} mm, the thickness it is to reach by {by}: there is no room for it.{also}", figures, moves=moves, phase=by), "a stem runs into a timber or cable")
+        note = _short(N.note(CHECK, [mid, *dict.fromkeys(what for what, _, _, _, _ in hard)], "no", f"{mid} would run into {said}, at {d:g} mm, the thickness it is to reach by {by}: there is no room for it.{also}", figures, moves=moves, phase=by), "a stem runs into a timber or cable")
         note["at"] = stem_point(s, member, hard[0][1], d)  # its first clash
         notes.append(note)
 
@@ -708,7 +719,7 @@ def check(s: Structure, folder=None, tried: bool = True) -> tuple[list, list, di
     no_phases = not any(isinstance(y, int) for y in years.values())
     for first, second, text, figures, moves, later, offer, copied, same_module in sorted(pair_notes, key=lambda n: (n[0], n[1])):
         if offer is not None and not tried:  # offers are tried only when asked for: none is offered untried
-            moves.append({"words": "A look (python -m bower.table look) tries a bond and each other face against this check, and offers those that clear the two."})
+            moves.append({"words": PAIR_LOOK_TRIES})
             note = _short(N.note(CHECK, [first, second], "no", text, figures, moves=moves, phase=later), "two stems run into each other")
             note["at"] = stem_point(s, members[first], first_at[(first, second)], figures["diameter_mm"][0])
             notes.append(note)
@@ -764,6 +775,8 @@ def check(s: Structure, folder=None, tried: bool = True) -> tuple[list, list, di
         checks, notes = checks + more_checks, notes + more_notes
     for n in notes:  # who must answer: a stem with no timber left under it waits on whether something holds it; all else the table can change
         n.setdefault("waits_on", "engineer" if n["check"] == CHECK and "until" in n["figures"] else "designer")
+        if not tried and any(mv.get("words") in (LOOK_TRIES, PAIR_LOOK_TRIES) for mv in n.get("moves") or []):
+            n[meetings.CURES_KEY] = meetings.CURES_NOT_YET  # cures not looked for yet: not that none exists
     return checks, notes, {}
 
 
@@ -1217,6 +1230,14 @@ def _span_ends_moved(s: Structure, folder, cable: dict, lines: dict, stems: dict
 
 
 def _spans_check(s: Structure, folder, worked: dict, tried: bool = True) -> tuple[list, list]:
+    keep = getattr(s, "_span_cables", None)
+    if keep is not None:  # asked about some lines only: the spans near them
+        s = replace(s, cables=[c for c in s.cables if not isinstance(c, dict) or c.get("id") in set(keep)])
+        return _spans_check_all(s, folder, worked, tried)
+    return _spans_check_all(s, folder, worked, tried)
+
+
+def _spans_check_all(s: Structure, folder, worked: dict, tried: bool = True) -> tuple[list, list]:
     """room.spans: does each cable spanned through the air run clear of every timber and stem between its ends?"""
     spans = [c for c in s.cables if isinstance(c, dict) and c.get("kind") == "span" and isinstance(c.get("id"), str)]
     if not spans:
@@ -1536,6 +1557,64 @@ def _face_point(s: Structure, line_id: str, at_m: float, side: str):
     return tuple(p + q * half for p, q in zip(st.point, n)), n, st
 
 
+def _faced(s: Structure, c: dict, members: dict) -> tuple:
+    """A container hung on a line with no face given (an older file: the table's `container` move now writes the face clear_face chooses), judged on the first of the four faces
+    where its box is clear (the first of them where none is), and the words that say so."""
+    on = c.get("on")
+    if not (isinstance(on, dict) and "line" in on and on.get("side") is None and isinstance(on.get("at_m"), (int, float)) and on["line"] in {x.id for x in s.lines}):
+        return c, ""
+    phases = _years_of(s, c)
+    for side in structure.SIDES:
+        there = {**c, "on": {**on, "side": side}}
+        box = container_box(s, there)
+        if box is not None and not _box_hits(s, there, box, phases, members):
+            return there, f" (no face given in the file: judged on its {side} face, the first of the four where it is clear)"
+    side = next(iter(structure.SIDES))
+    return {**c, "on": {**on, "side": side}}, f" (no face given in the file: judged on its {side} face; it is clear on none of the four)"
+
+
+def _members_of(s: Structure) -> dict:
+    """The living members by id, as room.containers reads them for what may come into a box."""
+    return {m["id"]: m for m in s.living_members if isinstance(m, dict) and isinstance(m.get("id"), str)}
+
+
+def clear_face(s: Structure, line: str, at_m: float, volume_l=None, size_mm=None, from_phase=None, until=None) -> tuple:
+    """Which face of `line` a container hung `at_m` along it may go on: the first of the four faces (structure.SIDES, in order) where its box is clear in every year it hangs,
+    by the same test room.containers judges it by: (face or None, words saying which it took, or why none). For the table's `container` move given no --side, which writes the face."""
+    c = {"id": "?", "on": {"line": line, "at_m": at_m}, **{k: v for k, v in (("volume_l", volume_l), ("size_mm", size_mm), ("from", from_phase), ("until", until)) if v is not None}}
+    if line not in {x.id for x in s.lines}:
+        return None, f"There is no timber {line}."
+    if container_box(s, {**c, "on": {**c["on"], "side": next(iter(structure.SIDES))}}) is None:
+        return None, f"No face can be chosen: the container has {container_missing(s, {**c, 'on': {**c['on'], 'side': next(iter(structure.SIDES))}})}."
+    there, words = _faced(s, c, _members_of(s))
+    side = there["on"]["side"]
+    if "clear on none" in words:
+        return None, f"Its box is clear on none of {line}'s four faces, {at_m:g} m along it, in the years it hangs: hang it elsewhere, or make it smaller."
+    return side, f"Hung on {line}'s {side} face, the first of its four faces where the box is clear in every year it hangs (tried in the order {', '.join(structure.SIDES)})."
+
+
+def container_missing(s: Structure, c: dict) -> str:
+    """The one thing a container lacks that keeps its box from being worked out, in words."""
+    on = c.get("on")
+    if not isinstance(on, dict) or not ("line" in on or "block" in on):
+        return "nothing that says what it hangs on (on: a line and how far along it, or a block and a point)"
+    if "line" in on:
+        if on["line"] not in {x.id for x in s.lines}:
+            return f"a line to hang on, {on['line']!r}, that is not a line of this structure"
+        if not isinstance(on.get("at_m"), (int, float)):
+            return f"no distance along {on['line']} (at_m)"
+        if on.get("side") is not None and on["side"] not in structure.SIDES:
+            return f"a face, {on['side']!r}, that is none of {', '.join(structure.SIDES)}"
+    else:
+        if on["block"] not in {b.get("id") for b in s.blocks if isinstance(b, dict)}:
+            return f"a block to hang on, {on['block']!r}, that is not a block of this structure"
+        if not (isinstance(on.get("point"), (list, tuple)) and len(on["point"]) == 3):
+            return f"no point on {on['block']} (point: x, y, z)"
+    if container_size(c)[0] is None:
+        return "no volume (volume_l) and no size (size_mm)"
+    return "a place on what it hangs on that cannot be worked out"
+
+
 def container_box(s: Structure, c: dict) -> dict | None:
     """A container's box where it hangs: {centre, axes (long, deep, up), half, sits}. Its back against the face it is on, its middle at the station's height; on a face that looks up or down it
     sits on it. None where it does not hold together."""
@@ -1698,7 +1777,7 @@ def _container_command(folder, c: dict, on: dict) -> str | None:
     kept = [f"--volume={c['volume_l']:g}"]
     if isinstance(c.get("size_mm"), (list, tuple)):
         kept.append("--size=" + "x".join(f"{x:g}" for x in c["size_mm"]))
-    kept += [f"--{flag}={c[key]}" for flag, key in (("from", "from"), ("until", "until"), ("until-bond", "until_bond"), ("watered-by", "watered_by")) if c.get(key) is not None]
+    kept += [f"--{flag}={c[key]}" for flag, key in (("from", "from"), ("until", "until"), ("until-bond", "until_bond")) if c.get(key) is not None]
     return f"python -m bower.table container {folder} {c['id']} {where} " + " ".join(kept)
 
 
@@ -1708,7 +1787,7 @@ def _container_room(s: Structure, folder, c: dict, phases: list, members: dict) 
     if "line" not in on:
         return None
     line = structure.as_filed(next(x for x in s.lines if x.id == on["line"]))
-    tries = [(0.0, side, on["at_m"]) for side in structure.SIDES if side != on["side"]]
+    tries = [(0.0, side, on["at_m"]) for side in structure.SIDES if side != on.get("side")]
     k = 1
     while k * SLIDE_STEP_M <= SLIDE_MOST_M + 1e-9:
         for sign in (-1.0, 1.0):
@@ -1739,15 +1818,18 @@ def _containers_check(s: Structure, folder, worked: dict, tried: bool = True) ->
     counts = {word: 0 for word in N.SAYS}
     notes = []
     for c in containers:
+        c, faced = _faced(s, c, worked["members"])
         box = container_box(s, c)
         if box is None:
             counts["unknown"] += 1
-            notes.append(_short(N.note(CONTAINERS, c["id"], "unknown", f"{c['id']} does not hold together (where it is on, and on which face, its volume or size), so nothing can be said of its room."), "a container that does not hold together"))
+            notes.append(_short(N.note(CONTAINERS, c["id"], "unknown", f"{c['id']} has {container_missing(s, c)}, so nothing can be said of its room."), "a container that does not hold together"))
             continue
         _, given = container_size(c)
         phases = _years_of(s, c)
         bottom, top = box["centre"][2] - box["half"][2] - level, box["centre"][2] + box["half"][2] - level
         sized = "" if given else f" (no size given: taken as a box of its {c['volume_l']:g} l, as deep as it is tall and twice as long, this tool's choice)"
+        if faced:
+            sized += faced
         figures = {"bottom_m": round(bottom, 3), "top_m": round(top, 3), "size_m": [round(2 * h, 3) for h in box["half"]], "size_given": given, "phases": phases}
         measure = N.note(CONTAINERS, c["id"], "fine", f"{c['id']} hangs from {bottom:.2f} m to {top:.2f} m above the ground{sized}.", figures)
         measure["measure"] = True
@@ -1937,3 +2019,69 @@ def _routes_check(s: Structure, folder, worked: dict, tried: bool = True) -> tup
             note["at"] = measure["at"]
             notes.append(note)
     return [{"id": ROUTES, "asks": ROUTES_ASK, "book": None, "routes": counts}], notes
+
+
+# --- asked about some lines only: a timber being dragged ----------------------------------------------------------------
+
+ONLY_MARGIN_M = 1.0  # a cable, tie, container or route further than this from every line asked about is not looked at: more than any reach these checks measure within. A choice of this tool
+
+
+def touching(s: Structure, lines) -> set:
+    """The ids a note must name to be about some lines: the lines, the stems along them, the cables along or spanned from them, the bonds, ties, containers and routes on them."""
+    lines = set(lines)
+    out = set(lines)
+    out |= {m["id"] for m in s.living_members if isinstance(m, dict) and m.get("along") in lines}
+    for c in s.cables:
+        if isinstance(c, dict) and (c.get("line") in lines or any(isinstance(e, dict) and e.get("line") in lines for e in c.get("ends") or []) or lines & set(c.get("through") or [])):
+            out.add(c.get("id"))
+    for b in s.bonds:
+        if isinstance(b, dict) and any(isinstance(j, dict) and (j.get("line") in lines or j.get("living") in out) for j in b.get("joins") or []):
+            out.add(b.get("id"))
+    out |= {x.get("id") for x in getattr(s, "ties", None) or [] if isinstance(x, dict) and x.get("line") in lines}
+    out |= {x.get("id") for x in getattr(s, "containers", None) or [] if isinstance(x, dict) and isinstance(x.get("on"), dict) and x["on"].get("line") in lines}
+    out |= {x.get("id") for x in getattr(s, "routes", None) or [] if isinstance(x, dict) and any(isinstance(a, dict) and a.get("line") in lines for a in x.get("along") or [])}
+    return out
+
+
+def _only(s: Structure, folder, tried: bool, asked: set) -> tuple[list, list, dict]:
+    """room.check asked about some lines only: the whole answer's notes that touch them, with the cables, ties, containers and routes too far from them to matter left unlooked at."""
+    boxes = [_line_box(structure.as_filed(m).path, m.width, m.depth) for m in s.lines if m.id in asked]
+    near = lambda pts: bool(pts) and any(_boxes_apart(_box(pts), b) <= ONLY_MARGIN_M for b in boxes)  # noqa: E731
+    ids = touching(s, asked)
+    climbed = {p.get("bed") for p in s.plants if isinstance(p, dict) and asked & set(p.get("climbs") or [])}
+
+    def cable_near(c):
+        try:
+            return near(structure.cable_points(s, c, 0.1))
+        except (StructureError, KeyError, TypeError, ValueError):
+            return True
+
+    def tie_near(x):
+        try:
+            return near([structure.as_filed(next(m for m in s.lines if m.id == x["line"])).path.station_at(float(x["at_m"])).point, tuple(x["point"])])
+        except (StopIteration, KeyError, TypeError, ValueError, StructureError):
+            return True
+
+    def container_near(c):
+        box = container_box(s, _faced(s, c, _members_of(s))[0])
+        return True if box is None else near(_box_points(box, 1))
+
+    def route_near(r):
+        try:
+            return near([p for x in r.get("along") or [] for _, p, _ in _stretch_points(s, x, 0.1)] + ([tuple(r["from"])] if r.get("from") else []))
+        except (StopIteration, KeyError, TypeError, ValueError, StructureError):
+            return True
+
+    looked = replace(s, cables=[c for c in s.cables if not isinstance(c, dict) or c.get("id") in ids or cable_near(c)])
+    for kind, keep in (("ties", tie_near), ("containers", lambda c: c.get("id") in climbed or container_near(c)), ("routes", route_near)):
+        setattr(looked, kind, [x for x in getattr(s, kind, None) or [] if not isinstance(x, dict) or x.get("id") in ids or keep(x)])
+    checks, notes, paint = check(_with_cables_for_others(s, looked), folder, tried)
+    return checks, [n for n in notes if ids & set(n["about"])], paint
+
+
+def _with_cables_for_others(s: Structure, looked: Structure) -> Structure:
+    """The structure the part answer is worked out on: its cables cut to those near the lines only where they are the things looked at (spans), every cable kept where it is in the way of
+    something else (a stem, a tie, a container, a route)."""
+    out = replace(looked, cables=s.cables)
+    out._span_cables = [c.get("id") for c in looked.cables if isinstance(c, dict)]
+    return out

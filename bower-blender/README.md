@@ -915,6 +915,21 @@ keyed by everything it read and the code that made it, so nothing stale is serve
 second look at a 24-line grove takes about 3 s where the first takes about 14. No test
 asserts a time: each check counts its work, and the tests hold it to the count.
 
+**A check is asked again only when what it reads changed.** Each check done in the table's
+own process (the maker's, room, reach, meetings, travel, places, blocks, counts) keeps its
+last answer in `checks.kept.json`, keyed by the parts of the structure it reads, the
+centre lines, the book and the code. A move that plants a plant no longer asks how the
+timbers meet again. `look --fresh` asks everything again whatever is kept. A test fills a
+structure with every kind of thing it can hold, changes each in turn, and fails wherever
+an answer changes and its key does not.
+
+**A named few checks, and nothing else.** `look <folder> --only=<check>[,<check>...]
+[--lines=<line>,...]` asks those checks alone, starts no voice that was not named, and
+writes nothing. The live page uses it to answer a tried move check by check. The meetings
+and room checks can also answer without looking for cures (`cures=False`): the same notes,
+saying no and why at once, each marked that a cure has not been looked for yet; the cures
+follow as their own pass and give exactly what one whole look gives.
+
 **The years on one sheet.** `python -m bower.sketch <folder> --years --sheet` draws one
 picture per phase from one camera and one framing, with the year under each and what the
 structure says changes in it ("T.1 is taken away; BD.1 is to be tested; three stems are
@@ -978,6 +993,21 @@ line with a count ("4: a hole too near a timber's end (B2.c1, B3.c1 and 2 more)"
 offered moves under it by number; `--all` prints each in full. A note that repeats a
 fact another check owns carries `echo_of` and is left out of the counts where the
 owner's note is there ("N notes repeat one above and are not counted").
+
+**Which note is which.** A note is known by its check, a fixed word for its kind of
+trouble (`kind`), what it is about (in any order) and its year where it has one: never by
+its words or its figures, which change as a design moves. A note that gathers many things
+under one trouble carries a fixed `group` instead, and is known by that, so it stays the
+same note when one thing more joins it. Each check keeps check, kind and about unique
+within one answer. This is what lets a move be judged fairly: a no that was there before
+and only changed its figures is said as "stays" ("23 mm where it was 27 mm") and never
+takes a move back; a note whose answer changed is one line ("worse: now no, was costs");
+only a no that was not there before counts against the move.
+
+**A plant's kind has to be one the library holds.** `plant` refuses a kind the plant
+library does not hold and names the nearest ones it does, since every later answer about
+that plant would be unknown; `--unknown-kind` plants it anyway, for a kind the library is
+still to be given.
 
 **A move that breaks what the design is for says so first.** After any move, take or
 try, the answer leads with the wants that no longer hold, then those that got better,
@@ -1066,6 +1096,24 @@ library, nothing fetched from outside; its arithmetic is tested under node
 `python -m bower.report <folder> --out=<dir> --model-only` writes it alone, as a page
 that opens from disk.
 
+**Taking hold of a timber.** Click a timber on the live page and a ball shows at each
+anchor of its centre line (`bower/handles.py`); the view frames it nearer. Drag a ball
+(shift: up and down only; alt or ctrl held, or F pressed first: a fine drag at a fifth of
+the speed), or pick one with [ and ] and move it
+with the arrow keys, and let go: the page asks the table to try that nudge. The folder is
+not touched. A drag snaps to 10 mm, and a move under 5 mm tries nothing.
+
+**A try answers in stages.** `POST /try` answers at once with what would change, drawn
+see-through over the model (`POST /ghost` gives the same with no check, in a fraction of a
+second). `/state` then carries the try check by check as each answers: where timbers
+meet, room and the maker's first, with no cures looked for; "take it" can be pressed as
+soon as those three have said. Then how it stands, the plants, the sun, what it gives and
+what it is for; then the cures for each no; then whether the maker could be sent it. Each
+row says what came and what went. A newer try, or any move in the folder, stops the one
+in hand and leaves no process and no folder behind (`POST /try/cancel`). The staged work
+is in `bower/trying.py`; `tests/test_trying.py` and `tests/test_serve.py` hold it, the
+second by feeding the server's real answers to the page's own functions.
+
 **Where a design stands, as a page.** `python -m bower.report <folder> --out=<dir>`
 writes one HTML page for a person with two minutes: the design as it stands, large; one
 sentence of what stops it, with a line for each group of who has to answer; what it is
@@ -1101,6 +1149,35 @@ frames one thing and fades the rest to a ghost; with `--note=<n>` it frames that
 place. A caption says the year, what the colours are and where the stems' thickness is
 from. It is a sketch to work by, which is what an agent looks at between moves; the window
 and `scripts/table_picture.py` are Blender's. It needs Pillow.
+
+**Soil hung at height, and what runs to it.** The brief asks for containers at height
+that feed added plants and come off once a graft has taken, and for water, nutrient,
+sensor and power lines run through the structure. Two moves state them:
+
+```
+python -m bower.table container <folder> <id> <line>@<m> --volume=<litres> [--side=<face> --size=WxDxH --from=<phase> --until=<phase> --until-bond=<bond>]
+python -m bower.table route <folder> <id> --what=water|nutrient|sensor|power --along=<line>:<from>-<to>[:channel|bore|clipped][@<face>][,...] --serves=<id,id> [--diameter=<mm>]
+```
+
+`uncontainer` and `unroute` take them away. A plant's bed may name a container. What
+waters a container is said in one place only: the route that `--serves` it. Every part of
+the table then reads them:
+
+- `room.containers` and `room.routes`: is there room for the box in every year it hangs,
+  and does a channel, bore or clipped run clear everything along it; a plant in a
+  container must have what it climbs within reach of the box.
+- `standing.containers`: the soil wet (1600 kg a cubic metre, this tool's own guess) on its
+  lever arm, with and without it, by year, with the feet and ties that carry it, and the
+  cures that help most (a tie at the container, a deeper section, the other face).
+- `place.tend`: how high it is tended, from what, and what is carried down the year it
+  comes off.
+- the maker's check: what hangs it (the catalogue holds no hanger yet, so it waits on the
+  maker), and whether a channel or bore runs into a hole already asked of that timber.
+- the plants' voice (`drawings-in-code/table/`): `plants.water`, `plants.pot` (whether the
+  litres are enough for the years: not known until the plant library holds a root volume
+  and a season's water use) and `plants.off` (a plant whose container comes off with
+  nothing joining it to one that stays has no roots after that year).
+- the model: the box, the run and its groove are bodies, in the years they are there.
 
 **One hand at a time.** Every move holds `table.lock` in the working folder while it reads,
 changes and writes. A second mover waits ten seconds and is then told who holds it. A lock

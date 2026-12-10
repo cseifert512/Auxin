@@ -41,6 +41,19 @@ def test_a_moved_handle_is_said_as_the_table_s_move():
     assert H.nudge_words("R.A", 0, (-0.0, 0.12345, 1.0)) == "nudge R.A 0 0 0.1235 1"
 
 
+def test_the_points_along_a_timber_run_end_to_end_evenly_by_length():
+    s = T.read(WILLOWS)
+    got = H.along(s)
+    line = s.lines[0]
+    mine = got[line.id]
+    ends = H.handles(s)
+    first = [h for h in ends if h["line"] == line.id]
+    assert abs(mine["length"] - line.path.length) < 1e-6
+    assert all(abs(a - b) < 1e-6 for a, b in zip(mine["points"][0], first[0]["at"])) and all(abs(a - b) < 1e-6 for a, b in zip(mine["points"][-1], first[-1]["at"]))
+    gaps = [sum((x - y) ** 2 for x, y in zip(p, q)) ** 0.5 for p, q in zip(mine["points"], mine["points"][1:])]
+    assert max(gaps) <= H.ALONG_STEP_M + 1e-6  # chords no longer than the step: a click is placed to within it
+
+
 if __name__ == "__main__":
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
     for name, fn in tests:

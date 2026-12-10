@@ -141,7 +141,7 @@ def potted(height: float, **c) -> Structure:
     """An upright post with a 60 l container (400 x 300 x 300 mm) hung at `height` on it, from year 0 to year 5."""
     s = Structure("post", [straight("P", (0.0, 0.0, 0.0), (0.0, 0.0, 4.0), (1.0, 0.0, 0.0))])
     s.phases = [{"id": "y0", "name": "Planted", "year": 0}, {"id": "y5", "name": "Five", "year": 5}]
-    s.containers = [{"id": "C1", "on": {"line": "P", "at_m": height, "side": "width+"}, "volume_l": 60, "size_mm": [400, 300, 300], "from": "y0", "until": "y5", "until_bond": None, "watered_by": None, **c}]
+    s.containers = [{"id": "C1", "on": {"line": "P", "at_m": height, "side": "width+"}, "volume_l": 60, "size_mm": [400, 300, 300], "from": "y0", "until": "y5", "until_bond": None, **c}]
     return s
 
 

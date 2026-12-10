@@ -75,7 +75,8 @@ def making_book() -> Book | None:
 
 DETAILS_SCHEMA = "bower.details/1"
 DETAILS_BOOK_VARIABLE = "BOWER_DETAILS_BOOK_DIR"  # where details.json is, instead of bower-blender/book (tests point it at their own)
-DETAIL_KINDS = {"bolts": ("hole_mm", "washer_mm"), "fixings": ("what", "hole_mm", "through"), "shoes": ("what", "holds")}
+DETAIL_KINDS = {"bolts": ("hole_mm", "washer_mm"), "fixings": ("what", "hole_mm", "through"), "shoes": ("what", "holds"),
+                "anchors": ("what", "holes"), "hangers": ("what", "holds_kg", "holes"), "clips": ("what", "every_m")}  # the last three may be left out: a catalogue that holds none says so where one is asked for
 
 
 def read_details(path) -> dict:
@@ -86,6 +87,10 @@ def read_details(path) -> dict:
              given) and spacing_mm (between two bolts' centres: twice edge_mm where not given)
     fixings  what it is, hole_mm, through (true) or blind (false, with depth_mm)
     shoes    what it is, holds (stiff or pin), holes: [{"hole_mm", "count", "through"}]
+    anchors  what fixes a timber to a block (a wall, a building) for a tie: what it is, the holes it asks
+             of the timber [{"hole_mm", "count", "through", "depth_mm" where blind}], and load_kn where given
+    hangers  what hangs a container on a timber: what it is, holds_kg (the most it is made to carry), holes
+    clips    what holds a route on a face: what it is, every_m (how far apart), hole_mm where it is screwed
     Each entry carries its status and source, as every figure in a book does.
     """
     record = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -389,7 +394,28 @@ def _extent(st, size: tuple, u) -> float:
     return abs(float(np.dot(u, st.width_axis))) * size[0] / 2.0 + abs(float(np.dot(u, st.depth_axis))) * size[1] / 2.0
 
 
+_LAP_KEPT: dict = {}
+
+
 def lap_notch(s: Structure, meeting: dict, line_id: str) -> dict | None:
+    """The notch a stated lap cuts in one of its two timbers (see _lap_notch), kept by all it reads: both timbers' own geometry, the stated joins and cut share, and which timber;
+    a changed timber is a new key, never a stale answer."""
+    joins = meeting.get("joins") or []
+    named = {e.get("line") for e in joins if isinstance(e, dict)}
+    filed = {m.id: structure.as_filed(m) for m in s.lines if m.id in named}
+    try:
+        key = (tuple((e["line"], round(float(e["at_m"]), 9)) for e in joins), meeting.get("cut_share"), line_id, tuple(_line_key(filed[k]) for k in sorted(filed)))
+    except (KeyError, TypeError, ValueError):
+        return _lap_notch(s, meeting, line_id)
+    if key not in _LAP_KEPT:
+        if len(_LAP_KEPT) >= FACE_KEPT_MOST:
+            _LAP_KEPT.pop(next(iter(_LAP_KEPT)))
+        _LAP_KEPT[key] = _lap_notch(s, meeting, line_id)
+    found = _LAP_KEPT[key]
+    return None if found is None else dict(found)
+
+
+def _lap_notch(s: Structure, meeting: dict, line_id: str) -> dict | None:
     """The notch a stated lap cuts in one of its two timbers, in site coordinates, or None where the two run together (no crossing to cut) or do not pass into each other.
 
     Both timbers are taken as straight through the meeting (their stations at the stated
@@ -515,21 +541,73 @@ def _ring(st, line) -> list:
     return ring + [o + sw * w + (2.0 * i / ENVELOPE_EDGE - 1.0) * dp for i in range(1, ENVELOPE_EDGE) for sw in (-1.0, 1.0)]
 
 
+FINE_STEP_M = 0.001  # a timber's stations are kept this far apart for asking, many times over, whether a point is inside it; between two, the frame is drawn straight (a millionth of a metre off on a 1 m bend)
+_FINE_KEPT: dict = {}
+_FINE_BY_OBJECT: dict = {}
+
+
+class _Fine:
+    """A timber's stations every FINE_STEP_M, each worked out the first time it is asked for and kept, as plain tuples."""
+
+    def __init__(self, line):
+        self.path, self.length = line.path, line.path.length
+        self.n = max(1, int(math.ceil(self.length / FINE_STEP_M)))
+        self.step = self.length / self.n
+        self.rows = {}
+
+    def row(self, k: int):
+        if k not in self.rows:
+            st = self.path.station_at(min(self.length, k * self.step))
+            self.rows[k] = (tuple(st.point), tuple(st.tangent), tuple(st.width_axis), tuple(st.depth_axis))
+        return self.rows[k]
+
+
+def _fine(line) -> _Fine:
+    """A timber's fine stations, kept by the line object while it lives (one envelope asks thousands of times) and by its own geometry across looks."""
+    held = _FINE_BY_OBJECT.get(id(line))
+    if held is not None and held[0] is line:
+        return held[1]
+    key = _line_key(line)
+    if key not in _FINE_KEPT:
+        if len(_FINE_KEPT) >= 64:
+            _FINE_KEPT.pop(next(iter(_FINE_KEPT)))
+        _FINE_KEPT[key] = _Fine(line)
+    if len(_FINE_BY_OBJECT) >= 256:
+        _FINE_BY_OBJECT.pop(next(iter(_FINE_BY_OBJECT)))
+    _FINE_BY_OBJECT[id(line)] = (line, _FINE_KEPT[key])
+    return _FINE_KEPT[key]
+
+
+def _frame_at(fine: _Fine, s_: float):
+    t = min(max(s_, 0.0), fine.length) / fine.step
+    k = min(int(t), fine.n - 1)
+    f = t - k
+    a, b = fine.row(k), fine.row(k + 1)
+    return tuple(tuple(p + (q - p) * f for p, q in zip(u, v)) for u, v in zip(a, b))
+
+
 def _inside_line(line, x, s0: float) -> bool:
-    """Whether a point is inside a line's uncut solid (its rectangle swept along it), its nearest station found from `s0`."""
+    """Whether a point is inside a line's uncut solid (its rectangle swept along it), its nearest station found from `s0` by stepping along it."""
+    fine = _fine(line)
+    length, step_m, last = fine.length, fine.step, fine.n - 1
+    x0, x1, x2 = (float(v) for v in x)
     s_ = s0
-    x = np.asarray(x, dtype=float)
     for _ in range(5):
-        st = line.path.station_at(min(max(s_, 0.0), line.path.length))
-        step = float(np.dot(x - np.asarray(st.point), np.asarray(st.tangent)))
+        t = min(max(s_, 0.0), length) / step_m
+        k = min(int(t), last)
+        f = t - k
+        (p, tg, _w, _d), (q, tq, _w2, _d2) = fine.row(k), fine.row(k + 1)
+        px, py, pz = p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f, p[2] + (q[2] - p[2]) * f
+        tx, ty, tz = tg[0] + (tq[0] - tg[0]) * f, tg[1] + (tq[1] - tg[1]) * f, tg[2] + (tq[2] - tg[2]) * f
+        step = (x0 - px) * tx + (x1 - py) * ty + (x2 - pz) * tz
         s_ += step
         if abs(step) < 1e-7:
             break
-    if s_ < 0.0 or s_ > line.path.length:
+    if s_ < 0.0 or s_ > length:
         return False
-    st = line.path.station_at(s_)
-    d = x - np.asarray(st.point)
-    return abs(float(np.dot(d, st.width_axis))) <= line.width / 2.0 and abs(float(np.dot(d, st.depth_axis))) <= line.depth / 2.0
+    pt, _t, w, dp = _frame_at(fine, s_)
+    d0, d1, d2 = x0 - pt[0], x1 - pt[1], x2 - pt[2]
+    return abs(d0 * w[0] + d1 * w[1] + d2 * w[2]) <= line.width / 2.0 and abs(d0 * dp[0] + d1 * dp[1] + d2 * dp[2]) <= line.depth / 2.0
 
 
 def _in_frame(origin, rot, p=None, v=None) -> list:
@@ -709,12 +787,170 @@ def _across(s: Structure, meeting: dict, details: dict, a, b, axis, most: float,
     return out
 
 
+SOIL_WET_KG_PER_L = 1.6  # how heavy a container's soil is when wet, kg a litre: this tool's own guess, until a figure is given
+CHANNEL_CLEAR_MM = 2.0  # a channel is cut this much wider and deeper than the pipe each way: this tool's own guess
+CHANNEL_SHARE_GUESS = 0.10  # a channel taking more of the section than this is said to be the engineer's to judge: this tool's own guess
+CLIP_EVERY_M = 0.5  # a clipped route is held this often where the catalogue gives no clip: this tool's own guess
+BORE_DRILLED_M = 0.6  # a bore longer than this, or down a curved piece, is not a drill's work: this tool's own guess
+FACES_NEAR = {"width+": ("depth+", "depth-", "width-"), "width-": ("depth+", "depth-", "width+"), "depth+": ("width+", "width-", "depth-"), "depth-": ("width+", "width-", "depth+")}  # the faces beside first, then the one opposite
+
+
+def tie_fixing(tie: dict):
+    """What a tie is fixed to its block with, as the catalogue names it: its `with` (the table's key), or `fixing` as first written; None where not stated."""
+    return tie.get("with") or tie.get("fixing") or None
+
+
+def fixing_end_m(details: dict | None, fixing: str | None) -> float | None:
+    """How far a fixing's hole is kept from an end of its timber, m, by the rule the clash check uses: the catalogue's end_mm (else its edge_mm) where it gives one,
+    else FIXING_EDGE_D diameters of its hole (this tool's own figure); None where the catalogue does not hold it. The table's `string` with no --to stops a cable short by this."""
+    entry = ((details or {}).get("fixings") or {}).get(fixing) if fixing else None
+    if entry is None:
+        return None
+    if entry.get("edge_mm") is not None:
+        return entry.get("end_mm", entry["edge_mm"]) / 1000.0
+    return FIXING_EDGE_D * entry["hole_mm"] / 1000.0
+
+
+def _face_out(st, side):
+    which, sign = structure.SIDES[side]
+    return np.asarray(tuple(sign * x for x in (st.depth_axis if which == "depth" else st.width_axis)), dtype=float)
+
+
+def _hanger(c: dict, filed, size, origin, rot, details) -> dict:
+    """A container's hanger as a feature of its timber: where, on which face, the weight it carries (its soil wet, a guess), and the catalogue's hanger that carries it, with the holes it asks."""
+    on = c["on"]
+    at = min(max(float(on["at_m"]), 0.0), filed.path.length)
+    st = filed.path.station_at(at)
+    side = on.get("side")
+    mass = float(c["volume_l"]) * SOIL_WET_KG_PER_L if isinstance(c.get("volume_l"), (int, float)) else None
+    hangers = sorted(((details or {}).get("hangers") or {}).values(), key=lambda h: h["holds_kg"])
+    entry = next((h for h in hangers if mass is not None and h["holds_kg"] >= mass), None)
+    f = {"kind": "hanger", "for": c.get("id"), "at_m": round(at, 4), "face": side if side in structure.SIDES else None, "volume_l": c.get("volume_l"),
+         "mass_kg": None if mass is None else round(mass, 1), "hanger": None if entry is None else entry["id"], "centre_mm": _in_frame(origin, rot, p=st.point),
+         "entry_mm": None, "axis": None, "diameter_mm": None, "depth_mm": None, "goes_through": None,
+         "stated": ["where it hangs"], "not_stated": [], "guess": f"its soil wet at {SOIL_WET_KG_PER_L:g} kg a litre, this tool's own guess"}
+    if side in structure.SIDES:
+        out = _face_out(st, side)
+        f.update(entry_mm=_in_frame(origin, rot, p=np.asarray(st.point) + out * _extent(st, size, out)), axis=_in_frame(origin, rot, v=-out))
+        f["stated"].append("the face it hangs on")
+    else:
+        f["not_stated"].append("the face it hangs on (`side`)")
+    if entry is not None:
+        hole = (entry.get("holes") or [{}])[0]
+        f.update(what=entry["what"], holds_kg=entry["holds_kg"], diameter_mm=hole.get("hole_mm"), goes_through=hole.get("through"), holes=hole.get("count", 1),
+                 depth_mm=hole.get("depth_mm") if hole.get("through") is False else (round(2000.0 * _extent(st, size, _face_out(st, side)), 1) if side in structure.SIDES else None))
+        f["stated"].append(f"hanger {entry['id']}, made to carry {entry['holds_kg']:g} kg")
+    elif mass is None:
+        f["not_stated"].append("how much it holds (`volume_l`), so what it weighs")
+    else:
+        f["not_stated"].append(f"a hanger made to carry {mass:.0f} kg (the catalogue holds " + ("none" if not hangers else f"none above {hangers[-1]['holds_kg']:g} kg") + ")")
+    return f
+
+
+def _stretch(r: dict, k: int, leg: dict, filed, size, origin, rot, details) -> list:
+    """A route's stretch along this timber as features: a channel (a groove down a face, the pipe's width and depth and a clearance), a bore (a hole along the middle), or clips on a face every so often."""
+    length = filed.path.length
+    a = 0.0 if leg.get("from_m") is None else min(max(float(leg["from_m"]), 0.0), length)
+    b = length if leg.get("to_m") is None else min(max(float(leg["to_m"]), 0.0), length)
+    lo, hi = min(a, b), max(a, b)
+    d = float(r["diameter_mm"]) if isinstance(r.get("diameter_mm"), (int, float)) else None
+    as_, face = leg.get("as"), leg.get("face")
+    base = {"for": r.get("id"), "stretch": k, "what": r.get("what"), "from_m": round(lo, 4), "to_m": round(hi, 4), "at_m": round((lo + hi) / 2.0, 4),
+            "length_mm": round((hi - lo) * 1000.0, 1), "face": face if face in structure.SIDES else None, "diameter_mm": d, "not_stated": []}
+    if d is None:
+        base["not_stated"].append("the pipe's diameter (`diameter_mm` on the route)")
+    if as_ == "channel":
+        w = None if d is None else d + 2.0 * CHANNEL_CLEAR_MM
+        f = dict(base, kind="channel", width_mm=w, depth_mm=w, share=None, guess=f"{CHANNEL_CLEAR_MM:g} mm clear of the pipe each way, this tool's own guess")
+        if face not in structure.SIDES:
+            f["not_stated"].append("the face it runs down (`face`)")
+        if w is not None:
+            f["share"] = round((w / 1000.0) ** 2 / (size[0] * size[1]), 4)
+        return [f]
+    if as_ == "bore":
+        curve = max(abs(float(np.degrees(np.arccos(np.clip(np.dot(filed.path.station_at(lo).tangent, filed.path.station_at(hi).tangent), -1.0, 1.0))))), 0.0)
+        return [dict(base, kind="bore", turns_deg=round(curve, 1), drilled=(hi - lo) <= BORE_DRILLED_M and curve < 1.0,
+                     hole_mm=None if d is None else d + 2.0 * CHANNEL_CLEAR_MM)]
+    clip = next(iter(sorted(((details or {}).get("clips") or {}).values(), key=lambda c: c["id"])), None)
+    every = float(clip["every_m"]) if clip else CLIP_EVERY_M
+    n = max(2, int(math.ceil((hi - lo) / every)) + 1)
+    return [dict(base, kind="clip", clip=None if clip is None else clip["id"], every_m=every, points_m=[round(lo + (hi - lo) * j / (n - 1), 4) for j in range(n)],
+                 guess=None if clip else f"every {CLIP_EVERY_M:g} m, this tool's own guess")]
+
+
+def _crosses_face(f: dict, filed, rot, face: str) -> bool:
+    """Whether a hole (a bolt's, a fixing's, a tie's or a hanger's) comes out through a face, so a groove down that face runs into it."""
+    if f.get("axis") is None:
+        return False
+    st = filed.path.station_at(min(max(float(f["at_m"]), 0.0), filed.path.length))
+    n = rot @ _face_out(st, face)
+    along = abs(float(np.dot(_unit_v(f["axis"]), _unit_v(n))))
+    if along < 0.5:
+        return False
+    if f.get("goes_through") or f.get("through") == "a bolt":
+        return True
+    entry = f.get("face") or f.get("face_in")
+    return entry == face
+
+
+def _route_in_way(f: dict, feats: list, filed, rot, face) -> list:
+    """What a channel down `face`, or a bore, would run into on this piece: a notch cut in that face (a lap's face: a channel across it is a no), and every hole that comes out through it (a bore: every hole through the middle)."""
+    out = []
+    lo, hi = f["from_m"], f["to_m"]
+    for g in feats:
+        if g is f or g.get("for") == f["for"]:
+            continue
+        if g["kind"] == "notch":
+            a, b = g["at_m"] - g["length_mm"] / 2000.0, g["at_m"] + g["length_mm"] / 2000.0
+            if min(b, hi) - max(a, lo) > 1e-6 and (f["kind"] == "bore" and g.get("depth_mm") is not None or g.get("face") == face):
+                out.append((g, "notch"))
+        elif g["kind"] in ("hole", "tie", "hanger") and g.get("axis") is not None:
+            r = (g.get("diameter_mm") or 0.0) / 2000.0 + (f.get("width_mm") or f.get("hole_mm") or 0.0) / 2000.0
+            if not (lo - r <= g["at_m"] <= hi + r):
+                continue
+            if f["kind"] == "bore" and (g.get("goes_through") or g.get("through") == "a bolt"):
+                out.append((g, "hole"))
+            elif f["kind"] == "channel" and _crosses_face(g, filed, rot, face):
+                out.append((g, "hole"))
+    return out
+
+
+def route_faults(lid: str, filed, size, origin, rot, feats: list) -> list:
+    """A channel or bore against every notch, hole and bolt on its piece: each a no, with the nearest face that clears, tried; a channel across a lap's face is a no;
+    how much of the section a channel takes, a cost the engineer is to judge above CHANNEL_SHARE_GUESS; a bore that is not a drill's work, the maker's to say how."""
+    out = []
+    for f in feats:
+        if f["kind"] not in ("channel", "bore"):
+            continue
+        face = f.get("face")
+        if f["kind"] == "channel" and face is None:
+            continue
+        hits = _route_in_way(f, feats, filed, rot, face)
+        if hits:
+            clear = next((x for x in (FACES_NEAR.get(face) or ("width+", "width-", "depth+", "depth-")) if not _route_in_way(dict(f, kind="channel", face=x, width_mm=f.get("width_mm") or f.get("hole_mm")), feats, filed, rot, x)), None)
+            names = ", ".join(dict.fromkeys(f"the {g['kind']} for {g['for']} at {g['at_m']:.3f} m" for g, _ in hits))
+            lap = any(why == "notch" for _, why in hits)
+            out.append({"for": f["for"], "with": hits[0][0]["for"], "says": "no", "route": f["for"], "stretch": f["stretch"], "piece": lid, "clear": clear,
+                        "short": SHORT["lap_face"] if f["kind"] == "channel" and lap else SHORT["route_hole"],
+                        "text": f"{f['for']} on {lid} ({f['from_m']:.2f} to {f['to_m']:.2f} m, a {f['kind']}" + (f" down its {face} face" if f["kind"] == "channel" else " along its middle") + f") runs into {names}"
+                        + (": a channel across a lap's face leaves the lap no face to bear on" if f["kind"] == "channel" and lap else "")
+                        + (f"; down its {clear} face it clears them, tried" if clear else "; no face of it clears them")})
+        if f["kind"] == "channel" and f.get("share") is not None and f["share"] > CHANNEL_SHARE_GUESS:
+            out.append({"for": f["for"], "says": "costs", "route": f["for"], "stretch": f["stretch"], "piece": lid, "waits_on": "engineer", "short": SHORT["channel_share"],
+                        "text": f"{f['for']}'s channel down {lid} takes {f['share'] * 100.0:.0f}% of its section ({f['width_mm']:g} mm square in {size[0] * 1000.0:.0f} x {size[1] * 1000.0:.0f} mm), more than {CHANNEL_SHARE_GUESS * 100.0:.0f}% (this tool's own guess): whether the timber still carries what it must is the engineer's to judge"})
+        if f["kind"] == "bore" and not f.get("drilled"):
+            out.append({"for": f["for"], "says": "unknown", "route": f["for"], "stretch": f["stretch"], "piece": lid, "waits_on": "maker", "short": SHORT["bore"],
+                        "text": f"{f['for']} runs as a bore {f['length_mm'] / 1000.0:.2f} m along {lid}" + (f", which turns {f['turns_deg']:g} degrees on the way" if f["turns_deg"] >= 1.0 else "")
+                        + ": a long bore down a glulam is not a drill's work. How to make it, perhaps a groove in a lamella before it is glued, is the maker's to say"})
+    return out
+
+
 FIXING_EDGE_D = 4.0  # a fixing's hole whose catalogue entry gives no edge distance is kept this many diameters from an edge, an end or another hole: this tool's own figure
 
 
 def _keeps(f: dict, details: dict | None) -> dict | None:
     """How far a hole asks to be kept from a side or notch ("edge"), an end ("end") and another hole ("spacing"), m; None for a hole with no place on the piece."""
-    if f["kind"] not in ("hole", "tie") or f.get("centre_mm") is None:
+    if f["kind"] not in ("hole", "tie", "hanger") or f.get("centre_mm") is None or (f["kind"] == "hanger" and not f.get("diameter_mm")):  # a hanger whose holes are not known asks nothing yet
         return None
     if f.get("through") == "a bolt":
         b = ((details or {}).get("bolts") or {}).get(f.get("bolt")) or {}
@@ -742,6 +978,10 @@ SHORT = {  # the kind of each trouble the maker's check finds, in plain words: t
     "short_face": "too short an overlap for its bolts",
     "edge": "bolts too near an edge or each other",
     "narrow": "a timber too narrow for its bolts",
+    "lap_face": "a channel across a lap's face",
+    "route_hole": "a route running into a hole or notch",
+    "channel_share": "a channel taking much of the section",
+    "bore": "a long bore that is not a drill's work",
 }
 BOLT_FACE_ECHO_M = 0.02  # under this the meetings check says a bolted meeting has nothing to bolt through (its BOLT_FACE_LEAST_M): the fact is its own
 PARALLEL_COS = 0.1  # a hole whose axis is within this cosine of square to a notch's floor runs beside the floor, not into it
@@ -933,47 +1173,144 @@ def _spread(q: np.ndarray) -> float:
     return float(t.max() - t.min())
 
 
+FACE_WINDOW = 3  # the nearest station to a point is found by stepping along the timber from where its projection falls, then looked for exactly this many stations either side
+_FACE_KEPT: dict = {}  # what _facing gave, kept by everything it reads (both lines' own geometry, the stations, the axis, the plane): a changed line is a new key, never a stale answer
+_BAND_KEPT: dict = {}
+FACE_KEPT_MOST = 512  # and at most this many kept, the oldest let go first
+
+
+def _line_key(line) -> tuple:
+    """A line's own geometry, as a key, to the last bit: its section, and its path as it is defined (each anchor's point, handles and how its section faces);
+    a path of another kind, by where it is and how it faces at seventeen stations along it. Two paths that draw the same curve another way are two keys, since
+    a grid point on a timber's very edge can fall either side of it by a millionth of a millimetre."""
+    path = line.path
+    anchors = getattr(path, "anchors", None)
+    if anchors is not None:
+        shape = tuple((tuple(map(float, a.co)), tuple(map(float, a.handle_left)), tuple(map(float, a.handle_right)), None if a.depth_axis is None else tuple(map(float, a.depth_axis))) for a in anchors)
+    else:
+        shape = tuple(tuple(float(x) for x in (*st.point, *st.width_axis)) for k in range(17) for st in [path.station_at(path.length * k / 16.0)])
+    return (line.id, float(line.width), float(line.depth), type(path).__name__, float(path.length), shape)
+
+
+def _curve_key(line) -> tuple:
+    """A line's curve and turn without its section: a timber tried wider has the same stations."""
+    k = _line_key(line)
+    return (k[0],) + k[3:]  # the id, the kind of path, its length and its shape
+
+
+def _band(line, at: float):
+    """A timber's stations within FACE_REACH_M of a meeting, every FACE_STEP_M: along, points, tangents, and each one's section, kept by the line's geometry."""
+    key = (_curve_key(line), round(float(at), 9))
+    if key in _BAND_KEPT:
+        return _BAND_KEPT[key]
+    lo, hi = max(0.0, at - FACE_REACH_M), min(line.path.length, at + FACE_REACH_M)
+    ss = np.linspace(lo, hi, max(2, int(math.ceil((hi - lo) / FACE_STEP_M)) + 1))
+    sts = [line.path.station_at(float(x)) for x in ss]
+    out = (ss, np.array([st.point for st in sts], dtype=float), np.array([st.tangent for st in sts], dtype=float),
+           np.array([st.width_axis for st in sts], dtype=float), np.array([st.depth_axis for st in sts], dtype=float))
+    for v in out:
+        v.setflags(write=False)
+    if len(_BAND_KEPT) >= FACE_KEPT_MOST:
+        _BAND_KEPT.pop(next(iter(_BAND_KEPT)))
+    _BAND_KEPT[key] = out
+    return out
+
+
+def _nearest(G: np.ndarray, P2: np.ndarray, T2: np.ndarray) -> np.ndarray:
+    """For each point of G, the index of the nearest of the stations P2 (in order along a smooth curve): stepped from where it falls along the chord, then found exactly within FACE_WINDOW;
+    the same as the nearest of all of them for a point near the curve, which is all that is asked of it."""
+    n = len(P2)
+    if n == 1:
+        return np.zeros(len(G), dtype=int)
+    chord = P2[-1] - P2[0]
+    span = float(np.dot(chord, chord))
+    k = np.clip(np.rint(((G - P2[0]) @ chord) / max(span, 1e-18) * (n - 1)), 0, n - 1).astype(int) if span > 1e-18 else np.zeros(len(G), dtype=int)
+    ds = np.linalg.norm(np.diff(P2, axis=0), axis=1).mean()
+    live = np.arange(len(G))
+    for _ in range(6):  # step along the tangent to the foot, each point until it stops moving
+        kl = k[live]
+        step = np.rint(((G[live] - P2[kl]) * T2[kl]).sum(axis=1) / max(ds, 1e-12)).astype(int)
+        k_new = np.clip(kl + step, 0, n - 1)
+        moved = k_new != kl
+        k[live] = k_new
+        live = live[moved]
+        if not len(live):
+            break
+    best, bd = k.copy(), ((G - P2[k]) ** 2).sum(axis=1)
+    for off in range(-FACE_WINDOW, FACE_WINDOW + 1):
+        if off == 0:
+            continue
+        kk = np.clip(k + off, 0, n - 1)
+        d = ((G - P2[kk]) ** 2).sum(axis=1)
+        better = d < bd
+        best[better], bd[better] = kk[better], d[better]
+    return best
+
+
 def _facing(la, lb, at_a, at_b, axis, c0) -> dict:
-    """Where two timbers face each other seen along `axis`: a grid of points in the plane through c0 square to it, each with how far it is
-    inside both timbers' sides ("side", least of the two), from either's ends ("end", least), along each ("s": [along a, along b]) and whether it is in both ("inside")."""
+    """Where two timbers face each other seen along `axis`: the points of a grid in the plane through c0 square to it that are inside both, each with how far it is
+    inside both timbers' sides ("side", least of the two), from either's ends ("end", least), along each ("s": [along a, along b]); "inside" is true of each.
+    The grid is FACE_STEP_M square, laid from the corner of the room the two bands' boxes share; points outside either timber are not given (no caller asks of them).
+    Each timber's stations are worked out once and kept; the answer is kept by both lines' own geometry and where it is asked, so a look that asks again is answered at once."""
     axis = np.asarray(axis, dtype=float)
+    c0 = np.asarray(c0, dtype=float)
+    key = (_line_key(la), _line_key(lb), round(float(at_a), 9), round(float(at_b), 9), tuple(np.round(axis, 12)), tuple(np.round(c0, 12)))
+    if key in _FACE_KEPT:
+        return _FACE_KEPT[key]
     u1 = _unit(np.cross(axis, [1.0, 0.0, 0.0] if abs(axis[0]) < 0.9 else [0.0, 1.0, 0.0]))
     u2 = np.cross(axis, u1)
     bands = []
     for line, at in ((la, at_a), (lb, at_b)):
-        lo, hi = max(0.0, at - FACE_REACH_M), min(line.path.length, at + FACE_REACH_M)
-        ss = np.linspace(lo, hi, max(2, int(math.ceil((hi - lo) / FACE_STEP_M)) + 1))
-        sts = [line.path.station_at(float(x)) for x in ss]
-        P = np.array([st.point for st in sts]) - c0
-        P2 = np.stack([P @ u1, P @ u2], axis=1)
-        T = np.array([st.tangent for st in sts])
+        ss, P, T, W, D = _band(line, at)
+        P2 = np.stack([(P - c0) @ u1, (P - c0) @ u2], axis=1)
         T2 = np.stack([T @ u1, T @ u2], axis=1)
         T2 = T2 / np.maximum(1e-12, np.linalg.norm(T2, axis=1))[:, None]
         N2 = np.stack([-T2[:, 1], T2[:, 0]], axis=1)
-        h = np.array([_extent(st, (line.width, line.depth), _unit(n_[0] * u1 + n_[1] * u2)) for st, n_ in zip(sts, N2)])
+        n3 = N2[:, :1] * u1 + N2[:, 1:] * u2
+        n3 = n3 / np.maximum(1e-12, np.linalg.norm(n3, axis=1))[:, None]
+        h = np.abs((n3 * W).sum(axis=1)) * line.width / 2.0 + np.abs((n3 * D).sum(axis=1)) * line.depth / 2.0  # _extent, for every station at once
         bands.append((line, ss, P2, T2, N2, h))
     boxes = [(b[2] - b[5].max()).min(axis=0) for b in bands], [(b[2] + b[5].max()).max(axis=0) for b in bands]
     lo2, hi2 = np.maximum(*boxes[0]), np.minimum(*boxes[1])
+    empty = {"q": np.zeros((0, 3)), "side": np.zeros(0), "end": np.zeros(0), "s": [np.zeros(0), np.zeros(0)], "inside": np.zeros(0, dtype=bool)}
     if np.any(hi2 <= lo2):
-        return {"q": np.zeros((0, 3)), "side": np.zeros(0), "end": np.zeros(0), "s": [np.zeros(0), np.zeros(0)], "inside": np.zeros(0, dtype=bool)}
+        return _keep_face(key, empty)
     g1, g2 = np.arange(lo2[0], hi2[0] + FACE_STEP_M, FACE_STEP_M), np.arange(lo2[1], hi2[1] + FACE_STEP_M, FACE_STEP_M)
     G = np.stack(np.meshgrid(g1, g2, indexing="ij"), axis=-1).reshape(-1, 2)
-    side, end, s_, inside = np.full(len(G), np.inf), np.full(len(G), np.inf), [], np.ones(len(G), dtype=bool)
-    for line, ss, P2, T2, N2, h in bands:
-        k = np.empty(len(G), dtype=int)
-        for i0 in range(0, len(G), 4096):  # the nearest station, in pieces to spare memory
-            d2 = ((G[i0:i0 + 4096, None, :] - P2[None, :, :]) ** 2).sum(axis=2)
-            k[i0:i0 + 4096] = d2.argmin(axis=1)
-        d = G - P2[k]
+    side, end, alongs = np.full(len(G), np.inf), np.full(len(G), np.inf), []
+    keep = np.arange(len(G))
+    for line, ss, P2, T2, N2, h in bands:  # each timber narrows the grid to its own band, first by a strip round its chord wide enough to hold all of it (and what lies just past its ends), then exactly
+        chord = P2[-1] - P2[0]
+        e = chord / max(float(np.linalg.norm(chord)), 1e-12)
+        nrm = np.array([-e[1], e[0]])
+        dev = float(np.abs((P2 - P2[0]) @ nrm).max())
+        strip = 2.0 * float(h.max()) + 2.0 * dev + 3.0 * FACE_STEP_M
+        keep = keep[np.abs((G[keep] - P2[0]) @ nrm) <= strip]
+        g = G[keep]
+        k = _nearest(g, P2, T2)
+        d = g - P2[k]
         across = np.abs((d * N2[k]).sum(axis=1))
         along = ss[k] + (d * T2[k]).sum(axis=1)
         m_side = h[k] - across
         m_end = np.minimum(along, line.path.length - along)
-        side, end = np.minimum(side, m_side), np.minimum(end, m_end)
-        inside &= (m_side >= 0.0) & (m_end >= 0.0)
-        s_.append(along)
-    q = c0 + G[:, :1] * u1 + G[:, 1:] * u2
-    return {"q": q, "side": side, "end": end, "s": s_, "inside": inside}
+        ok = (m_side >= 0.0) & (m_end >= 0.0)
+        side[keep] = np.minimum(side[keep], m_side)
+        end[keep] = np.minimum(end[keep], m_end)
+        mine = np.full(len(G), np.nan)
+        mine[keep] = along
+        alongs.append(mine)
+        keep = keep[ok]
+    q = c0 + G[keep, :1] * u1 + G[keep, 1:] * u2
+    return _keep_face(key, {"q": q, "side": side[keep], "end": end[keep], "s": [a[keep] for a in alongs], "inside": np.ones(len(keep), dtype=bool)})
+
+
+def _keep_face(key, face: dict) -> dict:
+    for v in (face["q"], face["side"], face["end"], face["inside"], *face["s"]):
+        v.setflags(write=False)  # kept, so shared by every caller: none may change it
+    if len(_FACE_KEPT) >= FACE_KEPT_MOST:
+        _FACE_KEPT.pop(next(iter(_FACE_KEPT)))
+    _FACE_KEPT[key] = face
+    return face
 
 
 def _hardware_words(what: str, entry: dict) -> str:
@@ -1013,7 +1350,7 @@ def machine_features(s: Structure, line, origin=None, rot=None, details: dict | 
                           "skew_deg": round(notch["skew_deg"], 2), "bottom_tilt_deg": round(notch["bottom_tilt_deg"], 2), "pass_mm": round(notch["pass_m"] * 1000.0, 1), "other_below_face_mm": round(notch["other_below_face_m"] * 1000.0, 1),
                           "bottom_centre_mm": _in_frame(origin, rot, p=notch["centre"]), "normal": _in_frame(origin, rot, v=notch["normal"]), "along": _in_frame(origin, rot, v=notch["along"]), "across": _in_frame(origin, rot, v=notch["across"])})
             if notch["play_m"] * 1000.0 > PLAY_POOR_MM:
-                faults.append({"for": st["id"], "says": "costs", "short": SHORT["loose"], "text": f"{st['id']} on {lid}: {other[0]} curves {notch['play_m'] * 1000.0:.1f} mm through it, so a straight slot cut to hold it leaves up to that beside it: a poor fit (more than {PLAY_POOR_MM:g} mm, this tool's own figure)"})
+                faults.append({"for": st["id"], "says": "costs", "short": SHORT["loose"], "piece": lid, "text": f"{st['id']} on {lid}: {other[0]} curves {notch['play_m'] * 1000.0:.1f} mm through it, so a straight slot cut to hold it leaves up to that beside it: a poor fit (more than {PLAY_POOR_MM:g} mm, this tool's own figure)"})
             if notch["depth_m"] is None:
                 not_here.append(f"{st['id']}: how the {notch['pass_m'] * 1000.0:.0f} mm pass with {other[0]} is shared between the two is not stated (cut_share), so the notch's depth is not given")
         if st["what"] == "bolted" or st.get("with") is not None:
@@ -1112,19 +1449,38 @@ def machine_features(s: Structure, line, origin=None, rot=None, details: dict | 
         if g is None:
             not_here.append(f"{tie.get('id')}: where it is or the block's point is not stated soundly, so nothing is cut for it")
             continue
-        entry = fixings.get(tie.get("fixing")) if tie.get("fixing") else None
+        named = tie_fixing(tie)
+        anchor = ((details or {}).get("anchors") or {}).get(named) if named else None
+        entry = fixings.get(named) if named and anchor is None else None
+        if anchor is not None:  # an anchor: the first of the holes it asks of the timber is the tie's own; it says how many
+            hole = (anchor.get("holes") or [{}])[0]
+            entry = {"id": anchor["id"], "what": anchor["what"], "hole_mm": hole.get("hole_mm"), "through": hole.get("through", True), "depth_mm": hole.get("depth_mm"), "count": hole.get("count", 1)}
         f = {"kind": "tie", "for": tie.get("id"), "to": tie.get("to"), "holds": tie.get("holds"), "at_m": round(float(tie["at_m"]), 4), "face": g["face"], "from_square_deg": round(g["from_square_deg"], 1),
              "axis": _in_frame(origin, rot, v=g["out"]), "centre_mm": _in_frame(origin, rot, p=g["station"].point), "entry_mm": _in_frame(origin, rot, p=g["entry"]),
-             "length_mm": round(g["length_m"] * 1000.0, 1), "fixing": tie.get("fixing"), "diameter_mm": None, "depth_mm": None, "goes_through": None,
+             "length_mm": round(g["length_m"] * 1000.0, 1), "fixing": named, "diameter_mm": None, "depth_mm": None, "goes_through": None,
              "stated": ["where it is", "the block's point it goes to"], "not_stated": []}
         if entry is not None:
-            f.update(diameter_mm=entry["hole_mm"], goes_through=bool(entry["through"]), what=entry["what"],
+            f.update(diameter_mm=entry["hole_mm"], goes_through=bool(entry["through"]), what=entry["what"], holes=entry.get("count", 1),
                      depth_mm=round(g["through_m"] * 1000.0, 1) if entry["through"] else entry.get("depth_mm"))
             f["stated"].append(f"fixing {entry['id']}")
         else:
-            f["not_stated"].append("the fixing's make (`fixing` on the tie, from the catalogue)" if not tie.get("fixing") else f"the fixing {tie['fixing']!r}, which the catalogue does not hold")
+            f["not_stated"].append("the fixing's make (`with` on the tie, from the catalogue's anchors)" if not named else f"the fixing {named!r}, which the catalogue does not hold")
         feats.append(f)
+    for c in s.containers:
+        on = c.get("on") if isinstance(c, dict) else None
+        if not isinstance(on, dict) or on.get("line") != lid or not isinstance(on.get("at_m"), (int, float)):
+            continue
+        feats.append(_hanger(c, filed, size, origin, rot, details))
+    for r in s.routes:
+        if not isinstance(r, dict):
+            continue
+        for k, leg in enumerate(r.get("along") or []):
+            if isinstance(leg, dict) and leg.get("line") == lid:
+                feats.extend(_stretch(r, k, leg, filed, size, origin, rot, details))
+    faults += route_faults(lid, filed, size, origin, rot, feats)
     for f in feats:
+        if f["kind"] in ("hanger", "channel", "bore", "clip") and f.get("not_stated"):
+            not_here.append(f"{f['for']} at {f['at_m']:.2f} m: " + ", ".join(f["not_stated"]) + " not stated")
         if f["kind"] == "tie" and f["not_stated"]:
             not_here.append(f"{f['for']} at {f['at_m']:.2f} m: " + ", ".join(f["not_stated"]) + " not stated")
         if f["kind"] == "hole" and f["through"] != "a bolt" and f["not_stated"]:
@@ -1322,7 +1678,7 @@ def hardware(s: Structure, details: dict | None) -> dict:
             unknown_ids.append(f"{where} names {kind[:-1]} {ident!r}, which " + ("the catalogue does not hold" if details is not None else "no catalogue of hardware (book/details.json) holds"))
             return
         count[ident] = count.get(ident, 0) + n
-        words[ident] = {"bolts": "bolt", "fixings": entry.get("what") or "fixing", "shoes": entry.get("what") or "shoe"}[kind]
+        words[ident] = {"bolts": "bolt", "fixings": entry.get("what") or "fixing", "shoes": entry.get("what") or "shoe", "anchors": entry.get("what") or "anchor", "hangers": entry.get("what") or "hanger", "clips": entry.get("what") or "clip"}[kind]
 
     for m in s.meetings:
         if not isinstance(m, dict):
@@ -1346,10 +1702,22 @@ def hardware(s: Structure, details: dict | None) -> dict:
         else:
             unstated.setdefault("cable whose fixing is not stated", []).append(c.get("id"))
     for t in ties_of(s):
-        if t.get("fixing"):
-            tally("fixings", t["fixing"], 1, t.get("id"))
+        named = tie_fixing(t)
+        if named and named in (cat.get("anchors") or {}):
+            tally("anchors", named, 1, t.get("id"))
+        elif named:
+            tally("fixings", named, 1, t.get("id"))
         else:
             unstated.setdefault("tie whose fixing is not stated", []).append(t.get("id"))
+    for c in s.containers:
+        if not isinstance(c, dict) or not isinstance(c.get("on"), dict) or c["on"].get("line") is None:
+            continue
+        mass = float(c["volume_l"]) * SOIL_WET_KG_PER_L if isinstance(c.get("volume_l"), (int, float)) else None
+        entry = next((h for h in sorted((cat.get("hangers") or {}).values(), key=lambda h: h["holds_kg"]) if mass is not None and h["holds_kg"] >= mass), None)
+        if entry is not None:
+            tally("hangers", entry["id"], 1, c.get("id"))
+        else:
+            unstated.setdefault("container whose hanger the catalogue does not hold", []).append(c.get("id"))
     for f in s.feet:
         d = f.get("detail") if isinstance(f, dict) else None
         if isinstance(d, dict) and d.get("shoe"):
@@ -1491,6 +1859,19 @@ def schedule(s: Structure, pieces: list, folder=None, details: dict | None = Non
     tied = [(t, tie_geometry(lines_by[t["line"]], t) if t.get("line") in lines_by else None) for t in ties_of(s)]
     totals["ties"] = {"count": len(tied), "to": sorted({str(t.get("to")) for t, _ in tied}),
                       "length_m": None if any(g is None for _, g in tied) else round(sum(g["length_m"] for _, g in tied), 3)}
+    named = [tie_fixing(t) for t, _ in tied]
+    totals["ties"]["fixings"] = {"stated": sum(1 for x in named if x), "not_stated": sum(1 for x in named if not x)}
+    hung = [c for c in s.containers if isinstance(c, dict)]
+    totals["containers"] = {"count": len(hung), "volume_l": None if any(not isinstance(c.get("volume_l"), (int, float)) for c in hung) else round(sum(float(c["volume_l"]) for c in hung), 1)}
+    runs = {}
+    for r in s.routes:
+        for leg in (r.get("along") or []) if isinstance(r, dict) else []:
+            if isinstance(leg, dict) and leg.get("line") in lines_by:
+                length = structure.as_filed(lines_by[leg["line"]]).path.length
+                a = 0.0 if leg.get("from_m") is None else float(leg["from_m"])
+                b = length if leg.get("to_m") is None else float(leg["to_m"])
+                runs[leg.get("as") or "not stated"] = runs.get(leg.get("as") or "not stated", 0.0) + abs(b - a)
+    totals["routes"] = {"count": len([r for r in s.routes if isinstance(r, dict)]), "length_m_by_as": {k: round(v, 3) for k, v in sorted(runs.items())}}
     totals["shop_glued_area_m2"] = None if any(w["glued_area_m2"] is None for w in shop) else round(sum(w["glued_area_m2"] for w in shop), 4)
     return {"schema": SCHEDULE_SCHEMA, "of": s.name, "verdict": verdict, "in_the_way": in_way, "unknown": unknown, "for_an_engineer": engineer, "notes": state, "rows": rows, "totals": totals,
             "hardware": [{"id": k, "what": kit["words"][k], "count": v} for k, v in kit["count"].items()], "shop_work": shop, "costs": costs, "not_here": list(NOT_HERE_SCHEDULE)}
@@ -1529,6 +1910,14 @@ def schedule_words(sc: dict) -> str:
     ties = (sc.get("totals") or {}).get("ties") or {}
     if ties.get("count"):
         lines.append(f"Ties: {ties['count']} to {' and '.join(ties['to'])}, " + ("their lengths not all known." if ties["length_m"] is None else f"{ties['length_m']:.2f} m from the timber to the block all told."))
+    if ties.get("count") and (ties.get("fixings") or {}).get("not_stated"):
+        lines.append(f"  {ties['fixings']['not_stated']} of them with no fixing stated.")
+    hung = (sc.get("totals") or {}).get("containers") or {}
+    if hung.get("count"):
+        lines.append(f"Containers: {hung['count']}, " + ("not all saying how much they hold." if hung["volume_l"] is None else f"{hung['volume_l']:g} litres of soil all told."))
+    runs = (sc.get("totals") or {}).get("routes") or {}
+    if runs.get("count"):
+        lines.append(f"Routes: {runs['count']}, " + ", ".join(f"{v:.2f} m {k}" for k, v in runs["length_m_by_as"].items()) + ".")
     if sc.get("hardware"):
         lines.append("Hardware: " + ", ".join(f"{h['id']} {h['what']} x {h['count']}" if h["what"] != "bolt" else f"{h['id']} bolt x {h['count']}" for h in sc["hardware"]) + ".")
     for w in sc.get("shop_work") or []:

@@ -58,6 +58,7 @@ import sys
 from dataclasses import replace
 from pathlib import Path
 
+from . import meetings
 from . import notes as N
 from . import structure
 from .book import Book, BookError, read as read_book
@@ -133,8 +134,9 @@ _EXTREME_WAYS = _sphere_ways(120, False) + [(1.0, 0, 0), (-1.0, 0, 0), (0, 1.0, 
 def _outermost(points: list) -> list:
     """The points that are furthest out in any of many ways: all that a box round them can rest on, very nearly."""
     keep = set()
-    for u in _EXTREME_WAYS:
-        keep.add(max(range(len(points)), key=lambda k: _dot(points[k], u)))
+    for u0, u1, u2 in _EXTREME_WAYS:  # the same sums as _dot, in the same order, so the same point wins: the first furthest
+        dots = [p[0] * u0 + p[1] * u1 + p[2] * u2 for p in points]
+        keep.add(dots.index(max(dots)))
     return [points[k] for k in sorted(keep)]
 
 
@@ -331,7 +333,17 @@ def units(s: Structure) -> tuple[list, str]:
     return out, ""
 
 
+_MEASURED: dict = {}  # within one check: each set of lines measured once, however many pieces and trials of a split hold the same lines (a piece's box rests on its lines alone)
+
+
 def _measure(s: Structure, unit: dict, fig) -> dict:
+    key = (frozenset(unit["lines"]), tuple(m.id for m in s.lines if m.id in set(unit["lines"])))
+    if key not in _MEASURED:
+        _MEASURED[key] = _measured(s, unit, fig)
+    return {**unit, **_MEASURED[key]}
+
+
+def _measured(s: Structure, unit: dict, fig) -> dict:
     lines = {m.id: structure.as_filed(m) for m in s.lines if m.id in set(unit["lines"])}
     points, whose = [], []
     for lid, line in lines.items():
@@ -343,7 +355,7 @@ def _measure(s: Structure, unit: dict, fig) -> dict:
     low = min(heights)
     rests = sorted({lid for lid, h in zip(whose, heights) if h - low <= ON_BED_M})
     volume = sum(line.width * line.depth * line.path.length for line in lines.values())
-    return {**unit, "box": box, "rests_on": rests, "volume_m3": volume}
+    return {"box": box, "rests_on": rests, "volume_m3": volume}
 
 
 def _groups(lines: list, joins) -> list:
@@ -479,6 +491,12 @@ def _size(u: dict) -> tuple:
     return (round(box["length_m"] * box["width_m"] * box["height_m"], 6), round(u["volume_m3"], 6), box["length_m"])
 
 
+def _hardest(u: dict, fig) -> tuple:
+    """How hard a measured piece is to carry, to choose the one a note heads with: the kind of load it needs (a standard bed, the largest load, beyond), then its size."""
+    box = u["box"]
+    return (_key((box["length_m"], box["width_m"], box["height_m"]), fig)[0], *_size(u))
+
+
 def _largest(measured: list) -> dict:
     return max(measured, key=_size)
 
@@ -565,12 +583,12 @@ def _pieces(s: Structure, unit: dict, hold: dict, fig, count: int, measure, more
     if len(shut) == 1 and count > 1 and more and more[0].startswith("Assembled whole"):
         more.pop(0)  # the one stated piece is the whole, said below
     figures["pieces"] = [{"lines": p["lines"], "says": v[0], "box_m": v[2].get("box_m")} for v, p in said]
-    biggest = lambda pairs: max(pairs, key=lambda vp: _size(vp[1]))  # noqa: E731
+    biggest = lambda pairs: max(pairs, key=lambda vp: _hardest(vp[1], fig))  # noqa: E731  the hardest to carry: a long thin trunk before a squat crossing that fills more box
     if all(v[0] != "no" for v, _ in said):
         (word, text, vfig), piece = biggest(said)
         more.insert(0, f"The largest piece ({_names(piece['lines'])}) {text[0].lower() + text[1:]}")
         n = len(shut)
-        return word, f"As stated, {{WHO}} travels as {'one piece' if n == 1 else f'{n} pieces'}, held by its stated meetings. The largest is {_headline(word, vfig, fig)}.", figures, more, _headline(word, vfig, fig)
+        return word, f"As stated, {{WHO}} travels as {'one piece' if n == 1 else f'{n} pieces'}, held by its stated meetings. The hardest to carry is {_headline(word, vfig, fig)}.", figures, more, _headline(word, vfig, fig)
     opened = [measure(piece) for piece in hold["opened"]]
     said_open = [(_verdict(p, fig), p) for p in opened]
     figures["opened"] = [{"lines": p["lines"], "says": v[0], "box_m": v[2].get("box_m")} for v, p in said_open]
@@ -580,7 +598,7 @@ def _pieces(s: Structure, unit: dict, hold: dict, fig, count: int, measure, more
         (word, text, vfig), piece = biggest(said_open)
         more.insert(1, f"Opened, the largest piece ({_names(piece['lines'])}) {text[0].lower() + text[1:]}")
         return word, (f"As stated, {len(over)} of its pieces fit{'s' if len(over) == 1 else ''} no lorry in the book; with its bolted and bound meetings opened for the road, {{WHO}} travels as {len(opened)} pieces. "
-                      f"The largest is {_headline(word, vfig, fig)}."), figures, more, _headline(word, vfig, fig)
+                      f"The hardest to carry is {_headline(word, vfig, fig)}."), figures, more, _headline(word, vfig, fig)
     if any(m.get("what") in OPENED for m in (getattr(s, "meetings", None) or []) if isinstance(m, dict)):
         more.append("Opening its stated bolted and bound meetings does not part it enough.")
     return "no", f"As stated, {len(over)} of its {len(shut)} piece{'s' if len(shut) != 1 else ''} fit{'s' if len(over) == 1 else ''} no lorry in the book. The piece {_names(over[0][1]['lines'])} is {_headline('no', over[0][0][2], fig)}.", figures, more, _headline("no", over[0][0][2], fig)
@@ -608,24 +626,29 @@ def _in_the_first_year(s: Structure) -> tuple[Structure, str | None]:
     return replace(s, lines=there), f"What travels is what is there in year {years[first]}: {', '.join(ids)} {'is' if len(ids) == 1 else 'are'} not there then, and {'is' if len(ids) == 1 else 'are'} left out."
 
 
-def check(s: Structure, bk: Book | None, found: list | None = None, folder=None) -> tuple[list, list, dict]:
+@meetings.kinded
+def check(s: Structure, bk: Book | None, found: list | None = None, folder=None, cures: bool = True) -> tuple[list, list, dict]:
     """How each module would travel: the check run, its notes, and nothing painted.
 
     A piece is only what the structure says is held together. `found` is what bower/meetings.py's
     `find` gave for this structure, where it has already been searched (at the table it has).
-    With `folder` a working folder, every box worked out is kept there (KEPT_FILE) by all it reads."""
+    With `folder` a working folder, every box worked out is kept there (KEPT_FILE) by all it reads.
+    With `cures` False the split of a piece that fits no lorry (most of a cold look's work) is not tried: its note says what it says and carries
+    meetings.CURES_KEY: meetings.CURES_NOT_YET in place of the move, as the meetings check's first pass does. A first pass never drops a kept box it did not use."""
     path = _kept_path(folder)
     if path is None:
-        return _check(s, bk, found, folder)
+        return _check(s, bk, found, folder, cures)
     was = _read_kept(path)
     _DISK.clear()
     _DISK.update({"was": was, "used": {}, "asked": 0})
     try:
-        out = _check(s, bk, found, folder)
+        out = _check(s, bk, found, folder, cures)
     finally:
         used, asked = _DISK["used"], _DISK["asked"]
         _DISK.clear()
     check.asked = asked  # how many boxes were worked out afresh on the last look with a folder: for the tests
+    if not cures:  # a first pass: what it did not look at is kept for the whole look to come
+        used = {**was, **used}
     if asked or set(used) != set(was):
         _write_kept(path, used)
     return out
@@ -658,8 +681,8 @@ def _split_cure(s: Structure, unit: dict, fig, found: list, folder) -> dict | No
         said = [_verdict(p, fig) for p in pieces]
         if any(v[0] == "no" for v in said):
             continue
-        largest = max(pieces, key=_size)
-        if best is None or _size(largest) < _size(best[1]):
+        largest = max(pieces, key=lambda u: _hardest(u, fig))
+        if best is None or _hardest(largest, fig) < _hardest(best[1], fig):
             best = (m, largest, _verdict(largest, fig))
     names = _names(sorted(inside))
     if best is None:
@@ -672,12 +695,13 @@ def _split_cure(s: Structure, unit: dict, fig, found: list, folder) -> dict | No
         keep += f" --cut={m['cut_share']:g}"
     command = f"python -m bower.table join {folder or s.name} {m['id']} {la}@{at_a:g} {lb}@{at_b:g} --what={m.get('what')}{keep} --made=site"
     head = _headline(word, vfig, fig)
-    return {"said": f"The cure is to split it: make {m['id']} ({m.get('what')}, {la} to {lb}) on site, not in the shop, and the largest piece is then {head}, tried.",
+    return {"said": f"The cure is to split it: make {m['id']} ({m.get('what')}, {la} to {lb}) on site, not in the shop, and the hardest piece to carry is then {head}, tried.",
             "do": "join", "meeting": m["id"], "made": "site", "command": command,
-            "words": f"Split it where {m['id']} joins {la} and {lb}: make that meeting on site, not in the shop, and no piece is then beyond every lorry in the book; the largest is {head}. Of the meetings tried made on site one at a time, this leaves the smallest largest piece. Tried against the travel check. {command}"}
+            "words": f"Split it where {m['id']} joins {la} and {lb}: make that meeting on site, not in the shop, and no piece is then beyond every lorry in the book; the hardest to carry is {head}. Of the meetings tried made on site one at a time, this leaves the easiest hardest piece to carry. Tried against the travel check. {command}"}
 
 
-def _check(s: Structure, bk: Book | None, found: list | None = None, folder=None) -> tuple[list, list, dict]:
+def _check(s: Structure, bk: Book | None, found: list | None = None, folder=None, cures: bool = True) -> tuple[list, list, dict]:
+    _MEASURED.clear()  # kept for one check only: the lines' geometry is the structure's as it is now
     if not s.lines:
         return [], [], {}
     s, first_year = _in_the_first_year(s)
@@ -719,12 +743,15 @@ def _check(s: Structure, bk: Book | None, found: list | None = None, folder=None
         text = text.replace("{OF}", name).replace("{WHO}", name)
         text = text[0].upper() + text[1:]
         more = ([f"{' and '.join(ids)} travel alike: one note for all of them."] if len(ids) > 1 else []) + ([none_said] if none_said else []) + more
-        cure = _split_cure(s, unit, fig, found, folder) if fig is not None and any(p.get("says") == "no" for p in figures.get("pieces") or []) else None
+        splits = fig is not None and any(p.get("says") == "no" for p in figures.get("pieces") or [])
+        cure = _split_cure(s, unit, fig, found, folder) if splits and cures else None
         if cure is not None:  # said plainly in the note, its detail behind it and in its move
             said = cure.pop("said")
             text = text.rstrip(".") + "; the cure for the piece that fits no lorry is to split it where it comes apart, as its move says."
             more = [said] + more
         note = N.note(CHECK, ids, says, text, figures, rests_on=rests, moves=[cure] if cure else ())
+        if splits and not cures:
+            note[meetings.CURES_KEY] = meetings.CURES_NOT_YET
         note["more"] = [one for line in more for one in re.split(r"(?<=\.) +(?=[A-Z0-9])", line)]  # each its own short sentence
         notes.append(note)
         counts[says] += len(ids)

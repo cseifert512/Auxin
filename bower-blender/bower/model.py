@@ -17,12 +17,16 @@ A body is one thing, in site coordinates, metres:
     cable    a thin tube along a cable or across a span
     block    a block (a wall) as its box
     place    a place as its box, up to its headroom
+    container  soil hung on a timber, as its box out from the face it hangs on (`from`, `until` where given)
+    route    a thin tube along each stretch of a route: in its groove, along the middle, or on the face
+    channel  a route's groove down a face, as its volume (a cut, shown as the cuts are)
 
 Where the design has phases, the model holds its years (`years`: id, year, name, and `covered_m`,
 how far the plants' routes are covered that year when slow, where that is known). A body of a line
 the file gives a life says `from` and `until` (phase ids), and these belong to one year (`year`):
 
-    cover    a tube COVER_RADIUS_M round a plant's route as far as it is covered that year, `pace`
+    cover    a plant's route as far as it is covered that year: as broad and deep as the plants' voice says
+             it stands (`breadth_m`, `depth_m`: base to tip), else a thin tube COVER_RADIUS_M round it; `pace`
              slow, and fast where that differs (the plants' voice's plants.cover, as the sketch's
              --years reads it; where there is none, no cover, and `extras` says so)
     stem     a trained stem swept at its thickness that year (the notes' figure, else as bought)
@@ -48,6 +52,7 @@ from .structure import Structure
 SCHEMA = "bower.model/1"
 STEP_M = 0.25  # a timber is swept through stations no further apart than this
 TURN_DEG = 3.0  # and closer where its centre line turns more than this between two
+ROUTE_RADIUS_M = 0.008  # a route whose diameter is not stated is drawn this thick
 ROUND_M = 4  # positions to 0.1 mm
 ROD_SIDES = 8  # a hole, a tie or a cable is a prism of this many sides
 CABLE_RADIUS_M = 0.003  # the least a cable's tube is drawn, where its diameter is smaller or not given
@@ -55,9 +60,11 @@ TIE_RADIUS_M = 0.005  # a tie's rod
 HOLE_RADIUS_M = 0.006  # a hole whose diameter is not stated
 COVER_RADIUS_M = 0.04  # a plant's cover, drawn as a tube this far round its route
 COVER_CHECK = "plants.cover"  # the plants' voice's measure of how far each plant's route is covered by each year (what the sketch's --years reads)
+OFF_CHECK = "plants.off"  # the plants' voice's word on what a plant in a container lives on once the container comes off
 STEM_STEP_M = 0.05  # a trained stem is sampled this far apart
 STEM_SIDES = 8
 COVER_SIDES = 6
+FOLIAGE_SIDES = 12  # a cover drawn as broad as it stands is an ellipse of this many sides
 THIN_M = 0.1  # a cover or a stem keeps a point of its run no closer than this to the last kept, unless its run turns there
 THIN_TURN_DEG = 8.0
 PLANT_MARKER_M = (0.15, 0.15)  # a plant's marker at its bed: across, up
@@ -76,8 +83,11 @@ COLOURS = {  # fixed per kind: a pale wood, cuts dark, cables steel, blocks and 
     "cover": [0.30, 0.62, 0.25],
     "stem": [0.45, 0.33, 0.20],
     "plant": [0.20, 0.50, 0.20],
+    "container": [0.55, 0.42, 0.30],
+    "route": [0.20, 0.45, 0.75],
+    "channel": [0.22, 0.16, 0.12],
 }
-MORE = ("from", "until", "year", "pace", "length_m", "diameter_mm")  # what a body may say beyond its shape, where it says it
+MORE = ("from", "until", "year", "pace", "length_m", "breadth_m", "depth_m", "diameter_mm", "ends")  # what a body may say beyond its shape, where it says it
 EXTRAS = {"schema": SCHEMA, "units": "m", "frame": "site", "cuts": "cuts are shown as volumes, not cut from the timber"}
 
 
@@ -198,7 +208,7 @@ def _feature_bodies(f: dict, at, way, line, flip: bool) -> list:
         w = f["slot_mm"] / 2000.0
         foot = [q + a * run + b * e2 for a, b in ((lo, -w), (hi, -w), (hi, w), (lo, w))]
         out.append(("notch", _box(foot + [c + depth * n for c in foot])))
-    elif f["kind"] in ("hole", "tie") and f.get("centre_mm") is not None and f.get("axis") is not None:
+    elif f["kind"] in ("hole", "tie", "hanger") and f.get("centre_mm") is not None and f.get("axis") is not None and (f["kind"] != "hanger" or f.get("diameter_mm")):
         axis = _unit(way(f["axis"]))
         if f["kind"] == "tie":
             start = at(f["entry_mm"])
@@ -231,6 +241,68 @@ def _feature_bodies(f: dict, at, way, line, flip: bool) -> list:
         sq = [p + np.array([x * a / 2.0, y * b / 2.0, -h]) for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
         out.append(("shoe", _box(sq + [c + np.array([0.0, 0.0, h]) for c in sq])))
     return [(k, mesh) for k, mesh in out if mesh is not None]
+
+
+def _container(c: dict, lines: dict):
+    """A container's box: its size (across, out, up, mm) where given, else a cube of its volume, out from the face of its timber it hangs on (else on top of it)."""
+    on = c.get("on")
+    if not isinstance(on, dict) or on.get("line") not in lines or not isinstance(on.get("at_m"), (int, float)):
+        return None
+    line = lines[on["line"]]
+    st = line.path.station_at(min(max(float(on["at_m"]), 0.0), line.path.length))
+    if isinstance(c.get("size_mm"), list) and len(c["size_mm"]) == 3:
+        w, d, h = (float(x) / 1000.0 for x in c["size_mm"])
+    elif isinstance(c.get("volume_l"), (int, float)) and c["volume_l"] > 0:
+        w = d = h = (float(c["volume_l"]) / 1000.0) ** (1.0 / 3.0)
+    else:
+        return None
+    side = on.get("side")
+    if side in structure.SIDES:
+        which, sign = structure.SIDES[side]
+        out = np.asarray(st.depth_axis if which == "depth" else st.width_axis) * sign
+        half = (line.depth if which == "depth" else line.width) / 2.0
+    else:
+        out, half = np.array([0.0, 0.0, 1.0]), max(line.width, line.depth) / 2.0
+    up = np.array([0.0, 0.0, 1.0]) if abs(float(np.dot(out, [0.0, 0.0, 1.0]))) < 0.9 else _unit(np.asarray(st.tangent))
+    across = _unit(np.cross(up, out))
+    up = np.cross(out, across)
+    base = np.asarray(st.point) + out * half
+    foot = [base + a * w / 2.0 * across + b * h / 2.0 * up for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+    return _box(foot + [q + out * d for q in foot])
+
+
+def _route_stretch(r: dict, leg: dict, lines: dict) -> list:
+    """A route's stretch along a timber: a tube in its groove (and the groove as a volume) for a channel, along the middle for a bore, on the face for a clipped run."""
+    line = lines.get(leg.get("line")) if isinstance(leg, dict) else None
+    if line is None:
+        return []
+    length = line.path.length
+    a = 0.0 if leg.get("from_m") is None else min(max(float(leg["from_m"]), 0.0), length)
+    b = length if leg.get("to_m") is None else min(max(float(leg["to_m"]), 0.0), length)
+    if abs(b - a) < 1e-4:
+        return []
+    radius = float(r["diameter_mm"]) / 2000.0 if isinstance(r.get("diameter_mm"), (int, float)) else ROUTE_RADIUS_M
+    face, as_ = leg.get("face"), leg.get("as")
+    n = max(2, int(math.ceil(abs(b - a) / 0.1)) + 1)
+    sts = [line.path.station_at(a + (b - a) * k / (n - 1)) for k in range(n)]
+    if as_ == "bore" or face not in structure.SIDES:
+        mesh = _tube([np.asarray(st.point) for st in sts], radius)
+        return [("route", mesh)] if mesh is not None else []
+    which, sign = structure.SIDES[face]
+    half = (line.depth if which == "depth" else line.width) / 2.0
+    outs = [np.asarray(st.depth_axis if which == "depth" else st.width_axis) * sign for st in sts]
+    if as_ == "channel":
+        g = radius + 0.002
+        mesh = _tube([np.asarray(st.point) + o * (half - g) for st, o in zip(sts, outs)], radius)
+        rings = []
+        for st, o in zip(sts, outs):
+            x = np.asarray(st.width_axis if which == "depth" else st.depth_axis) * g
+            q = np.asarray(st.point) + o * half
+            rings.append([q + x, q - x, q - x - o * 2.0 * g, q + x - o * 2.0 * g])
+        out = [("route", mesh)] if mesh is not None else []
+        return out + [("channel", _closed(rings))]
+    mesh = _tube([np.asarray(st.point) + o * (half + radius) for st, o in zip(sts, outs)], radius)
+    return [("route", mesh)] if mesh is not None else []
 
 
 def _cable_points(s: Structure, cable: dict, lines: dict) -> list | None:
@@ -318,6 +390,44 @@ def _route_points(s: Structure, route: list, upto: float) -> tuple[list, float]:
     return pts, done
 
 
+def _span_of(figure, pace: str) -> dict | None:
+    """A cover's breadth or depth for a pace, {"base", "tip"} metres, where the plants' voice gives both; else None."""
+    x = figure.get(pace) if isinstance(figure, dict) else None
+    if isinstance(x, dict) and all(isinstance(x.get(k), (int, float)) and not isinstance(x.get(k), bool) and x[k] >= 0 for k in ("base", "tip")):
+        return {"base": round(float(x["base"]), 4), "tip": round(float(x["tip"]), 4)}
+    return None
+
+
+def _foliage(pts: list, broad: dict, deep: dict, centres) -> tuple[np.ndarray, np.ndarray] | None:
+    """A plant's cover as it stands: along its run, an ellipse `broad` to each side across the face it climbs and `deep` out from it, each from its base figure at the start to its tip figure
+    at the end. Out from the face is away from the nearest timber's centre line; where that cannot be told (on the middle, or no timber near), the way it was at the last point, else upward."""
+    pts = [np.asarray(p, dtype=float) for p in pts]
+    if len(pts) < 2:
+        return None
+    run = np.concatenate([[0.0], np.cumsum([np.linalg.norm(q - p) for p, q in zip(pts, pts[1:])])])
+    total = max(float(run[-1]), 1e-9)
+    rings, out_was = [], None
+    for k, p in enumerate(pts):
+        t = _unit(pts[min(k + 1, len(pts) - 1)] - pts[max(k - 1, 0)])
+        out = None
+        if centres is not None and len(centres):
+            near = centres[int(np.argmin(((centres - p) ** 2).sum(axis=1)))]
+            o = (p - near) - np.dot(p - near, t) * t
+            if np.linalg.norm(o) > 1e-4:
+                out = _unit(o)
+        if out is None:
+            out = out_was if out_was is not None else _unit(np.array([0.0, 0.0, 1.0]) - t[2] * t) if abs(t[2]) < 0.99 else np.array([1.0, 0.0, 0.0])
+        out = _unit(out - np.dot(out, t) * t)
+        out_was = out
+        across = np.cross(t, out)
+        f = run[k] / total
+        b = broad["base"] + (broad["tip"] - broad["base"]) * f
+        d = deep["base"] + (deep["tip"] - deep["base"]) * f
+        b, d = max(b, COVER_RADIUS_M), max(d, COVER_RADIUS_M)
+        rings.append([p + out * (d / 2.0) + b * math.cos(2 * math.pi * i / FOLIAGE_SIDES) * across + (d / 2.0) * math.sin(2 * math.pi * i / FOLIAGE_SIDES) * out for i in range(FOLIAGE_SIDES)])
+    return _closed(rings)
+
+
 def _thin(pts: list) -> list:
     """A run's points, those closer than THIN_M to the last kept dropped unless the run turns there by more than THIN_TURN_DEG: on the run still, and as long to within a hair."""
     pts = [np.asarray(p, dtype=float) for p in pts]
@@ -356,6 +466,44 @@ def _read_beside(folder):
     return found, cover, None
 
 
+def _container_top(c: dict, lines: dict):
+    """The top centre of a container's box: where a plant in it is drawn from (the plants' voice steps a container's plants out to the middle of the box, inside its soil; a plant stands on the soil)."""
+    mesh = _container(c, lines)
+    if mesh is None:
+        return None
+    pts = np.asarray(mesh[0], dtype=float)
+    top = pts[:, 2].max()
+    return np.array([pts[:, 0].mean(), pts[:, 1].mean(), top])
+
+
+def _in_containers(s: Structure, cover: dict | None) -> dict:
+    """Each plant whose bed is a container: {plant id: {"container", "until" (the phase it comes off, or None), "ends": True where its plant, stems and cover go with it, "words"}}.
+    Whether they go with it is the plants' voice's to say (plants.off): a no there (nothing joins it to a plant that stays) ends them; a bond to one that stays keeps them on.
+    Where the voice has not answered, they end with the box, and say so."""
+    boxes = {c.get("id"): c for c in s.containers if isinstance(c, dict)}
+    offs = {}
+    for n in (cover or {}).get("notes") or []:
+        if isinstance(n, dict) and n.get("check") == OFF_CHECK and len(n.get("about") or []) >= 2:
+            offs[(n["about"][0], n["about"][1])] = n
+    out = {}
+    for pl in s.plants:
+        if not isinstance(pl, dict) or pl.get("bed") not in boxes:
+            continue
+        c = boxes[pl["bed"]]
+        until = c.get("until") if isinstance(c.get("until"), str) else None
+        said = offs.get((c.get("id"), pl.get("id")))
+        if until is None:
+            ends, words = False, f"{c.get('id')} is not said to come off at a phase" + (f" (it waits on {c['until_bond']})" if c.get("until_bond") else "")
+        elif cover is None:
+            ends, words = True, f"ends with {c.get('id')}: the plants' voice has not answered, so whether anything joins {pl.get('id')} to a plant that stays is not known"
+        elif said is None or said.get("says") == "no":
+            ends, words = True, f"ends with {c.get('id')} at {until}: nothing joins {pl.get('id')} to a plant that stays (plants.off)"
+        else:
+            ends, words = False, f"lives on after {c.get('id')} comes off at {until}, through " + ", ".join(map(str, (said.get("figures") or {}).get("bonds") or [])) + ", if it has taken (plants.off)"
+        out[pl.get("id")] = {"container": c.get("id"), "until": until, "ends": ends, "words": words}
+    return out
+
+
 def bodies(s: Structure, details: dict | None = None, folder=None, found: dict | None = None, cover: dict | None = None) -> Bodies:
     """Every body of the model, in a fixed order: timbers by line, each piece's features on each of its copies, cables, blocks, places; then, where the design has
     phases, for each year its plants' cover, its trained stems and a marker at each bed with a plant. A body of a line with a life says `from` and `until`;
@@ -389,6 +537,14 @@ def bodies(s: Structure, details: dict | None = None, folder=None, found: dict |
         mesh = _tube(pts, max(CABLE_RADIUS_M, float(c.get("diameter_mm") or 0.0) / 2000.0)) if pts else None
         if mesh is not None:
             add(str(c.get("id")), "cable", None, mesh)
+    for c in s.containers:
+        mesh = _container(c, lines) if isinstance(c, dict) else None
+        if mesh is not None:
+            add(str(c.get("id")), "container", c["on"].get("line"), mesh, **{k: c[k] for k in ("from", "until") if isinstance(c.get(k), str)})
+    for r in s.routes:
+        for k, leg in enumerate((r.get("along") or []) if isinstance(r, dict) else []):
+            for kind, mesh in _route_stretch(r, leg, lines):
+                add(f"{r.get('id')}:{k + 1}" + (":groove" if kind == "channel" else ""), kind, leg.get("line"), mesh, **_life(s, leg.get("line")))
     for b in s.blocks:
         if isinstance(b, dict) and b.get("at") is not None and b.get("size") is not None:
             add(str(b.get("id")), "block", None, _box(structure.block_box(s, b)))
@@ -404,10 +560,27 @@ def bodies(s: Structure, details: dict | None = None, folder=None, found: dict |
     if found is None and cover is None:
         found, cover, said = _read_beside(folder)
     covers = _cover_notes(cover)
+    centres = np.array([st.point for m in lines.values() for st in (m.path.station_at(m.path.length * k / max(1, int(m.path.length / 0.05))) for k in range(max(1, int(m.path.length / 0.05)) + 1))], dtype=float) if covers else None
     if not covers:
         out.extras["cover"] = "no cover is drawn: " + (said or "the plants' voice gives no cover measure (plants.cover) for this design")
     beds = {b.get("id"): b for b in s.beds if isinstance(b, dict)}
     planted = list(dict.fromkeys(pl.get("bed") for pl in s.plants if isinstance(pl, dict) and pl.get("bed") in beds))
+    potted = _in_containers(s, cover)
+    boxes = {c.get("id"): c for c in s.containers if isinstance(c, dict)}
+    order = {p: k for k, (p, _, _) in enumerate(phases)}
+
+    def gone(plant, pid) -> dict | None:
+        """None where a plant in a container is drawn this year; else nothing to draw. Where it is drawn: {} for a plant in the ground, else what to say of its end."""
+        life = potted.get(plant)
+        if life is None:
+            return {}
+        c = boxes[life["container"]]
+        if isinstance(c.get("from"), str) and c["from"] in order and order[pid] < order[c["from"]]:
+            return None
+        if life["ends"] and life["until"] in order and order[pid] >= order[life["until"]]:
+            return None
+        return {"until": life["until"], "ends": life["words"]} if life["until"] else {"ends": life["words"]}
+
     unsized = []
     for pid, year, name in phases:
         covered = 0.0
@@ -417,6 +590,9 @@ def bodies(s: Structure, details: dict | None = None, folder=None, found: dict |
             if not isinstance(reach, dict):
                 continue
             plant = next((a for a in note.get("about") or [] if isinstance(a, str)), "?")
+            life = gone(plant, pid)
+            if life is None:
+                continue
             slow, fast = (float(reach.get(k) or 0.0) for k in ("slow_m", "fast_m"))
             for pace, upto in (("slow", slow), ("fast", fast)):
                 if upto <= 0.0 or (pace == "fast" and abs(fast - slow) < 1e-6):
@@ -424,12 +600,20 @@ def bodies(s: Structure, details: dict | None = None, folder=None, found: dict |
                 pts, got = _route_points(s, figures["route"], upto)
                 if pace == "slow":
                     covered += got
-                mesh = _tube(_thin(pts), COVER_RADIUS_M, COVER_SIDES) if len(pts) >= 2 else None
+                broad, deep = _span_of(reach.get("breadth_m"), pace), _span_of(reach.get("depth_m"), pace)
+                if broad and deep and len(pts) >= 2:  # how broad and deep it stands: a flattened tube, out from the face it climbs
+                    mesh = _foliage(_thin(pts), broad, deep, centres)
+                    more = {"breadth_m": broad, "depth_m": deep}
+                else:
+                    mesh, more = (_tube(_thin(pts), COVER_RADIUS_M, COVER_SIDES) if len(pts) >= 2 else None), {}
                 if mesh is not None:
-                    add(f"{plant}:cover:{pid}:{pace}", "cover", plant, mesh, year=pid, pace=pace, length_m=round(got, 4))
+                    add(f"{plant}:cover:{pid}:{pace}", "cover", plant, mesh, year=pid, pace=pace, length_m=round(got, 4), **more, **life)
         panel = sketch.thickness(s, found, pid)
         for member in s.living_members:
             if not isinstance(member, dict) or not isinstance(member.get("id"), str):
+                continue
+            life = gone(member.get("plant"), pid)
+            if life is None:
                 continue
             d, _, _ = sketch._thickness(s, found, pid, member, panel)
             if not d:
@@ -442,12 +626,25 @@ def bodies(s: Structure, details: dict | None = None, folder=None, found: dict |
                 continue
             mesh = _tube(_thin(pts), d / 2000.0, STEM_SIDES)
             if mesh is not None:
-                add(f"{member['id']}:{pid}", "stem", member.get("plant"), mesh, year=pid, diameter_mm=round(float(d), 1))
+                add(f"{member['id']}:{pid}", "stem", member.get("plant"), mesh, year=pid, diameter_mm=round(float(d), 1), **life)
         for bed_id in planted:
             x, y, z = (float(v) for v in beds[bed_id].get("at_m") or (0.0, 0.0, 0.0))
             a, h = PLANT_MARKER_M
             sq = [np.array([x + i * a / 2.0, y + j * a / 2.0, z]) for i, j in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
             add(f"{bed_id}:plant:{pid}", "plant", bed_id, _box(sq + [c + np.array([0.0, 0.0, h]) for c in sq]), year=pid)
+        for plant, life in potted.items():  # a plant in a container: on the top of its box, the soil, there while the box is (and goes with it, whatever lives on)
+            c = boxes[life["container"]]
+            if isinstance(c.get("from"), str) and c["from"] in order and order[pid] < order[c["from"]]:
+                continue
+            if life["until"] in order and order[pid] >= order[life["until"]]:
+                continue
+            top = _container_top(c, lines)
+            if top is None:
+                continue
+            a, h = PLANT_MARKER_M
+            sq = [top + np.array([i * a / 2.0, j * a / 2.0, 0.0]) for i, j in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+            add(f"{plant}:plant:{pid}", "plant", life["container"], _box(sq + [q + np.array([0.0, 0.0, h]) for q in sq]), year=pid,
+                **({"until": life["until"]} if life["until"] else {}), ends=f"on {life['container']}'s top, its soil; goes with it" + (f" at {life['until']}" if life["until"] else ""))
         out.years.append({"id": pid, "year": year, "name": name} | ({"covered_m": round(covered, 3)} if covers else {}))
     if unsized:
         out.extras["stems"] = f"not drawn, as nothing gives their thickness: {', '.join(unsized)}"

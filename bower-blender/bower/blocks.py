@@ -33,6 +33,7 @@ import json
 import math
 from pathlib import Path
 
+from . import meetings
 from . import notes as N
 from . import places as P
 from . import structure
@@ -111,6 +112,7 @@ def _look(f: dict, things: list) -> tuple[list, dict | None]:
     return enters, nearest
 
 
+@meetings.kinded
 def check(s: Structure, folder=None) -> tuple[list, list, dict]:
     """What passes through each block and how far off the structure stands: the check run, its notes, and paint along each line where it is inside a block."""
     blocks = of(s, folder)

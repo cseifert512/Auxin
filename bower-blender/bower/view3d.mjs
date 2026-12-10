@@ -3,10 +3,11 @@
 // that `node --test` runs as they stand (tests/test_view3d.mjs); `start` is the page's part, run only in a browser.
 // The report puts this source, unchanged, inside its page. WebGL is written by hand: no library.
 
-export const GROUPS = { timber: "timber", notch: "cuts", hole: "cuts", end_cut: "cuts", cable: "cables", tie: "cables", shoe: "fixings", block: "blocks", place: "places", cover: "plants", stem: "plants", plant: "plants", scale: "figure" };
+export const GROUPS = { timber: "timber", notch: "cuts", hole: "cuts", end_cut: "cuts", cable: "cables", tie: "cables", container: "soil and water", route: "soil and water", channel: "soil and water", shoe: "fixings", block: "blocks", place: "places", cover: "plants", stem: "plants", plant: "plants", scale: "figure" };
 export const GREENS = { slow: [0.30, 0.52, 0.22], fast: [0.62, 0.80, 0.50], stem: [0.36, 0.48, 0.20], plant: [0.20, 0.58, 0.26] };  // cover: fast paler than slow, both green
 export const FIGURE_M = 1.75;  // the standing figure for scale, as the flat pictures have
 export const FILL = 2 / 3;     // after framing, the model spans about this share of the canvas
+export const GONE = [0.85, 0.35, 0.3];  // a tried move's ghost: what it would take away
 export const NEEDS = { no: [0.85, 0.22, 0.16], unknown: [0.95, 0.68, 0.18] };  // what needs you: no red, unknown amber, the rest as drawn
 export const FOV = 35 * Math.PI / 180;
 
@@ -203,22 +204,59 @@ export function flat(positions, indices) {
   }
   return { pos, nrm };
 }
+export const PAINTED = new Set(["timber", "container", "route", "channel"]);  // what "what needs you" paints: the timbers, and the soil and water hung on them
 export function colourOf(body, worst, needs) {
-  if (needs && body.kind === "timber" && NEEDS[worst]) return NEEDS[worst];
+  if (needs && PAINTED.has(body.kind) && NEEDS[worst]) return NEEDS[worst];
   if (body.kind === "cover") return GREENS[body.pace === "fast" ? "fast" : "slow"];
   if (body.kind === "stem" || body.kind === "plant") return body.color || GREENS[body.kind];
   return body.color || [0.7, 0.7, 0.7];
 }
 
 // --- taking hold of a timber: a handle for each anchor of its centre line (bower/handles.py), moved as the table's nudge moves it ---
-export const SNAP_M = 0.005, SNAP_ALT_M = 0.01, LEAST_MOVE_M = 0.005;  // a move snaps to 5 mm (10 with alt); under 5 mm nothing is tried
-export const HANDLE_PX = 8;  // a handle's radius on the screen, in pixels
+export const SNAP_M = 0.01, LEAST_MOVE_M = 0.01;  // a move snaps to 10 mm, always; under 10 mm nothing is tried
+export const FINE = 0.2;  // with alt or ctrl held, a drag moves the point at a fifth of the pointer's speed
+export const PICKED_FILL = 0.5;  // a timber picked is framed to fill about half the picture, so a pixel of drag is a few millimetres
+export const HANDLE_PX = 8;
+export const PICK_SLACK_PX = 6;
+export const BEHIND = new Set(["block", "place", "cover", "plant"]);  // what a timber a few pixels off is picked before: the neighbour's wall, a place, the leaves  // a timber this many pixels from the pointer is picked before what lies behind it
+export function alongAt(along, p) {  // how far along a timber's centre line the point nearest p lies, in metres to 10 mm
+  const pts = (along && along.points) || [], n = pts.length - 1;
+  if (n < 1) return 0;
+  let best = 0, bestD = Infinity;
+  for (let k = 0; k < n; k++) {  // nearest on each piece between two points, not only at the points
+    const a = pts[k], ab = sub(pts[k + 1], a), len2 = dot(ab, ab) || 1e-12;
+    const u = Math.max(0, Math.min(1, dot(sub(p, a), ab) / len2)), q = a.map((v, i) => v + u * ab[i]), d = dot(sub(p, q), sub(p, q));
+    if (d < bestD) { bestD = d; best = (k + u) / n; }
+  }
+  return Math.round(best * along.length * 100) / 100;
+}
+export function faceAt(along, p) {  // which face of the timber a point on it is on: width+, width-, depth+ or depth-, by the section's ways at the nearest point down it
+  const pts = (along && along.points) || [];
+  if (!pts.length || !along.width || !along.depth) return null;
+  let k = 0, best = Infinity;
+  pts.forEach((q, i) => { const d = dot(sub(p, q), sub(p, q)); if (d < best) { best = d; k = i; } });
+  const off = sub(p, pts[k]), w = dot(off, along.width[k]), d = dot(off, along.depth[k]);
+  return Math.abs(w) >= Math.abs(d) ? (w >= 0 ? "width+" : "width-") : (d >= 0 ? "depth+" : "depth-");
+}
+export function nearPixels(r) {  // offsets within r pixels, nearest first, the pointer itself left out
+  const out = [];
+  for (let dy = -r; dy <= r; dy += 2) for (let dx = -r; dx <= r; dx += 2) if ((dx || dy) && dx * dx + dy * dy <= r * r) out.push([dx, dy]);
+  return out.sort((a, b) => a[0] * a[0] + a[1] * a[1] - (b[0] * b[0] + b[1] * b[1]));
+}  // a handle's radius on the screen, in pixels
 export const HANDLE = [0.95, 0.55, 0.10], HANDLE_HELD = [0.85, 0.18, 0.10], SKETCH = [0.10, 0.20, 0.55];
 const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 const scale = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
 export function viewAxes(view) {  // the picture's right (x) and up (y), and the way back to the eye (z), in the model's frame
   const eye = eyeOf(view), z = unit(sub(eye, view.target)), x = unit(cross([0, 0, 1], z)), y = cross(z, x);
   return { x, y, z, eye };
+}
+export function zoomAt(view, factor, point) {  // nearer or further toward a point (the one under the pointer): it stays where it is in the picture
+  const z = zoom(view, factor), f = z.distance / view.distance;
+  return point ? { ...z, target: add(point, scale(sub(view.target, point), f)) } : z;
+}
+export function pan(view, dx, dy, height) {  // the picture slid with the pointer: dx, dy in pixels, the target moved across the picture at its own depth
+  const { x, y } = viewAxes(view), m = 2 * view.distance * Math.tan(FOV / 2) / Math.max(height, 1);
+  return { ...view, target: add(view.target, add(scale(x, -dx * m), scale(y, dy * m))) };
 }
 export function rayPlane(ray, point, normal) {  // where a ray meets the plane through `point` square to `normal`, or null
   const den = dot(ray.dir, normal);
@@ -234,6 +272,14 @@ export function dragDelta(start, ray, view, vertical = false) {  // how far a ha
   return p ? [0, 0, p[2] - start[2]] : null;
 }
 export function snap(d, step = SNAP_M) { return d.map((v) => Math.round(v / step) * step + 0); }
+export function geared(acc, step, fine = false) {  // a drag's run so far, unsnapped, with this pointer step added at full or a fifth of its length; and the move it makes, snapped
+  const k = fine ? FINE : 1, run = [acc[0] + step[0] * k, acc[1] + step[1] * k, acc[2] + step[2] * k];
+  return { run, d: snap(run) };
+}
+export function framedOn(view, bodies, aspect, fill = PICKED_FILL) {  // the view brought round to one timber, from where the eye already stands: the whole model's depth kept for drawing
+  const f = frame(bodies, aspect, fill);
+  return { ...view, target: f.target, distance: Math.min(f.distance, view.distance) };
+}
 export function mmOf(d) { return Math.round(Math.hypot(d[0], d[1], d[2]) * 1000); }
 export function nudgeMove(line, anchor, d) {  // the table's move: the same words as bower/handles.py's nudge_words
   const f = (v) => { const r = Math.round(v * 1e4) / 1e4; return String(r === 0 ? 0 : r); };
@@ -283,7 +329,7 @@ export function start(canvas, model, info, ui) {
     ui.line.textContent = "This browser gives no WebGL, so the model cannot be turned here" + (ui.flat ? ": the flat picture is under it." : ".");
     if (ui.flat) ui.flat.open = true;
     canvas.style.display = "none";
-    return { load() {}, ghost() {} };
+    return { load() {}, ghost() {}, release() {} };
   }
   const vs = "attribute vec3 p; attribute vec3 n; uniform mat4 m; varying vec3 v; void main(){ v = n; gl_Position = m * vec4(p, 1.0); }";
   const fs = "precision mediump float; varying vec3 v; uniform vec3 c; uniform float a; void main(){ vec3 l = normalize(vec3(0.35, -0.5, 0.8)); float s = 0.58 + 0.42 * abs(dot(normalize(v), l)); gl_FragColor = vec4(c * s, a); }";
@@ -298,12 +344,13 @@ export function start(canvas, model, info, ui) {
   let own = [], years = [], bodies = [], drawn = [], ground = null, view = null, pinned = null, matrix = null, queued = false, year = 0, playing = null;
   let ghostBodies = [], ghostDrawn = [];
   // taking hold: the picked timber's handles, the one held (by pointer or keys) and how far it has moved
-  let handles = [], chosen = null, grip = null, focus = -1, sketchBuf = null;
+  let alongs = {};  // points down each timber's centre line (bower/handles.py along), to say how far along a click fell
+  let handles = [], chosen = null, grip = null, focus = -1, sketchBuf = null, fineOn = false;  // fineOn: F turns every drag fine, for a hand that cannot hold a key while it drags
   const ballBuf = (() => { const b = ball(); const f = flat(b.positions, b.indices); return upload(f.pos, f.nrm); })();
   const canHold = () => typeof ui.onNudge === "function";
   const mine = () => (chosen ? handlesOf(handles, chosen) : []);
   const ballR = () => (view ? view.distance : 10) * Math.tan(FOV / 2) * 2 * HANDLE_PX / Math.max(canvas.clientHeight, 1);  // about as big on screen however near
-  const HOLD = "a sketch; the table draws the true curve when you let go. Shift: up and down only. Alt: 10 mm steps. Escape drops it.";
+  const HOLD = "a sketch; the table draws the true curve when you let go. Steps of 10 mm. Shift: up and down only. Hold alt or ctrl, or press F first, for a fine drag at a fifth of the speed. Escape drops it.";
 
   const ticked = (g) => { const box = ui.boxes[g]; return !box || box.checked; };
   const ghostTimber = () => !ticked("timber") && ticked("cuts");
@@ -340,7 +387,7 @@ export function start(canvas, model, info, ui) {
     });
     gl.depthMask(false);
     if (ghostTimber()) bodies.forEach((b, i) => { if (b.kind === "timber" && inYear(b)) one(drawn[i], colourOf(b, null, false), 0.18); });  // the cuts alone: the timber faint round them
-    ghostBodies.forEach((b, i) => { if (inYear(b)) one(ghostDrawn[i], GHOST, 0.38); });
+    ghostBodies.forEach((b, i) => { if (inYear(b)) one(ghostDrawn[i], b.gone ? GONE : GHOST, b.gone ? 0.22 : 0.38); });  // what it would make or change in blue; what it would take away faint red
     gl.depthMask(true);
     if (canHold() && chosen) {  // the handles, seen through the timber; the held one where it has been moved to, and the sketch of the change
       gl.disable(gl.DEPTH_TEST);
@@ -374,8 +421,20 @@ export function start(canvas, model, info, ui) {
   };
   const redraw = () => { if (!queued) { queued = true; requestAnimationFrame(draw); } };
   const at = (e) => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top, r.width, r.height]; };
-  const under = (e) => { if (!matrix) return null; const [x, y, w, h] = at(e); const inv = invert(matrix); return inv ? pick(bodies, rayFromPixel(x, y, w, h, inv), shown) : null; };
-  const HELP = "Drag to turn, wheel or pinch to come nearer, double click to frame it again; arrow keys and + and - do the same.";
+  const under = (e, slack = false) => {  // what the pointer is over; a timber a few pixels off wins over a wall or the ground behind, so a thin timber can be picked without hunting for its pixel
+    if (!matrix) return null;
+    const [x, y, w, h] = at(e), inv = invert(matrix);
+    if (!inv) return null;
+    const ray = rayFromPixel(x, y, w, h, inv), hit = pick(bodies, ray, shown);
+    if (hit) hit.point = ray.origin.map((o, k) => o + hit.t * ray.dir[k]);  // where on it the pointer fell
+    if (!slack || (hit && bodies[hit.index] && !BEHIND.has(bodies[hit.index].kind))) return hit;  // a box, a cable or a cut hit square is what was meant  // the slack only on a click: a pointer passing over is told what is under it, at once
+    for (const [dx, dy] of nearPixels(PICK_SLACK_PX)) {
+      const r2 = rayFromPixel(x + dx, y + dy, w, h, inv), near = pick(bodies, r2, shown);
+      if (near && bodies[near.index] && bodies[near.index].kind === "timber") { near.point = r2.origin.map((o, k) => o + near.t * r2.dir[k]); return near; }
+    }
+    return hit;
+  };
+  const HELP = "Drag to turn, right-drag (or middle, or shift) to slide, wheel or pinch to come nearer where the pointer is, double click to frame it again; arrow keys and + and - do the same.";
   const say = (hit, list) => {
     const i = hit ? info[hit.id] || {} : null;
     ui.line.textContent = hit ? (i.label || hit.id) : (pinned ? ui.line.textContent : HELP);
@@ -407,6 +466,7 @@ export function start(canvas, model, info, ui) {
     own = ((m && m.bodies) || []).filter((b) => b.positions && b.indices && b.indices.length);
     years = m && Array.isArray(m.years) ? m.years : [];
     handles = m && Array.isArray(m.handles) ? m.handles : [];
+    alongs = (m && m.along) || {};
     if (chosen && !handlesOf(handles, chosen).length) chosen = null;
     if (!own.length) { bodies = []; drawn = []; ground = null; view = null; ui.line.textContent = (m && m.error) || "No model to draw."; redraw(); return; }
     if (!view || !keepView) view = frame(own, aspect());
@@ -427,19 +487,23 @@ export function start(canvas, model, info, ui) {
     setYear(year);
   };
   const drop = () => { grip = null; ui.line.textContent = chosen ? (info[chosen] || {}).label || chosen : HELP; redraw(); };
-  const letGo = () => {  // a move of 5 mm or more is tried at the table, as an offer is; less is nothing
+  const letGo = () => {  // a move of 10 mm or more is tried at the table, as an offer is; less is nothing
     const g = grip;
     grip = null;
     if (g && Math.hypot(...g.d) >= LEAST_MOVE_M - 1e-9) {
       ui.line.textContent = `Trying ${nudgeMove(g.handle.line, g.handle.anchor, g.d)}: the table draws the true curve in blue when it has answered.`;
       ui.onNudge(nudgeMove(g.handle.line, g.handle.anchor, g.d));
-    } else if (g) ui.line.textContent = "Moved under 5 mm: nothing tried.";
+    } else if (g) ui.line.textContent = "Moved under 10 mm: nothing tried.";
     redraw();
   };
   const choose = (hit) => {  // a timber picked: its handles shown, where the page can move them
     chosen = hit && hit.body && hit.body.kind === "timber" ? hit.id : null;
     focus = -1;
-    if (chosen && canHold() && handlesOf(handles, chosen).length) ui.line.textContent += `. Drag a ball to move that point of ${chosen}; or [ and ] pick one, then arrows and page up and down move it, enter tries, escape drops.`;
+    if (chosen && canHold() && handlesOf(handles, chosen).length && view) {  // brought nearer, so a pixel of drag is millimetres, not centimetres; double click frames the whole again
+      view = framedOn(view, [hit.body], aspect());
+      redraw();
+    }
+    if (chosen && canHold() && handlesOf(handles, chosen).length) ui.line.textContent += `. Drag a ball to move that point of ${chosen}; or [ and ] pick one, then arrows and page up and down move it, enter tries, escape drops; F for a fine drag.`;
   };
   const ghost = (m) => {  // what a tried move would change, see-through blue; null takes it away
     free(ghostDrawn);
@@ -450,37 +514,58 @@ export function start(canvas, model, info, ui) {
 
   let drag = null, pinch = null;
   const rayAt = (e) => { if (!matrix) return null; const [x, y, w, h] = at(e); const inv = invert(matrix); return inv ? rayFromPixel(x, y, w, h, inv) : null; };
+  const pointAt = (e) => {  // what the pointer is over (where on it), else where its ray crosses the plane through the middle of the picture
+    const hit = under(e);
+    if (hit && hit.point) return hit.point;
+    const ray = rayAt(e);
+    return ray ? rayPlane(ray, view.target, viewAxes(view).z) : null;
+  };
   canvas.addEventListener("pointerdown", (e) => {
     canvas.setPointerCapture(e.pointerId);
     const ray = canHold() && chosen ? rayAt(e) : null, h = ray ? pickHandle(mine(), ray, ballR() * 1.6) : null;
-    if (h) { grip = { handle: h, d: [0, 0, 0], vertical: false }; focus = mine().findIndex((x) => x.anchor === h.anchor); ui.line.textContent = HOLD; redraw(); return; }
-    drag = { x: e.clientX, y: e.clientY, moved: false };
+    if (h) { grip = { handle: h, d: [0, 0, 0], run: [0, 0, 0], last: dragDelta(h.at, ray, view, e.shiftKey), vertical: e.shiftKey, fine: fineOn || e.altKey || e.ctrlKey }; focus = mine().findIndex((x) => x.anchor === h.anchor); ui.line.textContent = HOLD; redraw(); return; }
+    drag = { x: e.clientX, y: e.clientY, moved: false, pan: e.button === 1 || e.button === 2 || (e.button === 0 && e.shiftKey && !h) };  // middle or right button (or shift and the left) slides the picture
   });
+  canvas.addEventListener("contextmenu", (e) => e.preventDefault());
   canvas.addEventListener("pointermove", (e) => {
     if (grip && grip.handle && view && !grip.keys) {
-      const ray = rayAt(e), d = ray ? dragDelta(grip.handle.at, ray, view, e.shiftKey) : null;
-      if (d) { grip.d = snap(d, e.altKey ? SNAP_ALT_M : SNAP_M); grip.vertical = e.shiftKey; redraw(); }
+      const ray = rayAt(e), raw = ray ? dragDelta(grip.handle.at, ray, view, e.shiftKey) : null;  // where the pointer is, in the plane through the handle
+      if (raw) {
+        if (grip.last && grip.vertical === e.shiftKey) {  // each step of the pointer added, geared: so a press off the ball's centre makes no jump, and alt can be held or let go mid-drag
+          const g = geared(grip.run, sub(raw, grip.last), grip.fine || e.altKey || e.ctrlKey);  // fine from the press on, or while held
+          grip.run = e.shiftKey ? [0, 0, g.run[2]] : g.run; grip.d = snap(grip.run);
+        }
+        grip.last = raw; grip.vertical = e.shiftKey; redraw();
+      }
     } else if (drag && view) {
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       if (Math.abs(dx) + Math.abs(dy) > 2) drag.moved = true;
       const r = canvas.getBoundingClientRect();
-      view = dragTurn(view, dx, dy, r.width, r.height); drag.x = e.clientX; drag.y = e.clientY; redraw();
+      view = drag.pan ? pan(view, dx, dy, r.height) : dragTurn(view, dx, dy, r.width, r.height); drag.x = e.clientX; drag.y = e.clientY; redraw();
     } else if (!pinned) say(under(e), false);
   });
   canvas.addEventListener("pointerup", (e) => {
     if (grip && !grip.keys) { letGo(); return; }
     const was = drag; drag = null;
-    if (was && !was.moved) { const hit = under(e); if (hit) hit.body = bodies[hit.index]; pinned = hit; say(hit, true); choose(hit); redraw(); }
+    if (was && !was.moved && !was.pan) { const hit = under(e, true); if (hit) hit.body = bodies[hit.index]; pinned = hit; say(hit, true); choose(hit); redraw();
+      if (ui.onPickAt) ui.onPickAt(hit && hit.body && hit.body.kind === "timber" && hit.point && alongs[hit.id] ? { line: hit.id, m: alongAt(alongs[hit.id], hit.point), face: faceAt(alongs[hit.id], hit.point) } : null, hit && hit.body); }
   });
   canvas.addEventListener("pointercancel", () => { if (grip) drop(); drag = null; });
   window.addEventListener("keydown", (e) => { if (e.key === "Escape" && grip) { e.preventDefault(); drop(); } });
-  canvas.addEventListener("wheel", (e) => { if (!view) return; e.preventDefault(); view = zoom(view, Math.exp(e.deltaY * 0.0012)); redraw(); }, { passive: false });
+  canvas.addEventListener("wheel", (e) => {  // the wheel (and a pad's pinch, which comes as a wheel with ctrl) nearer to what is under the pointer; shift and a wheel, or a pad's two-finger slide sideways, slides the picture
+    if (!view) return;
+    e.preventDefault();
+    const r = canvas.getBoundingClientRect();
+    if (!e.ctrlKey && (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY))) { view = pan(view, -(e.shiftKey ? e.deltaY || e.deltaX : e.deltaX), 0, r.height); redraw(); return; }
+    view = zoomAt(view, Math.exp(e.deltaY * (e.ctrlKey ? 0.01 : 0.0012)), pointAt(e)); redraw();
+  }, { passive: false });
   canvas.addEventListener("touchmove", (e) => {
     if (e.touches.length !== 2 || !view) return;
     e.preventDefault(); drag = null;
     const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
-    if (pinch) { view = zoom(view, pinch / d); redraw(); }
-    pinch = d;
+    const mx = (e.touches[0].clientX + e.touches[1].clientX) / 2, my = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+    if (pinch) { view = pan(zoom(view, pinch.d / d), mx - pinch.x, my - pinch.y, canvas.getBoundingClientRect().height); redraw(); }  // two fingers: apart or together comes nearer, moved together slides the picture
+    pinch = { d, x: mx, y: my };
   }, { passive: false });
   canvas.addEventListener("touchend", () => { pinch = null; });
   canvas.addEventListener("dblclick", () => { if (own.length) { view = { ...frame(own, aspect()), yaw: view.yaw }; redraw(); } });
@@ -490,11 +575,16 @@ export function start(canvas, model, info, ui) {
     if (list.length && (e.key === "[" || e.key === "]")) {  // pick a handle for the keys
       focus = (focus + (e.key === "]" ? 1 : -1) + list.length) % list.length;
       grip = { handle: list[focus], d: [0, 0, 0], vertical: false, keys: true };
-      ui.line.textContent = `Point ${list[focus].anchor} of ${chosen} (${list[focus].kind === "end" ? "an end" : "along it"}): arrows move it 5 mm across the picture, page up and down 5 mm up and down, enter tries, escape drops.`;
+      ui.line.textContent = `Point ${list[focus].anchor} of ${chosen} (${list[focus].kind === "end" ? "an end" : "along it"}): arrows move it 10 mm across the picture, page up and down 10 mm up and down, enter tries, escape drops.`;
       e.preventDefault(); redraw(); return;
     }
+    if ((e.key === "f" || e.key === "F") && list.length) {
+      fineOn = !fineOn;
+      ui.line.textContent = fineOn ? "Fine drag: a ball moves at a fifth of the pointer's speed, in 10 mm steps. F again for the full speed." : "Full-speed drag again (F for fine).";
+      e.preventDefault(); return;
+    }
     if (grip && grip.keys) {
-      const step = keyStep(view, e.key, e.altKey ? SNAP_ALT_M : SNAP_M);
+      const step = keyStep(view, e.key, SNAP_M);
       if (step) { grip.d = snap([grip.d[0] + step[0], grip.d[1] + step[1], grip.d[2] + step[2]], SNAP_M); e.preventDefault(); redraw(); return; }
       if (e.key === "Enter") { e.preventDefault(); letGo(); return; }
     }
@@ -506,5 +596,6 @@ export function start(canvas, model, info, ui) {
   for (const box of Object.values(ui.boxes)) box.addEventListener("change", redraw);
   window.addEventListener("resize", redraw);
   load(model, info, false);
-  return { load, ghost };
+  const release = () => { grip = null; focus = -1; redraw(); };  // nothing held: after a try is left, no ball stays red
+  return { load, ghost, release };
 }

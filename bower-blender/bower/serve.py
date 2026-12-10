@@ -17,12 +17,18 @@ try one, take the last change back, look again, or make a move typed as the tabl
                            seconds, and a move an agent makes from the shell in the same folder shows here too.
                            Its "model" is null: "model_state" says which state the model is of, "model_ready"
                            whether it is made yet
-    GET  /model?t=         the model as bower.model/1, of the state as it stands ({"state", "model"}); made once
+    GET  /model?t=         the model as bower.model/1, of the state as it stands ({"state", "model", "handles", "along"}: handles where
+                           bower/handles.py is there, else left out); made once
                            a state, in a thread of its own, so /state never waits for it; fetch it when
                            model_state changes
     POST /take {"n"}       take an offer, as `take <folder> <n>` does
-    POST /try {"n"} | {"move": "<a move>"}   try one on a copy; the folder is not touched. Gives "ghost": the
-                           model of the lines the move would change, as they would be
+    POST /try {"n"} | {"move": "<a move>"}   try one on a copy, in a thread (bower/trying.py); the folder is not touched.
+                           Answers at once with "trying" (its id) and "ghost" (the timbers the move would change); /state's
+                           "trying" then says each check as it answers, quickest first. A newer try stops the one before it
+    POST /try/cancel {"id"}   stop a try: its thread stops before its next check, its voices are stopped, its copy removed
+    POST /take {"trying": <id>}   make the tried move in this folder, once where timbers meet, room and the maker's have said
+    POST /ghost {"move"}   the bodies of the timbers a move would change, made on a copy with no checks and no voices,
+                           to draw while the real try runs; same guard, parser and refusals as /try; never busy
     POST /back             take the last change back
     POST /look             run the checks again
     POST /move {"move": "nudge B1 0 0 0.05 0"}   a table move, its folder left out: this folder's, always
@@ -65,6 +71,7 @@ from urllib.parse import parse_qs, urlparse
 from . import structure
 from . import notes as N
 from . import table as T
+from . import trying as Y
 from . import voices
 
 SCHEMA = "bower.live/1"
@@ -120,6 +127,40 @@ def move_args(folder, text: str) -> list:
         raise Refused(400, str(error)) from None
 
 
+def _journal_lines(folder) -> int:
+    path = Path(folder) / T.JOURNAL_FILE
+    return len(path.read_bytes().splitlines()) if path.exists() else 0
+
+
+def _by_hand(folder, since: int) -> None:
+    """The journal rows a page's move wrote, marked as by hand: the table's moves take no `by` from the command line, so they write "agent".
+    (The table could take it instead: `_move(args, by=)` passed on to each move.)"""
+    path = Path(folder) / T.JOURNAL_FILE
+    if not path.exists():
+        return
+    lines = path.read_bytes().splitlines()
+    changed = False
+    for k in range(since, len(lines)):
+        try:
+            entry = json.loads(lines[k])
+        except ValueError:
+            continue
+        if isinstance(entry, dict) and entry.get("by") == "agent":
+            entry["by"] = "hand"
+            lines[k] = json.dumps(entry).encode("utf-8")
+            changed = True
+    if changed:
+        part = path.with_name(path.name + ".part")
+        part.write_bytes(b"\n".join(lines) + b"\n")
+        structure._put_in_place(part, path)
+
+
+def offer_words(words: str) -> str:
+    """An offer's words without the command at their end (the command stays in "commands", for a person who wants it)."""
+    cut = str(words).find(": python -m bower.table ")
+    return words[:cut] if cut >= 0 else words
+
+
 def _rows(items: list) -> list:
     """A group's notes as rows: those with one short name from one check are one row, as `look --stops` says them."""
     rows = []
@@ -138,7 +179,8 @@ class Live:
     """One folder, served: what /state says, kept by version, and the POSTs, one at a time."""
 
     def __init__(self, folder, port: int = PORT, token: str | None = None):
-        self.folder = Path(folder).resolve()
+        self.folder = Path(folder)  # as it was given: no absolute path is ever said (the server never changes its directory)
+        self.resolved = str(self.folder.resolve())
         T.read(self.folder)  # refused, in words, where it is not a working folder
         self.port = port
         self.token = token or secrets.token_urlsafe(18)
@@ -149,6 +191,7 @@ class Live:
         self.models = {}  # state id -> the model (one kept: the last)
         self.model_making = {}  # state id -> the thread making it
         self.model_lock = threading.Lock()
+        self.tries = Y.Tries(self.folder)  # the one try in stages at a time: its mark is part of the version
 
     # --- what is said ------------------------------------------------------------------------
 
@@ -175,7 +218,7 @@ class Live:
         for name in (N.NOTES_FILE, "journal.jsonl"):
             p = self.folder / name
             marks.append(f"{p.stat().st_mtime_ns}:{p.stat().st_size}" if p.exists() else "-")
-        return hashlib.sha256(json.dumps([now, marks, busy, self.posted, self.model_ready(now)]).encode()).hexdigest()[:20], now, busy
+        return hashlib.sha256(json.dumps([now, marks, busy, self.posted, self.model_ready(now), self.tries.mark]).encode()).hexdigest()[:20], now, busy
 
     def state(self) -> dict:
         version, now, busy = self.version()
@@ -190,7 +233,7 @@ class Live:
         if not fresh:
             line = "These notes are of an earlier state of the folder (look runs the checks again). " + line
         out_groups = [{"who": key, "title": words[:1].upper() + words[1:], "count": len(groups[key]), "rows": _rows(groups[key])} for key, words in T.STOPS if groups.get(key)]
-        offers = {str(o["n"]): {"words": o.get("words", ""), "commands": o.get("commands") or [o.get("command")], "check": o.get("check")} for o in found.get("offers") or [] if o.get("n")}
+        offers = {str(o["n"]): {"words": offer_words(o.get("words", "")), "commands": o.get("commands") or [o.get("command")], "check": o.get("check")} for o in found.get("offers") or [] if o.get("n")}
         said = {next(iter(n.get("about") or []), ""): n for n in found.get("notes") or [] if n.get("check") == T.WANTS_CHECK}
         wants = []
         for w in s.wants:
@@ -198,7 +241,8 @@ class Live:
                 continue
             n = said.get(w.get("id"))
             answer = "fine" if n and n.get("says") == "fine" else "no" if n and n.get("says") == "no" else "not known"
-            wants.append({"id": w.get("id"), "words": T._want_words(w), "answer": answer, "why": (n or {}).get("text", "nothing has judged it yet: look")})
+            wants.append({"id": w.get("id"), "words": T._want_words(w), "answer": answer, "why": (n or {}).get("text", "nothing has judged it yet: look"),
+                          **({"said": v} if (v := ((n or {}).get("figures") or {}).get("verdict")) else {})})
         record = {
             "schema": SCHEMA,
             "name": s.name,
@@ -212,9 +256,11 @@ class Live:
             "model": None,  # apart, at GET /model: fetched only when model_state changes
             "model_state": now,
             "model_ready": self.model_ready(now),
-            "journal": [{"did": e.get("did"), "words": T.did_words(e), "by": e.get("by")} for e in T.journal(self.folder)[-JOURNAL_SHOWN:]],
+            "journal": [{"did": e.get("did"), "words": self.shown(T.did_words(e)), "by": e.get("by"), **({"at": e["at"]} if e.get("at") else {})} for e in T.journal(self.folder)[-JOURNAL_SHOWN:]],  # "at" left out where the journal does not hold it
             "answer": self.answer,
+            "trying": self.tries.record(),  # the try in stages, or null
         }
+        record = json.loads(json.dumps(record).replace(json.dumps(self.resolved)[1:-1], json.dumps(str(self.folder))[1:-1]))  # no absolute path in anything said
         self.cache = {version: record}  # one kept: the last
         self.start_model(now)  # made apart, so /state never waits for it
         return record
@@ -240,7 +286,7 @@ class Live:
             record = None
         else:
             try:
-                record = model.as_json(model.bodies(T.read(self.folder)))
+                record = model.as_json(model.bodies(T.read(self.folder), folder=self.folder))  # the folder given, so the plants' cover is read from its voice and drawn by year
             except Exception as error:  # noqa: BLE001 - a model that cannot be made is said, and the rest is served
                 record = {"schema": "bower.model/1", "bodies": [], "error": f"the model could not be made: {error}"}
         with self.model_lock:
@@ -258,43 +304,37 @@ class Live:
                 if now in self.models:
                     return now, self.models[now]
 
-    def ghost(self, what: list) -> dict | None:
-        """The model of a tried state, for the lines the move would change (and what hangs on them): drawn before it is taken."""
-        try:
-            from . import model
-        except ImportError:
-            return None
-        before = {m.id: T._curve(structure.as_filed(m).path) for m in T.read(self.folder).lines}
-        with T.trying(self.folder, what) as scratch:
-            s = T.read(scratch)
-            changed = {m.id for m in s.lines if before.get(m.id) != T._curve(structure.as_filed(m).path) or m.id not in before}
-            bodies = [b for b in model.bodies(s) if b["id"] in changed or b.get("of") in changed]
-        record = model.as_json(bodies)
-        record["lines"] = sorted(changed)
-        return record
-
     # --- what is done ------------------------------------------------------------------------
 
     def post(self, path: str, body: dict) -> dict:
+        if path == "/ghost":  # changes nothing: never busy, never waits
+            try:
+                what, _ = self.tries.what_of({"move": body.get("move")}, move_args)
+                return {"ok": True, "ghost": Y.ghost_of(self.folder, what), "state": N.state(self.folder)}  # the same ghost as /try's: every body that would change, of any kind
+            except (Y.TryError, T.TableError, structure.StructureError) as error:
+                return {"ok": False, "answer": self.shown(str(error)), "state": N.state(self.folder)}
+        if path == "/try":  # changes nothing in the folder: begun in a thread, answered at once
+            try:
+                what, words = self.tries.what_of(body, move_args)
+                ghost = Y.ghost_of(self.folder, what)
+                current = self.tries.start(what, words)
+            except (Y.TryError, T.TableError, structure.StructureError) as error:
+                return {"ok": False, "answer": self.shown(str(error)), "state": N.state(self.folder)}
+            return {"ok": True, "trying": current.id, "ghost": ghost, "state": N.state(self.folder)}
+        if path == "/try/cancel":
+            ok = self.tries.cancel(body.get("id"))
+            return {"ok": ok, "answer": "Stopped." if ok else f"there is no try {body.get('id')} now", "state": N.state(self.folder)}
         if not self.making.acquire(blocking=False):
             raise Refused(409, "busy: a move is being made; ask again when it is done")
+        notes_before = (N.read(self.folder) or {}).get("notes") or []
+        journal_lines = _journal_lines(self.folder)
         try:
             folder = str(self.folder)
-            ghost = None
-            if path == "/take":
+            if path == "/take" and "trying" in body:
+                words = self.tries.take(body.get("trying"))
+            elif path == "/take":
                 n = self._number(body)
                 _, words = _quiet(lambda: T._made(folder, lambda: ("take", T.take_offers(folder, [n])), False, 0.0))
-            elif path == "/try":
-                if "n" in body:
-                    what = [self._number(body)]
-                else:
-                    args = move_args(folder, body.get("move"))
-                    what = [" ".join(shlex.quote(a) for a in [args[0]] + args[2:])]
-                words = T.try_moves(folder, what, wait_s=0.0)
-                try:
-                    ghost = self.ghost(what)
-                except (T.TableError, structure.StructureError) as error:
-                    ghost = {"error": str(error)}
             elif path == "/back":
                 _, words = _quiet(lambda: T._made(folder, lambda: ("back", T.back(folder, by="hand")), False, 0.0))
             elif path == "/look":
@@ -304,19 +344,28 @@ class Live:
                 args = move_args(folder, body.get("move"))
                 _, words = _quiet(lambda: T._made(folder, lambda: (args[0], T._move(args)), False, 0.0))
             else:
-                raise Refused(404, f"there is no {path}: the POSTs are /take, /try, /back, /look and /move")
-            self.answer = words
-            out = {"ok": True, "answer": words}
-        except (T.TableError, structure.StructureError, T.R.RecordError, T.BookError) as error:
-            self.answer = str(error)
-            out = {"ok": False, "answer": str(error)}
+                raise Refused(404, f"there is no {path}: the POSTs are /take, /try, /try/cancel, /ghost, /back, /look and /move")
+            if path in ("/take", "/move"):
+                _by_hand(self.folder, journal_lines)  # made at the page, by a person: only a move made from a shell is the agent's
+            self.answer = self.shown(words)
+            out = {"ok": True, "answer": self.answer}
+            if path in ("/take", "/move", "/back"):  # what the move changed, said as the try's card says it; the table's words stay in "answer"
+                out["changes"] = json.loads(self.shown(json.dumps(Y.changes(notes_before, (N.read(self.folder) or {}).get("notes") or []))))
+        except (Y.TryError, T.TableError, structure.StructureError, T.R.RecordError, T.BookError) as error:
+            self.answer = self.shown(str(error))
+            out = {"ok": False, "answer": self.answer}
         finally:
             self.posted += 1
             self.making.release()
         out["state"] = N.state(self.folder)
-        if ghost is not None:
-            out["ghost"] = ghost
+        current = self.tries.current
+        if current is not None and not current.done and current.of != out["state"]:  # a try of a state gone by is stopped: its voices and its copy with it
+            self.tries.cancel(current.id)
         return out
+
+    def shown(self, text: str) -> str:
+        """Words as a person sees them: the folder named as it was given, never by its absolute path."""
+        return str(text).replace(self.resolved, str(self.folder))
 
     @staticmethod
     def _number(body: dict) -> int:
@@ -448,7 +497,17 @@ def handler_for(live: Live):
                 live.token_given(self.headers, query)
                 if url.path == "/model":
                     now, record = live.model()
-                    self._send(200, {"state": now, "model": record})
+                    out = {"state": now, "model": record}
+                    try:
+                        from . import handles
+                    except ImportError:
+                        handles = None
+                    if handles is not None:  # where a person may drag a timber's anchor (bower/handles.py), for /try {"move": "nudge <line> <anchor> dx dy dz"}
+                        s_now = T.read(live.folder)
+                        out["handles"] = handles.handles(s_now)
+                        if hasattr(handles, "along"):  # how far along each timber a click falls, for "hang soil here"
+                            out["along"] = handles.along(s_now)
+                    self._send(200, out)
                     return
                 since = (query.get("since") or [None])[0]
                 version, now, busy = live.version()
@@ -460,7 +519,7 @@ def handler_for(live: Live):
             except Refused as error:
                 self._send(error.status, {"ok": False, "answer": str(error)})
             except (T.TableError, structure.StructureError, OSError, ValueError) as error:
-                self._send(500, {"ok": False, "answer": str(error)})
+                self._send(500, {"ok": False, "answer": live.shown(str(error))})
 
         def do_POST(self):
             url = urlparse(self.path)

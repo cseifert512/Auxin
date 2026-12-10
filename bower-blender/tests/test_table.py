@@ -139,7 +139,7 @@ def test_twist_is_unknown_until_the_book_says():
     line = replace(_arc(4.8), path=_twisted(_arc(4.8).path, 35.0))
     swing, fastest = making.twist(making.bends(line))
     assert abs(swing - 35.0) < 1.5 and 35.0 / 3.0 - 1.0 < fastest < 35.0, (swing, fastest)
-    for more, says, word in (({}, "unknown", "no figure"), ({"twist.most_deg_per_m": 40}, "fine", ""), ({"twist.most_deg_per_m": 5}, "no", "5 a metre at most")):
+    for more, says, word in (({}, "unknown", "no figure"), ({"twist.most_deg_per_m": 40}, "fine", ""), ({"twist.most_deg_per_m": 5}, "no", "5 degrees a metre at most")):
         checks, found, paint = making.check(_alone(line), a_book(**more))
         assert checks[1]["lines"][says] == 1
         told = [n for n in found if n["check"] == making.TWIST]
@@ -492,8 +492,248 @@ def test_room_offers_a_bond_the_table_takes():
 def test_a_room_note_is_about_the_stem_and_names_what_it_runs_into():
     s = crossed()
     s.living_members[0]["side"] = "width+"  # on a side face it meets the rib that crosses
-    note = next(n for n in room.check(s)[1] if n["says"] == "no")
-    assert note["about"] == ["LM.A"] and note["text"].startswith("LM.A would run into R.B (") and note["figures"]["meets"][0]["with"] == "R.B"
+    noes = [n for n in room.check(s)[1] if n["says"] == "no"]
+    note = noes[0]
+    # about both things, the stem first, so that check + kind + about names one note once: the stem into R.B and into another rib are two notes
+    assert note["about"] == ["LM.A", "R.B"] and note["text"].startswith("LM.A would run into R.B (") and note["figures"]["meets"][0]["with"] == "R.B"
+    assert len({table.note_key(n) for n in noes}) == len(noes)
+
+
+def test_an_offer_taken_by_number_is_made_in_the_folder_its_notes_were_read_from():
+    import shutil
+
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        found = table.look(working, a_book(), registry={})
+        offer = next(o for o in found["offers"] if str(working) in o["command"])
+        copied = Path(tmp) / "copy" / working.name
+        shutil.copytree(working, copied)
+        assert any(str(working) in o["command"] for o in N.read(copied)["offers"])  # the copy's notes name the folder it was copied from
+        original = [(working / name).read_bytes() for name in (structure.STRUCTURE_FILE, structure.TIMBER_FILE, table.JOURNAL_FILE) if (working / name).exists()]
+        before = (copied / structure.STRUCTURE_FILE).read_bytes()
+        relative = Path(os.path.relpath(copied)) if not Path(os.path.relpath(copied)).is_absolute() else copied  # the same folder, named another way
+        assert table.try_moves(relative, [offer["n"]], wait_s=0.0).startswith("Tried on a copy")
+        table.take_offers(copied, [offer["n"]], book=a_book())
+        assert (copied / structure.STRUCTURE_FILE).read_bytes() != before or len(table.journal(copied)) > 0
+        assert table.journal(copied)[-1]["did"] != "start"
+        assert [(working / name).read_bytes() for name in (structure.STRUCTURE_FILE, structure.TIMBER_FILE, table.JOURNAL_FILE) if (working / name).exists()] == original  # never made in the folder it names
+
+
+def test_a_new_id_is_free_among_every_name_and_an_offer_take_would_refuse_is_not_numbered():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        for n, name in enumerate(("T1", "bed1", "S1", "C1")):
+            table.draw(working, name, None, [[0.0, -2.0 - n, 1.0], [1.0, -2.0 - n, 1.5], [2.0, -2.0 - n, 1.0]], section="80x200", word="rim")
+        table.block(working, "wall", (1.0, -9.0), "4x0.3", 3.0)
+        s = table.read(working)
+        assert [structure.free_id(s, p) for p in ("T", "bed", "S", "C", "R")] == ["T2", "bed2", "S2", "C2", "R1"]
+        assert structure.free_id(s, "T", also={"T2"}) == "T3"
+        bad = f"python -m bower.table tie {working} T1 P.1@1.0 --to=wall"
+        good = f"python -m bower.table tie {working} {structure.free_id(s, 'T')} P.1@1.0 --to=wall"
+        notes = [{"check": "standing.test", "about": ["P.1"], "says": "no", "text": "P.1 is not held.", "moves": [{"command": bad, "words": "Tie P.1 to the wall"}]},
+                 {"check": "standing.test", "about": ["P.2"], "says": "no", "text": "P.2 is not held.", "moves": [{"command": good, "words": "Tie P.1 to the wall"}]}]
+        before = [(working / name).read_bytes() for name in (structure.STRUCTURE_FILE, structure.TIMBER_FILE)]
+        assert table._refused_offers(working, notes) == 1
+        assert [(working / name).read_bytes() for name in (structure.STRUCTURE_FILE, structure.TIMBER_FILE)] == before and not (working / table.JOURNAL_FILE).read_text().count('"did":"tie"')
+        refused = notes[0]["moves"][0]
+        assert "command" not in refused and refused["refused_command"] == bad and "would refuse it" in refused["words"] and "'T1' is already the name of one of the lines" in refused["words"], refused
+        assert notes[1]["moves"][0]["command"] == good
+        offers = table._numbered(notes)
+        assert [o["command"] for o in offers] == [good] and offers[0]["n"] == 1
+        assert table._waits_on(notes[0], []) == "designer_no_move"  # said among the tool's own gaps
+
+
+def _every_kind(tmp: str) -> Path:
+    """A working folder with every top-level kind the structure holds filled: modules, living members, a bond, a sensor, a stated meeting, a block and a tie, a place, a view,
+    a cable, a want, phases with a line taken away, a container with a plant in it and a route serving it, beds, feet and plants."""
+    from test_cables import _with_willow
+
+    working = _with_willow(tmp)
+    table.train(working, "P.LM1", "P.willow", "P.1", side="width+", gap_m=0.0, tie_every_m=0.5, counts=(60, "y10"))
+    table.train(working, "P.LM2", "P.willow", "P.2", from_m=0.5, side="depth+", after="P.LM1", counts=(60, "y10"))
+    table.bond(working, "P.BD1", [{"living": "P.LM1", "at_m": 1.0}, {"living": "P.LM2", "at_m": 0.8}], "crossed", "tied", "left", [{"state": "held", "by": "y0"}, {"state": "tested", "by": "y10", "test": {"what": "pulled apart"}}])
+    table.sense(working, "SN1", "P.1", "movement", at_m=1.2)
+    table.join(working, "P.MT1", [{"line": "P.1", "at_m": 0.6}, {"line": "P.2", "at_m": 0.4}], "bolted")
+    table.block(working, "wall", (0.0, -1.5), "6x0.3", 3.0)
+    table.tie(working, "TT1", "P.1", 1.5, "wall")
+    table.place(working, "PL1", "1.5,-0.6", "1x1")
+    table.view(working, "V1", (6.0, -6.0, 1.6), (0.0, 0.0, 1.0))
+    table.string(working, "P.1", cable_id="P.1.c9", side="depth-", off_m=0.05)
+    table.container(working, "C1", "P.1@1.0", 40, side="width-", from_phase="y0", until="y10")
+    table.route(working, "R1", "water", "P.1:0-1.0:channel@width-", "C1", diameter_mm=16)
+    table.plant(working, "V.C1", "vitis-vinifera", "C1", "P.1.c9", only=True, unknown_kind=True)
+    table.want(working, "W1", "cover", "P.1.c9", by_phase="y10", least=0.5)
+    table.stays(working, "T.1", until="y5")
+    table.planted(working, "2027-03-01")  # a planting date and a record that sets the bond's test against it: a stem claimed as structure at y10
+    table.record(working, {"on": "2036-09-01", "about": "P.BD1", "state": "tested", "by": "pull", "test": {"what": "pulled apart", "result": "held", "source": "a test"}})
+    table.record(working, {"on": "2036-09-01", "about": "P.LM1", "at_m": 0.2, "diameter_mm": 81, "by": "tape"})
+    s = table.read(working)
+    assert all(getattr(s, kind) for kind in structure.KINDS), [kind for kind in structure.KINDS if not getattr(s, kind)]
+    assert s.line_phases and structure.faults(s) == [], structure.faults(s)
+    return working
+
+
+def _changed(s, key: str, which: int = 0):
+    """The structure with one top-level key changed in a way that matters: its first thing taken away (a list), a line moved, a line's years changed, the site turned."""
+    import copy as _copy
+    from bower.centreline import BezierPath
+
+    s = _copy.deepcopy(s)
+    if key == "lines":
+        m = s.lines[0]
+        anchors = list(m.path.anchors)
+        up = lambda v: (v[0] + 0.03, v[1], v[2] + 0.08)  # noqa: E731
+        anchors[-1] = replace(anchors[-1], co=up(anchors[-1].co), handle_left=up(anchors[-1].handle_left), handle_right=up(anchors[-1].handle_right))
+        s.lines[0] = replace(m, path=BezierPath(anchors))
+    elif key == "line_phases":
+        s.line_phases = {}
+    elif key == "site":
+        s.site = {**s.site, "latitude_deg": (s.site.get("latitude_deg") or 51.5) - 20.0, "north_deg": (s.site.get("north_deg") or 0.0) + 90.0}
+    elif key in ("dressing", "standing"):
+        setattr(s, key, {**(getattr(s, key) or {}), "said": "changed"})
+    else:
+        things = getattr(s, key)
+        del things[which]
+    return s
+
+
+def test_a_kept_answer_is_never_stale_for_any_key_of_the_structure():
+    """Each top-level key changed in turn: every in-process check whose answer it changes has it in what it reads, so that a kept answer is never given where a fresh one would differ."""
+    import os as _os
+
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _every_kind(tmp)
+        s0 = table.read(working)
+        book = a_book()
+
+        record_file = working / table.R.RECORD_FILE
+        record_bytes = record_file.read_bytes()
+
+        def written(where, s=None, raw=None, record=record_bytes):
+            """A folder holding the structure (as a Structure, or as the raw JSON of structure.json beside the base's timber) and the record."""
+            folder = Path(tmp) / where / s0.name
+            if s is not None:
+                structure.write(s, folder, replace=True, sound=False)
+            else:
+                folder.mkdir(parents=True)
+                (folder / structure.TIMBER_FILE).write_bytes((working / structure.TIMBER_FILE).read_bytes())
+                (folder / structure.STRUCTURE_FILE).write_text(json.dumps(raw, indent=1), encoding="utf-8")
+            if record is not None:
+                (folder / table.R.RECORD_FILE).write_bytes(record)
+            return folder
+
+        def answers(folder):
+            s = structure.read(folder, sound=False)  # as a working copy is read: a change that leaves it faulty is still asked of
+            runs = table.check_runs(s, folder, book, tried=False)
+            out = {}
+            for name in runs:
+                if name == "travel":
+                    runs.met = table.meetings.at_table(s, None)[3]
+                try:
+                    out[name] = json.dumps(runs[name](), sort_keys=True, default=str)
+                except Exception as error:  # noqa: BLE001 - a check that breaks on the change is an answer that changed
+                    out[name] = f"broke: {type(error).__name__}: {error}"
+                for said in (json.dumps(str(folder))[1:-1], str(folder), folder.as_posix()):  # the folder each is asked in is named in its commands: not a change
+                    out[name] = out[name].replace(said, "<folder>")
+            return out
+
+        def keys(folder):
+            kept = table._Kept(folder, line_ids=[m.id for m in structure.read(folder, sound=False).lines])
+            kept.sources = "the same sources"  # a builder saving a module mid-test would change every key, and hide a stale one: the sources are tested apart, below
+            return {name: kept.key(name) for name in table.CHECK_READS}
+
+        def shifted(v):
+            """A value changed all through: every number moved, every word changed, a date a year on."""
+            if isinstance(v, bool) or v is None:
+                return v
+            if isinstance(v, (int, float)):
+                return v + 7 if isinstance(v, int) else v * 1.37 + 0.11
+            if isinstance(v, str):
+                return f"{int(v[:4]) - 3}{v[4:]}" if re.fullmatch(r"\d{4}-\d\d-\d\d", v) else v + " changed"
+            if isinstance(v, list):
+                return [shifted(x) for x in v]
+            return {k: (x if k in ("id", "schema") else shifted(x)) for k, x in v.items()}
+
+        def variants(key, value):
+            """Each way a top-level key of structure.json is changed: taken away, its first or last thing taken away (a list), every figure and word in it changed (any other)."""
+            raw = json.loads((working / structure.STRUCTURE_FILE).read_text(encoding="utf-8"))
+            out = [("taken away", {k: v for k, v in raw.items() if k != key})]
+            if isinstance(value, list) and value:
+                out += [("first taken away", {**raw, key: value[1:]}), ("last taken away", {**raw, key: value[:-1]})]
+            elif not isinstance(value, list):
+                out.append(("changed", {**raw, key: shifted(value)}))
+            return out
+
+        raw0 = json.loads((working / structure.STRUCTURE_FILE).read_text(encoding="utf-8"))
+        base = written("base", raw=raw0)
+        before, keys_before = answers(base), keys(base)
+        stale, moved, unreadable = [], set(), []
+        assert {"planted_on", "made", "site", "timber", "lines", "name"} <= set(raw0), sorted(raw0)  # the file as written holds them all
+        tried = []
+        for key, value in raw0.items():  # every top-level key the file as written holds: none named in a list here
+            for how, raw in variants(key, value):
+                tried.append((key, how, raw))
+        tried += [("lines", "a line moved", _changed(s0, "lines")), ("line_phases", "a line's years changed", _changed(s0, "line_phases"))]
+        for n, (key, how, change) in enumerate(tried):
+            try:
+                folder = written(f"v{n}", **({"raw": change} if isinstance(change, dict) else {"s": change}))
+                structure.read(folder, sound=False)
+            except (StructureError, KeyError, TypeError, ValueError, AttributeError) as error:
+                unreadable.append(f"{key} {how}: {type(error).__name__}")
+                continue
+            after, keys_after = answers(folder), keys(folder)
+            for name in before:
+                if after.get(name) != before[name]:
+                    moved.add((name, key))
+                    if keys_after[name] == keys_before[name]:
+                        stale.append(f"{name} changes with {key} ({how}), and its kept answer would be given all the same")
+        # the record beside it: taken away, the answers that read it change, and so does every key
+        folder = written("no-record", s=s0, record=None)
+        after, keys_after = answers(folder), keys(folder)
+        for name in before:
+            if after.get(name) != before[name]:
+                moved.add((name, "record"))
+                if keys_after[name] == keys_before[name]:
+                    stale.append(f"{name} changes with the record, and its kept answer would be given all the same")
+        print("    what changes each check's answer: " + "; ".join(f"{n}: {', '.join(sorted(k for m, k in moved if m == n))}" for n in sorted(before)))
+        print("    changes the structure cannot be read with (so no check is asked of them): " + ", ".join(unreadable))
+        assert not stale, "; ".join(sorted(set(stale)))
+        assert ("counts", "planted_on") in moved and ("counts", "record") in moved  # the change that was once stale is made, and matters
+        assert ("meetings", "lines") in moved and ("room", "lines") in moved  # the changes are ones that matter
+        # what a check reads beside structure.json: the timber is in its key through the file's hash; a book or the catalogue of details, through the sources
+        books = Path(tmp) / "books"
+        books.mkdir()
+        (books / "details.json").write_text('{"schema": "bower.details/1"}', encoding="utf-8")
+        was = _os.environ.get("BOWER_DETAILS_BOOK_DIR")
+        _os.environ["BOWER_DETAILS_BOOK_DIR"] = str(books)
+        try:
+            first = table._sources_key(table._sources_stamp())
+            (books / "details.json").write_text('{"schema": "bower.details/1", "name": "another"}', encoding="utf-8")
+            assert table._sources_key(table._sources_stamp()) != first
+        finally:
+            if was is None:
+                _os.environ.pop("BOWER_DETAILS_BOOK_DIR", None)
+            else:
+                _os.environ["BOWER_DETAILS_BOOK_DIR"] = was
+        timber = structure.read(working).lines[0]
+        assert "timber" in table.LINE_KEYS and json.loads((working / structure.STRUCTURE_FILE).read_text(encoding="utf-8"))["timber"]["sha256"]
+
+
+def test_a_look_asks_a_named_few_checks_and_nothing_else():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        table.look(working, a_book(), registry={})
+        notes_before = (working / N.NOTES_FILE).read_bytes()
+        told = table.look(working, a_book(), registry={}, only=("timber.meet", "room.spans"))
+        assert {c["id"] for c in told["checks"]} <= {"timber.meet", "room.spans", "room.ties"} and "timber.meet" in {c["id"] for c in told["checks"]}, told["checks"]
+        assert all(n["check"] in {"timber.meet", "room.spans", "room.ties"} for n in told["notes"])
+        assert set(told["asked"]) | set(told["kept"]) == {"meetings", "room"} and told["of"] == N.state(working)
+        assert (working / N.NOTES_FILE).read_bytes() == notes_before  # nothing written
+        assert table.look(working, a_book(), registry={}, only=("nothing.such",))["not_known"] == ["nothing.such"]
+        again = table.look(working, a_book(), registry={}, only=("timber.meet",))
+        assert again["kept"] == ["meetings"] and again["asked"] == []  # nothing it reads changed
+        fresh = table.look(working, a_book(), registry={}, only=("timber.meet",), fresh=True)
+        assert fresh["asked"] == ["meetings"]
 
 
 if __name__ == "__main__":

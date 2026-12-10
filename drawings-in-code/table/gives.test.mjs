@@ -45,6 +45,8 @@ function run(folder) {
   return JSON.parse(lines[0]);
 }
 const noteOf = (out, check) => out.notes.filter((n) => n.check === check);
+// the trained stems' carbon, apart from the timber's and the untrained plants' notes
+const stemCarbon = (out) => noteOf(out, CARBON).filter((n) => !n.about.includes('timber') && !/not trained along the timber hold/.test(n.text));
 const asTaxon = (id, which = null) => (s) => {
   for (const p of s.plants) if (!which || which.includes(p.id)) p.taxon = id;
 };
@@ -113,7 +115,7 @@ test('gives: wildlife is unknown about the planting, naming what the library lac
 
 test('gives: carbon for the willows is unknown, naming the relative whose density alone the library holds, and the missing carbon share', () => {
   const out = run(folderWith());
-  const notes = noteOf(out, CARBON);
+  const notes = stemCarbon(out);
   assert.equal(notes.length, 1);
   const [n] = notes;
   assert.equal(n.says, 'unknown');
@@ -128,15 +130,15 @@ test('gives: carbon for the willows is unknown, naming the relative whose densit
 
 test('gives: with nothing trained, carbon is a measure (nothing was asked), never unknown; every open note says who answers it', () => {
   const out = run(folderWith((s) => { s.living_members = []; s.bonds = []; }));
-  const [n] = noteOf(out, CARBON);
-  assert.equal(noteOf(out, CARBON).length, 1);
+  const [n] = stemCarbon(out);
+  assert.equal(stemCarbon(out).length, 1);
   assert.equal(n.says, 'fine');
   assert.equal(n.measure, true);
   assert.equal(n.figures.trained_stems, 0);
   assert.equal(n.waits_on, undefined);
-  assert.equal(out.checks.find((c) => c.id === CARBON).plants.unknown, 0, 'not counted as unknown');
+  assert.equal(out.checks.find((c) => c.id === CARBON).plants.unknown, noteOf(out, CARBON).filter((x) => x.says === 'unknown').length, 'the trained stems not counted as unknown: only the notes on the timber and the untrained plants are');
   for (const o of [out, run(folderWith()), run(folderWith(asTaxon('no-such-plant', ['PL.B'])))]) {
-    for (const x of o.notes) if (x.says === 'no' || x.says === 'unknown') assert.ok(['growth', 'library', 'designer', 'site', 'engineer'].includes(x.waits_on), `${x.check} says who answers it`);
+    for (const x of o.notes) if (x.says === 'no' || x.says === 'unknown') assert.ok(['growth', 'library', 'designer', 'site', 'engineer', 'maker'].includes(x.waits_on), `${x.check} says who answers it`);
     for (const x of o.notes) if (['no', 'costs', 'unknown'].includes(x.says)) assert.ok(typeof x.short === 'string' && x.short.split(/\s+/).length <= 8 && !/\d/.test(x.short), `${x.check} says its kind in at most eight words`);
   }
 });
@@ -147,7 +149,7 @@ test('gives: a kind with a density of its own gets the dry mass of its trained s
   assert.ok(g, 'the test needs a taxon with its own density');
   const folder = folderWith(asTaxon(own));
   const out = run(folder);
-  const notes = noteOf(out, CARBON);
+  const notes = stemCarbon(out);
   assert.equal(notes.find((x) => !x.measure).says, 'unknown');
   const m = notes.find((x) => x.measure);
   assert.equal(m.says, 'fine');

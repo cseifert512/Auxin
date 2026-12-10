@@ -906,7 +906,7 @@ def test_the_maker_s_verdict_is_a_check_at_the_table_with_a_no_for_what_does_not
         assert checks[0]["things"]["no"] >= 5 and checks[0]["things"]["fine"] == 0
         by = {(n["about"][0],): n for n in notes if n["about"]} | {tuple(n["about"]): n for n in notes}  # a meeting's echoed fact names its lines after it
         bolt = by["MT.3",]
-        assert bolt["says"] == "no" and "room for 0 M12" in bolt["text"] and any("longer overlap" in m["words"] for m in bolt["moves"])
+        assert bolt["says"] == "no" and "2 M12 at the catalogue's distances want the two to face each other over 120 mm" in bolt["text"] and bolt["echoes"]["check"] == "timber.meet" and any("longer overlap" in m["words"] for m in bolt["moves"])
         clash = by["S10", "MT.8"]  # the span's hole 2 mm from a notch on P4: a commanded move of the span's end
         assert clash["says"] == "no" and clash["moves"][0]["command"].startswith(f"python -m bower.table restring {folder} S10 --from=P4@2.50")
         lap = by["MT.6",]
@@ -945,11 +945,11 @@ def test_each_cable_s_offer_is_one_restring_and_passes_the_clash_check_it_answer
         folder, s = _hedgescreen_copy(tmp)
         cat = a_hedgescreen_catalogue()
         notes = making.send_check(s, None, folder, details=cat)[1]
-        commands = [m["command"] for n in notes for m in n["moves"] if "restring" in m.get("command", "")]
+        commands = [c for n in notes for m in n["moves"] for c in (m.get("commands") or [m.get("command", "")]) if "restring" in c]
         cids = [c.split()[c.split().index("restring") + 2] for c in commands]
-        assert len(cids) == len(set(cids)) and {"P2.c1", "S10", "S11"} <= set(cids)  # one restring a cable, with both its ends where both move
-        p2 = next(c for c in commands if " P2.c1 " in c)
-        assert "--from=0.0440" in p2 and "--to=" in p2
+        assert len(cids) == len(set(cids)) and {"B3.c1", "S10", "S11"} <= set(cids)  # one restring a cable, with both its ends where both move
+        b3 = next(c for c in commands if " B3.c1 " in c)
+        assert "--from=0.0440" in b3 and "--to=" in b3
 
         def all_restrung(record):
             for c in commands:
@@ -1203,12 +1203,15 @@ def test_one_fact_one_note_a_cable_once_and_a_meeting_s_fact_marked_as_the_meeti
         _, notes = making._send(s, folder, pieces.details_book())
         _, theirs, _ = meetings.check(s)
     cable_ids = {c["id"] for c in s.cables}
-    firsts = [n["about"][0] for n in notes if n["about"] and n["about"][0] in cable_ids]
-    assert firsts and len(firsts) == len(set(firsts))  # one note a cable
-    (p1,) = [n for n in notes if n["about"][:1] == ["P1.c1"]]
-    assert p1["text"] == "P1.c1: both its fixings sit too near P1's ends"
-    assert len(p1["moves"]) == 1 and p1["moves"][0]["command"].count("restring") == 1 and "--from=0.0440" in p1["moves"][0]["command"]
-    assert all(m.get("command") for n in notes if n["about"][:1] and n["about"][0] in cable_ids for m in n["moves"] if m["do"] == "restring")
+    named = [c for n in notes for c in n["about"] if c in cable_ids]
+    assert named and len(named) == len(set(named))  # one note a cable
+    (p3,) = [n for n in notes if "P3.c1" in n["about"]]
+    assert p3["kind"] == "cable_end" and p3["text"].endswith(": each has a fixing too near its timber's end, nearer than the catalogue allows")  # with every other cable whose only trouble that is
+    (mine,) = [c for c in p3["moves"][0]["commands"] if " P3.c1 " in c]
+    assert len(p3["moves"]) == 1 and mine.count("restring") == 1 and "--from=0.0440" in mine
+    (p1,) = [n for n in notes if "P1.c1" in n["about"]]
+    assert not any(m.get("command") for m in p1["moves"]) and "shorter than covP1 asks of it" in p1["moves"][0]["words"]  # 3.01 m, where covP1 wants 3.05 m
+    assert all(m.get("command") or "so it is not offered" in m["words"] for n in notes if n["about"][:1] and n["about"][0] in cable_ids for m in n["moves"] if m["do"] == "restring")  # a restring is offered, or it says why not
     echoes = [n for n in notes if n.get("echo_of")]
     assert {n["about"][0] for n in echoes} == {"MT.2", "MT.3", "MT.4", "MT.5"}
     owned = {tuple(n["about"]) for n in theirs if n["says"] == "no"}
@@ -1262,7 +1265,7 @@ def test_a_cable_end_moved_far_for_a_hole_is_said_to_be_a_design_change_and_how_
     assert "P2.c1 would run 2.41 m, 0.39 m shorter" in words
     assert "more than 100 mm (this tool's own figure)" in words and "no other face of the timber clears nearer" in words
     (p1,) = [n for n in notes if n["about"][:1] == ["P1.c1"]]
-    assert "P1.c1 would run 3.01 m, 0.09 m shorter." in p1["moves"][0]["words"] and "100 mm" not in p1["moves"][0]["words"]
+    assert "P1.c1 would run 3.01 m, 0.09 m shorter" in p1["moves"][0]["words"] and "100 mm" not in p1["moves"][0]["words"]
 
 
 def test_the_model_s_cover_runs_as_far_as_the_plants_voice_says_each_year():
@@ -1345,14 +1348,387 @@ def test_a_bolt_too_wide_for_a_narrow_branch_says_so_across_it_and_offers_what_f
     assert pieces.bolt_holes(s, small, cat)["fits"] is True
     _, notes = making._send(s, None, cat)
     (no,) = [n for n in notes if n["about"][:1] == ["L.1"] and n["says"] == "no"]
-    assert any(m.get("command") == " ; ".join(f"python -m bower.table reshape narrow-lap {w['line']} --section={w['section_mm'][0]:g}x{w['section_mm'][1]:g}" for w in x["widen"]) for m in no["moves"])
+    assert any((m.get("commands") or [m.get("command")]) == [f"python -m bower.table reshape narrow-lap {w['line']} --section={w['section_mm'][0]:g}x{w['section_mm'][1]:g}" for w in x["widen"]] for m in no["moves"])  # each taken in turn
     (ask,) = [n for n in notes if n["about"] == ["L.1"] and n["says"] == "unknown"]
     assert ask["waits_on"] == "engineer" and "the catalogue says nothing of how many bolts a notched lap needs" in ask["text"]
+
+
+def _anchored_catalogue(**more):
+    return a_catalogue(anchors=[{"id": "wall-plate-12", "what": "a steel plate to the wall, two coach screws into the timber", "holes": [{"hole_mm": 9, "count": 2, "through": False, "depth_mm": 80}], "status": "guess", "source": MADE_UP}],
+                       hangers=[{"id": "hook-150", "what": "a forged hook and plate", "holds_kg": 150, "holes": [{"hole_mm": 11, "count": 1, "through": True}], "status": "guess", "source": MADE_UP}], **more)
+
+
+def _tied_to_a_wall(fixing=None):
+    s = Structure("tied", [_straight_for_shop("A", (0.0, 0.0, 0.0), (2.0, 0.0, 0.0))])
+    s.blocks = [{"id": "wall", "at": [1.0, 0.6], "size": [4.0, 0.3], "turned": 0.0, "height_m": 3.0}]
+    s.ties = [{"id": f"T{k}", "line": "A", "at_m": 0.5 * k, "to": "wall", "point": [0.5 * k, 0.45, 0.0], "holds": "pin"} | ({"with": fixing} if fixing else {}) for k in (1, 2, 3)]
+    return s
+
+
+def test_ties_with_no_fixing_are_one_note_the_maker_s_and_an_anchor_named_is_cut_and_counted():
+    s = _tied_to_a_wall()
+    _, notes = making._send(s, None, a_catalogue())
+    asked = [n for n in notes if set(n["about"]) & {"T1", "T2", "T3"} and n.get("short") == "a tie's fixing not stated"]
+    assert len(asked) == 1 and asked[0]["about"] == ["T1", "T2", "T3"] and asked[0]["waits_on"] == "maker" and "the catalogue holds none for fixing a timber to a wall" in asked[0]["text"]
+    _, notes = making._send(s, None, _anchored_catalogue())
+    (asked,) = [n for n in notes if n.get("short") == "a tie's fixing not stated"]
+    assert "--with=<wall-plate-12>" in asked["moves"][0]["words"]
+    s = _tied_to_a_wall("wall-plate-12")
+    cat = _anchored_catalogue()
+    ties = [f for f in pieces.machine_features(s, s.lines[0], details=cat)["features"] if f["kind"] == "tie"]
+    assert len(ties) == 3 and all(f["diameter_mm"] == 9 and f["holes"] == 2 and f["depth_mm"] == 80 and f["fixing"] == "wall-plate-12" for f in ties)
+    assert pieces.hardware(s, cat)["count"] == {"wall-plate-12": 3}
+    assert not [n for n in making._send(s, None, cat)[1] if n.get("short") == "a tie's fixing not stated"]
+
+
+def test_the_end_distance_a_cable_is_stopped_short_by_is_the_clash_check_s():
+    cat = a_catalogue()
+    assert abs(pieces.fixing_end_m(cat, "eye-10") - 4 * 11 / 1000.0) < 1e-12 and pieces.fixing_end_m(cat, "nothing") is None
+    hole = {"kind": "hole", "for": "c", "at_m": 0.0, "centre_mm": [0, 0, 0], "fixing": "eye-10", "diameter_mm": 11}
+    assert abs(pieces._keeps(hole, cat)["end"] - pieces.fixing_end_m(cat, "eye-10")) < 1e-12
+
+
+def _hung_and_watered(as_="channel", face=None, diameter=16.0):
+    s = _curved_through_a_skew()
+    notch_face = next(f["face"] for f in pieces.machine_features(s, s.lines[0], details=a_catalogue())["features"] if f["kind"] == "notch")
+    s.containers = [{"id": "C1", "on": {"line": "A", "at_m": 1.6, "side": "width+"}, "volume_l": 60, "size_mm": None, "from": None, "until": "y5", "until_bond": None}]
+    s.routes = [{"id": "R1", "what": "water", "along": [{"line": "A", "from_m": 0.2, "to_m": 1.5, "as": as_, "face": face or notch_face}], "serves": ["C1"], "diameter_mm": diameter}]
+    return s, notch_face
+
+
+def test_a_container_hangs_by_what_the_catalogue_holds_and_a_channel_across_a_lap_s_face_is_a_no_with_a_face_that_clears():
+    s, notch_face = _hung_and_watered()
+    cat = _anchored_catalogue()
+    feats = pieces.machine_features(s, s.lines[0], details=cat)
+    (hanger,) = [f for f in feats["features"] if f["kind"] == "hanger"]
+    assert hanger["hanger"] == "hook-150" and hanger["mass_kg"] == 96.0 and hanger["diameter_mm"] == 11
+    (channel,) = [f for f in feats["features"] if f["kind"] == "channel"]
+    assert channel["width_mm"] == 20.0 and channel["share"] == round(0.02 ** 2 / (0.06 * 0.14), 4)
+    (no,) = [x for x in feats["faults"] if x.get("route") == "R1" and x["says"] == "no"]
+    assert no["short"] == "a channel across a lap's face" and no["clear"] in pieces.FACES_NEAR[notch_face]
+    _, notes = making._send(s, "here", cat)
+    (note,) = [n for n in notes if n["about"][:1] == ["R1"] and n["says"] == "no"]
+    assert note["moves"][0]["command"] == f"python -m bower.table route here R1 --what=water --along=A:0.2-1.5:channel@{no['clear']} --serves=C1 --diameter=16"
+    moved = s
+    moved.routes = [dict(s.routes[0], along=[dict(s.routes[0]["along"][0], face=no["clear"])])]
+    assert not [x for x in pieces.machine_features(moved, moved.lines[0], details=cat)["faults"] if x.get("route") == "R1" and x["says"] == "no"]  # the face offered does clear
+    s2, _ = _hung_and_watered()
+    asked = [n for n in making._send(s2, None, a_catalogue())[1] if n.get("short") == "a container with no hanger in the book"]
+    assert len(asked) == 1 and asked[0]["waits_on"] == "maker" and "96 kg" in asked[0]["text"]
+
+
+def test_a_wide_channel_is_the_engineer_s_and_a_long_bore_the_maker_s_to_say_how():
+    s, notch_face = _hung_and_watered(face=None, diameter=30.0)
+    other = next(f for f in pieces.FACES_NEAR[notch_face] if not f.startswith(notch_face[:5]))
+    s.routes[0]["along"][0]["face"] = other
+    faults = pieces.machine_features(s, s.lines[0], details=a_catalogue())["faults"]
+    (wide,) = [x for x in faults if x.get("short") == "a channel taking much of the section"]
+    assert wide["says"] == "costs" and wide["waits_on"] == "engineer" and "14% of its section" in wide["text"] and "this tool's own guess" in wide["text"]
+    s, _ = _hung_and_watered(as_="bore")
+    _, notes = making._send(s, None, a_catalogue())
+    (bore,) = [n for n in notes if n.get("short") == "a long bore that is not a drill's work"]
+    assert bore["waits_on"] == "maker" and "perhaps a groove in a lamella before it is glued" in bore["text"]
+
+
+def test_the_model_shows_a_container_with_its_life_and_a_route_in_its_groove():
+    from bower import model
+
+    s, notch_face = _hung_and_watered()
+    record = model.as_json(model.bodies(s, _anchored_catalogue()))
+    by = {b["id"]: b for b in record["bodies"]}
+    assert by["C1"]["kind"] == "container" and by["C1"]["until"] == "y5" and by["C1"]["of"] == "A"
+    assert by["R1:1"]["kind"] == "route" and by["R1:1:groove"]["kind"] == "channel"
+    for ident in ("C1", "R1:1", "R1:1:groove"):
+        tris = np.asarray(by[ident]["indices"]).reshape(-1, 3)
+        edges = {}
+        for a, b, c in tris:
+            for e in ((a, b), (b, c), (c, a)):
+                k = tuple(sorted(int(x) for x in e))
+                edges[k] = edges.get(k, 0) + 1
+        assert set(edges.values()) == {2}, ident
+
+
+def _covered(broad=True):
+    s = Structure("covered", [_straight_for_shop("A", (0.0, 0.0, 0.0), (0.0, 0.01, 2.0))])
+    s.phases = [{"id": "y1", "name": "Year 1", "year": 1}]
+    reach = {"slow_m": 1.5, "fast_m": 1.5}
+    if broad:
+        reach |= {"breadth_m": {"slow": {"base": 0.3, "tip": 0.1}, "fast": {"base": 0.3, "tip": 0.1}}, "depth_m": {"slow": {"base": 0.2, "tip": 0.06}, "fast": {"base": 0.2, "tip": 0.06}}, "bearing_m": {"slow": 0.1, "fast": 0.1}}
+    cover = {"checks": [{"id": "plants.cover"}], "notes": [{"check": "plants.cover", "about": ["p1"], "says": "fine", "figures": {"route_m": 2.0, "route": [{"on": "A", "from_m": 0.0, "to_m": 2.0}], "by_phase": {"y1": reach}}}]}
+    return s, cover
+
+
+def test_a_cover_stands_as_broad_as_the_plants_voice_says_and_without_its_breadth_is_the_thin_tube_as_before():
+    from bower import model
+
+    s, cover = _covered()
+    (broad,) = [b for b in model.bodies(s, found={}, cover=cover) if b["kind"] == "cover"]
+    rings = np.asarray(broad["positions"]).reshape(-1, model.FOLIAGE_SIDES, 3)
+    widest = max(max(np.linalg.norm(r[i] - r[j]) for i in range(len(r)) for j in range(len(r))) for r in rings) / 2.0
+    assert abs(widest - 0.3) <= 0.001 and broad["breadth_m"] == {"base": 0.3, "tip": 0.1} and broad["depth_m"] == {"base": 0.2, "tip": 0.06}
+    s, thin_cover = _covered(broad=False)
+    (thin,) = [b for b in model.bodies(s, found={}, cover=thin_cover) if b["kind"] == "cover"]
+    assert model._volume(broad["positions"], broad["indices"]) > model._volume(thin["positions"], thin["indices"])
+    pts, _ = model._route_points(s, thin_cover["notes"][0]["figures"]["route"], 1.5)
+    as_before = {"id": "p1:cover:y1:slow", "kind": "cover", "of": "p1", "color": model.COLOURS["cover"], "year": "y1", "pace": "slow", "length_m": 1.5}
+    pts_, tris_ = model._tube(model._thin(pts), model.COVER_RADIUS_M, model.COVER_SIDES)
+    assert "breadth_m" not in thin and json.dumps(model.as_json([thin])) == json.dumps(model.as_json([as_before | {"positions": pts_, "indices": tris_}]))
 
 
 def _tangent(line: Member, k: int):
     path = line.path
     return path.station_at(path._lengths[k * BezierPath.TABLE_STEPS]).tangent
+
+
+# --- where two timbers face each other: the quick search gives what a search of every station gives ------------------
+
+def _facing_by_every_station(la, lb, at_a, at_b, axis, c0) -> dict:
+    """The plain way to the same answer, kept here as the measure of the quick one: every station of each timber within reach, every point of the grid,
+    the nearest station to each found by looking at all of them."""
+    axis = np.asarray(axis, dtype=float)
+    u1 = pieces._unit(np.cross(axis, [1.0, 0.0, 0.0] if abs(axis[0]) < 0.9 else [0.0, 1.0, 0.0]))
+    u2 = np.cross(axis, u1)
+    bands = []
+    for line, at in ((la, at_a), (lb, at_b)):
+        lo, hi = max(0.0, at - pieces.FACE_REACH_M), min(line.path.length, at + pieces.FACE_REACH_M)
+        ss = np.linspace(lo, hi, max(2, int(math.ceil((hi - lo) / pieces.FACE_STEP_M)) + 1))
+        sts = [line.path.station_at(float(x)) for x in ss]
+        P = np.array([st.point for st in sts]) - c0
+        P2 = np.stack([P @ u1, P @ u2], axis=1)
+        T = np.array([st.tangent for st in sts])
+        T2 = np.stack([T @ u1, T @ u2], axis=1)
+        T2 = T2 / np.maximum(1e-12, np.linalg.norm(T2, axis=1))[:, None]
+        N2 = np.stack([-T2[:, 1], T2[:, 0]], axis=1)
+        h = np.array([pieces._extent(st, (line.width, line.depth), pieces._unit(n_[0] * u1 + n_[1] * u2)) for st, n_ in zip(sts, N2)])
+        bands.append((line, ss, P2, T2, N2, h))
+    boxes = [(b[2] - b[5].max()).min(axis=0) for b in bands], [(b[2] + b[5].max()).max(axis=0) for b in bands]
+    lo2, hi2 = np.maximum(*boxes[0]), np.minimum(*boxes[1])
+    if np.any(hi2 <= lo2):
+        return {"q": np.zeros((0, 3)), "side": np.zeros(0), "end": np.zeros(0), "s": [np.zeros(0), np.zeros(0)]}
+    g1, g2 = np.arange(lo2[0], hi2[0] + pieces.FACE_STEP_M, pieces.FACE_STEP_M), np.arange(lo2[1], hi2[1] + pieces.FACE_STEP_M, pieces.FACE_STEP_M)
+    G = np.stack(np.meshgrid(g1, g2, indexing="ij"), axis=-1).reshape(-1, 2)
+    side, end, s_, inside = np.full(len(G), np.inf), np.full(len(G), np.inf), [], np.ones(len(G), dtype=bool)
+    for line, ss, P2, T2, N2, h in bands:
+        k = np.empty(len(G), dtype=int)
+        for i0 in range(0, len(G), 4096):
+            k[i0:i0 + 4096] = ((G[i0:i0 + 4096, None, :] - P2[None, :, :]) ** 2).sum(axis=2).argmin(axis=1)
+        d = G - P2[k]
+        across, along = np.abs((d * N2[k]).sum(axis=1)), ss[k] + (d * T2[k]).sum(axis=1)
+        m_side, m_end = h[k] - across, np.minimum(along, line.path.length - along)
+        side, end = np.minimum(side, m_side), np.minimum(end, m_end)
+        inside &= (m_side >= 0.0) & (m_end >= 0.0)
+        s_.append(along)
+    q = c0 + G[:, :1] * u1 + G[:, 1:] * u2
+    return {"q": q[inside], "side": side[inside], "end": end[inside], "s": [x[inside] for x in s_]}
+
+
+def _asked_of(s, meeting):
+    (a, at_a), (b, at_b) = ((e["line"], float(e["at_m"])) for e in meeting["joins"])
+    lines = {m.id: m for m in s.lines}
+    la, lb = lines[a], lines[b]
+    sa, sb = la.path.station_at(at_a), lb.path.station_at(at_b)
+    ta, tb = np.asarray(sa.tangent), np.asarray(sb.tangent)
+    axis = pieces._unit(np.cross(ta, tb))
+    return la, lb, at_a, at_b, axis, pieces._closest_mid(np.asarray(sa.point), ta, np.asarray(sb.point), tb)
+
+
+def _same_facing(s, meeting) -> int:
+    asked = _asked_of(s, meeting)
+    want, got = _facing_by_every_station(*asked), pieces._facing(*asked)
+    assert got["inside"].all() and len(got["q"]) == len(want["q"]), (meeting["id"], len(got["q"]), len(want["q"]))
+    if len(want["q"]):
+        assert np.abs(got["q"] - want["q"]).max() < 1e-9
+        for k in ("side", "end"):
+            assert np.abs(got[k] - want[k]).max() < 5e-4, k
+        for x, y in zip(got["s"], want["s"]):
+            assert np.abs(x - y).max() < 5e-4
+    return len(want["q"])
+
+
+def _short_of(gap_m=0.3):
+    """A timber along x, and one square across it above that stops `gap_m` short of it: seen along the two, they never face each other."""
+    a = _straight_for_shop("A", (0.0, 0.0, 0.0), (2.0, 0.0, 0.0))
+    b = _straight_for_shop("B", (1.0, gap_m + 1.0, 0.14), (1.0, gap_m, 0.14))
+    s = Structure("short", [a, b])
+    s.meetings = [{"id": "MT.1", "what": "bolted", "joins": [{"line": "A", "at_m": 1.0}, {"line": "B", "at_m": 1.0}]}]
+    return s
+
+
+def test_the_quick_search_for_where_two_timbers_face_each_other_gives_what_searching_every_station_gives():
+    lap, skew, butt, apart = _narrow_branch_lapped(), _curved_through_a_skew(), _branch_on_a_post(2), _short_of()
+    assert _same_facing(lap, lap.meetings[0]) > 1000  # a branch lapped over a timber at 45 degrees
+    assert _same_facing(skew, skew.meetings[0]) > 1000  # a curved timber through a straight one at 60 degrees from square
+    assert _same_facing(butt, butt.meetings[0]) > 1000  # a branch starting on top of a timber, by its end
+    assert _same_facing(apart, apart.meetings[0]) == 0  # one that stops short of the other
+    assert pieces.facing_stretch(apart, apart.meetings[0])[0] == 0.0
+
+
+def test_what_is_kept_of_two_timbers_facing_is_never_served_once_either_has_moved():
+    butt = _branch_on_a_post(2)
+    first = pieces.facing_stretch(butt, butt.meetings[0])
+    assert pieces.facing_stretch(butt, butt.meetings[0]) == first  # asked again, the same
+    moved = Structure("branch", [butt.lines[0], _wide("B", (1.0, 0.0, 0.1), (1.0 + 1.5 * math.cos(math.radians(50)), 1.5 * math.sin(math.radians(50)), 0.1), 0.16, 0.1)])
+    moved.meetings = butt.meetings
+    assert _same_facing(moved, moved.meetings[0]) > 1000
+    assert pieces.facing_stretch(moved, moved.meetings[0]) != first
+    narrower = Structure("branch", [butt.lines[0], replace(butt.lines[1], width=0.1)])
+    narrower.meetings = butt.meetings
+    assert _same_facing(narrower, narrower.meetings[0]) > 0
+    assert pieces.facing_stretch(narrower, narrower.meetings[0]) != first  # the same curve, a narrower section: a new answer
+
+
+def _keys(notes) -> list:
+    return [(n["check"], n.get("kind"), tuple(sorted(n["about"]))) for n in notes]
+
+
+def _all_notes(s, cat) -> list:
+    _, sent = making._send(s, None, cat)
+    _, checked, _ = making.check(s, a_book())
+    return sent + checked
+
+
+def test_every_making_note_has_a_kind_which_with_its_check_and_about_names_it_alone_and_survives_a_change_of_figures():
+    lapped = _narrow_branch_lapped()
+    lapped.meetings[0]["cut_share"] = None  # and its cut not stated
+    for s, cat in ((lapped, _narrow_catalogue()), (_curved_through_a_skew(), a_catalogue()), (_branch_on_a_post(2), a_catalogue()), (_branch_on_a_post(2), None)):
+        keys = _keys(_all_notes(s, cat))
+        assert all(isinstance(k[1], str) and re.fullmatch(r"[a-z_]+", k[1]) for k in keys), keys
+        assert len(keys) == len(set(keys)), keys
+    wider = _narrow_branch_lapped(width=0.065)  # the same trouble, other figures
+    assert sorted(_keys(_all_notes(wider, _narrow_catalogue()))) == sorted(_keys(_all_notes(_narrow_branch_lapped(), _narrow_catalogue())))
+    skew = _curved_through_a_skew()
+    loose = [n for n in making._send(skew, None, a_catalogue())[1] if n.get("kind") == "loose"]
+    assert [n["about"] for n in loose] == [["L.1", "A"]]  # a slot loose names the piece it is in: where both of a lap's slots are, two notes
+
+
+def test_the_kinds_are_unique_on_the_designs_in_the_work_folders_where_they_are():
+    root = Path(__file__).resolve().parents[1] / "work"
+    there = [root / x for x in ("finish-1/hedgescreen", "wants-sun/trial-d9-seat", "facade-1/facade") if (root / x / "centrelines.json").exists()]
+    if not there:
+        print("    (no work folders here: the made structures above stand for them)")
+    from bower import structure
+    for folder in there:
+        keys = _keys(_all_notes(structure.read(folder, sound=False), pieces.details_book()))
+        assert all(k[1] for k in keys) and len(keys) == len(set(keys)), folder.name
+
+
+
+def test_a_twist_too_small_for_a_maker_to_answer_for_is_not_asked_and_a_larger_one_waits_on_the_maker():
+    def twisted_by(deg):
+        a = _straight_for_shop("T", (0.0, 0.0, 0.0), (3.0, 0.0, 0.0))
+        anchors = [Anchor(x.co, x.handle_left, x.handle_right, (0.0, -math.sin(math.radians(deg * k)), math.cos(math.radians(deg * k)))) for k, x in enumerate(a.path.anchors)]
+        return replace(a, path=path_of(anchors))
+
+    small, large = (making.check(_alone(twisted_by(d)), a_book())[1] for d in (3.0, 20.0))
+    assert not [n for n in small if n["check"] == making.TWIST]  # 3 degrees along 3 m: under this tool's guess of what is worth asking
+    (ask,) = [n for n in large if n["check"] == making.TWIST]
+    assert ask["says"] == "unknown" and ask["waits_on"] == "maker" and "The book has no figure for how much twist the line can give a rib. " in ask["text"]
+
+
+def _bound_side_by_side():
+    """Two 60 x 140 timbers along x, touching side by side, stated bound."""
+    a = _straight_for_shop("A", (0.0, 0.0, 0.0), (2.0, 0.0, 0.0))
+    b = _straight_for_shop("B", (0.0, 0.0601, 0.0), (2.0, 0.0601, 0.0))
+    s = Structure("bound", [a, b])
+    s.meetings = [{"id": "MT.1", "what": "bound", "joins": [{"line": "A", "at_m": 1.0}, {"line": "B", "at_m": 1.0}]}]
+    return s
+
+
+def test_a_reshape_that_would_push_a_timber_into_the_one_bound_beside_it_is_not_offered_and_the_note_says_why():
+    s = _bound_side_by_side()
+    turn = {"do": "reshape", "line": "B", "turn_deg": 30.0, "command": "python -m bower.table reshape bound B --turn=30.0", "words": "Turn its section 30 degrees about its centre line: less glue."}
+    ease = {"do": "ease", "words": "Or ease the bend."}
+    text, moves = making._tried_on_the_rest(s, s.lines[1], a_book(), "It bends.", [turn, ease])
+    assert moves == [dict(ease, words="Ease the bend.")]
+    assert text.startswith("It bends. Tried, the move to turn its section 30 degrees about its centre line would make a new no where it meets the others (") and text.endswith("so it is not offered.")
+    none = dict(turn, turn_deg=0.0)
+    assert making._tried_on_the_rest(s, s.lines[1], a_book(), "It bends.", [none]) == ("It bends.", [none])  # one that changes nothing there is offered
+
+
+def test_cables_whose_only_trouble_is_an_end_are_one_note_with_one_offer_tried_together():
+    a = _straight_for_shop("A", (0.0, 0.0, 0.0), (2.0, 0.0, 0.0))
+    b = _straight_for_shop("B", (0.0, 1.0, 0.0), (2.0, 1.0, 0.0))
+    s = Structure("two", [a, b])
+    s.cables = [{"id": f"{x}.c1", "kind": "along", "line": x, "from_m": 0.0, "to_m": None, "side": "width+", "fixing": "eye-10"} for x in ("A", "B")]
+    notes = making.send_check(s, None, None, details=a_catalogue())[1]
+    (one,) = [n for n in notes if n.get("kind") in ("cable_end", "cable_in_way")]
+    assert one["kind"] == "cable_end" and one["about"] == ["A.c1", "B.c1"] and one["says"] == "no" and one["short"] == pieces.SHORT["end"]
+    (move,) = one["moves"]
+    assert [c.split()[5] for c in move["commands"]] == ["A.c1", "B.c1"] and move["command"] == move["commands"][0]
+    assert move["words"].startswith("This cures 2 of the 2 cables with a fixing too near a timber's end. ")
+    s3 = Structure("three", s.lines + [_straight_for_shop("C", (0.0, 2.0, 0.0), (2.0, 2.0, 0.0))])
+    s3.cables = s.cables + [{"id": "C.c1", "kind": "along", "line": "C", "from_m": 0.0, "to_m": None, "side": "width+", "fixing": "eye-10"}]
+    s3.wants = [{"id": "covB", "what": "cover", "of": "B.c1", "least": 1.99}]  # B's would cut it shorter than its cover wants: not in the offer, and said why
+    (three,) = [n for n in making.send_check(s3, None, None, details=a_catalogue())[1] if n.get("kind") == "cable_end"]
+    assert three["moves"][0]["words"].startswith("This cures 2 of the 3 cables with a fixing too near a timber's end; not B.c1, which would then be shorter than its cover wants (not offered). ")
+    s2 = Structure("two", s.lines)
+    s2.cables = [making._moved_cable(c, one["figures"]["moved_m"][c["id"]], 2.0) for c in s.cables]
+    assert not [n for n in making.send_check(s2, None, None, details=a_catalogue())[1] if n["says"] == "no"]  # taken, both clear
+
+
+
+def test_a_restring_that_would_cut_a_cable_shorter_than_the_cover_wanted_of_it_is_not_offered():
+    a = _straight_for_shop("A", (0.0, 0.0, 0.0), (2.0, 0.0, 0.0))
+    s = Structure("one", [a])
+    s.cables = [{"id": "A.c1", "kind": "along", "line": "A", "from_m": 0.0, "to_m": None, "side": "width+", "fixing": "eye-10"}]
+    s.wants = [{"id": "covA", "what": "cover", "of": "A.c1", "least": 1.99}]
+    (n,) = [n for n in making.send_check(s, None, None, details=a_catalogue())[1] if n.get("kind") in ("cable_end", "cable_in_way")]
+    assert not any(m.get("command") for m in n["moves"]) and "shorter than covA asks of it (cover of at least 1.99 m), so it is not offered" in n["moves"][0]["words"]
+    s.wants = [dict(s.wants[0], least=1.5)]
+    (n,) = [n for n in making.send_check(s, None, None, details=a_catalogue())[1] if n.get("kind") in ("cable_end", "cable_in_way")]
+    assert n["moves"][0].get("command")  # within what is wanted, offered
+
+
+
+def _potted():
+    """C1 on A until y5, two plants in it (p1, p2) with cover in every year, and a plant in the ground (g1); the plants' voice says p1 has nothing to live through once C1 is off and p2 has a bond."""
+    s, _ = _hung_and_watered()
+    s.phases = [{"id": y, "name": f"Year {k}", "year": k} for k, y in ((1, "y1"), (5, "y5"), (8, "y8"))]
+    s.beds = [{"id": "bed1", "at_m": [0.5, 0.5, 0.0], "radius_m": 0.3}]
+    s.plants = [{"id": "p1", "bed": "C1", "climbs": ["A"]}, {"id": "p2", "bed": "C1", "climbs": ["A"]}, {"id": "g1", "bed": "bed1", "climbs": ["A"]}]
+    reach = {"slow_m": 0.5, "fast_m": 0.5}
+    cover_of = lambda pl: {"check": "plants.cover", "about": [pl], "says": "fine", "figures": {"route_m": 1.0, "route": [{"on": "A", "from_m": 1.6, "to_m": 0.6}], "by_phase": {y: reach for y in ("y1", "y5", "y8")}}}  # noqa: E731
+    voice = {"checks": [{"id": "plants.cover"}, {"id": "plants.off"}], "notes": [cover_of("p1"), cover_of("p2"), cover_of("g1"),
+             {"check": "plants.off", "about": ["C1", "p1"], "says": "no", "figures": {"container": "C1", "plant": "p1", "off": "y5", "bonds": []}},
+             {"check": "plants.off", "about": ["C1", "p2", "b1"], "says": "unknown", "figures": {"container": "C1", "plant": "p2", "off": "y5", "bonds": ["b1"]}}]}
+    return s, voice
+
+
+def test_a_plant_in_a_container_is_drawn_on_its_box_and_goes_with_it_unless_the_plants_voice_says_it_lives_on():
+    from bower import model
+
+    s, voice = _potted()
+    bs = model.bodies(s, _anchored_catalogue(), found={}, cover=voice)
+    by = {b["id"]: b for b in bs}
+    box = np.asarray(by["C1"]["positions"]).reshape(-1, 3)
+    for pl in ("p1", "p2"):
+        marker = np.asarray(by[f"{pl}:plant:y1"]["positions"]).reshape(-1, 3)
+        assert abs(marker[:, 2].min() - box[:, 2].max()) < 1e-9 and np.allclose(marker[:, :2].mean(axis=0), box[:, :2].mean(axis=0))  # on the box's top centre
+        assert by[f"{pl}:plant:y1"]["until"] == "y5" and by[f"{pl}:plant:y1"]["of"] == "C1"
+        assert f"{pl}:plant:y5" not in by  # the box is off at y5, and what stands in it with it
+    assert "p1:cover:y1:slow" in by and "p1:cover:y5:slow" not in by and by["p1:cover:y1:slow"]["until"] == "y5" and "nothing joins p1" in by["p1:cover:y1:slow"]["ends"]
+    assert "p2:cover:y8:slow" in by and "through b1" in by["p2:cover:y8:slow"]["ends"]  # it lives on through its bond
+    assert "g1:cover:y8:slow" in by and "until" not in by["g1:cover:y8:slow"] and "bed1:plant:y8" in by  # a plant in the ground, as before
+    written = {b["id"]: b for b in model.as_json(bs)["bodies"]}
+    assert written["p1:cover:y1:slow"]["until"] == "y5" and written["p1:cover:y1:slow"]["ends"] == by["p1:cover:y1:slow"]["ends"]  # and written so
+    alone = {b["id"]: b for b in model.bodies(s, _anchored_catalogue(), found={}, cover={"checks": [], "notes": []})}
+    assert "p1:plant:y1" in alone and "p2:plant:y5" not in alone  # no cover measure given: the markers still stand on the box
+    unheard = model._in_containers(s, None)
+    assert unheard["p2"]["ends"] and "the plants' voice has not answered" in unheard["p2"]["words"]  # where the voice has not answered, all end with the box, and say so
+
+
+
+def test_a_bolted_meeting_with_nothing_to_bolt_through_is_the_meetings_check_s_no_and_the_maker_s_note_echoes_it_saying_only_what_it_adds():
+    from bower import meetings
+
+    s = _short_of(0.03)  # B ends at A's edge: seen along the bolt they do not face each other
+    s.meetings[0].update({"with": "M12", "count": 2})
+    _, theirs, _ = meetings.check(s)
+    owned = {(n["check"], n.get("kind"), tuple(sorted(n["about"]))) for n in theirs if n["says"] == "no"}
+    (echo,) = [n for n in making._send(s, None, a_catalogue())[1] if n.get("echoes")]
+    e = echo["echoes"]
+    assert (e["check"], e["kind"], tuple(e["about"])) in owned  # names the note the meetings check gives
+    assert echo["text"].startswith("MT.1: 2 M12 at the catalogue's distances want the two to face each other over ") and "do not face each other at all" not in echo["text"]
 
 
 def main() -> None:

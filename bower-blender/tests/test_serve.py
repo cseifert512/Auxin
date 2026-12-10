@@ -84,6 +84,10 @@ def test_state_is_said_from_the_notes_and_follows_a_move_made_from_the_shell():
             code, raw = s.get("/model")
             model = json.loads(raw)
             assert code == 200 and model["state"] == state["state"] and model["model"]["schema"] == "bower.model/1" and model["model"]["bodies"]
+            if (REPO / "bower" / "handles.py").exists():
+                assert isinstance(model["handles"], list)
+            else:
+                assert "handles" not in model
             ready = json.loads(s.get(f"/state?since={state['version']}")[1])  # the model made is a change: the page hears it
             assert ready["model_ready"] is True and ready["state"] == state["state"]
             state = ready
@@ -103,18 +107,42 @@ def test_take_try_back_and_look_go_through_the_table():
         n = found["offers"][0]["n"]
         with Served(working) as s:
             before = _files(working)
+            s.live.tries.registry = {}  # no voice: the checks in this process alone
             code, out = s.post("/try", {"n": n})
-            assert code == 200 and out["ok"] and out["answer"].startswith("Tried on a copy") and _files(working) == before, out
+            assert code == 200 and out["ok"] and out["trying"] and _files(working) == before, out
             assert out["ghost"] is not None and "bodies" in out["ghost"] and "lines" in out["ghost"]
+            first = out["trying"]
             code, out = s.post("/try", {"move": "nudge P.1 1 0 0 0.05"})
-            assert code == 200 and out["ok"] and _files(working) == before and "P.1" in out["ghost"]["lines"] and out["ghost"]["bodies"], out
+            assert code == 200 and out["ok"] and "P.1" in out["ghost"]["lines"] and out["ghost"]["bodies"], out
+            assert s.live.tries.current.id == out["trying"] != first  # a newer try stops the one before it
+            s.live.tries.current.thread.join(300)
+            trying = json.loads(s.get("/state")[1])["trying"]
+            assert trying["done"] and trying["quick_done"] and [st["check"] for st in trying["stages"]][:3] == ["meetings", "room", "making"], trying
+            assert _files(working) == before
+            code, out = s.post("/try/cancel", {"id": "try-99"})
+            assert code == 200 and out["ok"] is False
+            code, out = s.post("/try/cancel", {"id": first}, origin="http://example.com")
+            assert code == 403
+            code, out = s.post("/ghost", {"move": "nudge P.1 1 0 0 0.05"})
+            assert code == 200 and out["ok"] and "P.1" in out["ghost"]["lines"] and out["ghost"]["bodies"] and _files(working) == before, out
+            print(f"    /ghost made in {out['ghost']['made_s']} s")
+            code, out = s.post("/ghost", {"move": "nudge ../x P.1 1 0 0 0.05"})
+            assert code == 400 and "never names a path" in out["answer"]
+            s.live.making.acquire()  # a ghost changes nothing: it is drawn while a move is being made
+            try:
+                assert s.post("/ghost", {"move": "nudge P.1 1 0 0 0.05"})[0] == 200
+            finally:
+                s.live.making.release()
             code, out = s.post("/take", {"n": n})
             assert code == 200 and out["ok"] and _files(working) != before and out["state"] == N.state(working), out
+            assert set(out["changes"]) == {"came", "went", "changed", "waiting"}, out  # said as the try card says it, the table's words in "answer"
+            assert table.journal(working)[-1]["by"] == "hand"  # taken at the page: by a person, never "agent"
             assert json.loads(s.get("/state")[1])["answer"] == out["answer"]
             code, out = s.post("/back")
             assert code == 200 and out["ok"] and out["answer"].startswith("Took back the last change") and _files(working) == before, out
             code, out = s.post("/move", {"move": "sense SN.2 P.1 --at=1.0 --reads=movement"})
             assert code == 200, out
+            assert table.journal(working)[-1]["by"] == "hand" and "changes" in out
             code, out = s.post("/look")
             assert code == 200 and out["ok"] and out["answer"].startswith(("Of ", "Nothing")), out
 
@@ -159,6 +187,94 @@ def test_a_post_without_the_token_from_another_page_naming_a_path_or_while_busy_
             finally:
                 s.live.making.release()
             assert _files(working) == before
+
+
+def test_a_server_started_under_one_name_takes_an_offer_written_under_another_and_says_no_absolute_path():
+    import os
+
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        found = table.look(working, a_book(), registry={})  # its offers name the folder by its absolute path
+        offer = next(o for o in found["offers"] if str(working) in o["command"])
+        name = os.path.relpath(working) if not Path(os.path.relpath(working)).is_absolute() else str(working)
+        with Served(name) as s:
+            assert str(s.live.folder) == name
+            code, out = s.post("/try", {"n": offer["n"]})
+            assert code == 200 and out["ok"], out
+            code, out = s.post("/take", {"n": offer["n"]})
+            assert code == 200 and out["ok"], out
+            raw = s.get("/state")[1].decode("utf-8")
+            state = json.loads(raw)
+            if name != str(working):
+                assert str(working.resolve()) not in out["answer"] and json.dumps(str(working.resolve()))[1:-1] not in raw
+            assert all("python -m bower.table" not in o["words"] for o in state["offers"].values())
+            assert all("python -m bower.table" in c for o in state["offers"].values() for c in o["commands"] if c)
+            assert state["journal"] and all("at" in e for e in state["journal"]), state["journal"][-1]
+
+
+PAGE_READS = r"""
+import { readFileSync } from "node:fs";
+const L = await import(process.argv[2]);
+const said = JSON.parse(readFileSync(process.argv[3], "utf8"));
+const out = {};
+const model = L.modelFrom(said.model);
+out.handles = (model && model.handles || []).length;
+out.bodies = (model && model.bodies || []).length;
+const info = L.infoFrom({ ...said.state, model });
+out.labelled = Object.keys(info).length;
+out.rows = said.state.stops.groups.flatMap((g) => g.rows.map(L.rowWords));
+out.offers = Object.values(said.state.offers).map((o) => L.offerParts(o).words);
+out.busy = L.busyLine(said.state);
+out.wants = L.wantsInOrder(said.state.wants).length;
+const t = said.state.trying;
+out.stages = t.stages.map(L.stageLine).concat(t.stages.map(L.stageMood));
+out.foot = L.tryingLine(t, 12);
+console.log(JSON.stringify(out));
+"""
+
+
+def _page_reads(answers: dict) -> dict:
+    """What the live page's own functions (bower/live.html's live block) make of these answers, under node."""
+    import os
+    import subprocess
+    import tempfile as _t
+
+    page = (REPO / "bower" / "live.html").read_text(encoding="utf-8")
+    block = page[page.index("/* live: begins */"):page.index("/* live: ends */")]
+    with _t.TemporaryDirectory() as tmp:
+        live, reads, said = Path(tmp) / "live.mjs", Path(tmp) / "reads.mjs", Path(tmp) / "said.json"
+        live.write_text(block, encoding="utf-8")
+        reads.write_text(PAGE_READS, encoding="utf-8")
+        said.write_text(json.dumps(answers), encoding="utf-8")
+        run = subprocess.run(["node", str(reads), live.resolve().as_uri(), str(said)], capture_output=True, text=True, encoding="utf-8")
+        assert run.returncode == 0, run.stderr
+        return json.loads(run.stdout)
+
+
+def test_the_page_reads_the_server_s_own_answers_and_the_stub_is_shaped_as_they_are():
+    """The page and the server, each tested against a shape of its own, can drift apart (the handles beside the model were once never read): here the page's functions read the real answers, and the stub the page is tried against is held to their keys."""
+    from test_report import STATE as STUB_STATE, _trying_now, model_answer
+
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        found = table.look(working, a_book(), registry={})
+        with Served(working) as s:
+            s.live.tries.registry = {}
+            code, tried = s.post("/try", {"n": found["offers"][0]["n"]})
+            assert code == 200 and set(tried) == {"ok", "trying", "ghost", "state"}, tried
+            s.live.tries.current.thread.join(300)
+            model = json.loads(s.get("/model")[1])
+            state = json.loads(s.get("/state")[1])
+        assert set(model) == set(model_answer()), (sorted(model), sorted(model_answer()))
+        assert set(state) == set(STUB_STATE) | {"trying"}, sorted(set(state) ^ (set(STUB_STATE) | {"trying"}))
+        stub_try = _trying_now({"n": 1, "at": 0.0, "what": "x", "cancelled": False}, now=99.0)["trying"]
+        assert set(stub_try) <= set(state["trying"]) and set(stub_try["stages"][0]) <= set(state["trying"]["stages"][0]) | {"failed"}, (sorted(stub_try), sorted(state["trying"]))
+        reads = _page_reads({"model": model, "state": state})
+        assert reads["handles"] == len(model["handles"]) > 0, reads  # the view gets the handles the server sends beside the model
+        assert reads["bodies"] == len(model["model"]["bodies"]) and reads["labelled"] == reads["bodies"]
+        words = reads["rows"] + reads["offers"] + reads["stages"] + [reads["foot"], reads["busy"]]
+        assert all(isinstance(w, str) for w in words) and not any("undefined" in w or "[object" in w for w in words), words
+        assert reads["stages"][:3] == [line for line in reads["stages"][:3] if line.startswith(("Where timbers meet", "Room", "The maker's"))]
 
 
 HOSTILE = "<img src=x onerror=alert(1)>"

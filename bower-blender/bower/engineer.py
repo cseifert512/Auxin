@@ -1,6 +1,7 @@
 """The model the standing sieve solves, written out for an engineer to load into a solver of their own.
 
     python -m bower.engineer <folder> [--phase=<id>] [--bound=timber|hoped] [--out=<file.json>]
+    python -m bower.engineer <folder> --page      one page: exactly what is asked of the engineer, by name and figure
 
 The sieve (bower/standing.py) has had no engineer look at it, and the first thing an engineer
 asks for is the model, not the answer. This writes the very stick model the sieve solves, for
@@ -190,13 +191,18 @@ def model(folder, phase_id: str | None = None, bound: str = "timber", plants=Non
                       "apart_m": _r(np.linalg.norm(X[stem_point] - X[line_point]), 4), "stiffness": {f: ("rigid" if f.startswith("u") else "free") for f in FREEDOMS}, "also_tried_as": None})
 
     loads = {"own weight": {"per_m_of_chord": [{"member": f"M{b + 1}", "n_per_m": _vec(q, 4)} for b, q in enumerate(q_rows)],
-                            "at_nodes": [{"node": f"N{i + 1}", "n": _vec(f, 4)} for i, f in frame.forces.items()]}}
+                            "at_nodes": [{"node": f"N{i + 1}", "n": _vec(f, 4), **({"nm": _vec(frame.moments[i], 4)} if i in frame.moments else {})} for i, f in frame.forces.items()]}}
+    if frame.containers:  # wet soil hung on it this year: in its own weight, named, with its years
+        hung = {c["id"]: c for c in S.containers_of(s, book)}
+        loads["own weight"]["containers"] = [{"id": cid, "node": f"N{c['point'] + 1}", "weight_n": _r(c["weight_n"], 3), "arm_m": _r(c["arm_m"], 4), "on": c["line"], "at_m": _r(c["at_m"], 4),
+                                              "years": hung[cid]["years"] if cid in hung else None, "why": "a container of wet soil hung off the centre line: its weight at the node and the turn of its arm"}
+                                             for cid, c in frame.containers.items()]
     if push:
         for way, word in zip(S.PUSH_WAYS, S.PUSH_WORDS):
             w = np.asarray(way, float)
             loads[f"own weight, pushed {word}"] = {
                 "per_m_of_chord": [{"member": f"M{b + 1}", "n_per_m": _vec(q + push * max(-q[2], 0.0) * w, 4)} for b, q in enumerate(q_rows)],
-                "at_nodes": [{"node": f"N{i + 1}", "n": _vec(np.asarray(f) + push * max(-f[2], 0.0) * w, 4)} for i, f in frame.forces.items()],
+                "at_nodes": [{"node": f"N{i + 1}", "n": _vec(np.asarray(f) + push * max(-f[2], 0.0) * w, 4), **({"nm": _vec(frame.moments[i], 4)} if i in frame.moments else {})} for i, f in frame.forces.items()],
                 "sideways": {"share_of_weight": push, "direction": _vec(w), "from": cite(S.PUSH_FIGURE)}}
 
     # the wind, where the book gives a pressure: each of eight directions, bare and as a sheet, on top of its own weight (as standing.wind asks it)
@@ -208,7 +214,7 @@ def model(folder, phase_id: str | None = None, bound: str = "timber", plants=Non
                 name = f"own weight and wind {S.WIND_BOUND_WORDS[kind]} from the {w['from']}"
                 wind_names.append(name)
                 loads[name] = {"per_m_of_chord": [{"member": f"M{b + 1}", "n_per_m": _vec(q + w[kind][b] * stretch[b], 4)} for b, q in enumerate(q_rows)],
-                               "at_nodes": [{"node": f"N{i + 1}", "n": _vec(f, 4)} for i, f in frame.forces.items()],
+                               "at_nodes": [{"node": f"N{i + 1}", "n": _vec(f, 4), **({"nm": _vec(frame.moments[i], 4)} if i in frame.moments else {})} for i, f in frame.forces.items()],
                                "wind": {"pressure_pa": pressure, "from": w["from"], "blowing": _vec(w["toward"]), "area_m2": _r(w[f"{kind}_m2"], 4), "how": S.WIND_HOW[kind], "from_book": cite(S.WIND_FIGURE)}}
 
     # the worst person hung from it and the worst leaning on it, as standing.people finds them at best, put at the nearest node of this model on that timber
@@ -226,7 +232,7 @@ def model(folder, phase_id: str | None = None, bound: str = "timber", plants=Non
             at_nodes = {j: np.asarray(f, float) for j, f in frame.forces.items()}
             at_nodes[i] = at_nodes.get(i, np.zeros(3)) + np.asarray(c["force_n"], float)
             loads[name] = {"per_m_of_chord": [{"member": f"M{b + 1}", "n_per_m": _vec(q, 4)} for b, q in enumerate(q_rows)],
-                           "at_nodes": [{"node": f"N{j + 1}", "n": _vec(f, 4)} for j, f in at_nodes.items()],
+                           "at_nodes": [{"node": f"N{j + 1}", "n": _vec(f, 4), **({"nm": _vec(frame.moments[j], 4)} if j in frame.moments else {})} for j, f in at_nodes.items()],
                            "person": {"kind": pk, "line": c["line"], "at_m": c["at_m"], "node": f"N{i + 1}", "node_at_m": _r(frame.node_at[i], 3), "force_n": _vec(c["force_n"], 3),
                                       "why": f"the worst of every station tried by standing.people, every joint stiff and every foot held fully"}}
             people_cases[name] = (i, c["force_n"])
@@ -331,14 +337,78 @@ def model(folder, phase_id: str | None = None, bound: str = "timber", plants=Non
     }
 
 
+def asked(folder) -> list:
+    """Exactly what is asked of an engineer for this design, each by name with the sieve's own figure: what each tie puts into its block, what
+    each foot must hold, each joint stated stiff (a promise for them to keep), each figure the sieve guessed, and each open note it leaves to them.
+    Each item: {"of": what it names, "asks": the question in words, "figures": the sieve's figures for it, "from": the check that found it}."""
+    said = S.answer(folder, part="is")["notes"]
+    out = []
+    wind = next((n for n in said if n["check"] == S.WIND and n.get("kind") == "wind"), None)
+    pressure = None
+    if wind is not None:
+        f = wind.get("figures") or {}
+        pressure = f"{f['pressure_pa']:g} Pa, {(f.get('pressure') or {}).get('status', 'not said')}, on it as a sheet in full leaf" if isinstance(f.get("pressure_pa"), (int, float)) else "its pressure not given"
+        ties = f.get("ties") or {}
+        for tid, v in sorted(ties.items(), key=lambda kv: -max((kv[1].get(b) or {}).get("sheared_kn", 0.0) for b in ("bare", "sheet"))):
+            most = {k: max((v.get(b) or {}).get(k, 0.0) for b in ("bare", "sheet")) for k in ("pulled_kn", "pushed_kn", "sheared_kn")}
+            out.append({"of": tid, "from": S.WIND, "figures": {k: round(x, 2) for k, x in most.items()},
+                        "asks": f"{tid}, {v['line']} at {v['at_m']:.2f} m into the {v['to']} ({v.get('holds') or 'pin'}): the fixing, and whether the {v['to']} takes "
+                                f"{S._sig(most['sheared_kn'])} kN in shear and {S._sig(max(most['pulled_kn'], most['pushed_kn']))} kN pulled or pushed (the most in a steady wind of {pressure})"})
+        for foot, v in (f.get("feet") or {}).items():
+            sheet = v.get("sheet") or {}
+            turn = sheet.get("turning_knm") or 0.0
+            out.append({"of": foot, "from": S.WIND, "figures": {k: round(sheet.get(k) or 0.0, 2) for k in ("pulled_up_kn", "pushed_down_kn", "side_kn", "turning_knm")},
+                        "asks": f"{foot}: held down by {S._sig(sheet.get('pulled_up_kn', 0.0))} kN, pushed down {S._sig(sheet.get('pushed_down_kn', 0.0))} kN, "
+                                f"{S._sig(sheet.get('side_kn', 0.0))} kN sideways" + (f" and turned {S._sig(turn)} kNm" if turn >= 0.005 else "") + f" at most (a steady wind of {pressure}): its footing"})
+    s = structure.read(folder, sound=False)
+    for m in S.stated_meetings(s):
+        if isinstance(m, dict) and m.get("holds") == "stiff":
+            out.append({"of": m.get("id"), "from": S.STATING, "figures": {},
+                        "asks": f"{m.get('id')} ({m.get('what')}, {' and '.join(j['line'] for j in m.get('joins', []))}) is stated stiff: the bolts or fixings and their spacing that make it so ({S.PROMISE.split(':')[0].lower()})"})
+    rests = {}
+    for n in said:
+        for r in n.get("rests_on") or []:
+            if isinstance(r, dict) and r.get("status") == "guess" and r.get("id"):
+                rests[r["id"]] = r
+    for rid, r in sorted(rests.items()):
+        out.append({"of": rid, "from": "book", "figures": {"value": r.get("value")}, "asks": f"{rid} = {r.get('value'):g} is a guess ({r.get('unit', '').split(',')[0]}): the figure for this site"})
+    for n in said:
+        if n.get("waits_on") == "engineer" and n["check"] != S.ENGINEER:
+            out.append({"of": ", ".join(n.get("about") or []) or "the structure", "from": n["check"], "figures": {}, "asks": n["text"].split(". ")[0] + "."})
+    return out
+
+
+def page(folder) -> str:
+    """One page of plain words: what is asked of the engineer, each by name."""
+    items = asked(folder)
+    s = structure.read(folder, sound=False)
+    head = [f"{s.name}: what is asked of the engineer", "",
+            "Every figure below is the standing sieve's (bower/standing.py), which no engineer has checked. The model it solves is"
+            f" python -m bower.engineer {Path(folder).name} --out=model.json.", ""]
+    groups = [("Into what is not ours (ties)", lambda i: i["from"] == S.WIND and i["of"] in {t.get("id") for t in s.ties if isinstance(t, dict)}),
+              ("Feet", lambda i: i["from"] == S.WIND and i["of"] not in {t.get("id") for t in s.ties if isinstance(t, dict)}),
+              ("Joints stated stiff", lambda i: i["from"] == S.STATING),
+              ("Figures the sieve guessed", lambda i: i["from"] == "book"),
+              ("Left open for you", lambda i: i["from"] not in (S.WIND, S.STATING, "book"))]
+    lines = list(head)
+    for title, belongs in groups:
+        mine = [i for i in items if belongs(i)]
+        if mine:
+            lines += [title + ":"] + [f"  - {i['asks']}" for i in mine] + [""]
+    return chr(10).join(lines)
+
+
 def main(argv) -> int:
     import json
     import time
 
     args = [a for a in argv if not a.startswith("--")]
     opts = dict(a[2:].split("=", 1) for a in argv if a.startswith("--") and "=" in a)
+    if "--page" in argv and len(args) == 1:
+        print(page(args[0]))
+        return 0
     if len(args) != 1 or set(opts) - {"phase", "bound", "out"}:
-        print("python -m bower.engineer <folder> [--phase=<id>] [--bound=timber|hoped] [--out=<file.json>]", file=sys.stderr)
+        print("python -m bower.engineer <folder> [--phase=<id>] [--bound=timber|hoped] [--out=<file.json>] | <folder> --page", file=sys.stderr)
         return 2
     began = time.perf_counter()
     try:
