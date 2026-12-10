@@ -79,6 +79,43 @@ def test_the_ghost_is_the_moved_timber_alone_and_asks_no_check():
             assert "bower-ghost-" not in str(error)
 
 
+def test_a_stage_reads_as_made_by_older_checks_when_a_file_its_voice_brings_in_changed():
+    from types import SimpleNamespace
+    from bower import voices as V
+    with tempfile.TemporaryDirectory() as tmp:
+        folder, code = _copy(tmp), Path(tmp) / "code"
+        code.mkdir()
+        (code / "helper.mjs").write_text("export const a = 1;\n", encoding="utf-8")
+        entry = code / "voice.mjs"
+        entry.write_text("import { a } from './helper.mjs';\nconsole.log(a);\n", encoding="utf-8")
+        voice = {"id": "x", "run": ["node", str(entry)]}
+        answer = {"voice": "x", "of": N.state(folder), "made_by": V.made_by(voice), "notes": []}
+        V.file_of(folder, "x").write_text(json.dumps(answer), encoding="utf-8")
+        V.code_file_of(folder, "x").write_text(json.dumps({"of": answer["of"], "code": V.code_of(voice)}), encoding="utf-8")
+        one = SimpleNamespace(folder=folder, registry={"x": voice}, code_newer=False)
+        assert not Y.Try._older(one, "x.check", ["x"])
+        (code / "helper.mjs").write_text("export const a = 22;\n", encoding="utf-8")  # only the file it brings in: its own stamp is as it was
+        assert V.made_by(voice) == answer["made_by"] and Y.Try._older(one, "x.check", ["x"])
+
+
+def test_a_stage_whose_voice_the_last_look_never_heard_says_not_asked_before_and_lists_nothing_as_came():
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = _copy(tmp)
+        for p in folder.glob("voice.*.json"):
+            p.unlink()
+        voice = {"id": "plants", "run": ["node", "nothing-such.mjs"]}
+        one = Y.Try(folder, [], "nothing", 1, registry={"plants": voice})
+        one.stages = [{"check": "plants", "title": "The plants", "state": "asking", "before": None, "after": None, "came": [], "went": []}]
+        one.before = [n for n in one.before if not str(n.get("check", "")).startswith("plants")]
+        notes = [{"check": "plants.x", "about": [f"S{k}"], "says": "unknown", "text": "not known"} for k in range(3)]
+        one._said("plants", [{"id": "plants.x"}], notes)
+        st = one.stages[0]
+        assert st.get("unheard") and st["came"] == [] and st["after"]["unknown"] == 3 and "3 open after the move, none set against a before" in st["aside"], st
+        (folder / "voice.plants.json").write_text(json.dumps({"voice": "plants", "of": one.of, "checks": [], "notes": []}), encoding="utf-8")
+        one._said("plants", [{"id": "plants.x"}], notes)
+        assert not one.stages[0].get("unheard") and len(one.stages[0]["came"]) == 3  # heard, and nothing open then: these came with the move
+
+
 def test_a_cancelled_try_leaves_no_process_and_no_folder():
     with tempfile.TemporaryDirectory() as tmp:
         folder = _copy(tmp)

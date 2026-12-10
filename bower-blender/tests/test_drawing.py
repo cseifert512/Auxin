@@ -520,7 +520,7 @@ def test_a_measure_is_shown_and_counted_apart_and_paints_nothing():
     assert table.changes_in_words(found, found).splitlines()[0] == "Nothing the checks say has changed."
 
 
-def test_several_offers_are_taken_from_one_look_and_taken_back_one_at_a_time():
+def test_several_offers_are_taken_from_one_look_as_one_change_and_one_back():
     with tempfile.TemporaryDirectory() as tmp:
         working = Path(tmp) / "working" / "willows"
         table.start(REPO.parent / "releases" / "crossed-willows-v1", working)
@@ -532,18 +532,15 @@ def test_several_offers_are_taken_from_one_look_and_taken_back_one_at_a_time():
         firsts = [o["n"] for o in found["offers"] if " train " in o["command"]][:1]
         assert joins and firsts, found["offers"]
         made = table.take(working, firsts + joins[:1])
-        assert [n for n, _ in made] == firsts + joins[:1] and [e["did"] for e in table.journal(working)[-2:]] != [] and len(table.journal(working)) == 3  # each journalled by itself
-        table.back(working)
-        assert len(table.journal(working)) == 2
-        table.back(working)
+        assert [n for n, _ in made] == firsts + joins[:1] and len(table.journal(working)) == 2 and len(table.journal(working)[-1]["steps"]) == 2  # one take, one change: one row with its steps
+        table.back(working)  # one back takes the take back whole
         assert _files(working) == before
         found = table.look(working, a_book(), registry={})
         written = json.loads((working / N.NOTES_FILE).read_text(encoding="utf-8"))
         written["offers"].append({"n": 99, "note": 0, "command": f"python -m bower.table train {working} T.oak.S9 T.oak no.such.line"})  # an offer that will be refused
         (working / N.NOTES_FILE).write_text(json.dumps(written), encoding="utf-8")
-        _refused(lambda: table.take_offers(working, [firsts[0], 99, joins[0]]), "move 99 was refused", "The rest were not made", f"Made before it: {firsts[0]}")
-        assert len(table.journal(working)) == 2  # the first was made, and stays
-        table.back(working)
+        _refused(lambda: table.take_offers(working, [firsts[0], 99, joins[0]]), "taken as one change, are none of them made: move 99")
+        assert len(table.journal(working)) == 1  # all or none: the first went back with it
         found = table.look(working, a_book(), registry={})
         made = table.take_offers(working, check="timber.meet")
         assert [n for n, _ in made] == joins
@@ -836,6 +833,15 @@ def test_commands_given_in_quotes_to_take_are_one_change_and_one_back():
         assert _files(working) == before
         _refused(lambda: table.take_offer(working, commands[:1] + [commands[1].replace("P.2", "NO.SUCH")], keep=True, book=a_book()), "2 moves, as one change", "none of them is made")
         assert _files(working) == before and len(table.journal(working)) == rows
+        table.take_offer(working, ["reshape P.1 --section=60x160", "reshape P.2 --section=60x160"], keep=True, book=a_book())  # short, as try takes them
+        assert len(table.journal(working)) == rows + 1 and _lines(working)["P.2"].depth == 0.16
+        table.back(working)
+        found = table.look(working, a_book(), registry={})
+        n = next(o["n"] for o in found["offers"] if o.get("n"))
+        table.take_offers(working, [n, "reshape P.2 --section=60x160"], keep=True, book=a_book())  # a number and a typed move: one change
+        assert len(table.journal(working)) == rows + 1 and len(table.journal(working)[-1]["steps"]) >= 2
+        table.back(working)
+        assert len(table.journal(working)) == rows
 
 
 def test_an_offer_take_would_take_back_says_so_and_comes_after_the_clean_ones():
@@ -906,7 +912,7 @@ def test_a_cost_accepted_is_not_open_and_lapses_when_its_figures_change():
         assert [x["about"] for x in groups["accepted"]] == [cost["about"]] and not any(x["about"] == cost["about"] and x["check"] == making.LAMINATE for x in groups["costs"])
         assert sum(len(v) for k, v in groups.items() if k not in ("accepted", "unanswered", "echoes")) == open_before - 1
         words = table.stops_words(found, working)
-        assert "1 cost accepted is not counted" in words and "Costs accepted, not counted as open (1):" in words and "(accepted 1, by agent: the line can make it.)" in words, words
+        assert "1 cost accepted, not counted." in words and "Costs accepted, not counted as open (1):" in words and "(accepted 1, by agent: the line can make it.)" in words, words
         table.back(working)
         assert _files(working) == before
         table.look(working, a_book(), registry={})
@@ -1141,8 +1147,8 @@ def test_a_try_says_what_moves_would_do_and_leaves_the_folder_to_the_byte():
         said = table.try_moves(working, [turn["n"], f"python -m bower.table nudge {working} P.1 1 0 0 -1"], wait_s=0.0, book=a_book())
         assert _bytes(working) == before and len(table.journal(working, everything=True)) == entries  # untouched, nothing journalled
         lines = said.splitlines()
-        assert lines[0].startswith("Tried on a copy; the folder is as it was. The 2 moves were made in order, each on top of the last. If made: P.2: its section turned") and "Moved P.1" in lines[0], said
-        assert any(line.startswith("`take` would take move 2 back, and make none after it:") and "[no] P.1" in line for line in lines), said  # the tight bend
+        assert lines[0].startswith("It cures ") and lines[1].startswith("Tried on a copy; the folder is as it was. The 2 moves were made in order, each on top of the last. If made: P.2: its section turned") and "Moved P.1" in lines[1], said
+        assert any(line.startswith("`take` would take these 2 moves back, as one change: the new no first comes after move 2 (nudge P.1):") and "[no] P.1" in line for line in lines), said  # the tight bend, laid at the move that made it
         told = {}
         with table.trying(working, [f"python -m bower.table nudge {working} P.1 1 0 0 -1"], told) as scratch:  # what the sketch draws a tried move from
             assert scratch.name == "posts" and scratch != working and math.dist(_lines(scratch)["P.1"].path.anchors[1].co, _lines(working)["P.1"].path.anchors[1].co) > 0.99
@@ -1304,6 +1310,46 @@ def test_a_lap_says_how_its_pass_is_shared_and_never_in_millimetres():
         _refused(lambda: table.join(working, "MT.2", [{"line": "P.2", "at_m": 2.7}, {"line": "Q.2", "at_m": 2.7}], "bolted", cut_share=0.5), "only a lap is cut")
 
 
+def test_a_thing_restated_in_place_keeps_what_is_not_given_again_and_says_so():
+    book = {"bolts": [{"id": "M12"}], "fixings": [], "shoes": []}
+    real = table.details_book
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        try:
+            table.details_book = lambda: book
+            ends = [{"line": "P.1", "at_m": 2.8474}, {"line": "Q.1", "at_m": 2.8474}]
+            table.join(working, "MT.1", ends, "lap", cut_share=0.5, with_="M12", count=2, why="a branch lapped into a post")
+            code, said = run("join", str(working), "MT.1", "P.1@2.8474", "Q.1@2.8474", "--what=lap", "--holds=stiff", "--wait=0")  # as the offer to state the joints stiff gives it
+            assert code == 0, said
+            lap = table.read(working).meetings[0]
+            assert lap["cut_share"] == 0.5 and lap["with"] == "M12" and lap["count"] == 2 and lap["holds"] == "stiff" and lap["why"], lap
+            assert "kept as it was: cut half and half, bolts 2 x M12, why" in table.journal(working)[-1].get("kept_as_was", ""), table.journal(working)[-1]
+            assert "kept as it was" in said, said
+            table.join(working, "MT.1", list(reversed(ends)), "lap")  # named the other way round: the share is still of the same timber
+            assert table.read(working).meetings[0]["cut_share"] == 0.5
+            run("join", str(working), "MT.1", "P.1@2.8474", "Q.1@2.8474", "--what=lap", "--cut=-", "--with=-", "--wait=0")  # given as "-": taken away
+            lap = table.read(working).meetings[0]
+            assert "cut_share" not in lap and "with" not in lap and lap["holds"] == "stiff", lap
+            code, said = run("join", str(working), "MT.1", "P.1@2.8474", "Q.1@2.8474", "--what=lap", "--fit=curve", "--wait=0")
+            assert code == 0 and "its notch cut to the crossing timber's curve" in said, said
+            table.join(working, "MT.1", ends, "lap", cut_share=0.5)
+            assert table.read(working).meetings[0]["fit"] == "curve"  # kept as the cut is
+            _refused(lambda: table.join(working, "MT.1", ends, "bolted", fit="curve"), "only a lap has a notch")
+            _refused(lambda: table.join(working, "MT.1", ends, "lap", fit="round"), "curve, slot")
+            table.block(working, "W", "0,-1", "6x0.3", 3.0, turned=10, note="the wall")
+            table.block(working, "W", "0,-1", "6x0.3", 3.2)
+            wall = next(b for b in table.read(working).blocks if b["id"] == "W")
+            assert wall["turned"] == 10 and wall["note"] == "the wall" and wall["height_m"] == 3.2, wall
+            table.tie(working, "T1", "P.1", 2.0, "W", holds="stiff", why="the screen leans on the wall")
+            table.tie(working, "T1", "P.1", 2.1, "W")
+            t1 = next(t for t in table.read(working).ties if t["id"] == "T1")
+            assert t1["holds"] == "stiff" and t1["why"] and t1["at_m"] == 2.1, t1
+            code, said = run("back", str(working))
+            assert code == 0 and "Took back the last change: T1:" in said, said  # a name first keeps its capital
+        finally:
+            table.details_book = real
+
+
 def test_a_foot_states_what_holds_it_and_its_copies_follow():
     with tempfile.TemporaryDirectory() as tmp:
         working = _started(tmp)  # P, Q, T: each post's foot a copy of the others
@@ -1463,9 +1509,15 @@ def test_try_takes_a_short_move_each_alone_and_waits_for_all_as_long_as_each_tak
         working = _posts(tmp)
         assert table._whole_command(working, "nudge P.1 1 0 0 -1") == f"python -m bower.table nudge {working} P.1 1 0 0 -1" or table._whole_command(working, "nudge P.1 1 0 0 -1").endswith("P.1 1 0 0 -1")
         said = table.try_moves(working, ["reshape P.1 --turn=10", "reshape P.2 --turn=10"], wait_s=0.0, book=a_book())
-        assert said.startswith("Tried on a copy; the folder is as it was. The 2 moves were made in order, each on top of the last. If made: P.1: its section turned"), said
+        assert said.splitlines()[1].startswith("Tried on a copy; the folder is as it was. The 2 moves were made in order, each on top of the last. If made: P.1: its section turned"), said
         each = table.try_moves(working, ["reshape P.1 --turn=10", "reshape P.2 --turn=10"], wait_s=0.0, book=a_book(), each=True).splitlines()
-        assert each[0] == "Tried each alone, on a copy of its own; the folder is as it was." and each[1].startswith("Move 1 alone: P.1: its section turned") and each[2].startswith("Move 2 alone: P.2: its section turned"), each
+        assert each[0] == "Tried each alone, on a copy of its own; the folder is as it was." and each[1].startswith("Move 1 (reshape P.1) alone: It cures") and "If made: P.1: its section turned" in each[1] and each[2].startswith("Move 2 (reshape P.2) alone: "), each
+        table.nudge(working, "P.2", -1, (0.3, 0.0, 0.0))
+        found = table.look(working, a_book(), registry={})
+        n = max(o["n"] for o in found["offers"] if o.get("n"))
+        each = table.try_moves(working, [n], wait_s=0.0, book=a_book(), each=True).splitlines()
+        assert each[1].startswith(f"Move {n} alone: "), each  # an offer is named by its own number, as look printed it
+        assert table._cures([{"check": "c", "about": ["MT.2"], "says": "no", "text": "They pass into each other."}], [{"check": "c", "about": ["MT.2"], "says": "costs", "text": "A lap to cut. More."}]) == ["the no on MT.2 (c) becomes a cost: A lap to cut"]
         assert table._timeout_for(None) >= 600 and table._timeout_for(2.0) == voices.TIMEOUT_S  # --wait=all never stops a voice at 20 s
 
 
@@ -1727,7 +1779,7 @@ def test_stops_sorts_what_is_open_under_who_must_answer_it():
     assert [x["about"] for x in groups["site"]] == [["bench"], ["R2"]]  # waits_on wins over the rule
     assert [x["check"] for x in groups["designer_no_move"]] == ["reach.tend"] and [x["check"] for x in groups["unsorted"]] == ["room.stems"]
     words = table.stops_words(found, "F").splitlines()
-    assert words[0] == "Of 11 things open, 1 is yours with a move, 1 with no move, 3 wait on the plant library, 2 on the site or client, 1 on a growth run, 1 on the fabricator, 1 on an engineer, and 1 is not sorted.", words[0]  # yours first, then the largest first; never a group of none
+    assert words[0] == "Yours: 2 (1 with a move, 1 with none). Waiting on others: 8 (3 the plant library, 2 the site or client, 1 a growth run, 1 the fabricator, 1 an engineer). Not sorted: 1.", words[0]  # yours first, then the largest first; never a group of none
     assert [w for w in words if not w.startswith(" ")][1:5] == ["Yours, with a move (1):", "Yours, with no move the table can make (the tool's own gaps) (1):", "The plant library (3):", "The site or the client (2):"]
     assert "  how tightly a stem of this kind bends: 2 notes wait on it" in words and "  mechanics.tendril_reach_mm: 1 note waits on it" in words
     assert "  [1] [no] MT.1: MT.1 is stated bound, but they are apart.  [timber.meet]" in words
@@ -1764,12 +1816,12 @@ def test_a_want_goes_where_what_it_rests_on_goes_and_a_voice_not_answered_is_sai
     assert not any(x["check"].startswith("voice.") for g in groups.values() if g and isinstance(g[0], dict) and "check" in g[0] for x in g)
     assert [(u["voice"], u["left_out"], u["wants"]) for u in groups["unanswered"]] == [("standing", 4, ["covS"]), ("sun", 0, []), ("gives", 0, [])]
     words = table.stops_words(found, "F").splitlines()
-    assert words[0] == "Of 6 things open, 1 is yours with a move, 2 wait on a growth run, 2 on the fabricator, and 1 is not sorted.", words[0]
+    assert words[0] == "Yours: 1 (1 with a move, 0 with none). Waiting on others: 4 (2 a growth run, 2 the fabricator). Not sorted: 1.", words[0]
     assert words[1] == "The standing voice has not answered since the last change: 4 notes from before are left out, and 1 want that rests on it (covS) waits with it (python -m bower.table said F once it has).", words[1]
     assert words[2] == "The sun and gives voices have not answered since the last change; they had nothing open before (python -m bower.table said F once they have).", words[2]
     # with nothing of yours open, the largest leads and says what they do
     only = {"checks": [], "notes": notes[:4] + notes[9:10]}
-    assert table.stops_words(only).splitlines()[0] == "Of 2 things open, 2 wait on a growth run."
+    assert table.stops_words(only).splitlines()[0] == "Nothing here is yours to do. Waiting on others: 2 (2 a growth run)."
     assert table.stops_words({"checks": [], "notes": [notes[9]]}).splitlines()[0] == "Nothing else is open."
 
 
@@ -1884,10 +1936,14 @@ def test_a_timber_run_on_at_either_end_leaves_everything_stated_along_it_where_i
         table.tie(working, "T1", "P.1", 2.4, "WALL")
         before, files = placed(working), _files(working)
         length = structure.as_filed(_lines(working)["P.1"]).path.length
+        old = structure.as_filed(_lines(working)["P.1"]).path  # a curved line (the posts bend)
         table.extend(working, "P.1", start_m=0.32)
         said = table.did_words(table.journal(working)[-1])
-        assert said.startswith(f"P.1 runs on 320 mm at its start, straight along its way there, now {length + 0.32:.2f} m") and "keep their place (" in said and "SP" in said and "T1" in said, said
+        assert said.startswith(f"P.1 runs on 320 mm at its start, straight on along the way its end points, now {length + 0.32:.2f} m; the timber that was there keeps its curve (no point of it moves more than 0.") and "keep their place (" in said and "SP" in said and "T1" in said, said
         assert abs(structure.as_filed(_lines(working)["P.1"]).path.length - (length + 0.32)) < 1e-6
+        now = structure.as_filed(_lines(working)["P.1"]).path
+        assert max(math.dist(  # no point of what was there moves more than 1 mm: each is 0.32 m further along than it was
+old.station_at(old.length * k / 60).point, now.station_at(old.length * k / 60 + 0.32).point) for k in range(61)) < 0.001
         same(before, placed(working))
         table.back(working)
         assert _files(working) == files  # back takes it back to the byte
@@ -1919,9 +1975,9 @@ def test_stops_groups_notes_by_their_short_name_and_counts_an_echo_once():
     found = {"checks": [], "notes": notes}
     found["offers"] = table._numbered(notes)
     words = table.stops_words(found, "F").splitlines()
-    assert words[0] == "Of 7 things open, 4 are yours with a move, and 3 are not sorted.", words[0]  # the echo of MT.1 is not counted
+    assert words[0] == "Yours: 4 (4 with a move, 0 with none). Not sorted: 3.", words[0]  # the echo of MT.1 is not counted
     assert "  4: a hole too near a timber's end (B2.c1, B3.c1 and 2 more)  [making.send]" in words, words
-    assert words[words.index("  4: a hole too near a timber's end (B2.c1, B3.c1 and 2 more)  [making.send]") + 1] == "    could [1]: Move --from=0.044."
+    assert words[words.index("  4: a hole too near a timber's end (B2.c1, B3.c1 and 2 more)  [making.send]") + 1] in ("    could [1]: Move --from=0.044.", "    could [1]: B2.c1: Move --from=0.044.")  # what it acts on, where its words do not say
     assert sum(1 for w in words if w.startswith("    could [")) == 4
     assert "  [no] S9: S9: the hole is 2 mm from a notch.  [making.send]" in words  # one of its kind: as today
     assert words[-1] == "1 note repeats one above and is not counted (making.send of timber.meet).", words[-1]

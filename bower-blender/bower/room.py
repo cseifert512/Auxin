@@ -1235,6 +1235,57 @@ def _span_ends_moved(s: Structure, folder, cable: dict, lines: dict, stems: dict
     return []
 
 
+MAKER_ASK = []  # the structures the maker's check was asked of by `_threaded`, in this process: read by the tests, which count work, never time
+
+
+def _maker_cable_nos(s: Structure, cable_id: str, keep: bool = False):
+    """What the maker's check (making.send_check) says no to about one cable, as a set of words; None where it cannot be run here."""
+    if _MAKER_LAST and _MAKER_LAST[0][0] is s:  # the structure as looked at, asked once however many spans ask of it
+        said = _MAKER_LAST[0][1]
+    else:
+        try:
+            from . import making
+            MAKER_ASK.append(cable_id)
+            _, said, _ = making.send_check(s)
+        except Exception:  # noqa: BLE001 - the maker's check could not be run: said so in the offer, not taken as a pass
+            said = None
+        if keep:  # the structure looked at, not a trial: kept for the next span that asks
+            _MAKER_LAST[:] = [(s, said)]
+    if said is None:
+        return None
+    return {n["text"] for n in said if n.get("says") == "no" and cable_id in (n.get("about") or [])}
+
+
+_MAKER_LAST = []  # [(structure, the maker's notes)]: the last structure the maker's check was asked of, kept while it is the one looked at
+
+
+def _threaded(s: Structure, folder, cable: dict, hits: list, lines: dict, stems: dict) -> dict | None:
+    """For a span whose every hit is a timber it passes inside (a hole could be drilled there): the cable kept where it is and threaded through those timbers (the span's `through`),
+    tried with this check (it then runs clear) and the maker's (no new no about the cable: a hole it allows there). A move with its command; words why not where a trial fails; None
+    where some hit is a cut into a face or a stem, which a hole does not cure."""
+    if not all(h[1] == "line" and h[6] for h in hits):
+        return None
+    drilled = sorted({h[0] for h in hits})
+    names = sorted(_stated_through(cable) | set(drilled))
+    new = {**cable, "through": names}
+    trial = replace(s, cables=[new if c is cable else c for c in s.cables])
+    left = _span_hits(trial, new, lines, stems)
+    holes = "; ".join(f"{what}, {along:.2f} m along it and {off:.0f} mm off its centre line" for what, _, _, _, along, off, _, _ in hits)
+    if left:
+        return {"words": f"Threading {cable['id']} through {_and(drilled)} where it is does not clear it, tried: it would still run into {_and(sorted({h[0] for h in left}))}."}
+    before, after = _maker_cable_nos(s, cable["id"], keep=True), _maker_cable_nos(trial, cable["id"])
+    command = f"python -m bower.table restring {folder} {cable['id']} --through={','.join(names)}"
+    head = f"Keep {cable['id']} where it is and thread it through {_and(drilled)}, a hole drilled in each where it passes ({holes}): nothing that shows moves, and the pieces then give the holes."
+    if before is None or after is None:
+        return {"do": "restring", "cable": cable["id"], "through": names, "command": command,
+                "words": f"{head} Tried with this check, which then finds it clear; the maker's check could not be asked here, so whether it allows a hole there is not yet known. {command}"}
+    new_nos = sorted(after - before)
+    if new_nos:
+        return {"words": f"{head} But the maker's check does not allow it, tried: " + "; ".join(new_nos) + ". Move an end instead, or span it between other places."}
+    return {"do": "restring", "cable": cable["id"], "through": names, "command": command,
+            "words": f"{head} Tried with this check, which then finds it clear, and the maker's, which finds no new fault with the holes. {command}"}
+
+
 def _spans_check(s: Structure, folder, worked: dict, tried: bool = True) -> tuple[list, list]:
     keep = getattr(s, "_span_cables", None)
     if keep is not None:  # asked about some lines only: the spans near them
@@ -1282,7 +1333,12 @@ def _spans_check_all(s: Structure, folder, worked: dict, tried: bool = True) -> 
         moves = _span_ends_moved(s, folder, cable, lines, stems, copies) if tried else [{"words": LOOK_TRIES}]
         drill = any(h[1] == "line" and h[6] for h in hits)
         drilled = sorted({h[0] for h in hits if h[1] == "line" and h[6]})
-        if tried and drill:
+        threaded = _threaded(s, folder, cable, hits, lines, stems) if tried and drill else None
+        if threaded is not None and "command" in threaded:
+            moves.insert(0, threaded)  # nothing that shows moves: offered first
+        elif threaded is not None:
+            moves.append(threaded)
+        elif tried and drill:
             moves.append({"words": f"{'Or keep' if moves else 'Keep'} it where it is and state that it passes through {_and(drilled)} (the span's through), so that each is drilled where said: the pieces then give the hole."})
         if tried and not moves:
             moves.append({"words": f"No move of an end, along its own timber or to another, clears it, tried with this check: span it between other places."})

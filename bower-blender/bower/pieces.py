@@ -404,7 +404,7 @@ def lap_notch(s: Structure, meeting: dict, line_id: str) -> dict | None:
     named = {e.get("line") for e in joins if isinstance(e, dict)}
     filed = {m.id: structure.as_filed(m) for m in s.lines if m.id in named}
     try:
-        key = (tuple((e["line"], round(float(e["at_m"]), 9)) for e in joins), meeting.get("cut_share"), line_id, tuple(_line_key(filed[k]) for k in sorted(filed)))
+        key = (tuple((e["line"], round(float(e["at_m"]), 9)) for e in joins), meeting.get("cut_share"), meeting.get("fit"), line_id, tuple(_line_key(filed[k]) for k in sorted(filed)))
     except (KeyError, TypeError, ValueError):
         return _lap_notch(s, meeting, line_id)
     if key not in _LAP_KEPT:
@@ -518,14 +518,100 @@ def _lap_notch(s: Structure, meeting: dict, line_id: str) -> dict | None:
                     narrowest = (max(up) - min(up)) if narrowest is None else min(narrowest, max(up) - min(up))
     if lo is None:
         lo, hi = -wide_b / 2.0, wide_b / 2.0
+    shadow = _walls(a_line, b_line, to_start, ends[mine][1] + u, reach_m, floor, n, ha - bottom_at)
+    ys = [float(np.dot(np.asarray(x) - centre0, e2)) for x in shadow["plus"] + shadow["minus"]]
+    if ys:  # a straight slot the other can drop into square to the floor holds its shadow along that way, which a timber leaning across the notch makes wider
+        lo, hi = min(lo, min(ys)), max(hi, max(ys))
     slot = hi - lo
     mid = (hi + lo) / 2.0
+    if shadow["narrowest_m"] is not None:  # the timber's own width between its side faces, at a height in the notch: what a leaning timber's projected width overstates
+        narrowest = shadow["narrowest_m"] if narrowest is None else min(narrowest, shadow["narrowest_m"])
     play = max(0.0, slot - (narrowest if narrowest is not None else slot))
     centre = centre0 + mid * e2
-    return {"at_m": ends[mine][1] + u + mid * float(np.dot(e2, along)), "crossing_at_m": ends[mine][1] + u, "centre": centre + bottom_at * n, "crossing_centre": floor, "normal": n, "along": along, "across": across, "skew_deg": skew, "run": other,
+    walls = shadow if meeting.get("fit") == FIT_CURVE else None
+    return {"walls": walls, "fit": FIT_CURVE if walls is not None else FIT_SLOT, "at_m":ends[mine][1] + u + mid * float(np.dot(e2, along)), "crossing_at_m": ends[mine][1] + u, "centre": centre + bottom_at * n, "crossing_centre": floor, "normal": n, "along": along, "across": across, "skew_deg": skew, "run": other,
             "through": stops is None, "stops_m": stops, "end_at_m": end_at, "half_run_m": half_run,
             "length_m": slot / max(1e-9, math.cos(math.radians(skew))), "width_m": slot, "width_at_crossing_m": wide_b, "play_m": play, "across_m": wide_a, "pass_m": pass_m, "depth_m": depth, "share": mine_share,
             "face": face, "other_below_face_m": max(0.0, ha - (c + hb)), "bottom_tilt_deg": math.degrees(math.acos(min(1.0, abs(float(np.dot(face_normals[face], n)))))), "other": b_line.id}
+
+
+FIT_SLOT, FIT_CURVE = "slot", "curve"  # a lap's notch: a straight-sided slot (unstated: the default), or cut to the other timber's curve, its walls following that timber's real faces
+
+
+def _walls(a_line, b_line, s_mid: float, s_in: float, reach_m: float, floor, n, depth_m: float) -> dict:
+    """The walls of a notch cut to the curve in `a_line`, where `b_line` (the timber it holds) is brought in along -n, square to the floor, as the two come together.
+    The walls are not b_line's faces but its shadow along that way in: what of b_line stands between the floor and the face of a_line (`depth_m` above the floor),
+    swept along n, so the timber can be dropped in. Where b_line's sides stand square to the floor the two are one; where they lean or twist across the depth
+    of the notch the shadow is wider and leaves play beside it. At every ENVELOPE_STEP_M along b_line through the crossing: on each side ("plus" and "minus",
+    across its run) the shadow's edge, with points up it from the floor to a_line's face at ENVELOPE_EDGE heights, those inside a_line kept; in site coordinates.
+    `play_m`: the most the slot is wider than b_line at any height in it; `lean_deg`: the most b_line's sides lean from square to the floor there;
+    `sag_m`: the most a surface laid straight between two rows of points can stand off the true wall (the step squared, times the bend, over eight)."""
+    out = {"plus": [], "minus": []}
+    sag = play = lean = 0.0
+    narrowest = None
+    levels = [depth_m * i / ENVELOPE_EDGE for i in range(ENVELOPE_EDGE + 1)]
+    grid = sorted({min(max(s_mid - reach_m + k * ENVELOPE_STEP_M, 0.0), b_line.path.length) for k in range(int(math.ceil(2.0 * reach_m / ENVELOPE_STEP_M)) + 1)})
+
+    def height(x):
+        return float(np.dot(x - floor, n))
+
+    def clip(poly, keep):
+        got = []
+        for i, a in enumerate(poly):
+            b = poly[(i + 1) % len(poly)]
+            fa, fb = keep(a), keep(b)
+            if fa >= 0.0:
+                got.append(a)
+            if (fa >= 0.0) != (fb >= 0.0):
+                got.append(a + (b - a) * (fa / (fa - fb)))
+        return got
+
+    for s_ in grid:
+        st = b_line.path.station_at(s_)
+        o, t = np.asarray(st.point), np.asarray(st.tangent)
+        across = np.cross(n, t)
+        if np.linalg.norm(across) < 1e-9:
+            continue
+        across = _unit(across)
+        w, d = np.asarray(st.width_axis) * b_line.width / 2.0, np.asarray(st.depth_axis) * b_line.depth / 2.0
+        rect = [o - w - d, o + w - d, o + w + d, o - w + d]
+        slab = clip(clip(rect, height), lambda x: depth_m - height(x))  # what of its section stands in the notch's depth
+        if len(slab) < 2:
+            continue
+        cs = [float(np.dot(x - floor, across)) for x in slab]
+        edges = {"plus": slab[int(np.argmax(cs))], "minus": slab[int(np.argmin(cs))]}
+        kept = False
+        for word, v in edges.items():
+            for h in levels:
+                x = v + (h - height(v)) * n
+                if _inside_line(a_line, x, s_in):
+                    out[word].append(x)
+                    kept = True
+        if not kept:
+            continue
+        wide_sides = abs(float(np.dot(st.width_axis, across))) >= abs(float(np.dot(st.depth_axis, across)))  # which pair of faces stands across the floor: the side faces
+        side, half, along_face = (np.asarray(st.width_axis), w, d) if wide_sides else (np.asarray(st.depth_axis), d, w)
+        widths = []
+        for h in levels:  # between b_line's two side faces at each height in the notch where both are there (not across a corner above or below them)
+            at = []
+            for face in (o + half, o - half):
+                dh = float(np.dot(along_face, n))
+                if abs(dh) < 1e-12:
+                    break
+                r = (h - height(face)) / dh
+                if not -1.0 - 1e-9 <= r <= 1.0 + 1e-9:
+                    break
+                at.append(float(np.dot(face + r * along_face - floor, across)))
+            if len(at) == 2:
+                widths.append(abs(at[0] - at[1]))
+        if widths:
+            play = max(play, (max(cs) - min(cs)) - min(widths))
+            narrowest = min(widths) if narrowest is None else min(narrowest, min(widths))
+        lean = max(lean, math.degrees(math.asin(min(1.0, abs(float(np.dot(side, n)))))))
+        seg, tt = b_line.path._locate(s_)
+        k = b_line.path.curvature(seg, min(max(tt, 1e-6), 1.0 - 1e-6))
+        sag = max(sag, ENVELOPE_STEP_M ** 2 * (k / (1.0 - min(0.5, k * max(b_line.width, b_line.depth) / 2.0))) / 8.0)  # on the inside face the bend is tighter than the centre line's
+    return {**out, "play_m": max(0.0, play), "narrowest_m": narrowest, "lean_deg": lean, "sag_m": sag, "step_m": ENVELOPE_STEP_M, "way_in": -np.asarray(n, dtype=float)}
 
 
 ENVELOPE_STEP_M = 0.004  # both timbers' solids are looked at this often along them, through a crossing, to size the slot that holds the other
@@ -706,7 +792,7 @@ def bolt_holes(s: Structure, meeting: dict, details: dict | None, trying: bool =
             smaller = sorted((b_ for b_ in details["bolts"].values() if b_.get("edge_mm") is not None and b_["hole_mm"] < bolt["hole_mm"] and len(pick(b_, count)[0]) == count), key=lambda b_: -b_["hole_mm"])
             sp = bolt.get("spacing_mm", 2.0 * edge)
             need = (bolt.get("end_mm", edge) if end_line is not None else edge) + (count - 1) * sp + edge
-            out["would"] = {"count": len(pts) or None, "bolt": smaller[0]["id"] if smaller else None, "face_mm": round(need, 0)}
+            out["would"] = {"count": len(pts) or None, "bolt": smaller[0]["id"] if smaller else None, "face_mm": float(math.ceil(need - 1e-6))}
             most = float(face["side"][inside].max()) if inside.any() else 0.0
             if inside.any() and fs["face_m"] >= BOLT_FACE_ECHO_M and most < edge / 1000.0 - 1e-9:  # too narrow across, seen along the bolt: no longer stretch makes room
                 out["would"]["face_mm"] = None
@@ -974,6 +1060,7 @@ SHORT = {  # the kind of each trouble the maker's check finds, in plain words: t
     "holes": "two holes too near each other",
     "notches": "two notches overlapping",
     "loose": "a curve leaves its slot loose",
+    "curve_fit": "a notch cut to the curve",
     "no_face": "bolted with nothing to bolt through",
     "short_face": "too short an overlap for its bolts",
     "edge": "bolts too near an edge or each other",
@@ -1005,6 +1092,11 @@ def _unit_v(v) -> np.ndarray:
     return v / max(1e-12, float(np.linalg.norm(v)))
 
 
+def _mm_up(m: float) -> float:
+    """A distance in metres rounded up to the whole millimetre: a move said in whole millimetres that is enough, never one short of it."""
+    return math.ceil(m * 1000.0 - 1e-6) / 1000.0
+
+
 def clashes(lid: str, length: float, feats: list, details: dict | None) -> list:
     """Features of one piece that are in each other's way, or too near its ends: a hole inside or within its edge distance of a notch,
     within its spacing of another hole or its end distance of an end; two notches overlapping. Each a no, naming both and how far to move one."""
@@ -1014,7 +1106,7 @@ def clashes(lid: str, length: float, feats: list, details: dict | None) -> list:
         return f"the {f['kind']} for {f['for']} at {f['at_m']:.3f} m"
 
     def say(a, b_words, gap, need, b_for=None, end=False, b_at=None, short=None):
-        move = need - gap
+        move = _mm_up(need - gap)  # rounded up: the figure said, moved by, clears
         away = (1.0 if a["at_m"] < length / 2.0 else -1.0) if end else (1.0 if b_at is None or a["at_m"] >= b_at else -1.0)
         out.append({"for": a["for"], "with": b_for, "says": "no", "clash": True, "move_mm": round(move * 1000.0, 0), "piece": lid, "at_m": a["at_m"], "away": away,
                     "short": short or (SHORT["end"] if end else SHORT["inside"] if gap < 0 else SHORT["near_notch"]),
@@ -1046,26 +1138,28 @@ def clashes(lid: str, length: float, feats: list, details: dict | None) -> list:
         for g, a2, b2 in notches[i + 1:]:
             over = min(b, b2) - max(a, a2)
             if over > 1e-6:
-                out.append({"for": f["for"], "with": g["for"], "says": "no", "clash": True, "move_mm": round(over * 1000.0, 0), "piece": lid, "at_m": f["at_m"], "away": -1.0, "short": SHORT["notches"],
-                            "text": f"{lid}: {name(f)} ({a:.3f} to {b:.3f} m) and {name(g)} ({a2:.3f} to {b2:.3f} m) overlap by {over * 1000.0:.0f} mm: move one {over * 1000.0:.0f} mm along {lid}"})
+                out.append({"for": f["for"], "with": g["for"], "says": "no", "clash": True, "move_mm": round(_mm_up(over) * 1000.0, 0), "piece": lid, "at_m": f["at_m"], "away": -1.0, "short": SHORT["notches"],
+                            "text": f"{lid}: {name(f)} ({a:.3f} to {b:.3f} m) and {name(g)} ({a2:.3f} to {b2:.3f} m) overlap by {_mm_up(over) * 1000.0:.0f} mm: move one {_mm_up(over) * 1000.0:.0f} mm along {lid}"})
     return out
 
 
 def clear_place(lid: str, length: float, feats: list, details: dict | None, hole: dict, lo: float = 0.0, hi: float | None = None, step: float = 0.001) -> float | None:
-    """The nearest place along a piece, within [lo, hi], where one of its holes clears every other feature and the ends by the same rule as `clashes`; None where there is none."""
+    """The nearest place along a piece, within [lo, hi], where one of its holes clears every other feature and the ends by the same rule as `clashes`; None where there is none.
+    The places tried are whole millimetres along the piece, each tried as that figure: what is returned, printed to the millimetre and put back, passes the same rule."""
     hi = length if hi is None else hi
     at0 = hole["at_m"]
+    rest = [f for f in feats if f is not hole]
 
     def clear(x: float) -> bool:
-        moved = dict(hole, at_m=round(x, 4))
-        rest = [f for f in feats if f is not hole]
+        moved = dict(hole, at_m=x)
         return not any((f.get("for") == hole["for"] and abs(f.get("at_m", -9) - moved["at_m"]) < 1e-9) or f.get("with") == hole["for"]
                        for f in clashes(lid, length, rest + [moved], details))
 
-    for k in range(int(math.ceil(max(at0 - lo, hi - at0) / step)) + 1):
-        for x in ((at0 - k * step, at0 + k * step) if k else (at0,)):
-            if lo - 1e-9 <= x <= hi + 1e-9 and clear(x):
-                return round(x, 4)
+    first, last = int(math.ceil(lo / step - 1e-6)), int(math.floor(hi / step + 1e-6))
+    for k in sorted(range(first, last + 1), key=lambda k: (abs(k * step - at0), k)):
+        x = round(k * step, 3)
+        if clear(x):
+            return x
     return None
 
 
@@ -1349,8 +1443,19 @@ def machine_features(s: Structure, line, origin=None, rot=None, details: dict | 
                           "depth_mm": None if notch["depth_m"] is None else round(notch["depth_m"] * 1000.0, 1),
                           "skew_deg": round(notch["skew_deg"], 2), "bottom_tilt_deg": round(notch["bottom_tilt_deg"], 2), "pass_mm": round(notch["pass_m"] * 1000.0, 1), "other_below_face_mm": round(notch["other_below_face_m"] * 1000.0, 1),
                           "bottom_centre_mm": _in_frame(origin, rot, p=notch["centre"]), "normal": _in_frame(origin, rot, v=notch["normal"]), "along": _in_frame(origin, rot, v=notch["along"]), "across": _in_frame(origin, rot, v=notch["across"])})
-            if notch["play_m"] * 1000.0 > PLAY_POOR_MM:
-                faults.append({"for": st["id"], "says": "costs", "short": SHORT["loose"], "piece": lid, "text": f"{st['id']} on {lid}: {other[0]} curves {notch['play_m'] * 1000.0:.1f} mm through it, so a straight slot cut to hold it leaves up to that beside it: a poor fit (more than {PLAY_POOR_MM:g} mm, this tool's own figure)"})
+            walls = notch.get("walls")
+            if walls is not None:  # cut to the curve: its walls, the other's shadow along the way in, for a machine to follow
+                feats[-1].update({"fit": FIT_CURVE, "way_in": _in_frame(origin, rot, v=walls["way_in"]), "play_mm": round(walls["play_m"] * 1000.0, 2), "lean_deg": round(walls["lean_deg"], 1),
+                                  "walls": {side: [_in_frame(origin, rot, p=x) for x in walls[side]] for side in ("plus", "minus")},
+                                  "sample_mm": round(walls["step_m"] * 1000.0, 1), "tolerance_mm": round(walls["sag_m"] * 1000.0, 4),
+                                  "not_stated": ["the fit of the timber in the notch (how much gap): the maker's to say"]})
+                lean = (f"; {other[0]} leans up to {walls['lean_deg']:.0f} degrees across the notch, so at most {walls['play_m'] * 1000.0:.1f} mm of play remains beside it"
+                        if walls["play_m"] * 1000.0 >= 0.05 else "; it leaves no play beside it")
+                faults.append({"for": st["id"], "says": "unknown", "waits_on": "maker", "short": SHORT["curve_fit"], "piece": lid, "other": other[0],
+                               "text": f"{st['id']} on {lid}: its notch is cut to {other[0]}'s curve, its walls following {other[0]} as it drops in square to the floor, not straight sides{lean}. "
+                                       "That is five-axis work: the book holds no figure for it, so the fabricator must confirm they can cut it, and to what fit"})
+            elif notch["play_m"] * 1000.0 > PLAY_POOR_MM:
+                faults.append({"for": st["id"], "says": "costs", "short": SHORT["loose"], "piece": lid, "other": other[0], "text": f"{st['id']} on {lid}: {other[0]} curves {notch['play_m'] * 1000.0:.1f} mm through it, so a straight slot cut to hold it leaves up to that beside it: a poor fit (more than {PLAY_POOR_MM:g} mm, this tool's own figure)"})
             if notch["depth_m"] is None:
                 not_here.append(f"{st['id']}: how the {notch['pass_m'] * 1000.0:.0f} mm pass with {other[0]} is shared between the two is not stated (cut_share), so the notch's depth is not given")
         if st["what"] == "bolted" or st.get("with") is not None:

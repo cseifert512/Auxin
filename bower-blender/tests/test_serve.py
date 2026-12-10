@@ -85,7 +85,7 @@ def test_state_is_said_from_the_notes_and_follows_a_move_made_from_the_shell():
             code, raw = s.get("/state")
             state = json.loads(raw)
             assert code == 200 and state["schema"] == "bower.live/1" and state["state"] == N.state(working) and state["name"] == "posts"
-            assert state["stops"]["line"].startswith(("Of ", "Nothing")) and isinstance(state["offers"], dict) and isinstance(state["journal"], list)
+            assert state["stops"]["line"].startswith(("Of ", "Nothing", "Yours")) and isinstance(state["offers"], dict) and isinstance(state["journal"], list)
             assert all(set(r) >= {"short", "count", "about", "check", "word", "text", "offers"} for g in state["stops"]["groups"] for r in g["rows"])
             assert all({"words", "commands", "check"} <= set(o) <= {"words", "commands", "check", "unjudged", "makes_noes"} for o in state["offers"].values())
             kept = {str(o["n"]): o for o in (N.read(working) or {}).get("offers") or [] if o.get("n")}
@@ -108,6 +108,18 @@ def test_state_is_said_from_the_notes_and_follows_a_move_made_from_the_shell():
             after = json.loads(raw)
             assert code == 200 and after["state"] == N.state(working) != state["state"] and after["journal"][-1]["did"] == "sense", after["journal"][-1]
             assert not after["fresh"] and "earlier state" in after["stops"]["line"]  # never runs a check unasked: it says the notes are old
+            assert state["stops"]["since"] is None  # the first notes the page shows: nothing to say what changed since
+            if hasattr(table, "headline"):  # the line is the table's own headline, the designer's count first; the old "Of N things open" is not said
+                assert state["stops"]["line"].startswith(("Yours", "Nothing")) and "things open" not in state["stops"]["line"], state["stops"]["line"]
+            table.look(working, a_book(), registry={})
+            again = json.loads(s.get("/state")[1])
+            import inspect
+            keyed = hasattr(table, "seen_of") and "key" in inspect.signature(table.seen_of).parameters
+            if keyed:  # the page keeps what it compares against apart from the command line's, and says what changed since the notes it last showed
+                assert again["stops"]["since"] and again["stops"]["since"].startswith("Since the last look"), again["stops"]
+                assert json.loads(s.get("/state")[1])["stops"]["since"] == again["stops"]["since"]  # said alike at every poll of the same notes
+            else:
+                assert again["stops"]["since"] is None  # no key for the page's own: nothing said, so as not to reset what the command line compares against
 
 
 def test_take_try_back_and_look_go_through_the_table():
@@ -159,7 +171,7 @@ def test_take_try_back_and_look_go_through_the_table():
                 code, out = s.post("/look")
             finally:
                 table.judge_apart = apart
-            assert code == 200 and out["ok"] and out["answer"].startswith(("Of ", "Nothing")), out
+            assert code == 200 and out["ok"] and out["answer"].startswith(("Of ", "Nothing", "Yours")), out  # the table's first line leads with what is the designer's
             unjudged = (N.read(working) or {}).get("unjudged")
             assert asked == ([N.state(working)] if unjudged else []), (asked, unjudged)
             state = json.loads(s.get("/state")[1])

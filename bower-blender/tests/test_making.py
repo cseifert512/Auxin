@@ -99,7 +99,7 @@ def test_a_section_drawn_turned_wrong_is_offered_the_turn_and_the_turn_does_what
         text = _laminate_note(making.check(_alone(after), book)[1], "a")["text"]
         assert "13 of them" in text and "In its width" not in text
     ease = [m for m in note["moves"] if m["do"] == "ease"]
-    assert ease and all(m["words"].startswith("Or ease the bend") for m in ease)
+    assert ease and all(m["words"].startswith("Or ease a's bend") for m in ease)
     assert note["text"].index("All told") < note["text"].index("Turned 90 degrees") < note["text"].index("Or the bend can be eased")
 
 
@@ -108,7 +108,7 @@ def test_a_section_drawn_right_is_offered_no_turn():
     note = _laminate_note(found, "a")
     assert not [m for m in note["moves"] if m["do"] == "reshape"], note["moves"]
     assert "Turned" not in note["text"] and "leaves its own plane" not in note["text"]
-    assert [m["do"] for m in note["moves"]] == ["ease"] and note["moves"][0]["words"].startswith("Ease the bend")
+    assert [m["do"] for m in note["moves"]] == ["ease"] and note["moves"][0]["words"].startswith("Ease a's bend")
 
 
 def test_a_rib_that_leaves_its_plane_says_by_how_much():
@@ -945,7 +945,8 @@ def test_each_cable_s_offer_is_one_restring_and_passes_the_clash_check_it_answer
         folder, s = _hedgescreen_copy(tmp)
         cat = a_hedgescreen_catalogue()
         notes = making.send_check(s, None, folder, details=cat)[1]
-        commands = [c for n in notes for m in n["moves"] for c in (m.get("commands") or [m.get("command", "")]) if "restring" in c]
+        firsts = [next((m for m in n["moves"] if "restring" in (m.get("command") or "")), None) for n in notes]  # a fixing in a notch's way is offered each way: the nearer first
+        commands = [c for m in firsts if m for c in (m.get("commands") or [m["command"]]) if "restring" in c]
         cids = [c.split()[c.split().index("restring") + 2] for c in commands]
         assert len(cids) == len(set(cids)) and {"B3.c1", "S10", "S11"} <= set(cids)  # one restring a cable, with both its ends where both move
         b3 = next(c for c in commands if " B3.c1 " in c)
@@ -1821,7 +1822,8 @@ def test_an_eased_bend_is_offered_as_a_move_beside_the_thinner_boards_its_ends_a
     note = _eased_note(s, "a")
     assert note["says"] == "costs"  # the thinner lamellae: the answer stands, the easing is offered beside it
     (ease,) = [m for m in note["moves"] if m["do"] == "ease" and m.get("command")]
-    assert ease["command"].startswith("python -m bower.table reshape work/e a --anchors='") and ease["words"].startswith("Ease the bend: this changes the curve.") or ease["words"].startswith("Or ease the bend: this changes the curve.")
+    assert ease["command"].startswith("python -m bower.table reshape work/e a --anchors='") and re.match(r"(Ease|Or ease) a's bend: it moves at most (\d+) mm, a change to its curve\. ", ease["words"])
+    assert int(re.match(r"\D+(\d+) mm", ease["words"]).group(1)) >= ease["moved_mm"]  # the most it moves, said to the millimetre above
     eased = _applied(line, ease)
     assert making.laminate(eased, a_book())["says"] == "fine" and ease["then"]["says"] == "fine"
     for k in (0, -1):  # its ends kept
@@ -1879,6 +1881,173 @@ def test_a_reshape_is_tried_with_the_copies_of_its_line_carried_as_the_table_car
     assert got["P.1"].path is turned.path and got["P.2"] is next(m for m in s.lines if m.id == "P.2")
     for a, b in zip(got["Q.1"].path.anchors, want.anchors):
         assert all(math.dist(x, y) < 1e-12 for x, y in zip((a.co, a.handle_left, a.handle_right, a.depth_axis), (b.co, b.handle_left, b.handle_right, b.depth_axis)))
+
+
+def _clashes_of(s, line_id, cat):
+    return [x for x in pieces.machine_features(s, next(m for m in s.lines if m.id == line_id), details=cat)["faults"] if x.get("clash")]
+
+
+def test_every_place_a_cable_note_names_passes_the_check_when_put_back_as_printed():
+    cat = a_catalogue()  # eye-10: 11 mm, so 44 mm from an end, a notch or another hole (this tool's own four diameters)
+    for length in (2.0006, 2.0004, 1.9995):  # a timber whose end is not on a whole millimetre: the place said must be rounded inward, not to the nearest
+        a = _straight_for_shop("A", (0.0, 0.0, 0.0), (length, 0.0, 0.0))
+        s = Structure("ends", [a])
+        s.cables = [{"id": "C.1", "kind": "along", "line": "A", "from_m": 0.5, "to_m": length - 0.01, "side": "width+", "fixing": "eye-10"}]
+        notes = making.send_check(s, None, None, details=cat)[1]
+        (note,) = [n for n in notes if n["about"][0] == "C.1"]
+        printed = re.findall(r"A@\d\.\d{3} m to (\d\.\d{3}) m", note["moves"][0]["words"])
+        assert printed, note["moves"][0]["words"]
+        s.cables[0]["to_m"] = float(printed[0])  # the figure as a designer reads it, typed back
+        assert not _clashes_of(s, "A", cat), (length, printed)
+        assert f"--to={float(printed[0]):.4f}" in note["moves"][0]["command"]  # the command and the words give one figure
+    # a hole inside a notch: the places said each way, typed back, pass
+    a = _straight_for_shop("A", (0.0, 0.0, 0.0), (2.0, 0.0, 0.0))
+    b = _straight_for_shop("B", (1.0003, -1.0, 0.07), (1.0003, 1.0, 0.07))
+    s = Structure("notched", [a, b])
+    s.meetings = [{"id": "L.1", "what": "lap", "cut_share": 0.5, "joins": [{"line": "A", "at_m": 1.0003}, {"line": "B", "at_m": 1.0}]}]
+    s.cables = [{"id": "C.1", "kind": "along", "line": "A", "from_m": 0.2, "to_m": 1.01, "side": "width+", "fixing": "eye-10"}]
+    (note,) = [n for n in making.send_check(s, None, None, details=cat)[1] if n["about"][0] == "C.1"]
+    places = re.findall(r"A@(\d\.\d{3}) m toward its (start|end)", note["text"])
+    assert {w for _, w in places} == {"start", "end"}, note["text"]
+    for at, _ in places:
+        s.cables[0]["to_m"] = float(at)
+        assert not _clashes_of(s, "A", cat), (at, note["text"])
+    # a move said in millimetres is enough, never one short: the hole moved by it clears
+    for x in pieces.clashes("A", 2.0, [{"kind": "hole", "for": "C.1", "at_m": 0.0303, "diameter_mm": 11.0, "fixing": "eye-10"}], cat):
+        assert x["move_mm"] >= (0.044 - 0.0303) * 1000.0 and f"move it {x['move_mm']:.0f} mm in" in x["text"]
+
+
+def test_a_hole_in_a_notch_s_way_names_the_nearest_clear_place_each_way_and_offers_each():
+    cat = a_catalogue()
+    a = _straight_for_shop("A", (0.0, 0.0, 0.0), (2.0, 0.0, 0.0))
+    b = _straight_for_shop("B", (1.9, -1.0, 0.07), (1.9, 1.0, 0.07))
+    s = Structure("near-the-top", [a, b])  # a lap near the top of a post, as MT.7 on P2: no room past it before the end
+    s.meetings = [{"id": "L.1", "what": "lap", "cut_share": 0.5, "joins": [{"line": "A", "at_m": 1.9}, {"line": "B", "at_m": 1.0}]}]
+    s.cables = [{"id": "C.1", "kind": "along", "line": "A", "from_m": 0.1, "to_m": 1.92, "side": "width+", "fixing": "eye-10"}]
+    s.plants = [{"id": "p1", "taxon": "a climber", "bed": "bed1", "climbs": ["C.1"]}]
+    (note,) = [n for n in making.send_check(s, None, None, details=cat)[1] if n["about"][0] == "C.1"]
+    assert note["kind"] == "cable_in_way" and note["says"] == "no"
+    assert re.search(r"the nearest clear places: A@(\d\.\d{3}) m toward its start \(clear there on any face\); none toward its end before A's end$", note["text"]), note["text"]
+    (move,) = note["moves"]
+    to = float(re.search(r"A@(\d\.\d{3}) m toward its start", note["text"]).group(1))
+    assert move["command"].endswith(f"restring near-the-top C.1 --to={to:.4f}")
+    assert re.match(rf"Move C\.1's fixing at A@1\.920 m (\d+) mm toward A's start, to A@{to:.3f} m, clear of L\.1: C\.1 would run \d\.\d\d m, (\d\.\d\d) m shorter, so p1 climbs \2 m less of it\.", move["words"]), move["words"]
+    assert int(re.search(r"(\d+) mm toward", move["words"]).group(1)) == round((1.92 - to) * 1000.0)
+    # a cover wanted of the cable that the move would leave short: said by how much, and not offered
+    s.wants = [{"id": "covC", "what": "cover", "of": "C.1", "by": "y3", "least": 1.80, "most": None}]
+    (note,) = [n for n in making.send_check(s, None, None, details=cat)[1] if n["about"][0] == "C.1"]
+    assert "shorter than covC asks of it (cover of at least 1.80 m), so it is not offered" in note["moves"][0]["words"] and not note["moves"][0].get("command")
+    # a notch in the middle of the run: one offer each way, the nearer first
+    s.wants = []
+    s.meetings[0]["joins"][0]["at_m"] = 1.0
+    s.lines[1] = _straight_for_shop("B", (1.0, -1.0, 0.07), (1.0, 1.0, 0.07))
+    s.cables[0]["to_m"] = 1.01
+    (note,) = [n for n in making.send_check(s, None, None, details=cat)[1] if n["about"][0] == "C.1"]
+    assert [m["words"].split(" toward ")[1].split(",")[0] for m in note["moves"]] == ["A's end", "A's start"], [m["words"] for m in note["moves"]]
+    assert all(m.get("command") for m in note["moves"])
+
+
+def test_an_ease_offer_names_its_rib_and_how_far_it_moves_in_its_first_words():
+    line = _bent_once()
+    s = _alone(line)
+    note = _eased_note(s, "a")
+    for m in note["moves"]:
+        if m["do"] == "ease":
+            assert re.match(r"(Or e|E)ase a's bend", m["words"]), m["words"]
+    radii = [float(x) for m in note["moves"] if m["do"] == "ease" and not m.get("command") for x in re.findall(r"bend in its \w+ to (\d+\.\d\d) m or more", m["words"])]
+    for m, r in zip([m for m in note["moves"] if m["do"] == "ease" and not m.get("command")], radii):
+        assert r >= m["radius_m"] - 1e-9  # the radius said is enough: rounded up, not to the nearest
+
+
+def test_a_line_bent_tighter_on_one_side_of_an_anchor_eased_passes_the_check_it_was_eased_for():
+    base = _bent_once()
+    an = list(base.path.anchors)
+    a = an[2]
+    an[2] = Anchor(a.co, tuple(c + 0.5 * (h - c) for c, h in zip(a.co, a.handle_left)), a.handle_right, a.depth_axis)  # its left handle half as long: a sharper bend just before it
+    line = Member("a", "primary", 0.06, 0.14, BezierPath(tuple(an)), family="rib")
+    note = _eased_note(_alone(line), "a")
+    (ease,) = [m for m in note["moves"] if m["do"] == "ease" and m.get("command")]
+    eased = _applied(line, ease)
+    assert making.laminate(eased, a_book())["says"] == "fine"
+    assert making.laminate(eased, a_book(), making.bends(eased, 0.002))["says"] == "fine"  # and read every 2 mm: no tight place left between the stations or at an anchor
+
+
+def _crossing(fit=None, bow=0.6, tilt_deg=0.0):
+    """A straight A, 140 deep, and B lapped across it, bowed in A's plane by `bow` m at its middle (straight where 0) and its section leaning `tilt_deg` across A's run."""
+    a = replace(_straight_for_shop("A", (0.0, 0.0, 0.0), (2.0, 0.0, 0.0)), width=0.24)  # wide, so a curve across it leaves a straight slot loose
+    ax = (math.sin(math.radians(tilt_deg)), 0.0, math.cos(math.radians(tilt_deg)))
+    p0, p1 = (1.0, -1.0, 0.07), (1.0, 1.0, 0.07)
+    mid = (1.0 + bow, 0.0, 0.07)
+    b = Member("B", "primary", 0.06, 0.14, BezierPath((Anchor(p0, p0, mid, ax), Anchor(p1, mid, p1, ax))), family="rib")
+    s = Structure("crossing", [a, b])
+    s.meetings = [{"id": "L.1", "what": "lap", "cut_share": 0.5, "joins": [{"line": "A", "at_m": 1.0 + 0.75 * bow}, {"line": "B", "at_m": b.path.length / 2.0}]} | ({"fit": fit} if fit else {})]
+    return s
+
+
+def test_a_lap_cut_to_the_curve_is_not_loose_waits_on_the_maker_and_is_offered_where_a_straight_slot_is_loose():
+    cat = a_catalogue()
+    slot = _crossing()
+    notes = making.send_check(slot, None, None, details=cat)[1]
+    (loose,) = [n for n in notes if n["kind"] == "loose"]
+    (offer,) = [m for m in loose["moves"] if m["do"] == "join"]
+    assert offer["words"].startswith("Cut the notch to the curve: its walls follow B's faces as it drops in square to the floor, not straight sides."), offer["words"]  # the crossing timber named
+    if making.join_takes_fit():
+        assert offer["command"] == "python -m bower.table join crossing L.1 A@1.4500 B@" + offer["command"].split(" B@")[1].split()[0] + " --what=lap --fit=curve"
+    curve = _crossing("curve")
+    notes = making.send_check(curve, None, None, details=cat)[1]
+    assert not [n for n in notes if n["kind"] == "loose"]
+    fits = [n for n in notes if n["kind"] == "curve_fit"]
+    assert len(fits) == 2 and all(n["says"] == "unknown" and n["waits_on"] == "maker" for n in fits)  # one notch in each timber
+    assert all("five-axis work" in n["text"] and "it leaves no play beside it" in n["text"] for n in fits), [n["text"] for n in fits]
+    pa = next(p for p in pieces.of(curve, details=cat) if p["id"] == "A")
+    (notch,) = [f for f in pa["making"]["features"]["features"] if f["kind"] == "notch"]
+    assert notch["fit"] == "curve" and notch["walls"]["plus"] and notch["walls"]["minus"] and notch["tolerance_mm"] < 0.01 and notch["play_mm"] < 0.05
+    assert abs(float(np.linalg.norm(notch["way_in"])) - 1.0) < 1e-6 and notch["not_stated"]
+    plain = next(p for p in pieces.of(slot, details=cat) if p["id"] == "A")
+    assert "walls" not in next(f for f in plain["making"]["features"]["features"] if f["kind"] == "notch")  # unstated: the straight slot, as before
+
+
+def test_a_notch_cut_to_a_leaning_timber_is_its_shadow_along_the_way_in_and_says_the_play_it_leaves():
+    from bower.structure import as_filed
+
+    s = _crossing("curve", bow=0.0, tilt_deg=10.0)
+    notch = pieces.lap_notch(s, s.meetings[0], "A")
+    walls, n = notch["walls"], np.asarray(notch["normal"])
+    b = as_filed(s.lines[1])
+    thin = replace(b, width=b.width - 0.0004, depth=b.depth - 0.0004)  # B less 0.2 mm all round: what a wall sample on its shadow must stay clear of
+    mid = b.path.length / 2.0
+    floor0 = np.asarray(notch["centre"])
+    for side in ("plus", "minus"):
+        for p in walls[side]:
+            for t in np.linspace(0.0, 0.3, 61):  # B on its way in, t above its place along the normal: its wood is above the floor (below it, B's own notch is cut away)
+                q = np.asarray(p) - t * n
+                assert float(np.dot(q - floor0, n)) < 0.0002 or not pieces._inside_line(thin, q, mid), (side, p, t)
+    # the play said, measured another way: B's width across the floor at each height in the notch, by stepping across its section
+    st = b.path.station_at(mid)
+    across = np.cross(n, np.asarray(st.tangent))
+    across /= np.linalg.norm(across)
+    floor, depth = np.asarray(notch["centre"]), notch["depth_m"]
+    spans = []
+    for h in np.linspace(0.0, depth, 15):
+        xs = [c for c in np.linspace(-0.08, 0.08, 1601) if pieces._inside_line(b, floor + (np.asarray(st.point) - floor) - float(np.dot(np.asarray(st.point) - floor, n)) * n + h * n + c * across, mid)]
+        spans.append((min(xs), max(xs)))
+    measured = (max(hi for _, hi in spans) - min(lo for lo, _ in spans)) - min(hi - lo for lo, hi in spans)
+    assert abs(walls["play_m"] - measured) < 0.0005, (walls["play_m"], measured)
+    plain = _crossing(None, bow=0.0, tilt_deg=10.0)  # the straight slot it can drop into holds the same shadow: its play is the same, not the 0 its faces at rest give
+    assert abs(pieces.lap_notch(plain, plain.meetings[0], "A")["play_m"] - measured) < 0.0005
+    assert abs(walls["lean_deg"] - 10.0) < 0.1
+    fits = [n_ for n_ in making.send_check(s, None, None, details=a_catalogue())[1] if n_["kind"] == "curve_fit" and "A" in n_["about"]]
+    assert fits and f"at most {walls['play_m'] * 1000.0:.1f} mm of play remains beside it" in fits[0]["text"] and "B leans up to 10 degrees" in fits[0]["text"]
+
+
+def test_the_tightest_bend_is_found_at_an_anchor_wherever_the_stations_fall():
+    # a curve whose two pieces meet at an anchor with unequal handles bends tighter on one side of it: found there whatever the step
+    a0 = Anchor((0.0, 0.0, 0.0), (-0.3, 0.0, 0.0), (0.3, 0.0, 0.0), (0.0, 0.0, 1.0))
+    a1 = Anchor((1.0, 0.0, 0.3), (0.9, 0.0, 0.27), (1.5, 0.0, 0.45), (0.0, 0.0, 1.0))
+    a2 = Anchor((2.0, 0.0, 0.0), (1.7, 0.0, 0.0), (2.3, 0.0, 0.0), (0.0, 0.0, 1.0))
+    line = Member("k", "primary", 0.06, 0.14, BezierPath((a0, a1, a2)), family="rib")
+    tight = [max(abs(x["kd"]) for x in making.bends(line, step)) for step in (0.1, 0.07, 0.13, 0.002)]
+    assert max(tight) - min(tight) < 0.02 * max(tight), tight
 
 
 def main() -> None:

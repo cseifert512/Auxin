@@ -89,17 +89,33 @@ def bends(member: Member, step: float = STEP_M) -> list[dict]:
     drawing it again. `turn` is in radians a metre.
     """
     path, out, before = member.path, [], None
-    for st in path.stations(step):
-        seg, t = path._locate(st.s)
+
+    def bent(seg, t):
         t = min(max(t, 1e-6), 1.0 - 1e-6)
         velocity = path.velocity(seg, t)
         speed = norm(velocity)
-        bend = mul(reject(path.acceleration(seg, t), mul(velocity, 1.0 / speed)), 1.0 / (speed * speed)) if speed > 1e-9 else (0.0, 0.0, 0.0)
+        return mul(reject(path.acceleration(seg, t), mul(velocity, 1.0 / speed)), 1.0 / (speed * speed)) if speed > 1e-9 else (0.0, 0.0, 0.0)
+
+    looked = [(st, [path._locate(st.s)]) for st in path.stations(step)]
+    # every anchor between two pieces of curve is looked at too, from both sides: a curve can bend tighter on one side of an anchor than the other, and only
+    # there; looked at every `step` alone, the tightest bend is found or missed by where the stations happen to fall (a timber run on, its stations moved, then bent tighter)
+    n = path.TABLE_STEPS
+    for seg in range(1, path.segment_count):
+        s_ = path._lengths[seg * n]
+        if all(abs(st.s - s_) > 1e-6 for st, _ in looked):
+            looked.append((path._station(s_, seg, 0.0), [(seg - 1, 1.0), (seg, 0.0)]))
+        else:
+            st = min(looked, key=lambda x: abs(x[0].s - s_))
+            st[1][:] = [(seg - 1, 1.0), (seg, 0.0)]
+    looked.sort(key=lambda x: x[0].s)
+    for st, sides in looked:
+        bends_ = [bent(seg, t) for seg, t in sides]
+        kd = max((dot(b, st.depth_axis) for b in bends_), key=abs)
+        kw = max((dot(b, st.width_axis) for b in bends_), key=abs)
         turn = 0.0
         if before is not None and st.s > before.s:
             carried = unit(reject(before.depth_axis, st.tangent))
             turn = math.atan2(dot(cross(carried, st.depth_axis), st.tangent), dot(carried, st.depth_axis)) / (st.s - before.s)
-        kd, kw = dot(bend, st.depth_axis), dot(bend, st.width_axis)
         out.append({"s": st.s, "deep": abs(kd), "wide": abs(kw), "turn": turn, "kd": kd, "kw": kw})
         before = st
     if len(out) > 1:
@@ -406,6 +422,28 @@ def _reshape_takes(arg: str) -> bool:
     except (OSError, SyntaxError):
         return False
     return arg in _RESHAPE_ARGS["args"]
+
+
+_JOIN_ARGS: dict = {}  # the same of the table's join
+
+
+def join_takes_fit() -> bool:
+    """Whether the table's join takes --fit yet (its `join` has a `fit` argument): read from table.py's text, not imported. Until it does, a fit is offered in words only."""
+    import ast
+    from pathlib import Path
+
+    path = Path(__file__).with_name("table.py")
+    try:
+        st = path.stat()
+        key = (st.st_size, st.st_mtime_ns)
+        if _JOIN_ARGS.get("key") != key:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            args = {a.arg for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "join" for a in n.args.args + n.args.kwonlyargs}
+            _JOIN_ARGS.clear()
+            _JOIN_ARGS.update(key=key, args=args)
+    except (OSError, SyntaxError):
+        return False
+    return "fit" in _JOIN_ARGS["args"]
 
 
 def reshape_takes_section() -> bool:
@@ -878,12 +916,17 @@ def _ease_offer(line: Member, found: dict, book: Book, folder, s: Structure | No
     loose = ("" if not worse else " A straight slot would then fit worse: " + "; ".join(f"{mid} in {piece}, {after:.1f} mm of play where it was {before:.1f} mm" for mid, piece, before, after in worse)
              + f" (more than {_play_poor_mm():g} mm, this tool's own figure for a poor fit).")
     kept = f", and {names([x for _, x in shift])} kept where {'it is' if len(shift) == 1 else 'they are'} (within {EASE_HOLD_MM:.0f} mm)" if shift else ""
-    words = (f"Ease the bend: this changes the curve. Its anchors moved so it bends nowhere tighter than {to}, its ends kept{kept}; {line_words}. "
+    words = (f"Ease {line.id}'s bend: it moves at most {math.ceil(moved * 1000.0 - 1e-6):.0f} mm, a change to its curve. Its anchors moved so it bends nowhere tighter than {to}, its ends kept{kept}; {line_words}. "
              f"Then it takes {_takes(then)}, {w['glue_lines']} glue lines.{loose} The look is the designer's to judge: try it and look.")
     move = {"do": "ease", "line": line.id, "way": ways[0] if len(ways) == 1 else "both", "radius_m": round(radius, 3), "radii_m": {w: round(radii[w], 3) for w in ways}, "anchors": anchors, "moved_mm": round(moved * 1000.0, 1), "far": far,
             "held": [x for _, x in shift], "then": {"says": then["says"], **{k: v for k, v in w.items() if k != "rank"}}, "words": words,
             "command": f"python -m bower.table reshape {folder} {line.id} --anchors='{json.dumps(anchors, separators=(',', ':'))}'"}
     return move, ""
+
+
+def _cm_up(m: float) -> float:
+    """A radius in metres rounded up to the centimetre it is said in: a bend eased to the figure said is eased enough, never just short of it."""
+    return math.ceil(m * 100.0 - 1e-6) / 100.0
 
 
 def _spans(stretches: list, length: float) -> str:
@@ -919,9 +962,9 @@ def _in_words(line: Member, found: dict, book: Book, along: list | None = None, 
         else:
             least = book.value("bend.least_ratio") * book.value("lamella.thinnest_mm") / 1000.0 + size / 2000.0
             said.append(f"{opening} No rule in the book allows that with any {word}: with the thinnest, {book.value('lamella.thinnest_mm'):.0f} mm, the tightest is {least:.2f} m.")
-            ease.append(({"do": "ease", "line": line.id, "way": way, "stretches_m": [[round(a, 2), round(b, 2)] for a, b in w["stretches"]], "radius_m": round(least, 3)}, f"ease the bend in its {side} to {least:.2f} m or more, straightening the curve, and it can be laminated at all."))
+            ease.append(({"do": "ease", "line": line.id, "way": way, "stretches_m": [[round(a, 2), round(b, 2)] for a, b in w["stretches"]], "radius_m": round(least, 3)}, f"ease {line.id}'s bend in its {side} to {_cm_up(least):.2f} m or more, straightening the curve, and it can be laminated at all."))
         spans = _spans(w["stretches"], line.path.length)
-        ease.append(({"do": "ease", "line": line.id, "way": way, "stretches_m": [[round(a, 2), round(b, 2)] for a, b in w["stretches"]], "radius_m": round(w["fine_from_radius_m"], 3)}, f"ease the bend in its {side} to {w['fine_from_radius_m']:.2f} m or more ({spans}), straightening the curve, and the line's own {own:.0f} mm {word} do."))
+        ease.append(({"do": "ease", "line": line.id, "way": way, "stretches_m": [[round(a, 2), round(b, 2)] for a, b in w["stretches"]], "radius_m": round(w["fine_from_radius_m"], 3)}, f"ease {line.id}'s bend in its {side} to {_cm_up(w['fine_from_radius_m']):.2f} m or more ({spans}), straightening the curve, and the line's own {own:.0f} mm {word} do."))
     w = weigh(found)
     glue = "its glue lines cannot be counted, since no rule in the book allows its bend" if w["glue_lines"] is None else f"it takes {w['glue_lines']} glue lines, where a straight rib of its section would take {w['glue_lines_straight']}"
     thin = "" if w["thinnest_mm"] is None else f"; its thinnest {w['thinnest']} is {w['thinnest_mm']:.0f} mm"
@@ -1554,6 +1597,9 @@ def _cable_note(s: Structure, cable: dict, ends: dict, feats_of: dict, filed_len
     def far(moves):
         return max((abs(to - at) for (lid, at), to in moves.items()), default=0.0) if all(v is not None for v in moves.values()) else math.inf
 
+    if len(ends) == 1 and any(x.get("short") != P.SHORT["end"] for x in xs):
+        _either_way(s, cable, ends, xs, short, feats_of, filed_len, details, add, restrung, run_of)
+        return
     best_face, best = None, tried(None)
     if far(best) > RESTRING_FAR_M and cable.get("kind") == "along":
         for face in SIDES:
@@ -1606,6 +1652,116 @@ def _cable_note(s: Structure, cable: dict, ends: dict, feats_of: dict, filed_len
         figures["moved_m"] = {f"{lid}@{at:.4f}": to for (lid, at), to in best.items()}
         if best_face:
             figures["side"] = best_face
+    add([cid] + sorted({x["with"] for x in xs if x.get("with")}), "no", text, figures, moves, waits_on="designer", short=short, kind="cable_in_way")
+
+
+def _either_way(s: Structure, cable: dict, ends: dict, xs: list, short, feats_of: dict, filed_len: dict, details, add, restrung, run_of) -> None:
+    """One cable whose one fixing is in a notch's or another hole's way: the nearest clear place each way along its timber (to the millimetre, each tried as said),
+    the faces clear there, and a restring to each, nearest first, with how far the fixing moves and how much shorter the cable, and the plant on it, gets."""
+    import copy
+
+    from . import pieces as P
+    from .structure import SIDES, as_filed
+
+    cid = cable["id"]
+    (lid, at), = ends
+    length = filed_len[lid]
+    line = next(m for m in s.lines if m.id == lid)
+    drawn = cable.get("side")
+    faces = ([drawn] + [f for f in SIDES if f != drawn]) if cable.get("kind") == "along" else [drawn]
+    kept = {}
+
+    def feats_on(face):
+        if face not in kept:
+            if face == drawn:
+                kept[face] = feats_of.get(lid, [])
+            else:
+                s2 = copy.copy(s)
+                s2.cables = [dict(c, side=face) if isinstance(c, dict) and c.get("id") == cid else c for c in s.cables]
+                kept[face] = P.machine_features(s2, line, details=details)["features"]
+        return kept[face]
+
+    def hole_on(face):
+        return next((f for f in feats_on(face) if f["kind"] == "hole" and f.get("for") == cid and abs(f["at_m"] - at) < 1e-3), None)
+
+    def clear_on(face, lo_, hi_):
+        hole = hole_on(face)
+        return None if hole is None else P.clear_place(lid, length, feats_on(face), details, hole, lo_, hi_)
+
+    lo, hi = run_of(cable, lid, at, length)
+    found = {}  # each way: (place, face, faces clear there)
+    for way, (a, b) in (("start", (lo, at)), ("end", (at, hi))):
+        best = None
+        for face in faces:  # the drawn face first: another face only where it is clear nearer
+            if best is not None:
+                a, b = (max(a, best[0] + 0.001), b) if way == "start" else (a, min(b, best[0] - 0.001))
+            if b < a - 1e-9:
+                break
+            x = clear_on(face, a, b)
+            if x is not None and (best is None or abs(x - at) < abs(best[0] - at) - 1e-9):
+                best = (x, face)
+        if best is not None:
+            found[way] = (best[0], best[1], [f for f in faces if clear_on(f, best[0], best[0]) == best[0]])
+    lines = {m.id: as_filed(m) for m in s.lines}
+    was = _cable_length(s, cable, lines)
+    climbers = [p.get("id") for p in s.plants if isinstance(p, dict) and cid in (p.get("climbs") or [])]
+    troubles = ", ".join(dict.fromkeys(x.get("short") or "in the way" for x in xs))
+
+    def side_words(face, clear):
+        if cable.get("kind") != "along" or not clear:
+            return ""
+        if len(clear) == len(faces):
+            return " (clear there on any face)"
+        return f" (clear there on its {' and '.join(c for c in clear if c)} face{'s' if len(clear) > 1 else ''})"
+
+    places = []
+    for way in ("start", "end"):
+        if way in found:
+            x, face, clear = found[way]
+            places.append(f"{lid}@{x:.3f} m toward its {way}{side_words(face, clear)}")
+        else:
+            places.append(f"none toward its {way}" + (f" before {lid}'s {way}" if (lo if way == 'start' else hi) in (0.0, length) else f" within {cid}'s run"))
+    text = f"{cid}: its fixing at {lid}@{at:.3f} m: {troubles}; the nearest clear places: " + "; ".join(places)
+    figures = {"faults": [x["text"] for x in xs], "move_mm": max(x["move_mm"] for x in xs), "has_end": any(x.get("short") == P.SHORT["end"] for x in xs), "ends_only": False,
+               "clear_m": {way: v[0] for way, v in found.items()}}
+    moves = []
+    if not found:
+        moves.append({"do": "move", "words": f"No place along {lid} within {cid}'s run clears its hole of every other feature and the ends ({lid}@{at:.3f} m), on any face: "
+                      "move what is in its way instead, or the cable to another piece."})
+    for way, (x, face, clear) in sorted(found.items(), key=lambda kv: abs(kv[1][0] - at)):
+        moved = abs(x - at)
+        on = drawn if drawn in clear else face
+        command = restrung(cable, {(lid, at): x})
+        if command and on != drawn:
+            command += f" --side={on}"
+        held_by = list(dict.fromkeys(x_["with"] for x_ in xs if x_.get("with")))
+        past = [f"{f.get('for')}'s {f['kind']}" for f in sorted(feats_of.get(lid, []), key=lambda f: f.get("at_m", 0.0))
+                if f.get("for") != cid and f.get("for") not in held_by and min(at, x) < f.get("at_m", -1.0) < max(at, x)]
+        words = (f"Move {cid}'s fixing at {lid}@{at:.3f} m {moved * 1000.0:.0f} mm toward {lid}'s {way}, to {lid}@{x:.3f} m"
+                 + (f", clear of {_runs(held_by)}" if held_by else "") + (f" and past {', '.join(dict.fromkeys(past))}" if past else "")
+                 + (f", with it on its {on} face" if on != drawn else ""))
+        now = _cable_length(s, cable, lines, {(lid, at): x})
+        if was is not None and now is not None:
+            change = now - was
+            words += f": {cid} would run {now:.2f} m, " + (f"{abs(change):.2f} m {'shorter' if change < 0 else 'longer'}" if abs(change) >= 0.005 else "the same length")
+            if change <= -0.005 and climbers:
+                words += f", so {_runs(climbers)} {'climbs' if len(climbers) == 1 else 'climb'} {abs(change):.2f} m less of it"
+        short_of = [w for w in s.wants if isinstance(w, dict) and w.get("what") == "cover" and w.get("of") == cid and w.get("as") is None
+                    and isinstance(w.get("least"), (int, float)) and now is not None and now < float(w["least"]) - 1e-6]
+        if short_of:  # a cable cut shorter than the cover a want asks of it: the cure would make a no of the want, so it is not offered
+            w = short_of[0]
+            words += (f". That is {float(w['least']) - now:.2f} m shorter than {w['id']} asks of it (cover of at least {float(w['least']):.2f} m), so it is not offered: "
+                      f"move what is in its way instead, or restate {w['id']}")
+            command = None
+        if moved > RESTRING_FAR_M:
+            words += f". That moves it more than {RESTRING_FAR_M * 1000.0:.0f} mm (this tool's own figure): a change to the design for a hole"
+        moves.append({"do": "restring", "words": words + "."} | ({"command": command} if command else {}))
+    if found:
+        x, face, clear = min(found.values(), key=lambda v: abs(v[0] - at))
+        figures["far_mm"] = round(abs(x - at) * 1000.0)
+        figures["moved_m"] = {f"{lid}@{at:.4f}": x}
+        if drawn not in clear:
+            figures["side"] = face
     add([cid] + sorted({x["with"] for x in xs if x.get("with")}), "no", text, figures, moves, waits_on="designer", short=short, kind="cable_in_way")
 
 
@@ -1766,7 +1922,7 @@ def _send(s: Structure, folder, details) -> tuple[list, list]:
                 told.add(cid)
                 _cable_note(s, cables[cid], by_cable[cid], feats_of, filed_len, details, add, restrung, run_of)
             continue
-        about = [a for a in (x.get("for"), x.get("with")) if a] + ([x["piece"]] if kind_of(x) == "loose" and x.get("piece") else [])  # a slot left loose is in one of the lap's two pieces
+        about = [a for a in (x.get("for"), x.get("with")) if a] + ([x["piece"]] if kind_of(x) in ("loose", "curve_fit") and x.get("piece") else [])  # a slot left loose is in one of the lap's two pieces
         moves, extra = [], {}
         if x.get("route") and x["route"] in routes:
             r = routes[x["route"]]
@@ -1801,7 +1957,14 @@ def _send(s: Structure, folder, details) -> tuple[list, list]:
                 other = [e["line"] for e in m["joins"] if e not in end]
                 moves.append({"do": "draw", "words": f"Give the two a longer overlap: {w['face_mm']:.0f} mm where they face each other, seen along the bolt"
                               + (f". The meetings check offers the move: run {end[0]['line']}'s end on past {other[0]} and lap it, flush on one layer." if end and other else ".")})
-        add(about, x["says"], x["text"], {k: x[k] for k in ("move_mm", "would") if k in x}, moves, waits_on="designer", short=x.get("short"), kind=kind_of(x), **extra)
+        if kind_of(x) == "loose" and x["for"] in meetings:
+            m = meetings[x["for"]]
+            lean = f" (at most {x['curve_play_mm']:.1f} mm of play would remain where {x.get('other')} leans across the notch)" if x.get("curve_play_mm", 0.0) >= 0.05 else ""
+            moves.append({"do": "join", "words": f"Cut the notch to the curve: its walls follow {x.get('other')}'s faces as it drops in square to the floor, not straight sides{lean}. "
+                          "That is five-axis work, which the fabricator must confirm they can cut."
+                          + ("" if join_takes_fit() else " The table's join does not take --fit yet, so this is said, not offered as a move."),
+                          **({"command": joined(m, fit=P.FIT_CURVE)} if join_takes_fit() else {})})
+        add(about, x["says"], x["text"], {k: x[k] for k in ("move_mm", "would") if k in x}, moves, waits_on=x.get("waits_on", "designer"), short=x.get("short"), kind=kind_of(x), **extra)
     _ends_together(s, notes, cables, details, restrung)
     # what is not stated, of each meeting, cable and foot
     filed = {m.id: as_filed(m) for m in s.lines}

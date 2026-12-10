@@ -9,9 +9,11 @@
     python -m bower.sketch <folder> --piece=<id> --out=<file.png>   one piece alone, drawn from bower.pieces' own figures: its notches, holes, foot and lamellae
     python -m bower.sketch <folder> --assembly [--steps=3-6] --out=<file.png>   the order of putting up from bower.assembly, a panel a step, props and falls drawn
     python -m bower.sketch <folder> --needs --sheet --out=<file.png>   where the design stands on one sheet: the painted picture with its marks, the plan, the years, the moves offered
-    python -m bower.sketch <folder> --try=<n>[,<n>...] | --try='<command>' [--try=...] --out=<file or stem> [--sheet] [--years] [--wait=<s>|all] [the same choices]
-        the structure as those moves would leave it, made on a scratch copy and thrown away (the folder is not touched): how it is
-        now as the faint ghost, what the moves change drawn full and the rest quiet (with --plain only the ghost tells them apart),
+    python -m bower.sketch <folder> --try=<n>[,<n>...] | --try='<move>[, <move>...]' [--try=...] --out=<file or stem> [--sheet] [--years] [--wait=<s>|all] [the same choices]
+        what `try` takes: offer numbers, or moves short ('restring S11 --through=B1,P2') or whole, several by commas.
+        The structure as those moves would leave it, made on a scratch copy and thrown away (the folder is not touched): how it is
+        now as the faint ghost, what the moves make or change drawn full and outlined violet, what they take away a faint red ghost,
+        the rest quiet (with --plain only the ghost tells them apart); outlined red only a no the moves bring, a no there before painted as ever,
         the moves in their own words in the caption and the three weighed figures that moved most under it; --sheet, now and after
         side by side from one camera; --years (with --sheet), the tried design through its years
 
@@ -120,6 +122,8 @@ PLACE_PX = 2
 GREEN_SLOW = (0.12, 0.56, 0.18)  # a plant's route as far as it covers when slow
 GREEN_FAST = (0.60, 0.84, 0.55)  # and on to as far as it covers when fast
 COVER_CHECK = "plants.cover"
+TRIED = (0.62, 0.22, 0.86)  # what a tried move makes or changes: the live page's violet (view3d.mjs GHOST)
+GONE = (0.85, 0.35, 0.3)  # what a tried move takes away: the live page's faint red (view3d.mjs GONE)
 NO_RIM_PX = 7  # the red outline round a thing whose word is no, at twice the size: 3 pixels in the picture
 GRID = (0.80, 0.81, 0.78)
 BLOCK = (0.93, 0.925, 0.91)  # a neighbour (a wall, a building): plain and pale, never painted
@@ -170,6 +174,7 @@ class _Scene:
         self.blocks = []  # (id, its eight corners): neighbours, not ours
         self.routes = []  # (a, b, colour): a plant's route, laid over everything
         self.alarm = set()  # things whose word is no: outlined in red
+        self.tried = set()  # things a tried move makes or changes: outlined in the page's violet
         self.sources = {}  # stem id -> (mm drawn, where that comes from), as Blender's panel says it
         self.grade = None  # costs graded by a check's figure (`grade`), where they are
 
@@ -203,6 +208,7 @@ class _Scene:
         self.ghost = [g | ~np.isin(o, list(keep)) for g, o in zip(self.ghost, self.owners)]
         self.segments = [(a, b, c, o, *rest) if o in keep else (a, b, tuple(1 - (1 - x) * GHOST_ALPHA for x in c), o, *rest) for a, b, c, o, *rest in self.segments]
         self.alarm &= keep
+        self.tried &= keep
         self.over = [x for x in self.over if x[3] in keep]
 
     def merge(self, other: "_Scene"):
@@ -1111,6 +1117,9 @@ def draw(scene: _Scene, cam: Camera, s: Structure, ground: bool = True, plan: bo
         for i, (_, _, colour) in enumerate(scene.routes):
             if np.all(rz[i] > 0.05):
                 pen.line([tuple(rxy[i][0]), tuple(rxy[i][1])], fill=_rgb(colour), width=7)
+    if scene.tried and len(quads):  # what a try makes or changes, in the page's violet; a no it brings is outlined red over it
+        img = _outlined(img, big, scene, keep, scene.tried, TRIED)
+        pen = ImageDraw.Draw(img)
     if scene.alarm and len(quads):
         img = _outlined(img, big, scene, keep)
         pen = ImageDraw.Draw(img)
@@ -1253,17 +1262,18 @@ class _DepthCanvas:
         return Image.fromarray(self.rgb, "RGB")
 
 
-def _outlined(img, big: Camera, scene: _Scene, keep) -> "Image.Image":
-    """A red outline round each thing whose word is no, outside its own shape, so that it is seen at any size: its drawn faces and lines, grown by NO_RIM_PX, less themselves."""
+def _outlined(img, big: Camera, scene: _Scene, keep, things: set | None = None, colour=None) -> "Image.Image":
+    """A red outline round each thing whose word is no (or round `things`, in `colour`), outside its own shape, so that it is seen at any size: its drawn faces and lines, grown by NO_RIM_PX, less themselves."""
     from PIL import ImageChops, ImageFilter
+    things = scene.alarm if things is None else things
     quads, _, _, _, _, owners = scene.arrays()
     mask = Image.new("L", img.size, 0)
     mp = ImageDraw.Draw(mask)
     xy, z = big.project(quads)
-    for i in np.nonzero(keep & np.isin(owners, list(scene.alarm)))[0]:
+    for i in np.nonzero(keep & np.isin(owners, list(things)))[0]:
         mp.polygon([tuple(p) for p in xy[i]], fill=255)
     for seg in scene.segments:
-        if seg[3] in scene.alarm:
+        if seg[3] in things:
             sxy, sz = big.project(np.asarray([seg[0], seg[1]], dtype=float))
             if np.all(sz > 0.05):
                 mp.line([tuple(sxy[0]), tuple(sxy[1])], fill=255, width=(seg[4] if len(seg) > 4 else 3) + 2)
@@ -1271,7 +1281,7 @@ def _outlined(img, big: Camera, scene: _Scene, keep) -> "Image.Image":
     for _ in range(NO_RIM_PX):  # grown a pixel at a time: the same as one wide filter, and far quicker
         grown = grown.filter(ImageFilter.MaxFilter(3))
     ring = ImageChops.subtract(grown, mask)
-    red = Image.new("RGB", img.size, _rgb(tuple(c * 0.85 for c in SAID["no"])))
+    red = Image.new("RGB", img.size, _rgb(tuple(c * 0.85 for c in SAID["no"])) if colour is None else _rgb(colour))
     return Image.composite(red, img, ring)
 
 
@@ -1832,8 +1842,10 @@ def sketch(folder, size=(1400, 900), view: str | None = None, bearing: tuple | N
            phase: str | None = None, check: str | None = None, marks: bool = False, note: int | None = None,
            s: Structure | None = None, found: dict | None = None, nth: int = 0, stems: str | None = None, plain: bool = False, plan: bool = False,
            keep: dict | None = None, cover: dict | None = None, ghost: Structure | None = None, moved: set | None = None, also: str = "", costs: bool = False,
-           unknown: bool = False, offered: bool = True):
+           unknown: bool = False, offered: bool = True, alarm: set | None = None, tried: set | None = None):
     """One picture of a folder, as the command draws it: (the image, its camera, what was said of the camera). `nth` picks the next least hidden bearing for --about.
+
+    `alarm`, where given, is what is outlined red in place of everything a no names (a try's picture: only what its noes newly name); `tried` is outlined in the page's violet.
 
     `keep`, where given, holds the camera, the figure and the ghosting chosen: given back filled where empty, and used as they are where filled, so that several
     pictures (one for each year) are framed alike. `cover` is the plants' voice's answer to draw from, where not the one beside the folder.
@@ -1863,11 +1875,16 @@ def sketch(folder, size=(1400, 900), view: str | None = None, bearing: tuple | N
     if stems not in STEMS:
         raise SketchError(f"--stems is one of {', '.join(STEMS)}, not {stems!r}")
     scene = build(s, found, year, check, stems, plain=plain, cover=_cover(folder) if cover is None else cover, costs=costs, unknown=unknown)
+    if alarm is not None and not plain:
+        scene.alarm = set(alarm) - {bid for bid, _ in scene.blocks}
+    if tried:
+        scene.tried = set(tried) & set(scene.points)
     if moved is not None and not plain:
         _quiet(scene, moved)
     if ghost is not None:
         then_year = year if year in structure.phase_years(ghost) else None
-        _ghost_of(scene, build(ghost, None, then_year, None, stems, plain=True, cover={}), moved if moved is not None else None)
+        then = build(ghost, None, then_year, None, stems, plain=True, cover={})
+        _ghost_of(scene, then, moved if moved is not None else None, gone=(set(then.points) - set(scene.points)) if tried is not None else None)
     shown_paint = _paint(found, year, check, costs, unknown)
     painted = _painted(shown_paint) and not plain
     needs_none = painted and not any(set(str(e.get("says", ""))) & set("nu" + ("c" if costs else "")) for e in shown_paint.values() if isinstance(e, dict))
@@ -1992,19 +2009,23 @@ def _quiet(scene: _Scene, moved: set) -> None:
     scene.over = [x if x[3] in moved else (x[0], x[1], _wash(x[2]), x[3]) for x in scene.over]
 
 
-def _ghost_of(scene: _Scene, then: _Scene, moved: set | None) -> None:
-    """How it was, laid in as a faint ghost: only what the moves changed (everything, where `moved` is None), its cables washed."""
+def _ghost_of(scene: _Scene, then: _Scene, moved: set | None, gone: set | None = None) -> None:
+    """How it was, laid in as a faint ghost: only what the moves changed (everything, where `moved` is None), its cables washed. What is in `gone` (taken away) is ghosted in the page's faint red."""
+    gone = gone or set()
     for k, owners in enumerate(then.owners):
         mine = np.ones(len(owners), bool) if moved is None else np.isin(owners, list(moved))
         if not mine.any():
             continue
         scene.quads.append(then.quads[k][mine])
-        scene.colours.append(np.asarray(then.colours[k], dtype=float)[mine])
+        colours = np.array(then.colours[k], dtype=float)[mine]
+        if gone:
+            colours[np.isin(owners[mine], list(gone))] = GONE
+        scene.colours.append(colours)
         scene.out.append(then.out[k][mine])
         scene.edged.append(np.zeros(int(mine.sum()), int))
         scene.ghost.append(np.ones(int(mine.sum()), bool))
         scene.owners.append(np.full(int(mine.sum()), "", dtype=object))  # never outlined, never found as the thing itself
-    scene.segments += [(a, b, _wash(c, 0.25), "", *rest) for a, b, c, o, *rest in then.segments if moved is None or o in moved]
+    scene.segments += [(a, b, _wash(GONE if o in gone else c, 0.25 if o not in gone else 0.6), "", *rest) for a, b, c, o, *rest in then.segments if moved is None or o in moved]
     for thing, pts in then.points.items():
         if moved is None or thing in moved:
             scene.place(f"{thing} (before)", pts)  # framed in, so a thing moved out of the picture is still seen
@@ -2063,6 +2084,23 @@ def tried(folder, what: list, wait_s: float | None = 2.0):
     Through the table's `trying` where it has one; else the folder's two files copied as `table.try_moves` copies them. Nothing in the folder changes."""
     from . import table as T
 
+    if hasattr(T, "trying") and hasattr(T, "_commands_for"):  # as `try` takes them: offer numbers, short moves and whole ones, an offer of several moves tried whole
+        try:
+            T._commands_for(folder, list(what))  # each refused, in words, before anything is made
+        except (T.TableError, StructureError) as error:
+            raise SketchError(str(error)) from None
+        told = {}
+        try:
+            with T.trying(folder, list(what), told) as scratch:
+                scratch = Path(scratch)
+                did = T.journal(scratch)
+                found = N.read(scratch)
+                if found is None or not N.fresh(scratch, found):
+                    found = T.look(scratch, wait_s=wait_s, numbered=False)
+                yield scratch, did, list(told.get("refused") or []), found
+        except (T.TableError, StructureError) as error:
+            raise SketchError(str(error)) from None
+        return
     commands = _commands(folder, what)
     try:
         words = [T._command_args(folder, c) for c in commands]  # each refused, in words, before anything is made
@@ -2099,14 +2137,15 @@ def tried(folder, what: list, wait_s: float | None = 2.0):
 
 
 DONE = {"reshape": "reshaped", "move": "moved", "nudge": "moved", "train": "trained", "retrain": "retrained", "bond": "bonded", "join": "joined", "draw": "drawn",
-        "remove": "taken away", "stays": "given its years", "phase": "phases added", "place": "placed", "want": "wanted", "string": "strung", "plant": "planted"}
+        "remove": "taken away", "stays": "given its years", "phase": "phases added", "place": "placed", "want": "wanted", "string": "strung", "plant": "planted",
+        "restring": "restrung", "span": "spanned", "extend": "extended", "tie": "tied", "resection": "given a new section", "unstring": "taken away", "unplant": "taken out"}
 
 
 def tried_words(entries: list) -> str:
     """What was tried, in one line, from each move's verb and thing: "tried: 7 moves (E.1, E.2, ...: sections turned)", or each thing with its own verb where they differ."""
     said = []
     for e in entries:
-        thing = e.get("thing") or e.get("line") or e.get("plant") or "?"
+        thing = e.get("thing") or e.get("line") or e.get("plant") or e.get("cable") or "?"
         verb = "sections turned" if "section turned" in str(e.get("facing", "")) else DONE.get(e.get("did"), str(e.get("did", "moved")).replace("_", " "))
         said.append((str(thing), verb))
     if not said:
@@ -2155,16 +2194,59 @@ def _foot(img, lines: list) -> "Image.Image":
     return out
 
 
+def _no_keys(note: dict) -> set:
+    """The ways a no is known as the same no before and after a try: the table's own key, and its check, what it is about and its year (the try's notes and the folder's can differ in kind)."""
+    from . import table as T
+    keys = {("loose", note.get("check"), tuple(sorted(str(a) for a in note.get("about") or [])), note.get("phase"))}
+    if hasattr(T, "note_key"):
+        keys.add(T.note_key(note))
+    return keys
+
+
+def noes_brought(before: dict | None, after: dict | None) -> tuple[list, int, int]:
+    """The noes a try brings, set against the folder's: (the noes after that were not there before, how many there before are there still, how many there before are gone)."""
+    def noes(found):
+        return [n for n in (found or {}).get("notes", []) if isinstance(n, dict) and n.get("says") == "no"]
+    was, now = noes(before), noes(after)
+    was_keys = set().union(*(_no_keys(n) for n in was)) if was else set()
+    now_keys = set().union(*(_no_keys(n) for n in now)) if now else set()
+    brought = [n for n in now if not (_no_keys(n) & was_keys)]
+    stays = sum(1 for n in was if _no_keys(n) & now_keys)
+    return brought, stays, len(was) - stays
+
+
+def _try_key(brought: list, stays: int, cured: int, moved: set, plain: bool) -> str:
+    """What a try's picture's outlines are, for its caption: the violet, the red, and the noes there before."""
+    if plain:
+        return "; outlined violet: what the moves make or change"
+    named = sorted({str(a) for n in brought for a in n.get("about") or []})
+    red = (f"; outlined red: a no the moves bring ({len(brought)}, on {_names(named[:6])}{f' and {len(named) - 6} more' if len(named) > 6 else ''})" if brought
+           else "; the moves bring no new no")
+    old = (f"; {stays} no there before and still there: painted as in the plain picture, not outlined" if stays else "") + (f"; {cured} no there before gone" if cured else "")
+    return "; outlined violet: what the moves make or change" + red + old
+
+
 def try_pictures(folder, what: list, size=(1400, 900), view: str | None = None, bearing: tuple | None = None, side_by_side: bool = False, in_years: bool = False,
                  wait_s: float | None = 2.0, **choices) -> list:
     """Pictures of a folder as some moves would leave it, made on a scratch copy: [(label, image)]. One picture, with how it is now as the ghost; or, `side_by_side`, now and after from
-    one camera; or, `in_years`, the tried design through its years. Under the picture after: the three weighed figures that moved most. Nothing in the folder changes."""
+    one camera; or, `in_years`, the tried design through its years. Under the picture after: the three weighed figures that moved most. Nothing in the folder changes.
+
+    What the moves make or change is outlined in the live page's violet, what they take away ghosted in its faint red. Only a no the moves bring is outlined red: a no that was there
+    before is painted as the plain picture paints it, and the caption counts each."""
     before_s, before_found = _read(folder)
     with tried(folder, what, wait_s) as (scratch, did, refused, after_found):
         after_s, _ = _read(scratch)
         moved = moved_by(before_s, after_s)
+        brought, stays, cured = noes_brought(before_found, after_found)
+        alarm = {str(a) for n in brought for a in n.get("about") or []}
+        ids = lambda s: {m.id for m in s.lines} | {str(t.get("id")) for kind in MOVED_KINDS for t in getattr(s, kind, None) or [] if isinstance(t, dict)}  # noqa: E731
+        tried_things, taken = moved & ids(after_s), moved & (ids(before_s) - ids(after_s))
+        as_now = dict(choices)
+        choices = {**choices, "alarm": alarm, "tried": tried_things}
         told = "; " + tried_words(did) + (f" ({len(refused)} refused: the try's own report says why)" if refused else "")  # one line: the full words are the try's report's
-        key = ("; how it is now: the faint ghost" if not side_by_side else "") + ("" if choices.get("plain") else "; what the moves change drawn full, the rest quiet")
+        key_now = "" if choices.get("plain") else "; what the moves change drawn full, the rest quiet"
+        key = ("; how it is now: the faint ghost" + (f"; taken away ({_names(sorted(taken))}): a faint red ghost" if taken else "") if not side_by_side else "") \
+            + key_now + _try_key(brought, stays, cured, moved, bool(choices.get("plain")))
         weighed = most_moved(before_found, after_found)
         foot = (["Moved most, before -> after (the try's weighed figures):"] + ["  " + w for w in weighed]) if weighed else ["None of the figures a try weighs moved (or a voice had not answered when the try ended)."]
         moved_most = ("; moved most: " + "; ".join(w.strip() for w in weighed)) if weighed else "; none of the figures a try weighs moved"
@@ -2175,7 +2257,7 @@ def try_pictures(folder, what: list, size=(1400, 900), view: str | None = None, 
         img, _, _ = sketch(scratch, size, view, bearing, s=after_s, found=after_found, keep=keep, ghost=None if side_by_side else before_s, moved=moved, also=told + key, **choices)
         if not side_by_side:
             return [("after", _foot(img, foot))]
-        now, _, _ = sketch(folder, size, view, bearing, s=before_s, found=before_found, keep=keep, moved=moved, also="; now, before the moves tried" + key, **choices)
+        now, _, _ = sketch(folder, size, view, bearing, s=before_s, found=before_found, keep=keep, moved=moved, also="; now, before the moves tried" + key_now, **as_now)
         return [("now, before the moves tried", now), ("after the moves tried" + moved_most, img)]
 
 
@@ -2923,6 +3005,25 @@ def _size(text: str) -> tuple:
         raise SketchError(f"--size is a width and height in pixels, such as 1400x900, not {text!r}") from None
 
 
+def split_tries(value: str) -> list:
+    """One --try= as the moves it names, as `try` takes them: offer numbers (by commas or spaces), a move short ('restring S11 --through=B1,P2') or whole, several by commas.
+    A comma starts a new move only where what follows is a number or begins with a move's name (or python): a comma inside a move (--through=B1,P2, --to=x,y,z) stays in it."""
+    from . import table as T
+    value = value.strip()
+    if re.fullmatch(r"\d+([\s,]+\d+)*", value):
+        return re.split(r"[\s,]+", value)
+    moves = set(getattr(T, "MOVES", ())) | {"python"}
+    out = []
+    for piece in value.split(","):
+        bare = piece.strip()
+        first = bare.split()[0] if bare.split() else ""
+        if not out or first in moves or (bare.isdigit() and out[-1].isdigit()):  # a number after a move's comma is the move's own (--to=0.5,1,2)
+            out.append(bare)
+        else:
+            out[-1] += "," + piece
+    return [x.strip() for x in out if x.strip()]
+
+
 def main(argv) -> int:
     if Image is None:
         print("bower.sketch needs Pillow, which this Python does not have: pip install pillow (Blender's own Python has none: run it from the machine's Python).")
@@ -2932,8 +3033,7 @@ def main(argv) -> int:
     trying = []  # --try may be given more than once: numbers (several to one, by commas) or a command, in order
     for a in argv:
         if a.startswith("--try="):
-            value = a[len("--try="):].strip()
-            trying += [x.strip() for x in value.split(",")] if re.fullmatch(r"\d+(\s*,\s*\d+)*", value) else [value]
+            trying += split_tries(a[len("--try="):])
     known = {"out", "view", "from", "about", "phase", "check", "marks", "size", "turn", "sheet", "note", "stems", "plain", "plan", "years", "try", "wait", "costs", "unknown", "near", "needs", "piece", "assembly", "steps"}
     wrong = sorted(set(opts) - known)
     if len(args) != 1 or "out" not in opts or wrong:
@@ -2982,7 +3082,7 @@ def main(argv) -> int:
             return 0
         if "try" in opts:
             if not trying or any(not x for x in trying):
-                raise SketchError("--try is the numbers of offered moves from the folder's last look (--try=3,5) or a move's command (--try='python -m bower.table ...'), and may be given more than once")
+                raise SketchError("--try is what `try` takes: the numbers of offered moves from the folder's last look (--try=3,5), or moves short or whole (--try='restring S11 --through=B1,P2'), several by commas; it may be given more than once")
             wait = opts.get("wait") or "2"
             try:
                 wait_s = None if wait == "all" else max(0.0, float(wait))

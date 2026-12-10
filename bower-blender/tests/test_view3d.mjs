@@ -364,7 +364,18 @@ test("a move that takes two places: the second click fills it with the next free
   const first = { line: "P2", m: 2.791, point: [0, 0, 2.79] }, onB1 = { kind: "timber", id: "B1", line: "B1", m: 1.2, point: [1, 0.2, 2.1] };
   assert.equal(L.TWO.span.button(first), "Span a cable from P2 at 2.79 m to...");
   assert.deepEqual(L.fillTwo("span", first, onB1, taken), { move: "span S3 P2@2.79 B1@1.20", cursor: 23 });
-  assert.equal(L.fillTwo("join", first, onB1, taken).move, "join MT.2 P2@2.79 B1@1.20 --what=");
+  const touching = { ...onB1, point: [0.08, 0.05, 2.8] };  // B1 where it crosses P2: the two clicked faces a section apart
+  assert.equal(L.fillTwo("join", first, touching, taken).move, "join MT.2 P2@2.79 B1@1.20 --what=");
+  assert.match(L.fillTwo("join", first, onB1, taken).refused, /^Not B1 at 1\.20 m: it is 1\.23 m from P2 at 2\.79 m, and a joint is where two timbers touch: where B1 crosses or meets P2\.$/);  // no joint where they do not meet: the model would draw nothing, the check would say no
+  { // with the lines known, the joint goes where the centre lines come nearest near the two clicks
+    const line = (from, to, n = 21) => ({ length: Math.hypot(...to.map((v, k) => v - from[k])), points: Array.from({ length: n }, (_, i) => from.map((v, k) => v + (to[k] - v) * i / (n - 1))) });
+    const alongs = { P2: line([0, 0, 0], [0, 0, 3], 31), B1: line([0.1, 0, 2], [1.1, 0, 3]) };  // B1 leaves P2's side at 2 m, 100 mm off its centre line
+    const made = L.fillTwo("join", { line: "P2", m: 2.2, point: [0.05, 0, 2.2] }, { kind: "timber", id: "B1", line: "B1", m: 0.35, point: [0.35, 0, 2.3] }, taken, alongs);
+    assert.equal(made.move, "join MT.2 P2@2.00 B1@0.00 --what=");
+    assert.match(made.said, /^Where P2 and B1 come nearest near your clicks: P2 at 2\.00 m, B1 at 0\.00 m, 100 mm centre to centre\.$/);
+    const far = L.fillTwo("join", { line: "P2", m: 0.5, point: [0.05, 0, 0.5] }, { kind: "timber", id: "B1", line: "B1", m: 1.0, point: [0.8, 0, 2.7] }, taken, { P2: line([0, 0, 0], [0, 0, 1]), B1: alongs.B1 });
+    assert.match(far.refused, /^Not B1 at 1\.00 m: near your clicks it comes .* m from P2, centre to centre, and a joint is where two timbers touch/);
+  }
   assert.equal(L.fillTwo("branch", first, { kind: "block", id: "wall", point: [0.512, 0.749, 1.8], normal: [0, -1, 0] }, taken).move, "branch B3 P2@2.79 --to=0.51,0.6,1.8");  // just off the wall's face
   { const wall = box("wall", "block", [-3, 0.75, 0], [3, 1.05, 3]), hit = V.pick([wall], { origin: [0, -5, 1], dir: [0, 1, 0] });
     assert.deepEqual(hit.normal.map((x) => Math.round(x)), [0, -1, 0]); }  // the face's normal, toward the eye
@@ -407,7 +418,10 @@ test("a try's card says each check as it stands, which way it went, and when the
   assert.equal(L.doingWords("/take", { trying: "try-1" }), "Taking the tried move");
   assert.deepEqual(L.answerParts("Moved P2.\nThe long words.", { came: ["[no] S8: x"], went: [], changed: ["stays: [costs] P2: y (0.89 m where it was 1.40 m)"] }),
     { lead: "Moved P2.", lines: ["came: [no] S8: x", "stays: [costs] P2: y (0.89 m where it was 1.40 m)"], text: "Moved P2.\nThe long words." });
-  assert.equal(L.stageLine({ title: "Room", state: "said", older: true, before: { no: 0 }, after: { no: 0 } }), "Room *: nothing open, as before");
+  assert.equal(L.stageLine({ title: "Room", state: "said", older: true, before: { no: 0 }, after: { no: 0 } }), "Room *: nothing open, as the last look said by older checks");
+  // a before that is not like the after is never set against it as if the move made the difference
+  assert.equal(L.stageLine({ title: "How it stands", state: "said", older: true, before: { unknown: 0 }, after: { unknown: 8 } }), "How it stands *: 8 unknown after; the last look said nothing open, but by older checks, so it is no fair before");
+  assert.equal(L.stageLine({ title: "How it stands", state: "said", unheard: true, before: { unknown: 0 }, after: { unknown: 8 } }), "How it stands: 8 unknown after; not asked before (the last look had no answer from it)");
   assert.deepEqual(L.stageMore({ came: ["[no] B5: x"], went: [], changed: ["stays: [no] S11: 24 mm (24 mm where it was 27 mm)"], asked: "asked whole, as a look asks: standing: 9 checks in 4 s", unanswered: "answered for the folder, not here: standing.joins" }),
     ["came: [no] B5: x", "stays: [no] S11: 24 mm (24 mm where it was 27 mm)", "asked whole, as a look asks: standing: 9 checks in 4 s", "answered for the folder, not here: standing.joins"]);
   assert.deepEqual(L.stageMore({ came: [], went: [], aside: "and 19 more about what the move did not touch" }), ["and 19 more about what the move did not touch"]);  // against an older before, the untouched are counted, not listed

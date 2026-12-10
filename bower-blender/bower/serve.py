@@ -171,6 +171,7 @@ class Live:
         self.model_making = {}  # state id -> the thread making it
         self.model_lock = threading.Lock()
         self.tries = Y.Tries(self.folder)  # the one try in stages at a time: its mark is part of the version
+        self.since_said = {}  # {"of": the notes' state, "since": what changed since the notes before, as said for them}
 
     # --- what is said ------------------------------------------------------------------------
 
@@ -199,6 +200,28 @@ class Live:
             marks.append(f"{p.stat().st_mtime_ns}:{p.stat().st_size}" if p.exists() else "-")
         return hashlib.sha256(json.dumps([now, marks, busy, self.posted, self.model_ready(now), self.tries.mark]).encode()).hexdigest()[:20], now, busy
 
+    def _since(self, found: dict, groups: dict) -> str | None:
+        """What changed since the notes the page last showed, by whose it is (table.headline's "since"), kept apart from the command line's (key="page") where the table takes a key.
+        Worked out once for each set of notes, then held: every poll of the same notes says the same, and a server started again says nothing until the notes change."""
+        of = found.get("of")
+        if not of:
+            return None
+        if self.since_said.get("of") == of:
+            return self.since_said.get("since")
+        import inspect
+        try:
+            keyed = "key" in inspect.signature(T.seen_of).parameters and "key" in inspect.signature(T.remember_seen).parameters
+        except (AttributeError, TypeError, ValueError):
+            keyed = False
+        if not keyed:  # without a key of its own the page would reset what the command line compares against: no since line until the table takes one
+            return None
+        seen = T.seen_of(self.folder, key="page")
+        head = T.headline(found, seen, groups)
+        since = head.get("since") if isinstance(seen, dict) and seen.get("of") != of else None
+        T.remember_seen(self.folder, head, key="page")
+        self.since_said = {"of": of, "since": since}
+        return since
+
     def state(self) -> dict:
         version, now, busy = self.version()
         if version in self.cache:
@@ -215,7 +238,9 @@ class Live:
             pass
         groups = T.stops(found)
         unanswered, echoes = groups.pop("unanswered", []), groups.pop("echoes", [])
-        line = T.stops_words(found, self.folder).splitlines()[0]
+        head = T.headline(found, None, groups) if hasattr(T, "headline") else None  # the designer's own count first, then costs, then who else is waited on
+        line = head["line"] if head else T.stops_words(found, self.folder).splitlines()[0]
+        since = self._since(found, groups) if head else None
         if not fresh:
             line = "These notes are of an earlier state of the folder (look runs the checks again). " + line
         out_groups = [{"who": key, "title": words[:1].upper() + words[1:], "count": len(groups[key]), "rows": _rows(groups[key])} for key, words in T.STOPS if groups.get(key)]
@@ -237,7 +262,7 @@ class Live:
             "version": version,
             "busy": busy,
             "fresh": fresh,
-            "stops": {"line": line, "groups": out_groups, "echoes": len(echoes), "unanswered": [{"voice": u["voice"], "how": u["how"], "left_out": u["left_out"]} for u in unanswered]},
+            "stops": {"line": line, "since": since, "groups": out_groups, "echoes": len(echoes), "unanswered": [{"voice": u["voice"], "how": u["how"], "left_out": u["left_out"]} for u in unanswered]},
             "offers": offers,
             "wants": wants,
             "model": None,  # apart, at GET /model: fetched only when model_state changes

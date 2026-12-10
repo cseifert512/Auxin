@@ -654,6 +654,62 @@ and leaves the last look's numbers good.
 **Whose hand made a move.** Any move or take can carry `--by=hand|agent`; the journal row
 says which, and the page passes "hand" for what a person does there.
 
+**Stating a thing again keeps what is not given again.** `join`, `tie`, `container`, `want`,
+`train`, `bond`, `route`, `block`, `place`, `foot`, `view`, `sense` and `stays`, given for a
+thing that is already there, change only what the command gives and say what stayed ("kept
+as it was: cut half and half, bolts 2 x M12 (give one as --<name>=- to take it away)"). A
+value is dropped only by giving it as `-`. Before this the table's own offer to state the
+joints stiff dropped the cut a designer had stated on five laps.
+
+**What a try says.** It leads with what the move cures, in the designer's terms ("It cures
+the no on MT.2 (timber.meet): it becomes a cost, a lap to cut. No new no."), speaks of each
+move by its offer's own number, and where a set of moves fails names the move after which
+the new no first comes. Every note whose verdict or figures changed is printed with before
+and after and never folded away; only what did not change is folded. `try`, `take` and
+`sketch --try` all take offer numbers, short moves ('restring S11 --through=B1,P2') and
+whole moves, several at once; one `take` is one change, one row in the journal and one
+`back`, all or none. `look --check=` takes any id the list prints in brackets.
+
+**A lap's notch: a straight slot, or cut to the curve.** `join ... --what=lap --fit=curve`
+states that the notch's walls follow the crossing timber instead of straight sides
+(`--fit=slot`, or nothing, is the straight slot; `-` clears it). The straight slot's play is
+measured as the room a timber needs to drop in square to the notch's floor, lean and curve
+counted, and where it is over 2 mm (this tool's own figure: the book holds none) the lap
+"costs" as loose and offers the cut to the curve. Stated so, the cost goes and each piece
+of the lap carries an unknown for the fabricator ("five-axis work: the book holds no figure
+for it, so the fabricator must confirm they can cut it, and to what fit"), with the play
+that remains said in mm. The piece's record carries the walls as points in its own frame,
+the step between them, the tolerance, and the way in. Known gaps: the way in is taken
+square to the floor, so a timber that leans the same all along is said to leave more play
+than it need (slid in along its own faces it leaves almost none); and the model still
+draws such a notch as a straight box.
+
+**Running a timber on to make a lap.** An end that stops at another timber, stated bound or
+bolted with nothing to bolt through, is offered "run on, then lap" as one change of two
+moves. The run-on is searched from short to long (just through the far face, then 50 mm
+more each time, five lengths, never past 0.5 m) and the shortest is offered that passes the
+meetings check, the stems' room, the table's own rules and the maker's check; its line says
+how far the stub then stands proud, which shows and is the designer's to judge. Where no
+length passes, the note says what stood in the way at each.
+
+**Where a hole cannot go.** A cable's fixing held by a notch or another hole names the
+nearest clear place toward each end of the timber and which faces are clear there, and
+offers the move to each as a numbered move with how far the fixing moves and how much less
+of the cable each plant then climbs. A place a note names is a whole millimetre that was
+tried as printed: typed back in, it passes. A cable that passes inside a timber is offered
+first as it is, threaded through a hole drilled where it passes (`restring --through=`),
+where the maker allows a hole there: nothing that shows moves.
+
+**A cable no plant climbs.** A cable or support with no plant on any of it is a cost for the
+designer: cure it or accept it as meant. Its note opens with why ("S2 is bare: the one
+plant given it arrives at its top, and a climber goes up") and offers, each tried first: a
+plant already there routed another way, another plant in a bed already there, or a new bed
+at the foot of its timber with a plant, as one change. Routes are searched by where they
+arrive on the cable, since a climber is taken to go up. A planting offer names the bed, the
+plant in plain words and by its library name, the supports in order, and how far it gets
+at the slow pace by a year ("Plant an armand clematis (Clematis armandi) in bed3 to climb
+S3 then S8 then S2: all 0.8 m of S2 covered by year 3 at the slow pace").
+
 On a seat designed at the table, the seven turns the making check offers, made by hand,
 take its glue lines from 1027 to 453 and its ribs bending two ways from six to one with no
 curve touched; four meetings and two trained stems then have to be stated again, which is
@@ -750,9 +806,19 @@ bend. Beds, views and modules have moves of their own (`bed`, `view`, `module`,
 move's line can say "away" where `parts` later says "towards".
 
 **What stops it, and who must answer.** `look --stops` (or `said --stops`) sorts every no,
-every unknown and every want not held under who has to answer it, opening with one sentence
-of the whole ("Of 57 things open, 9 are yours with a move, ..."), then a line a group with its
-count and up to five items in each note's own first sentence (`--all` lists every one). A note
+every unknown and every want not held under who has to answer it. Its first line leads
+with what is the designer's ("Yours: 21 (12 with a move, 9 with none). Costs to accept or
+change: 34. Waiting on others: 13 (7 a growth run, 5 the plant library, 1 an engineer)."; or
+"Nothing here is yours to do."), because a total goes up when a no is cured into a cost and
+an engineer's question, and the designer's own count is what shows progress. The second
+line says what changed since the last look of this folder, by whose it is ("Since the last
+look: 3 noes of yours gone (MT.2, MT.3, MT.4); 3 costs came (a lap to cut); 3 came for an
+engineer."); the command line and the page each keep their own last look
+(`stops.seen.json`), so a person and an agent on one folder do not reset each other. Then a
+line a group with its count and up to five items in each note's own first sentence (`--all`
+lists every one). Every offer line names what it acts on. No offer number exists that this
+list does not show: offers that hang on things already listed, and on things that are not
+open at all, come last under "Also offered", each with its number and one line of why. A note
 that carries `"waits_on"` (designer, growth, library, maker, engineer or site) is put there.
 Otherwise, in this order: a note whose offer is `grow`, or a `grown.` note saying there is no
 grown run, waits on a growth run; a note with a numbered offer is yours, with its numbers; a
@@ -1204,9 +1270,13 @@ its numbered marks, the plan and each year side by side, with the moves offered 
 beneath by the numbers `take` uses.
 
 **A picture of a tried move.** `python -m bower.sketch <folder> --try=<n>[,<n>...]` (or
-`--try='<command>'`) draws the structure as it would be after those moves, with what it is
-now as a faint ghost and what the moves change drawn full; `--sheet` puts now and after
-side by side from one camera. Under it, the three measures that moved most, before and
+`--try='<command>'`, short or whole, several separated by commas; a comma inside a move
+stays in it) draws the structure as it would be after those moves: what the moves make or
+change outlined in violet, what they take away as a faint red ghost, and outlined in red
+only a no the moves BRING. A no that was there before is painted as in the plain picture
+and not outlined, and the caption counts them ("12 no there before and still there; 6 no
+there before gone; the moves bring no new no"). `--sheet` puts now and after side by side
+from one camera. Under it, the three measures that moved most, before and
 after, from the table's own try. Nothing in the folder changes. The look is the person's
 to judge, and this is how a move is judged before it is made.
 
@@ -1267,7 +1337,14 @@ cure it found with "try it with this": the second try runs both moves, Take make
 names each, and Back takes them back. A take the table took back has "keep it anyway". A
 cost in the list has "accept" with a box for why, a group "accept all 7", and accepted
 ones fold away under their own heading with "unaccept". A tried cable, bed or plant is
-drawn thick and violet so it can be seen before it is made.
+drawn thick and violet so it can be seen before it is made. A join by two clicks is placed
+where the two timbers' centre lines come nearest near the clicks, and the line under the
+picture says where ("P3 at 1.44 m, B2 at 0.00 m, 113 mm centre to centre"); two timbers
+that come no nearer than 0.3 m are refused with the gap, and the move stays armed. The
+first line of the page is the table's own ("Yours: ..."), and what changed since the page's
+last look sits under it in a band that shows for a moment when it changes. On a try card, a
+stage that was not asked before the try says so ("8 unknown after; not asked before")
+and is not set against the try as if the move had made it.
 
 **One hand at a time.** Every move holds `table.lock` in the working folder while it reads,
 changes and writes. A second mover waits ten seconds and is then told who holds it. A lock

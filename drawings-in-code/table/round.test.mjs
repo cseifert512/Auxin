@@ -226,9 +226,11 @@ test('a route is one path: the note says where a plant leaves each cable, and th
   // each offer is one the voice has tried on the route it would make: P's route ended on c3 climbs it to its far end
   const end = c3.moves.find((mv) => /^End P's route on c3/.test(mv.words));
   assert.match(end.command, /^python -m bower\.table plant .* P lonicera-periclymenum-graham-thomas E c3$/);
-  assert.match(end.words, /c4 would then be on no plant's route/);
-  const extra = c3.moves.find((mv) => /^Another plant would cover it/.test(mv.words));
+  assert.match(end.words, /c4, which P climbs now, would then be on no plant's route/, 'says P climbs c4 now: it is not bare today');
+  const extra = c3.moves.find((mv) => /^Plant /.test(mv.words));
   assert.match(extra.command, / n1 lonicera-periclymenum-graham-thomas E c3$/);
+  assert.match(extra.words, /^Plant an? [a-z' -]+ \(Lonicera periclymenum 'Graham Thomas'\) in E to climb c3: /, 'the kind in plain words and by its library name, the bed, the supports');
+  assert.match(extra.words, / of c3 covered by year 5 \(the (first|last) year drawn[^)]*\) at the slow pace/);
   assert.match(extra.words, /no length of stem for it/, 'Graham Thomas has none: not called longer than its stems');
   assert.ok(!out.notes.some((n) => n.check === COVER && n.about[0] === 'c4'), 'a cable climbed whole has no such note');
   const reach = out.notes.find((n) => n.check === REACH);
@@ -617,9 +619,32 @@ const facade = () => ({
 });
 const lines6 = [{ id: 'R', width_m: 0.1, depth_m: 0.2, length_m: 5, points_m: [[2, -0.6, 0], [2, -0.6, 5]] }];
 
+// A book of standing figures made here: the building's own is not in the public repository, and a test builds what it needs.
+const withBook = async (figures, fn) => {
+  const was = process.env.BOWER_STANDING_BOOK_DIR;
+  const dir = mkdtempSync(join(tmpdir(), 'table-book-'));
+  if (figures) writeFileSync(join(dir, 'standing.json'), JSON.stringify({ figures }));
+  process.env.BOWER_STANDING_BOOK_DIR = dir;
+  try {
+    return await fn();
+  } finally {
+    if (was === undefined) delete process.env.BOWER_STANDING_BOOK_DIR;
+    else process.env.BOWER_STANDING_BOOK_DIR = was;
+  }
+};
+
+test('gives: with no book of standing figures, the timber is a volume and its mass and carbon are unknown, for the maker to give', needs, async () => {
+  const { speak: givesSpeak } = await import('./gives.mjs');
+  const out = await withBook(null, () => givesSpeak(folderOf(facade(), lines6)));
+  const timber = out.notes.filter((n) => n.check === 'gives.carbon').find((n) => n.about.includes('timber'));
+  assert.equal(timber.says, 'unknown');
+  assert.equal(timber.waits_on, 'maker');
+  assert.match(timber.text, /0\.1 m3/);
+});
+
 test('gives: an account a client can read, each line a measure with what it rests on, nothing claimed past the figures', needs, async () => {
   const { speak: givesSpeak } = await import('./gives.mjs');
-  const out = await givesSpeak(folderOf(facade(), lines6));
+  const out = await withBook({ 'timber.density_kg_per_m3': { value: 400, unit: 'kg/m3, a figure made in this test', status: 'guess' } }, () => givesSpeak(folderOf(facade(), lines6)));
   const by = (c) => out.notes.filter((n) => n.check === c);
   const leaf = by('gives.leaf')[0];
   assert.equal(leaf.measure, true);
@@ -857,7 +882,8 @@ test('a route longer than its kind\'s stems: the kinds that climb the same way a
   const some = await reach(await withKinds([9, 12]));
   const offer = some.moves.find((mv) => mv.do === 'plant' && / P akebia-quinata E a$/.test(mv.command));
   assert.ok(offer, 'akebia twines as the honeysuckle does and its stems are longer than the route');
-  assert.match(offer.words, /stems are given as 9 to 12 m \(.+\), climbs as Lonicera henryi does \(stem_twining\)/);
+  assert.match(offer.words, /stems are given as 9 to 12 m \(.+\), it climbs as Lonicera henryi does \(stem_twining\)/);
+  assert.match(offer.words, /^Plant an? [a-z -]+ \(Akebia quinata\) in E in place of Lonicera henryi, to climb a: [\d.]+ m of a covered by year 5 \(the last year drawn\) at the slow pace\./, 'the bed, the kind in plain words and by name, the supports, and how far by the year at the slow pace');
   assert.match(offer.words, /Picking a plant is the designer's choice: these are only the kinds that would reach\./);
   assert.ok(!some.moves.some((mv) => /clematis-armandi/.test(mv.command ?? '')), 'a petiole twiner climbs another way');
   const none = await reach(await withKinds([5, 6]));
@@ -1023,4 +1049,74 @@ test('nothing to ask is never said as unknown, and every open note of the plants
   const carbon = (await givesSpeak(f)).notes.find((n) => n.check === 'gives.carbon' && /Nothing is trained/.test(n.text));
   assert.equal(carbon.measure, true, 'nothing trained: nothing asked, so a measure, not open');
   assert.notEqual(carbon.says, 'unknown');
+});
+
+// --- a support no plant climbs (designer trial 1, S2): why, and a way on that arrives where a climber can go up it ----
+
+// a run down from beside a's top, its low end beside the top of lo; a plant given a then dn meets dn at its top end
+const downhill = (withBed) => ({
+  phases: [{ id: 'y1', year: 1 }, { id: 'y5', year: 5 }],
+  beds: [{ id: 'E', at_m: [0, 0, 0], radius_m: 0.3 }, ...(withBed ? [{ id: 'F', at_m: [1.5, 0, 0], radius_m: 0.3 }] : [])],
+  cables: [
+    { id: 'a', diameter_mm: 4, surface: 'smooth', points_m: steps([0, 0.1, 0.1], [0, 0.1, 2]) },
+    { id: 'dn', diameter_mm: 4, surface: 'smooth', points_m: steps([0.1, 0.2, 2], [1.5, 0.2, 1.2]) },
+    { id: 'lo', diameter_mm: 4, surface: 'smooth', points_m: steps([1.5, 0.1, 0.2], [1.5, 0.1, 1.0]) },
+  ],
+  plants: [{ id: 'P', taxon: 'lonicera-periclymenum-graham-thomas', bed: 'E', climbs: ['a', 'dn'] }, { id: 'Q', taxon: 'lonicera-periclymenum-graham-thomas', bed: 'E', climbs: ['a'] }],
+});
+// the table's moves an offer is made of, made on the structure as the table makes them (bed and plant only)
+function made(structure, commands) {
+  const s = structuredClone(structure);
+  for (const c of commands) {
+    const w = c.split(/\s+/);
+    if (w[3] === 'bed') {
+      const [x, y] = w.find((x) => x.startsWith('--at=')).slice(5).split(',').map(Number);
+      s.beds.push({ id: w[5], at_m: [x, y, 0], radius_m: Number(w.find((x) => x.startsWith('--radius=')).slice(9)) });
+    } else if (w[3] === 'plant') {
+      s.plants = s.plants.filter((p) => p.id !== w[5]).concat([{ id: w[5], taxon: w[6], bed: w[7], climbs: w[8].split(',') }]);
+    } else throw new Error(`not a bed or plant move: ${c}`);
+  }
+  return s;
+}
+
+test('a support no plant climbs is a cost that says why: the plant given it meets it at its top end; the way offered arrives at its low end, from a bed already there, and taken leaves nothing of it bare', async () => {
+  const s = downhill(true);
+  const out = await plantsSpeak(folderOf(s));
+  const dn = out.notes.find((n) => n.check === COVER && n.about[0] === 'dn');
+  assert.equal(dn.says, 'costs', 'a whole support with no plant on it is shown to the designer, not left a measure');
+  assert.equal(dn.waits_on, 'designer');
+  assert.match(dn.text, /^dn is bare: the one plant given it arrives at its top, and a climber goes up\. It is 1\.6 m long, none of it on a plant's route\./, 'the why first, short; the figures after');
+  assert.match(dn.text, /Why: P is given it, but its route comes onto it at its top end, 2\.00 m up, and it runs down from there to 1\.20 m/);
+  const plant = dn.moves.find((mv) => /^Plant .* in F to climb lo then dn: /.test(mv.words));
+  assert.ok(plant, `a new plant from F up lo then dn: ${dn.moves.map((mv) => mv.words).join(' | ')}`);
+  assert.match(plant.words, /of dn covered by year \d+ \(the (first|last) year drawn[^)]*\) at the slow pace/);
+  assert.ok(dn.figures.work.tries >= 1 && dn.figures.work.searches >= 1, 'the ways are counted');
+  const after = await plantsSpeak(folderOf(made(s, plant.commands ?? [plant.command])));
+  assert.ok(!after.notes.some((n) => n.check === COVER && n.about[0] === 'dn'), 'taken, the offer leaves none of dn bare');
+});
+
+test('where no bed is near, a new bed at the foot of the support is offered with a plant, as one change of two moves; taken, it covers it', async () => {
+  const s = downhill(false);
+  const out = await plantsSpeak(folderOf(s));
+  const dn = out.notes.find((n) => n.check === COVER && n.about[0] === 'dn');
+  assert.match(dn.text, /no route from any bed reaches it climbing up/, 'why: no way from the beds already there');
+  const two = dn.moves.find((mv) => Array.isArray(mv.commands));
+  assert.ok(two, `a bed and a plant: ${dn.moves.map((mv) => mv.words).join(' | ')}`);
+  assert.equal(two.commands.length, 2);
+  assert.match(two.commands[0], /^python -m bower\.table bed .* bed1 --at=[-\d.]+,[-\d.]+ --radius=0\.3$/);
+  assert.match(two.commands[1], /^python -m bower\.table plant .* bed1 lo,dn$/);
+  assert.equal(two.command, two.commands[0]);
+  assert.match(two.words, /^Make a bed, bed1, at .* and plant an? .* in it to climb lo then dn: /);
+  const after = await plantsSpeak(folderOf(made(s, two.commands)));
+  assert.ok(!after.notes.some((n) => n.check === COVER && n.about[0] === 'dn'), 'taken, both moves leave none of dn bare');
+});
+
+test('a support nothing can get onto says so, and what would have to change', async () => {
+  const s = crossing();
+  s.cables.push({ id: 'hi', diameter_mm: 4, surface: 'smooth', points_m: [[6, 0, 3], [6, 0, 4]] });
+  const hi = (await plantsSpeak(folderOf(s))).notes.find((n) => n.check === COVER && n.about[0] === 'hi');
+  assert.deepEqual(hi.moves, []);
+  assert.match(hi.text, /Nothing is offered/);
+  assert.match(hi.text, /its low end is 3\.00 m up/);
+  assert.match(hi.text, /What would change that: a support from a bed up to within [\d.]+ m of its low end \(3\.00 m up\)/);
 });

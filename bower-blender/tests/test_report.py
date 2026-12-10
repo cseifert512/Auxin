@@ -136,7 +136,7 @@ def test_no_text_from_the_design_reaches_the_page_as_markup():
 # --- a stub of the table's live server (bower/serve.py), with a /state written by hand: the live page tried against it ---
 
 STATE = {"schema": "bower.live/1", "name": "stub", "state": "s1", "version": "v1", "busy": True, "fresh": True, "model_state": "m1", "model_ready": True, "model": None,
-         "stops": {"line": "Of 3 things open, 2 are yours with a move and 1 waits on a growth run.", "echoes": 1,
+         "stops": {"line": "Yours: 2 (2 with a move, 0 with none). Waiting on others: 1 (1 a growth run).", "since": "Since the last look: 1 no of yours gone (B1).", "echoes": 1,
                    "groups": [{"who": "designer", "title": "Yours, with a move", "count": 2,
                                "rows": [{"short": "a hole too near a timber's end", "count": 2, "about": ["P1.c1", "B1.c1"], "check": "making.send", "word": "no", "text": "", "offers": [1]},
                                         {"short": None, "count": 1, "about": ["P1"], "check": "timber.meet", "word": "unknown", "text": HOSTILE, "offers": [2]}]},

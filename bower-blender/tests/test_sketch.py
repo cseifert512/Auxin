@@ -345,10 +345,57 @@ def test_a_tried_nudge_shows_the_line_in_two_places_and_leaves_the_folder_as_it_
         assert {p.name: p.read_bytes() for p in folder.iterdir() if p.is_file()} == files  # nothing in the folder changed, nor came
 
 
+def test_a_try_takes_what_try_takes_short_moves_and_moves_with_commas_in_them():
+    assert sketch.split_tries("7,8,9") == ["7", "8", "9"] and sketch.split_tries("7 8") == ["7", "8"]
+    assert sketch.split_tries("restring S11 --through=B1,P2") == ["restring S11 --through=B1,P2"]
+    assert sketch.split_tries("restring S11 --through=B1,P2, restring S8 --through=B5") == ["restring S11 --through=B1,P2", "restring S8 --through=B5"]
+    assert sketch.split_tries("branch B9 P1@1 --to=0.5,1,2") == ["branch B9 P1@1 --to=0.5,1,2"]  # a number after a move's comma is the move's own
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp) / WILLOWS.name
+        shutil.copytree(WILLOWS, folder)
+        (label, img), = sketch.try_pictures(folder, ["nudge R.B -1 0 0 0.4"], (400, 260), wait_s=0.0)  # short, as `try` takes it
+        assert img.size[0] == 400
+        try:
+            sketch.try_pictures(folder, ["frobnicate R.B"], (400, 260), wait_s=0.0)
+            raise AssertionError("what is not a move was taken")
+        except sketch.SketchError:
+            pass
+
+
+def test_a_try_outlines_red_only_the_noes_it_brings_and_what_it_makes_in_violet():
+    no = lambda check, about, kind="k": {"check": check, "about": about, "says": "no", "kind": kind}  # noqa: E731
+    before = {"notes": [no("timber.meet", ["MT.2", "P2", "B5"]), no("making.send", ["P1.c1"]), {"check": "x", "about": ["R1"], "says": "fine"}]}
+    after = {"notes": [no("making.send", ["P1.c1"], "other words"), no("room.spans", ["S11", "B1"])]}
+    brought, stays, gone = sketch.noes_brought(before, after)
+    assert [n["about"] for n in brought] == [["S11", "B1"]] and (stays, gone) == (1, 1)  # the same check about the same things is the same no, its kind read differently
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp) / WILLOWS.name
+        shutil.copytree(WILLOWS, folder)
+        s = structure.read(folder, sound=False)
+        ids = [m.id for m in s.lines]
+        found = {"notes": [no("timber.meet", ids)]}  # a no on every timber: the plain picture outlines each red
+        seen, real = [], sketch.draw
+
+        def watched(scene, cam, s, **kw):
+            seen.append((set(scene.alarm), set(scene.tried)))
+            return real(scene, cam, s, **kw)
+        sketch.draw = watched
+        try:
+            sketch.sketch(folder, (300, 200), s=s, found=found)
+            sketch.sketch(folder, (300, 200), s=s, found=found, alarm={ids[0]}, tried={ids[1], "nothing such"})
+        finally:
+            sketch.draw = real
+        assert seen[0] == (set(ids), set()) and seen[1] == ({ids[0]}, {ids[1]}), seen
+    words = sketch._try_key([no("room.spans", ["S11", "B1"])], 12, 6, set(), False)
+    assert "outlined red: a no the moves bring (1, on" in words and "12 no there before and still there" in words and "6 no there before gone" in words
+    assert "bring no new no" in sketch._try_key([], 3, 0, set(), False)
+
+
 def test_what_was_tried_is_said_in_one_line_that_a_caption_does_not_break():
     assert sketch.tried_words([{"did": "reshape", "thing": "E.1", "facing": "section turned 40"}, {"did": "reshape", "thing": "E.2", "facing": "section turned 40"}]) == "tried: 2 moves (E.1, E.2: sections turned)"
     said = sketch.tried_words([{"did": "train", "thing": "LM.5"}, {"did": "bond", "thing": "BD.5"}, {"did": "join", "thing": "MT.6"}, {"did": "join", "thing": "MT.7"}])
     assert said == "tried: 4 moves (LM.5 trained, BD.5 bonded, MT.6 and MT.7 joined)" and "; " not in said, said
+    assert sketch.tried_words([{"did": "restring", "cable": "S11"}, {"did": "restring", "cable": "S8"}]) == "tried: 2 moves (S11, S8: restrung)"  # a cable's move names its cable
 
 
 def test_what_moves_with_a_line_is_found_moved():

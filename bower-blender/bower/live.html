@@ -26,6 +26,8 @@ body { font: 15px/1.42 system-ui, -apple-system, "Segoe UI", Helvetica, Arial, s
 button { font: inherit; padding: 0.15em 0.6em; cursor: pointer; }
 button:disabled { cursor: default; opacity: 0.5; }
 h1 { font-size: 1.15em; margin: 0.3em 0 0; } #line { font-weight: 600; font-size: 1.05em; margin: 0.4em 0; }
+#since { margin: 0 0 0.4em; padding: 0.2em 0.4em; border-left: 3px solid #2e7d32; background: #f1f8f1; }
+#since.news { animation: news 2.4s ease-out; } @keyframes news { from { background: #c8e6c9; } to { background: #f1f8f1; } }
 #busy { color: #8a6a10; font-size: 0.9em; min-height: 1.2em; margin: 0; }
 h2 { font-size: 1em; margin: 0.9em 0 0.2em; border-top: 1px solid #e3e3e3; padding-top: 0.4em; }
 .row { margin: 0.25em 0 0.1em; } .row small { color: #888; }
@@ -63,6 +65,7 @@ h2 { font-size: 1em; margin: 0.9em 0 0.2em; border-top: 1px solid #e3e3e3; paddi
   </div>
   <h1 id="name">Bower table</h1>
   <p id="line">Asking the table...</p>
+  <p id="since" hidden></p>
   <p id="busy"></p>
   <div id="tried" hidden><div id="triedwords"></div><ol id="stages"></ol><p id="tryingline"></p><p id="older" hidden><span id="olderwords"></span> <button type="button" id="olderlook">Look again</button></p><p><button type="button" id="takeit" disabled>Take it</button> <button type="button" id="leaveit">Leave it</button></p></div>
   <ul id="wants" class="wants"></ul>
@@ -938,7 +941,10 @@ export function stageLine(st) {  // one check of a try, as it stands: waiting, a
   if (st.state !== "said") return `${st.title}: not asked`;
   if (st.failed && !st.after) return `${st.title}: ${st.failed}`;
   const b = countWords(st.before), a = countWords(st.after);
-  return `${st.title}${st.older ? " *" : ""}: ` + (st.cured ? `${st.cured}; ` : "") + (b === a ? `${a}, as before` : `${b} before, ${a} after`) + (st.failed ? ` (${st.failed})` : "") + (st.pending ? `. ${st.pending}` : "");
+  const against = st.unheard ? `${a} after; not asked before (the last look had no answer from it)`  // nothing to set it against: never "nothing open before"
+    : st.older ? (b === a ? `${a}, as the last look said by older checks` : `${a} after; the last look said ${b}, but by older checks, so it is no fair before`)  // like is set against like only by these checks: the older figure is said, not set against
+    : b === a ? `${a}, as before` : `${b} before, ${a} after`;
+  return `${st.title}${st.older ? " *" : ""}: ` + (st.cured ? `${st.cured}; ` : "") + against + (st.failed ? ` (${st.failed})` : "") + (st.pending ? `. ${st.pending}` : "");
 }
 export function stageMood(st) {  // worse where a new no or costs came, better where one went and none came
   if (st.state !== "said") return st.state === "asking" ? "asking" : "waiting";
@@ -999,14 +1005,32 @@ export function placeWords(info) {  // what the pointer would land on, as the li
   if (info.kind === "cable") return `${info.id}, a cable`;
   return `${info.id}, ${KIND_WORDS[info.kind] || info.kind}`;
 }
+export const JOIN_REACH_M = 0.3;  // a joint's second click this far or more from its first is not where the two timbers touch: said, and the join stays armed. Two clicked faces of timbers that cross sit a section or so apart
 export const OFF_FACE_M = 0.15;  // where a branch is sent to a wall, it ends this far off the face, clear of it with its section
-export function fillTwo(kind, first, info, taken) {  // the move a second click makes, or why that click cannot be taken ({move, cursor} or {refused})
+export const MEET_NEAR_M = 0.75;  // a joint's two centre lines are searched this far round each click for where they come nearest
+export function meetNear(la, lb, pa, pb) {  // where two timbers' centre lines (/model's along) come nearest near two clicks: {a, b (m along each, to 10 mm), gap (m centre to centre)}, or null where either is not known
+  const near = (l, p) => ((l && l.points) || []).map((q, i) => ({ q, s: l.points.length > 1 ? i / (l.points.length - 1) * l.length : 0 })).filter((x) => !p || Math.hypot(...x.q.map((v, k) => v - p[k])) <= MEET_NEAR_M);
+  const A = near(la, pa), B = near(lb, pb);
+  if (!A.length || !B.length) return null;
+  let best = null;
+  for (const x of A) for (const y of B) { const d = Math.hypot(...x.q.map((v, k) => v - y.q[k])); if (!best || d < best.gap) best = { a: Math.round(x.s * 100) / 100, b: Math.round(y.s * 100) / 100, gap: d }; }
+  return best;
+}
+export function fillTwo(kind, first, info, taken, alongs) {  // the move a second click makes, or why that click cannot be taken ({move, cursor, said?} or {refused}); `alongs` is /model's along, by line
   const name = nextName(taken, TWO[kind].prefix), onTimber = info && info.line && Number.isFinite(info.m), m = (x) => `${x.line}@${Number(x.m).toFixed(2)}`;
   const no = (why) => ({ refused: `Not ${placeWords(info)}: ${why}` });
   if (kind === "span" || kind === "join") {
     if (!onTimber) return no(kind === "span" ? "a cable spans from a timber to a timber." : "a joint is where two timbers meet.");
     if (info.line === first.line) return no(kind === "span" ? "the cable needs another timber to run to." : "it joins another timber, not itself.");
-    const move = kind === "span" ? `span ${name} ${m(first)} ${m(info)}` : `join ${name} ${m(first)} ${m(info)} --what=`;
+    if (kind === "join") {  // a joint is where the two centre lines come nearest near the two clicks, not at the clicks themselves: two faces clicked are a section or a hand apart
+      const at = meetNear(alongs && alongs[first.line], alongs && alongs[info.line], first.point, info.point);
+      const a = at ? { line: first.line, m: at.a } : first, b = at ? { line: info.line, m: at.b } : info;
+      const gap = at ? at.gap : first.point && info.point ? Math.hypot(...info.point.map((v, k) => v - first.point[k])) : 0;
+      if (gap > JOIN_REACH_M) return no(`${at ? "near your clicks it comes" : "it is"} ${gap.toFixed(2)} m from ${at ? `${first.line}, centre to centre` : atWords(first)}, and a joint is where two timbers touch: where ${info.line} crosses or meets ${first.line}.`);
+      const move = `join ${name} ${m(a)} ${m(b)} --what=`;
+      return { move, cursor: move.length, ...(at ? { said: `Where ${first.line} and ${info.line} come nearest near your clicks: ${atWords(a)}, ${atWords(b)}, ${Math.round(at.gap * 1000)} mm centre to centre.` } : {}) };
+    }
+    const move = `span ${name} ${m(first)} ${m(info)}`;
     return { move, cursor: move.length };
   }
   if (kind === "branch") {
@@ -1111,10 +1135,10 @@ if (typeof document !== "undefined") {
     view.arm({ from: first.point,
       onHover: (info) => { q("v3line").textContent = `${prompt()} Over: ${placeWords(info)}.`; },
       onClick: (info) => {
-        const made = fillTwo(kind, first, info, model && model.taken);
+        const made = fillTwo(kind, first, info, model && model.taken, model && model.along);
         if (made.refused) { const n = TWO[kind].next; q("v3line").textContent = `${made.refused} ${n[0].toUpperCase()}${n.slice(1)}`; return; }  // stays armed
         disarm();
-        begin(made.move, FINISH[kind] + (kind === "plant" ? kindsLine() : ""), made.cursor);
+        begin(made.move, (made.said ? `${made.said} ` : "") + FINISH[kind] + (kind === "plant" ? kindsLine() : ""), made.cursor);
       },
       onCancel: () => { armedKind = null; q("v3line").textContent = "Dropped: nothing begun."; } });
   };
@@ -1267,6 +1291,11 @@ if (typeof document !== "undefined") {
     document.title = `${s.name || "Bower"}: the table`;
     q("name").textContent = s.name || "Bower table";
     q("line").textContent = (s.stops && s.stops.line) || "";
+    const since = (s.stops && s.stops.since) || "";  // what changed since the notes before: how a person sees that a take was progress
+    if (since !== q("since").textContent) {
+      q("since").textContent = since; q("since").hidden = !since;
+      q("since").classList.remove("news"); void q("since").offsetWidth; if (since) q("since").classList.add("news");  // catches the eye for a moment when it changes
+    }
     if (!doing) q("busy").textContent = busyLine(s) || (s.model_ready === false ? "The model is being made." : "");
     q("wants").replaceChildren(...wantsInOrder(s.wants).map((w) => el("li", { class: w.answer === "no" ? "no" : w.answer === "fine" ? "fine" : "unknown", title: String(w.why || ""), text: wantLine(w) })));
     const parts = [];

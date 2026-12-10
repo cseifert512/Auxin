@@ -154,6 +154,7 @@ SENSOR_READS = ("movement", "strain", "moisture", "sap", "temperature", "light")
 MEETING_WHATS = ("lap", "bolted", "bound", "splice")  # what the designer says holds two timbers together
 FOOT_HOLDS = ("stiff", "pin")  # what a foot's detail holds: stiff (fixed against turning) or as a pin; read by the standing sieve and the order of putting up
 MEETING_MADE = ("shop", "site")  # where a stated meeting is made: in the shop, so the two travel as one piece, or on site
+MEETING_FITS = ("curve", "slot")  # how a lap's notch is cut: its walls following the crossing timber (five-axis work the fabricator must confirm), or straight sides; unstated is the straight slot
 MEETING_DERIVED = ("ends_m", "gap_mm", "gap_unknown", "angle_deg")  # written for a reader with no curves, never read back
 STATUSES = ("measured", "book", "given", "guess")
 # The plant library's own words (Horti-code-ture/packages/core/src/living): how a stem is cut, and how two are joined
@@ -1106,6 +1107,11 @@ def meeting_faults(meeting: dict, filed: dict) -> list[str]:
             out.append("only a lap is cut: cut_share is for a lap")
         elif not (_number(meeting["cut_share"]) and 0.0 <= meeting["cut_share"] <= 1.0):
             out.append("cut_share is the share of the pass cut out of the first timber, from 0 to 1")
+    if meeting.get("fit") is not None:
+        if meeting.get("what") != "lap":
+            out.append("only a lap has a notch to fit: fit is for a lap")
+        elif meeting["fit"] not in MEETING_FITS:
+            out.append(f"how a lap's notch fits is one of {', '.join(MEETING_FITS)}, or left out, not {meeting['fit']!r}")
     if meeting.get("with") is not None and not isinstance(meeting["with"], str):  # a bolt of the book of details, by its id: which ids it holds is the book's to say
         out.append("with is the id of a bolt in the book of details, or is left out")
     if meeting.get("count") is not None and (meeting.get("with") is None or not isinstance(meeting["count"], int) or isinstance(meeting["count"], bool) or meeting["count"] < 1):

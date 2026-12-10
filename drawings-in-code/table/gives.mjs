@@ -58,7 +58,11 @@ export const ASKS = {
   [ACCOUNT]: 'What does the design give back, year by year?',
 };
 const ALL = [ACCOUNT, LEAF, SHADE, WALL, CARBON, WATER, CALENDAR, WILDLIFE];
-const BOOK = resolve(dirname(fileURLToPath(import.meta.url)), '../../bower-blender/book/standing.json');
+// The building's book of standing figures. It is not in the public repository, so where it is absent the timber's
+// mass is said to be unknown. BOWER_STANDING_BOOK_DIR names another folder for it, as bower/standing.py reads it
+// (tests point it at a book of their own); read when asked, not when loaded.
+const BOOK_DIR_VARIABLE = 'BOWER_STANDING_BOOK_DIR';
+const bookPath = () => resolve(process.env[BOOK_DIR_VARIABLE] || resolve(dirname(fileURLToPath(import.meta.url)), '../../bower-blender/book'), 'standing.json');
 
 const here = dirname(fileURLToPath(import.meta.url));
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -443,7 +447,7 @@ export async function speak(folder, { library = null, grown = null } = {}) {
     const tv = timberVolume(centrelines);
     let density = null;
     try {
-      density = JSON.parse(readFileSync(BOOK, 'utf8')).figures?.['timber.density_kg_per_m3'] ?? null;
+      density = JSON.parse(readFileSync(bookPath(), 'utf8')).figures?.['timber.density_kg_per_m3'] ?? null;
     } catch {
       density = null;
     }

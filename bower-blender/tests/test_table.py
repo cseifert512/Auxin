@@ -10,6 +10,7 @@ import json
 import math
 import os
 import re
+import subprocess
 import sys
 import tempfile
 from dataclasses import replace
@@ -199,6 +200,50 @@ def test_a_move_keeps_copies_copies_and_feet_on_their_ends():
         _refused(lambda: table.nudge(working, "P.1", 7, (0, 0, 1)), "has 2 anchors" if len(lines["P.1"].path.anchors) == 2 else "anchors", error=TableError)
 
 
+def test_every_numbered_offer_is_shown_by_look_stops_and_names_what_it_acts_on():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        table.nudge(working, "P.2", -1, (0.3, 0.0, 0.0))
+        found = table.look(working, a_book(), registry={})
+        numbers = [o["n"] for o in found.get("offers") or [] if o.get("n")]
+        assert numbers, "the test wants offers"
+        for everything in (False, True):
+            words = table.stops_words(found, working, everything=everything)
+            missing = [n for n in numbers if not re.search(rf"\[(\d+, )*{n}(, \d+)*\]", words)]
+            assert not missing, (missing, words)
+        at = next(k for k, n in enumerate(found["notes"]) if n.get("measure") or n["says"] in ("fine", "yes"))  # a note that is not open
+        quiet = {**found, "offers": found["offers"] + [{"n": 99, "note": at, "notes": [at], "words": "Plant another climber on it.", "about": ["X.c9"], "check": "plants.cover"}]}
+        words = table.stops_words(quiet, working)
+        assert "Also offered, where nothing is open (1):" in words and "[99] X.c9: Plant another climber on it." in words, words
+        also = table.stops(quiet)["also_offered"]
+        assert [(x["n"], x["about"], x["words"]) for x in also] == [([99], ["X.c9"], "Plant another climber on it.")], also  # the page reads the same group
+        assert table._offer_named({"about": ["B2"], "words": "Ease the bend: it moves 4 mm."}) == "B2: " and table._offer_named({"about": ["B2"], "words": "Ease B2's bend."}) == ""
+
+
+def test_the_first_line_leads_with_what_is_the_designers_and_says_what_changed_since_the_last_look():
+    one = {"designer": [{"check": "timber.meet", "about": ["MT.2"], "says": "no", "text": "They pass into each other."}], "designer_no_move": [], "costs": [], "engineer": [], "accepted": []}
+    told = table.headline({"notes": []}, None, one)
+    assert told["line"] == "Yours: 1 (1 with a move, 0 with none)." and told["since"] is None and told["yours"] == 1, told
+    two = {"designer": [], "designer_no_move": [], "costs": [{"check": "timber.meet", "about": ["MT.2"], "says": "costs", "text": "A lap to cut. It takes a notch."}],
+           "engineer": [{"check": "standing.timber", "about": ["MT.2"], "says": "unknown", "text": "Bolts in a lap."}], "accepted": [{"check": "x", "about": ["Y"]}]}
+    told = table.headline({"notes": []}, told["seen"], two)
+    assert told["line"] == "Nothing here is yours to do. Costs to accept or change: 1. Waiting on others: 1 (1 an engineer). 1 cost accepted, not counted.", told
+    assert told["since"] == "Since the last look: 1 no of yours gone (MT.2); 1 cost came (A lap to cut); 1 came for an engineer.", told
+
+
+def test_a_note_id_in_brackets_is_taken_by_check_and_a_name_first_in_back_keeps_its_capital():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        found = table.look(working, a_book(), registry={})
+        note_ids = {n["check"] for n in found["notes"]} - {c["id"] for c in found["checks"]}
+        for check in note_ids:  # an id the look prints in brackets that is a note's own, not a question's
+            assert table.in_words(found, check=check)
+        table.in_words({**found, "notes": found["notes"] + [{"check": "standing.wind", "about": ["B3"], "says": "costs", "text": "As a sheet, B3 122%."}]}, check="standing.wind")
+        code = subprocess.run([sys.executable, "-m", "bower.table", "nudge", str(working), "P.2", "1", "0", "0", "0.01"], capture_output=True, text=True, cwd=Path(__file__).resolve().parents[1])
+        said = subprocess.run([sys.executable, "-m", "bower.table", "back", str(working)], capture_output=True, text=True, cwd=Path(__file__).resolve().parents[1]).stdout
+        assert "Took back the last change: moved P.2" in said, said
+
+
 def test_notes_are_about_one_state_of_the_structure():
     with tempfile.TemporaryDirectory() as tmp:
         working = _started(tmp)
@@ -211,7 +256,7 @@ def test_notes_are_about_one_state_of_the_structure():
         second = table.look(working, a_book(), registry={})
         assert N.fresh(working) and second["of"] != first["of"] and second["notes"] != first["notes"]
         words = table.in_words(second)
-        assert "Can our line laminate each rib" in words and "[costs] " in words and re.search(r"    could( \[\d+\])?( \(not yet tried against the other checks\))?: Ease the bend", words)
+        assert "Can our line laminate each rib" in words and "[costs] " in words and re.search(r"    could( \[\d+\])?( \(not yet tried against the other checks\))?: Ease (the|\S+'s) bend", words)
         assert [n["says"] for n in second["notes"]] == sorted((n["says"] for n in second["notes"]), key=N.PRESSING.index)
 
 
@@ -512,7 +557,7 @@ def test_an_offer_taken_by_number_is_made_in_the_folder_its_notes_were_read_from
         original = [(working / name).read_bytes() for name in (structure.STRUCTURE_FILE, structure.TIMBER_FILE, table.JOURNAL_FILE) if (working / name).exists()]
         before = (copied / structure.STRUCTURE_FILE).read_bytes()
         relative = Path(os.path.relpath(copied)) if not Path(os.path.relpath(copied)).is_absolute() else copied  # the same folder, named another way
-        assert table.try_moves(relative, [offer["n"]], wait_s=0.0).startswith("Tried on a copy")
+        assert table.try_moves(relative, [offer["n"]], wait_s=0.0).splitlines()[1].startswith("Tried on a copy")
         table.take_offers(copied, [offer["n"]], book=a_book())
         assert (copied / structure.STRUCTURE_FILE).read_bytes() != before or len(table.journal(copied)) > 0
         assert table.journal(copied)[-1]["did"] != "start"

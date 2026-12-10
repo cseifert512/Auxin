@@ -932,7 +932,93 @@ def test_an_offer_that_would_cut_a_lap_where_a_cable_is_fixed_is_not_offered_to_
     notes = [{"moves": [{"command": "python -m bower.table join here MT.1 X@1 Y@1 --what=lap --cut=half", "words": "Lap them."}]}]
     M._finish(s, "here", notes)
     (move,) = notes[0]["moves"]
-    assert "command" not in move and move["notch"] == [["C1", "X", 1.02, "MT.1"]] and move["words"].startswith("Not offered to take as it stands: C1's fixing 1.02 m along X would be in MT.1's notch."), move
+    assert "command" not in move and move["notch"] == [["C1", "X", 1.02, "MT.1"]] and move["words"].startswith("Not offered to take as it stands: C1's fixing 1.02 m along X would be in MT.1's notch: it would have to move "), move
+    lap = M._apply(s, "python -m bower.table join here MT.1 X@1 Y@1 --what=lap --cut=half")
+    to_m, far = M.notch_clear_place(lap, "X", 1.02)
+    (lo, hi, _), = M.notches(lap)["X"]
+    assert abs(to_m - hi) < 0.002 and abs(far - (hi - 1.02)) < 0.002 and f"to {to_m:.2f} m along X, to clear the cut" in move["words"], (to_m, far, move["words"])
+
+
+def test_a_stated_lap_says_in_its_own_note_which_cable_is_fixed_in_its_notch_and_how_far_it_would_move():
+    s = crossed()
+    s.meetings = [{"id": "MT.1", "what": "lap", "cut_share": 0.5, "joins": [{"line": "X", "at_m": 1.0}, {"line": "Y", "at_m": 1.0}]}]
+    s.cables = [{"id": "C1", "kind": "along", "line": "X", "from_m": 1.02, "to_m": 1.8, "side": "width+", "off_m": 0.05, "diameter_mm": 5}]
+    (note,) = [n for n in M.check(s, folder="here", cures=False)[1] if n["about"][0] == "MT.1"]
+    assert "C1's fixing 1.02 m along X is in MT.1's notch: it would have to move " in note["text"] and note["figures"]["fixings_in_notch"][0]["cable"] == "C1", note["text"]
+    s.cables[0]["from_m"] = 1.5  # clear of the cut: nothing said
+    (note,) = [n for n in M.check(s, folder="here", cures=False)[1] if n["about"][0] == "MT.1"]
+    assert "notch:" not in note["text"] and "fixings_in_notch" not in note["figures"]
+
+
+def test_two_ends_meeting_end_to_end_over_a_few_millimetres_are_offered_a_splice_not_a_binding():
+    up = (0.0, 0.0, 1.0)
+    s = Structure("e2e", [straight("X", (0.0, 0.0, 1.0), (1.0, 0.0, 1.0), up), straight("Y", (1.003, 0.0, 1.0), (2.0, 0.08, 1.0), up)])
+    (note,) = [n for n in M.check(s, folder="here")[1] if set(n["about"]) == {"X", "Y"}]
+    joins = [mv for mv in note["moves"] if mv.get("do") == "join"]
+    assert joins and joins[0]["what"] == "splice" and not [mv for mv in note["moves"] if "bound together" in mv["words"]], note["moves"]
+
+
+def _run_on_lap(s, folder="here"):
+    """The run-on-and-lap offer for MT.1, with a maker's check that says no to nothing (so that the test needs no book of details)."""
+    was = M._maker_nos
+    M._FACES_SEEN.clear()
+    M._maker_nos = lambda s_, mid: []
+    try:
+        (note,) = [n for n in M.check(s, folder=folder)[1] if "MT.1" in n["about"]]
+    finally:
+        M._maker_nos = was
+        M._FACES_SEEN.clear()
+    return note
+
+
+def _taken(s, move):
+    for c in move["commands"]:
+        s = M._apply(s, c)
+    return s
+
+
+def test_an_end_stopping_square_at_a_post_is_offered_the_shortest_run_on_and_lap_as_one_change():
+    s = butted()
+    note = _run_on_lap(s)
+    (move,) = [mv for mv in note["moves"] if mv.get("do") == "extend"]
+    assert len(move["commands"]) == 2 and move["commands"][0].startswith("python -m bower.table extend here Y --end=") and "--what=lap" in move["commands"][1]
+    assert SIDE <= move["by_m"] <= SIDE + M.RUN_ON_MARGIN_M + 0.03, move["by_m"]  # the shortest: just through the post and the margin
+    assert f"stands proud of X by up to {move['stub_mm']} mm" in move["words"] and "how it looks is the designer's to judge" in move["words"], move["words"]
+    after = _taken(s, move)
+    (told,) = [n for n in M.check(after, folder="here", cures=False)[1] if n["about"][0] == "MT.1"]
+    assert told["says"] == "costs" and "stated a lap" in told["text"], told["text"]
+
+
+def slanted():
+    """A post X along x and a rail Y arriving at 40 degrees whose end stops against X's side, flush in height: stated bolted, room for no bolt."""
+    up = (0.0, 0.0, 1.0)
+    a = math.radians(40.0)
+    end = (1.0, -SIDE / 2.0 - SIDE / 2.0 / math.tan(a), 1.0)  # its nearer edge just at X's face
+    start = (end[0] - 1.0 * math.cos(a), end[1] - 1.0 * math.sin(a), 1.0)
+    y = straight("Y", start, end, up)
+    s = Structure("slanted", [straight("X", (0.0, 0.0, 1.0), (2.0, 0.0, 1.0), up), y])
+    s.meetings = [{"id": "MT.1", "joins": [{"line": "X", "at_m": 1.0}, {"line": "Y", "at_m": round(y.path.length, 4)}], "what": "bolted"}]
+    return s
+
+
+def test_an_end_arriving_at_a_slant_is_offered_a_longer_run_on_and_a_lap_that_holds():
+    s = slanted()
+    note = _run_on_lap(s)
+    (move,) = [mv for mv in note["moves"] if mv.get("do") == "extend"]
+    assert move["by_m"] > SIDE / math.sin(math.radians(40.0)) * 0.9 and move["by_m"] <= M.RUN_ON_MOST_M, move["by_m"]  # across the post at a slant takes more than its width
+    assert move["stub_mm"] > move["proud_mm"], move  # at a slant the longer edge runs on past the post further than the middle of the end
+    after = _taken(s, move)
+    (told,) = [n for n in M.check(after, folder="here", cures=False)[1] if n["about"][0] == "MT.1"]
+    assert told["says"] == "costs", told["text"]
+
+
+def test_a_third_timber_in_the_way_of_the_run_on_is_named_and_nothing_is_offered_to_take():
+    s = butted()
+    s.lines.append(straight("Z", (0.0, SIDE + 0.01, 1.0), (2.0, SIDE + 0.01, 1.0), (0.0, 0.0, 1.0)))  # beside X, 10 mm off its far face
+    note = _run_on_lap(s)
+    assert not [mv for mv in note["moves"] if mv.get("do") == "extend"], note["moves"]
+    (said,) = [mv for mv in note["moves"] if "Running Y on past X to lap them" in mv["words"]]
+    assert "passes at no length" in said["words"] and "Y and Z would then pass into each other" in said["words"], said["words"]
 
 
 if __name__ == "__main__":

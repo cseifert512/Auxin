@@ -693,6 +693,36 @@ function reachOf(t, generic) {
   return generic && isNum(generic.value) ? generic.value : null;
 }
 
+/** A kind in plain words and by its library name: "a chocolate vine (Akebia quinata)"; its library name alone where it gives no common one. */
+function kindName(t) {
+  const common = (t.profile.names.common ?? []).find((x) => typeof x === 'string' && x.trim());
+  if (!common) return t.profile.names.label;
+  const c = common.toLowerCase();
+  return `${/^[aeiou]/.test(c) ? 'an' : 'a'} ${c} (${t.profile.names.label})`;
+}
+
+/**
+ * How far up the last support of a route a kind gets at the slow end of the library's pace, in words: by the year a want
+ * of cover on that support asks, else the first year drawn by which it covers it all, else the last year drawn. Null
+ * where no year is drawn or the kind has no growth model.
+ */
+function upWords(lib, t, route, structure, phases, fromYear = 0) {
+  const last = route?.legs?.at(-1);
+  const sorted = [...phases].sort((a, b) => a.year - b.year);
+  if (!last || !t.model || !sorted.length) return null;
+  const slow = lib.atBandEnd(t.model, 'low');
+  if (!isNum(lengthAfter(slow, 0))) return `the library gives no year's growth for ${t.profile.names.label}, so how far up ${last.id} it gets is not known`;
+  const want = (Array.isArray(structure.wants) ? structure.wants : []).filter((w) => w?.what === 'cover' && w.of === last.id && sorted.some((p) => p.id === w.by)).map((w) => ({ w, p: sorted.find((p) => p.id === w.by) })).sort((a, b) => a.p.year - b.p.year)[0] ?? null;
+  const first = sorted.find((p) => p.year - fromYear >= 0 && lengthAfter(slow, p.year - fromYear) >= route.total_m - 0.005) ?? null;
+  const ph = want?.p ?? first ?? sorted.at(-1);
+  const n = ph.year - fromYear;
+  const got = n >= 0 ? lengthAfter(slow, n) : 0;
+  const on = Math.min(Math.max(got - (route.total_m - last.length_m), 0), last.length_m);
+  const whole = on >= last.length_m - 0.005;
+  const name = ph.name ? ph.name.charAt(0).toLowerCase() + ph.name.slice(1) : `year ${ph.year}`;
+  return `${whole ? `all ${m(on)}` : m(on)} of ${last.id} covered by ${name}${want ? ` (the year ${want.w.id} asks)` : ph === first ? ' (the first year drawn by which it is)' : ' (the last year drawn)'} at the slow pace`;
+}
+
 function pathWords(route) {
   const legs = route.legs;
   const part = (l, i) => {
@@ -1829,7 +1859,7 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
           if (!many && (f.short === "a route within its stems' length band" || (f.says === 'no' && isNum(f.figures?.stem_m?.[1])))) {
             const kinds = kindsThatReach(lib, t, lb.route, given, cableSizes);
             f.kindMoves = [...(kinds.length
-              ? kinds.map((k) => ({ do: 'plant', command: `python -m bower.table plant ${shownAs} ${plant.id} ${k.id} ${plant.bed} ${climbs.join(',')}`, words: `${k.label}, whose stems are given as ${k.low === k.high ? `${k.low} m` : `${k.low} to ${k.high} m`} (${IN_WORDS[k.status] ?? 'its standing not said'}), climbs as ${label} does (${k.mechanism}) and would reach the end of this ${m(lb.route.total_m)} route from ${plant.bed}. Picking a plant is the designer's choice: these are only the kinds that would reach.` }))
+              ? kinds.map((k) => ({ do: 'plant', command: `python -m bower.table plant ${shownAs} ${plant.id} ${k.id} ${plant.bed} ${climbs.join(',')}`, words: `${(() => { const kt = lib.taxon(k.id); const up = upWords(lib, kt, lb.route, structure, phases); return `Plant ${kindName(kt)} in ${plant.bed} in place of ${label}, to climb ${climbs.join(' then ')}${up ? `: ${up}` : ''}.`; })()} Its stems are given as ${k.low === k.high ? `${k.low} m` : `${k.low} to ${k.high} m`} (${IN_WORDS[k.status] ?? 'its standing not said'}), it climbs as ${label} does (${k.mechanism}), and it would reach the end of this ${m(lb.route.total_m)} route. Picking a plant is the designer's choice: these are only the kinds that would reach.` }))
               : [{ words: `The library holds no kind that climbs as ${label} does (${t.profile.attachment.mechanism}), holds on to these supports, and has stems given longer than this ${m(lb.route.total_m)} route.` }])];
           }
           if (f.short === "a route within its stems' length band" && !many) {
@@ -2012,35 +2042,292 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
       if (!g) continue;
       const rest = spans.filter((x) => x[2] !== p.id).concat([[Math.min(g.from_m, g.to_m), Math.max(g.from_m, g.to_m), p.id]]);
       const bare = cl.slice(at + 1).filter((id) => !(onRoutes.get(id) ?? []).some(([a, b, who]) => who !== p.id && b - a > step));
-      if (coveredBy(rest, L) <= step) offers.push({ do: 'plant', command: `python -m bower.table plant ${shownAs} ${p.id} ${p.taxon ?? p.species} ${p.bed} ${cl.slice(0, at + 1).join(',')}`, words: `End ${p.id}'s route on ${cable.id}: it then climbs ${cable.id} to its end, and none of it is left${bare.length ? `; ${list(bare)} would then be on no plant's route` : ''}.` });
+      if (coveredBy(rest, L) <= step) offers.push({ do: 'plant', command: `python -m bower.table plant ${shownAs} ${p.id} ${p.taxon ?? p.species} ${p.bed} ${cl.slice(0, at + 1).join(',')}`, words: `End ${p.id}'s route on ${cable.id}: it then climbs ${cable.id} to its end, and none of it is left${(() => { const up = upWords(lib, t, r, structure, phases); return up ? `: ${up}` : ''; })()}${bare.length ? `; ${list(bare)}, which ${p.id} climbs now, would then be on no plant's route` : ''}.` });
     }
-    // a new plant: a kind already planted in a bed, up the way one of its plants climbs as far as the support that
-    // comes nearest the cable (or straight from the bed), then the cable; the shortest such route that gets there
-    let best = null;
-    for (const p of plants.filter((x) => !trained.has(x.id))) {
+    // a new plant, or one already there routed another way: the ways onto the cable a voice can find (ontoOffers)
+    return offers.concat(ontoOffers(cable, L, spans).offers);
+  }
+
+  // --- the ways onto a support: from a bed, up the supports a kind holds by itself, each step within how far a shoot of
+  // it stands out unsupported, then up the support. Searched shortest first over where a stem comes onto each support
+  // (as routeOf measures a route: it leaves one where the next comes nearest), then each tried as the voice reads a
+  // route. WAY_HOPS bounds the search; it is not a figure about plants.
+  const WAY_HOPS = 5;
+  const WAY_TRIES = 12;
+  const groundZ = isNum(structure.site?.ground?.level_m) ? structure.site.ground.level_m : 0;
+  const cumMemo = new Map();
+  const cumOf = (s) => cumMemo.get(s.id) ?? cumMemo.set(s.id, along(s.points)).get(s.id);
+  const pairMemo = new Map();
+  const nearPair = (a, b) => {
+    const key = `${a.id}\u0000${b.id}`;
+    if (pairMemo.has(key)) return pairMemo.get(key);
+    let best = { d: Infinity, i: 0, j: 0 };
+    for (let i = 0; i < a.points.length; i++) for (let j = 0; j < b.points.length; j++) {
+      const d = dist(a.points[i], b.points[j]);
+      if (d < best.d - 1e-12) best = { d, i, j };
+    }
+    pairMemo.set(key, best);
+    return best;
+  };
+  const holdMemo = new Map();
+  const holdsOf = (t, s) => {
+    const key = `${t.id}\u0000${s.id}`;
+    return holdMemo.get(key) ?? holdMemo.set(key, holdOne(lib, t, s, cableSizes0)).get(key);
+  };
+  const cableSizes0 = (structure.cables ?? []).map((c) => c.diameter_mm).filter(isNum);
+  const entryFrom = (bed, s) => {
+    if (bed.container) {
+      let e = { d: Infinity, k: 0 };
+      s.points.forEach((q, k) => { const d = dist(bed.at_m, q); if (d < e.d - 1e-12) e = { d, k }; });
+      return e;
+    }
+    const [a, b] = [dist(bed.at_m, s.points[0]), dist(bed.at_m, s.points.at(-1))];
+    return a <= b ? { d: a, k: 0 } : { d: b, k: s.points.length - 1 };
+  };
+  const upEnd = (s) => (s.points[0][2] > s.points.at(-1)[2] ? 0 : s.points.length - 1);
+  /** The ways from `bed` onto `target` for kind `t`, shortest first: [{ way: [ids], total_m }]. */
+  function waysOnto(target, t, bed) {
+    ontoWork.searches += 1;
+    const reach = reachOf(t, generic);
+    if (reach === null || !isPoint(bed?.at_m)) return [];
+    const pool = [...things.values()].filter((s) => s.points?.length >= 2 && s.id !== target.id && holdsOf(t, s).says === 'fine');
+    const tc = cumOf(target);
+    const climbT = (j) => Math.abs(tc[upEnd(target)] - tc[j]);
+    const found = new Map();
+    const add = (way, total) => { const k = way.join(','); if (!found.has(k) || found.get(k).total_m > total) found.set(k, { way, total_m: total }); };
+    const direct = entryFrom(bed, target);
+    if (direct.d <= reach + 1e-9) add([target.id], direct.d + climbT(direct.k));
+    const best = new Map();
+    let open = [];
+    for (const s of pool) {
+      const e = entryFrom(bed, s);
+      if (e.d <= reach + 1e-9) open.push({ s, k: e.k, cost: e.d, path: [s.id] });
+    }
+    while (open.length) {
+      open.sort((a, b) => a.cost - b.cost);
+      const st = open.shift();
+      const key = `${st.s.id}@${st.k}`;
+      if (best.has(key)) continue;
+      best.set(key, st.cost);
+      const c = cumOf(st.s);
+      const toT = nearPair(st.s, target);
+      if (toT.d <= reach + 1e-9) add([...st.path, target.id], st.cost + Math.abs(c[toT.i] - c[st.k]) + toT.d + climbT(toT.j));
+      if (st.path.length >= WAY_HOPS) continue;
+      for (const s2 of pool) {
+        if (st.path.includes(s2.id)) continue;
+        const np = nearPair(st.s, s2);
+        if (np.d > reach + 1e-9) continue;
+        open.push({ s: s2, k: np.j, cost: st.cost + Math.abs(c[np.i] - c[st.k]) + np.d, path: [...st.path, s2.id] });
+      }
+    }
+    return [...found.values()].sort((a, b) => a.total_m - b.total_m);
+  }
+  const wayOk = (r, t) => {
+    const reach = reachOf(t, generic);
+    return reach !== null && r.limbs.every((lr) => lr.lead_m <= reach + 1e-9 && lr.gaps.every((g) => g.gap_m <= reach + 1e-9));
+  };
+  /** A way tried as the voice reads a route: one path, lead and gaps within reach, and what it climbs of `cable`. */
+  function tryWay(plant, way, t, beds, cable, L, spans) {
+    ontoWork.tries += 1;
+    const r = routeFor(plant, way, beds, things, step);
+    if (r.missing) return { fail: 'missing' };
+    if (r.limbs.length !== 1) return { fail: 'fork' };
+    if (!wayOk(r, t)) return { fail: 'reach' };
+    // a support on the way that the stem only touches, climbing none of it, is no part of the way: the way without it is tried
+    if (r.legs.slice(0, -1).some((x) => x.length_m <= Math.max(step, 0.01))) return { fail: 'idle' };
+    const g = r.legs.at(-1);
+    if (!g || g.id !== cable.id || g.length_m <= Math.max(step, 0.01)) return { fail: 'down' };
+    const left = coveredBy(spans.filter((x) => x[2] !== plant.id).concat([[Math.min(g.from_m, g.to_m), Math.max(g.from_m, g.to_m), plant.id]]), L);
+    const stem = t.model?.params?.['architecture.maxStemLengthM'] ?? null;
+    return { r, g, left, within: byStem(stem, r.total_m) === 'fine', stemKnown: !!(stem && stem.value !== null) };
+  }
+  /** The year a planting offer is said by: the earliest a want of cover on the cable asks, else the last drawn. */
+  const yearFor = (cable) => {
+    const w = (Array.isArray(structure.wants) ? structure.wants : []).filter((x) => x?.what === 'cover' && x.of === cable.id && phases.some((p) => p.id === x.by)).map((x) => ({ w: x, p: phases.find((p) => p.id === x.by) })).sort((a, b) => a.p.year - b.p.year)[0];
+    if (w) return { ph: w.p, want: w.w.id };
+    const last = [...phases].sort((a, b) => a.year - b.year).at(-1);
+    return last ? { ph: last, want: null } : null;
+  };
+  const phaseName = (ph) => ph.name ? ph.name.charAt(0).toLowerCase() + ph.name.slice(1) : `year ${ph.year}`;
+  /** How far up `cable` a tried way gets by the year asked at the slow end of the library's pace, in words and figures. */
+  function upBy(t, plant, beds, tried, cable) {
+    const slow = t.model ? lib.atBandEnd(t.model, 'low') : null;
+    let y = yearFor(cable);
+    if (y && !y.want && isNum(lengthAfter(slow, 0))) {
+      const life0 = lifeOf(plant, beds, structure, phases);
+      const first = [...phases].sort((a, b) => a.year - b.year).find((p) => p.year - life0.fromYear >= 0 && lengthAfter(slow, p.year - life0.fromYear) >= tried.r.total_m - 0.005);
+      if (first) y = { ph: first, want: null, first: true };
+    }
+    if (!y) return { words: `${m(tried.g.length_m)} of ${cable.id} on its route (no year is drawn to say how soon)`, figures: null };
+    if (!isNum(lengthAfter(slow, 0))) return { words: `${m(tried.g.length_m)} of ${cable.id} on its route; the library gives no year's growth for it, so how soon is not known`, figures: null };
+    const life = lifeOf(plant, beds, structure, phases);
+    const n = y.ph.year - life.fromYear;
+    const got = n >= 0 ? lengthAfter(slow, n) : 0;
+    const start = tried.r.total_m - tried.g.length_m;
+    const on = Math.min(Math.max(got - start, 0), tried.g.length_m);
+    const all = seasonsToCover(slow, tried.r.total_m);
+    const whole = on >= tried.g.length_m - 0.005;
+    const later = whole ? '' : all === null ? '; the slow pace never gets it to the end' : `; all of it ${seasonWords(all + life.fromYear).replace(/^in its/, 'in its')} at the slow pace`;
+    return {
+      words: `${whole ? `all ${m(on)}` : m(on)} of ${cable.id} covered by ${phaseName(y.ph)}${y.want ? ` (the year ${y.want} asks)` : y.first ? ' (the first year drawn by which it is)' : ' (the last year drawn)'} at the slow pace${later}`,
+      figures: { phase: y.ph.id, year: y.ph.year, ...(y.want ? { want: y.want } : {}), covered_m: r3(on), of_m: r3(tried.g.length_m), slow_m: r3(got) },
+    };
+  }
+  const kindWords = kindName;
+  const triedWords = (t, tried) => {
+    const reach = reachOf(t, generic);
+    return `Tried: its lead and gaps within the ${reach} m a shoot of it stands out unsupported${tried.within ? ', and its route of ' + m(tried.r.total_m) + ' within the shortest its stems are given' : tried.stemKnown ? `; its route of ${m(tried.r.total_m)} is longer than the shortest its stems are given, so plants.reach will ask whether every stem gets there` : '; the library gives no length of stem for it, so plants.reach cannot say whether it gets to the end'}${tried.left > step ? `; ${m(tried.left)} of ${tried.r.legs.at(-1).id} is still on no plant's route after it` : ''}.`;
+  };
+  const plantedKinds = () => [...new Set(plants.filter((x) => !trained.has(x.id)).map((p) => p.taxon ?? p.species))].map((id) => lib.taxon(id)).filter((t) => !t.absent && !t.missing && t.model && t.profile.attachment.mechanism !== 'none');
+  let libKinds = null;
+  const libraryKinds = () => {
+    if (libKinds) return libKinds;
+    let ids = [];
+    try { ids = readdirSync(join(lib.dir, 'species')).filter((id) => existsSync(join(lib.dir, 'species', id, 'taxon.json'))); } catch { ids = []; }
+    libKinds = ids.map((id) => lib.taxon(id)).filter((t) => !t.absent && !t.missing && t.model && t.profile.attachment.mechanism !== 'none');
+    return libKinds;
+  };
+  const allIds = new Set([...(structure.beds ?? []), ...(structure.cables ?? []), ...plants, ...(timber.members ?? []), ...(structure.places ?? []), ...(structure.blocks ?? []), ...(structure.containers ?? [])].map((x) => x?.id).filter(Boolean));
+  const freeId = (stem) => { let n = 1; while (allIds.has(`${stem}${n}`) || taken.has(`${stem}${n}`)) n += 1; return `${stem}${n}`; };
+  const timberById = new Map((timber.members ?? []).map((x) => [x.id, x]));
+
+  /**
+   * For a cable on no plant's route, or partly so: the offers that would put a plant on what is bare, each tried here,
+   * and, where no plant is routed on it, why none of those already there gets onto it; where nothing does, what would
+   * have to change. In order: a plant already there that is given it but climbs none of it, routed another way; a new
+   * plant of a kind already planted, in a bed already there; where none of those does, a new bed at the foot of a timber
+   * it hangs from (or under its low end) with a kind from the library that grasps it, as one change of two moves.
+   */
+  function ontoOffers(cable, L, spans) {
+    if (ontoMemo.has(cable.id)) return ontoMemo.get(cable.id);
+    const s = things.get(cable.id);
+    const offers = [];
+    const why = [];
+    const brief = { top: 0, leaves: 0 }; // the why in short, for the note's first sentence
+    const out = { offers, why, brief, change: null, figures: {} };
+    ontoMemo.set(cable.id, out);
+    const before = { ...ontoWork };
+    const kinds = plantedKinds();
+    const holders = kinds.filter((t) => holdsOf(t, s).says === 'fine');
+    const fails = new Set();
+    // plants given it that climb none of it
+    const lowZ = Math.min(s.points[0][2], s.points.at(-1)[2]);
+    const highZ = Math.max(s.points[0][2], s.points.at(-1)[2]);
+    for (const p of plants.filter((x) => !trained.has(x.id) && climbsOf(x).includes(cable.id))) {
+      const r = routeFor(p, climbsOf(p), allBeds, things, step);
+      if (r.missing) continue;
+      const legs = r.limbs.flatMap((lr) => lr.legs.filter((x) => x.id === cable.id));
+      if (legs.some((x) => x.length_m > Math.max(step, 0.01))) continue;
+      const last = r.limbs.some((lr) => lr.legs.at(-1)?.id === cable.id);
+      brief[last && highZ - lowZ > 0.01 ? 'top' : 'leaves'] += 1;
+      why.push(last && highZ - lowZ > 0.01
+        ? `${p.id} is given it, but its route comes onto it at its top end, ${highZ.toFixed(2)} m up, and it runs down from there to ${lowZ.toFixed(2)} m: a climber is taken to go up, so it climbs none of it`
+        : `${p.id} is given it, but leaves it where it comes onto it, for the support after`);
       const t = lib.taxon(p.taxon ?? p.species);
-      if (t.absent) continue;
-      const cl = climbsOf(p).filter((id) => id !== cable.id);
-      for (let j = 0; j <= cl.length; j++) {
-        const way = [...cl.slice(0, j), cable.id];
-        const r = routeFor(p, way, allBeds, things, step);
-        const g = !r.missing && leg(r);
-        if (!g || !ok(r, t)) continue;
-        if (coveredBy(spans.concat([[Math.min(g.from_m, g.to_m), Math.max(g.from_m, g.to_m), 'new']]), L) > step) continue;
-        const stem = t.model?.params?.['architecture.maxStemLengthM'] ?? null;
-        const within = r.limbs.every((lr) => byStem(stem, lr.total_m) === 'fine');
-        if (!best || (within && !best.within) || (within === best.within && r.total_m < best.r.total_m - 1e-9)) best = { p, way, r, within, stemKnown: !!(stem && stem.value !== null) };
+      if (t.absent || t.missing || !t.model || holdsOf(t, s).says !== 'fine') continue;
+      let got = null;
+      for (const w of waysOnto(s, t, allBeds.get(p.bed)).slice(0, WAY_TRIES)) {
+        const tr = tryWay(p, w.way, t, allBeds, cable, L, spans);
+        if (tr.fail) { fails.add(tr.fail); continue; }
+        if (tr.left > step) { fails.add('short'); continue; }
+        got = { w, tr };
+        break;
+      }
+      if (!got) continue;
+      const dropped = climbsOf(p).filter((id) => !got.w.way.includes(id));
+      const bare = dropped.filter((id) => !(onRoutes.get(id) ?? []).some(([a, b, who]) => who !== p.id && b - a > step));
+      const up = upBy(t, p, allBeds, got.tr, cable);
+      offers.push({ do: 'plant', command: `python -m bower.table plant ${shownAs} ${p.id} ${p.taxon ?? p.species} ${p.bed} ${got.w.way.join(',')}${keptFlags(p)}`, words: `Route ${p.id}, ${kindWords(t)} in ${p.bed}, another way: to climb ${got.w.way.join(' then ')}: ${up.words}. ${triedWords(t, got.tr)}${dropped.length ? ` It no longer climbs ${list(dropped)}${bare.length ? `; ${list(bare)} would then be on no plant's route` : ', which other plants climb'}.` : ''}`, onto: { cable: cable.id, plant: p.id, route_m: r3(got.tr.r.total_m), ...(up.figures ? { by: up.figures } : {}) } });
+    }
+    // a new plant of a kind already planted, in a bed already there: the one that gets furthest up by the year asked
+    let best = null;
+    for (const bed of allBeds.values()) {
+      for (const t of holders) {
+        const id = freeId('n');
+        const plant = { id, taxon: t.id, bed: bed.id, climbs: [] };
+        for (const w of waysOnto(s, t, bed).slice(0, WAY_TRIES)) {
+          const tr = tryWay(plant, w.way, t, allBeds, cable, L, spans);
+          if (tr.fail) { fails.add(tr.fail); continue; }
+          if (tr.left > step) { fails.add('short'); continue; }
+          if (!best || (tr.within && !best.tr.within) || (tr.within === best.tr.within && tr.r.total_m < best.tr.r.total_m - 1e-9)) best = { plant, t, w, tr, bed };
+          break;
+        }
       }
     }
     if (best) {
-      let n = 1;
-      while (taken.has(`n${n}`)) n += 1;
-      const id = `n${n}`;
-      const kind = best.p.taxon ?? best.p.species;
-      offers.push({ do: 'plant', command: `python -m bower.table plant ${shownAs} ${id} ${kind} ${best.p.bed} ${best.way.join(',')}`, words: `Another plant would cover it: ${id}, a ${lib.taxon(kind).profile.names.label} from ${best.p.bed} climbing ${list(best.way)} (${m(best.r.total_m)}), its lead and gaps within how far a shoot of it stands out unsupported${best.within ? ', and within the shortest its stems are given' : best.stemKnown ? "; it is longer than the shortest its stems are given, so plants.reach will ask whether every stem gets there" : '; the library gives no length of stem for it, so plants.reach cannot say whether it gets to the end'}.` });
+      const up = upBy(best.t, best.plant, allBeds, best.tr, cable);
+      offers.push({ do: 'plant', command: `python -m bower.table plant ${shownAs} ${best.plant.id} ${best.t.id} ${best.bed.id} ${best.w.way.join(',')}`, words: `Plant ${kindWords(best.t)} in ${best.bed.id} to climb ${best.w.way.join(' then ')}: ${up.words}. ${triedWords(best.t, best.tr)}`, onto: { cable: cable.id, plant: best.plant.id, route_m: r3(best.tr.r.total_m), ...(up.figures ? { by: up.figures } : {}) } });
     }
-    return offers;
+    // a new bed, where no bed already there gives a way on: at the foot of a timber the cable hangs from, or under its
+    // low end, as wide as the nearest bed; a kind already planted first, then any the library holds that grasps it
+    const radii = [...allBeds.values()].filter((b) => !b.container && isNum(b.radius_m) && isPoint(b.at_m));
+    if (!offers.length && radii.length) {
+      const lines = [cable.line, ...(Array.isArray(cable.ends) ? cable.ends.map((e) => e?.line) : [])].filter((x) => typeof x === 'string');
+      const spots = [];
+      for (const id of lines) {
+        const tl = timberById.get(id);
+        const pts = tl?.points_m;
+        if (!Array.isArray(pts) || !pts.length || !pts.every(isPoint)) continue;
+        const low = pts.reduce((a, b) => (b[2] < a[2] ? b : a));
+        spots.push({ at: [low[0], low[1]], foot: `at the foot of ${id}` });
+      }
+      const lowPt = s.points[0][2] <= s.points.at(-1)[2] ? s.points[0] : s.points.at(-1);
+      spots.push({ at: [lowPt[0], lowPt[1]], foot: `under ${cable.id}'s low end` });
+      const lib2 = [...holders, ...libraryKinds().filter((t) => !holders.some((h) => h.id === t.id) && holdsOf(t, s).says === 'fine')];
+      let pick = null;
+      for (const sp of spots) {
+        const xy = sp.at.map((v) => Math.round(v * 100) / 100);
+        const near = radii.reduce((a, b) => (Math.hypot(b.at_m[0] - xy[0], b.at_m[1] - xy[1]) < Math.hypot(a.at_m[0] - xy[0], a.at_m[1] - xy[1]) ? b : a));
+        const r0 = near.radius_m;
+        if (radii.some((b) => Math.hypot(b.at_m[0] - xy[0], b.at_m[1] - xy[1]) < b.radius_m + r0)) continue; // a bed already there: tried above
+        const bedId = freeId('bed');
+        const bed = { id: bedId, at_m: [xy[0], xy[1], groundZ], radius_m: r0 };
+        const beds2 = new Map([...allBeds, [bedId, bed]]);
+        for (const t of lib2) {
+          const plant = { id: freeId('n'), taxon: t.id, bed: bedId, climbs: [] };
+          const w = waysOnto(s, t, bed).slice(0, WAY_TRIES).map((x) => ({ x, tr: tryWay(plant, x.way, t, beds2, cable, L, spans) })).find((y) => !y.tr.fail && y.tr.left <= step);
+          if (w) { pick = { sp, bed, beds2, plant, t, w: w.x, tr: w.tr, planted: holders.includes(t) }; break; }
+        }
+        if (pick) break;
+      }
+      if (pick) {
+        const up = upBy(pick.t, pick.plant, pick.beds2, pick.tr, cable);
+        const bedCmd = `python -m bower.table bed ${shownAs} ${pick.bed.id} --at=${pick.bed.at_m[0]},${pick.bed.at_m[1]} --radius=${pick.bed.radius_m}`;
+        const plantCmd = `python -m bower.table plant ${shownAs} ${pick.plant.id} ${pick.t.id} ${pick.bed.id} ${pick.w.way.join(',')}`;
+        offers.push({ do: 'plant', command: bedCmd, commands: [bedCmd, plantCmd], words: `Make a bed, ${pick.bed.id}, at ${pick.bed.at_m[0]}, ${pick.bed.at_m[1]} (${pick.sp.foot}, as wide as the bed nearest), and plant ${kindWords(pick.t)} in it to climb ${pick.w.way.join(' then ')}: ${up.words}. ${pick.planted ? 'A kind already planted here.' : 'A kind not yet planted here, one the library holds that grasps it.'} ${triedWords(pick.t, pick.tr)}`, onto: { cable: cable.id, plant: pick.plant.id, bed: pick.bed.id, route_m: r3(pick.tr.r.total_m), ...(up.figures ? { by: up.figures } : {}) } });
+      }
+    }
+    // why none of the plants already there gets onto it, with the figures
+    const cannot = kinds.filter((t) => holdsOf(t, s).says !== 'fine');
+    if (cannot.length) brief.grasp = `${list(cannot.map((t) => t.profile.names.label))} cannot grasp its ${s.size ?? 'size, not given'}`;
+    if (cannot.length) why.push(`${list(cannot.map((t) => t.profile.names.label))} cannot hold on to its ${s.size ?? 'unsized cable'} by ${cannot.length === 1 ? 'itself' : 'themselves'} (${list(cannot.map((t) => { const g = graspLimit(t).limit; return isNum(g?.value) ? `${t.profile.names.label} grasps at most ${mm(g.value)}, ${IN_WORDS[g.status] ?? 'its standing not said'}` : `the library gives no grasp for ${t.profile.names.label}`; }))})`);
+    if (holders.length && !best) {
+      const reach = Math.max(...holders.map((t) => reachOf(t, generic)).filter(isNum));
+      const bedsNear = [...allBeds.values()].filter((b) => isPoint(b.at_m)).map((b) => ({ b, d: Math.min(dist(b.at_m, s.points[0]), dist(b.at_m, s.points.at(-1))) })).sort((a, b) => a.d - b.d);
+      const others = [...things.values()].filter((x) => x.points?.length >= 2 && x.id !== cable.id && holders.some((t) => holdsOf(t, x).says === 'fine')).map((x) => ({ x, d: nearPair(x, s).d })).sort((a, b) => a.d - b.d);
+      const how = [`its low end is ${lowZ.toFixed(2)} m up`];
+      if (bedsNear.length) how.push(`the nearest bed, ${bedsNear[0].b.id}, is ${m(bedsNear[0].d)} from its nearer end`);
+      if (others.length) how.push(`the nearest support a plant here holds, ${others[0].x.id}, comes ${m(others[0].d)} from it`);
+      const reasons = [fails.has('fork') ? `a way through the supports near it is read as forking, since it hangs nearer an earlier support of that way than the last` : null, fails.has('down') ? 'every way found comes onto it at its top end' : null, fails.has('short') ? 'every way found leaves part of it bare' : null].filter(Boolean);
+      brief.way = 'no route from a bed gets onto it from below, each step within how far a shoot stands out';
+      why.push(`no route from any bed reaches it climbing up, each step within the ${isNum(reach) ? `${reach} m` : 'reach'} a shoot of ${list(holders.map((t) => t.profile.names.label))} stands out unsupported at the most: ${list(how)}${reasons.length ? `; ${list(reasons)}` : ''}`);
+      out.figures = { low_end_m: r3(lowZ), ...(bedsNear.length ? { nearest_bed: bedsNear[0].b.id, nearest_bed_m: r3(bedsNear[0].d) } : {}), ...(others.length ? { nearest_support: others[0].x.id, nearest_support_m: r3(others[0].d) } : {}), reach_m: isNum(reach) ? reach : null };
+    }
+    if (!offers.length) {
+      const anyHolds = holders.length || libraryKinds().some((t) => holdsOf(t, s).says === 'fine');
+      if (!anyHolds) {
+        const most = Math.max(...libraryKinds().map((t) => graspLimit(t).limit?.value).filter(isNum));
+        out.change = Number.isFinite(most) ? `a cable no thicker than ${mm(most)}, the most any kind the library holds grasps by itself` : 'a cable a kind in the library is known to grasp';
+      } else {
+        const reach = Math.max(...(holders.length ? holders : libraryKinds()).map((t) => reachOf(t, generic)).filter(isNum));
+        out.change = `a support from a bed up to within ${isNum(reach) ? `${reach} m` : 'reach'} of its low end (${lowZ.toFixed(2)} m up), or its low end brought down within that of a support a plant here climbs`;
+      }
+    }
+    out.work = { searches: ontoWork.searches - before.searches, tries: ontoWork.tries - before.tries };
+    return out;
   }
+  const ontoMemo = new Map();
+  const ontoWork = { searches: 0, tries: 0 }; // ways searched for and tried, over every cable: work counted, not timed
   for (const cable of structure.cables ?? []) {
     const s = things.get(cable.id);
     if (!s?.points || s.points.length < 2 || !counts[COVER]) continue;
@@ -2056,16 +2343,24 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
     if (free <= step) continue;
     const who = [...new Set(spans.filter(([a, b]) => b - a > step).map((x) => x[2]))];
     const moves = coverOffers(cable, L, spans);
+    const onto = ontoOffers(cable, L, spans);
+    // a support no plant climbs at all is a cost the designer sees and answers (an offer, or a yes); one partly climbed
+    // is a measure, its offers beside it
+    const bare = !who.length;
+    const b = onto.brief;
+    const shortWhy = [b.top ? `${b.top === 1 ? 'the one plant given it arrives' : 'the plants given it arrive'} at its top, and a climber goes up` : null, b.leaves ? `${b.leaves === 1 ? 'the plant given it leaves' : 'the plants given it leave'} it where ${b.leaves === 1 ? 'it arrives' : 'they arrive'}` : null, b.grasp ?? null, b.way ?? null].filter(Boolean);
+    const whyWords = bare && onto.why.length ? ` Why: ${onto.why.join('; ')}.` : '';
+    const head = bare ? `${cable.id} is bare: ${shortWhy.length ? list(shortWhy) : 'no plant is given it'}. It is ${m(L)} long, none of it on a plant's route.` : `${m(free)} of ${cable.id}'s ${m(L)} is on no plant's route`;
     const found = {
-      says: 'fine',
-      measure: true,
-      text: `${cable.id} (${m(L)} long): ${m(free)} of it is on no plant's route${who.length ? `; ${list(spans.filter(([a, b]) => b - a > step).map(([x, y, id, st]) => `${id} climbs it from ${m(x)} to ${m(y)} along it${st ? `, where its route is stopped (plant --stop; without the stop it would climb on to ${m(st.unstopped_to_m)})` : ''}`))}, each route being one path that meets or leaves it where the thing before or after comes nearest` : ''}.${moves.length ? '' : ' Nothing is offered: no plant of a kind already in a bed, up the way one of them climbs or straight from its bed, gets onto it going up with its lead and gaps within how far a shoot of it stands out unsupported.'}`,
-      figures: { cable: cable.id, length_m: r3(L), on_routes_m: r3(covered), on_no_route_m: r3(free), plants: who, ...(spans.some((x) => x[3]) ? { stopped: spans.filter((x) => x[3]).map(([, , id, st]) => ({ plant: id, at_m: st.at_m, short_m: st.short_m })) } : {}) },
+      says: bare ? 'costs' : 'fine',
+      ...(bare ? { waits_on: 'designer', short: 'a support no plant climbs' } : { measure: true }),
+      text: `${head}${who.length ? `; ${list(spans.filter(([a, b]) => b - a > step).map(([x, y, id, st]) => `${id} climbs it from ${m(x)} to ${m(y)} along it${st ? `, where its route is stopped (plant --stop; without the stop it would climb on to ${m(st.unstopped_to_m)})` : ''}`))}, each route being one path that meets or leaves it where the thing before or after comes nearest.` : ''}${whyWords}${moves.length ? '' : ` Nothing is offered: nothing the library holds, from a bed already there or a new one at the foot of what it hangs from, gets onto it going up with its lead and gaps within how far a shoot of it stands out unsupported.${onto.change ? ` What would change that: ${onto.change}.` : ''}`}`,
+      figures: { cable: cable.id, length_m: r3(L), on_routes_m: r3(covered), on_no_route_m: r3(free), plants: who, work: onto.work, ...(onto.why.length && bare ? { why: onto.why, ...onto.figures } : {}), ...(onto.change ? { change: onto.change } : {}), ...(spans.some((x) => x[3]) ? { stopped: spans.filter((x) => x[3]).map(([, , id, st]) => ({ plant: id, at_m: st.at_m, short_m: st.short_m })) } : {}) },
       rests_on: [],
       moves,
     };
     tell(COVER, [cable.id], found);
-    counts[COVER].fine += 1;
+    counts[COVER][bare ? 'costs' : 'fine'] += 1;
   }
 
   // --- the leaf the cover makes, facing out, by year: one measure for the design. Along each support, each step

@@ -715,7 +715,9 @@ def _say(m: dict) -> tuple[str, str, list]:
         how = f"{_mm(-m['gap_m'])} into each other" if m["gap_m"] < -TOUCH_M else "against each other"
         text = (f"{who} run together, {how}, over {max(m['over_m']):.2f} m ({a['from_m']:.2f} to {a['to_m']:.2f} m along {a['line']}, {b['from_m']:.2f} to {b['to_m']:.2f} m along {b['line']}), "
                 f"at {_deg(m['angle_deg'])} to each other.{jointed} The tool cannot tell a bundle meant to be bound, or a splice, from two timbers drawn into each other.")
-        return "unknown", text, [{"words": "Say whether they are meant to be bound together here; if not, draw them apart."}]
+        end_to_end = a["line"] != b["line"] and set(m["ends"]) >= {a["line"], b["line"]} and max(m["over_m"]) < RUN_LENGTH_M
+        return "unknown", text, [{"words": "Say whether they are meant to be spliced end to end here; if not, draw them apart." if end_to_end
+                                  else "Say whether they are meant to be bound together here; if not, draw them apart."}]
     if word == "touching":
         text = f"{who} touch, {where}, at {_deg(m['angle_deg'])}.{jointed} Nothing says whether they are fixed to each other there or only meet."
         return "unknown", text, [{"words": "Say how they are held where they touch, or draw them apart."}]
@@ -1241,7 +1243,11 @@ def _kinds(m: dict, s: Structure | None = None) -> list:
     if m["angle_deg"] < RUNNING_DEG or m["word"] == "running_together":
         tries.append(("bound", f"they run alongside each other, so bound over the {over:.2f} m found"))
     if a["line"] != b["line"] and a["line"] in ends and b["line"] in ends:
-        tries.append(("splice", "an end of each meets the other there, so a splice"))
+        splice = ("splice", "an end of each meets the other there, so a splice")
+        if over < RUN_LENGTH_M:  # end to end and alongside over less than a run: a splice, not a binding over a few millimetres
+            tries.insert(0, splice)
+        else:
+            tries.append(splice)
     if not into:
         tries.append(("bolted", "they meet at an angle without passing into each other, so bolted"))
     out = []
@@ -1961,6 +1967,14 @@ def _cures(s: Structure, folder, st: dict, m: dict) -> list:
             out.append(move)
         elif nudge:
             why_not.append(nudge[0]["words"])
+    if what in ("bound", "bolted") and m["angle_deg"] >= RUNNING_DEG and _ending(s, m, st) is not None:  # an end that stops at the other at an angle: the house rule's flush lap, the end run on past it
+        ran = _run_on(s, folder, st, m)
+        if ran and "command" in ran[0]:
+            out.insert(0, ran[0])
+        elif ran and out:  # said beside the cures that pass, so that the designer sees why the lap is not among them
+            out.append(ran[0])
+        elif ran:
+            why_not.append(ran[0]["words"])
     if out:
         return out
     return [{"at": m["at"], "words": f"No cure for {sid} passes its trial: " + "; ".join(w.rstrip(".") for w in why_not) + ". Move one of the timbers, or take the meeting away."}]
@@ -2164,15 +2178,19 @@ def _run_on(s: Structure, folder, st: dict, m: dict) -> list:
         q = min(stations, key=lambda x: math.dist(p, x.point))
         return structure.off_section(p, q, other), sum((a - b) * w for a, b, w in zip(p, q.point, out_way)) > 0.0
 
-    entered, clear = False, None
+    entered, clear, out_e = False, None, None
     e = 0.0
-    while e <= RUN_ON_MOST_M:
+    while e <= RUN_ON_MOST_M + 1e-9:
         off, past = where(e)
         entered = entered or off < 0.0
+        if entered and past and off >= 0.0 and out_e is None:  # the middle of the end has come out of the far side: the shortest run on worth trying
+            out_e = e
         if entered and past and off >= half:
             clear = e
             break
         e += FINE_STEP_M
+    if out_e is not None and _table_has("extend"):  # the table runs a timber on: the run on searched from short to long, each length tried as the table makes it
+        return _run_on_searched(s, folder, st, m, end_id, other_id, at_start, out_e)
     if clear is None:
         return [{"at": m["at"], "words": f"Run on along its own way, {end_id} never passes through {other_id} within {RUN_ON_MOST_M:g} m, so it cannot be lapped over it: move one of them so that they cross, or restate it as another kind."}]
     by_m = clear + RUN_ON_MARGIN_M
@@ -2213,55 +2231,6 @@ def _run_on(s: Structure, folder, st: dict, m: dict) -> list:
     command = f"python -m bower.table nudge {folder} {end_id} {k} {by[0]:g} {by[1]:g} {by[2]:g}"
     restate = f"python -m bower.table join {folder} {st['id']} {la}@{ats[la]:.4f} {lb}@{ats[lb]:.4f} --what=lap --cut=half"
     copies = sorted(moved - {end_id})
-    if _table_has("extend"):  # the table runs a timber on at an end and keeps all stated along it where it is in space: one offer, two commands, tried through the maker's check too
-        added = structure.as_filed(next(x for x in trial.lines if x.id == end_id)).path.length - end_line.path.length
-        from . import table as T  # the table's own run-on, straight along the end's way, so that what is tried is what `extend` makes
-
-        end_member = next(x for x in s.lines if x.id == end_id)
-        ran = replace(end_member, path=T._run_on(structure.as_filed(end_member).path, at_start, added))
-        trial = replace(s, lines=[ran if x.id == end_id else x for x in s.lines])
-        here = _pair_at(trial, la, lb, m["at"], max(NEAR_M, PIECE_M))
-        if here is None or _as_stated(lap, here)[0] == "no":
-            return [{"at": m["at"], "words": f"Run on {_mm(added)} straight along its way, as the table runs a timber on, {end_id} does not pass into {other_id} where a lap could be cut, tried: move one of them, or restate it as another kind."}]
-        ats = {e["line"]: e["at_m"] for e in here["between"]}
-        restate = f"python -m bower.table join {folder} {st['id']} {la}@{ats[la]:.4f} {lb}@{ats[lb]:.4f} --what=lap --cut=half"
-        pair = {la, lb}
-        lapped_of = lambda lap: replace(trial, lines=[x for x in trial.lines if x.id in pair], meetings=[lap], cables=[], living_members=[], bonds=[], sensors=[], ties=[],  # noqa: E731
-                                        feet=[f for f in trial.feet if isinstance(f, dict) and f.get("line") in pair], modules=[])  # the two alone: the maker's check of this one meeting
-        base = {"id": st["id"], "what": "lap", "cut_share": 0.5, "joins": [{"line": la, "at_m": round(ats[la], 4)}, {"line": lb, "at_m": round(ats[lb], 4)}],
-                **{k: st[k] for k in ("holds",) if st.get(k) is not None}}  # as the join restates it
-        bolts = [st.get("with")] if st.get("with") else [None]
-        try:
-            from . import pieces
-            book = pieces.details_book() or {}
-            listed = book.get("bolts") or {}
-            listed = list(listed) if isinstance(listed, dict) else [x.get("id") for x in listed if isinstance(x, dict)]
-            bolts += [x for x in listed if x and x not in bolts]
-        except Exception:  # noqa: BLE001 - no catalogue: only the stated bolt is asked about
-            pass
-        maker, fits, count = [], None, None
-        stated_count = st.get("count") if isinstance(st.get("count"), int) and st["count"] > 0 else None
-        tries = [(bolt, n) for bolt in bolts for n in ([stated_count] + list(range(stated_count - 1, 0, -1)) if stated_count and bolt else [stated_count])]
-        for bolt, n in tries:  # the stated bolts first, then fewer of them, then each other bolt in the catalogue: the first the maker's check says no to nothing of
-            lap_now = {**base, **({"with": bolt} if bolt else {}), **({"count": n} if n else {})}
-            lapped = lapped_of(lap_now)
-            nos = _kept_or("faces", _disk_key("maker", lap_now, [_stable(x) for x in lapped.lines], lapped.feet), lambda: {"nos": _maker_nos(lapped, st["id"])})["nos"]
-            if not nos:
-                fits, count = bolt, n
-                break
-            maker = maker or nos
-        if fits is None and maker:
-            return [{"at": m["at"], "words": f"Running {end_id} on {_mm(added)} past {other_id} and lapping them passes this check, but not the maker's with any bolt in the catalogue ({', '.join(b for b in bolts if b)}): " + "; ".join(maker) + "."}]
-        if fits is not None and (fits != st.get("with") or count != stated_count):
-            restate += f" --with={fits}" + (f" --count={count}" if count else "")
-        command = f"python -m bower.table extend {folder} {end_id} --{'start' if at_start else 'end'}={added:.4f}"
-        stated_said = f"{stated_count or ''} {st.get('with') or ''}".strip()
-        bolted = "" if not fits else (f", held with {count or ''} {fits}".replace("  ", " ") + ("" if (fits, count) == (st.get("with"), stated_count) else f", not the stated {stated_said}, for which the maker's check finds too little wood" if st.get("with") else ""))
-        words = (f"Run {end_id} on {_mm(added)} past {other_id} at its {'start' if at_start else 'end'}, everything stated along it kept where it is{' (its copies ' + ', '.join(copies) + ' with it)' if copies else ''}: "
-                 f"it then crosses the whole of {other_id} and the middle of its end stands {_mm(proud)} proud of {other_id}'s far side, where the look changes; then lap the two flush on one layer, cut half from each "
-                 f"(a lap {_mm(-here['gap_m'])} deep in all){bolted}. Tried against this check, the stems' room, the table's own rules{_bent_too().replace(' and ', ', ')} and the maker's check (the notch fits, no hole lands in it, the bolts have their wood). {command} Restate it then: {restate}")
-        return [{"do": "extend", "line": end_id, "end": "start" if at_start else "end", "by_m": round(added, 4), "then": "lap", "proud_mm": round(proud * 1000.0), "at": m["at"],
-                 "command": command, "and_then": restate, "words": words}]
     words = (f"Run {end_id} on past {other_id}: nudge its end anchor {k} {_mm(by_m)} along its own way{' (its copies ' + ', '.join(copies) + ' with it)' if copies else ''}, "
              f"so that it crosses the whole of {other_id} and the middle of its end stands {_mm(proud)} proud of {other_id}'s far side, where the look changes; then lap the two flush on one layer, cut half from each "
              f"(a lap {_mm(-here['gap_m'])} deep in all). Tried against this check, the stems' room, the table's own rules{_bent_too()}")
@@ -2273,6 +2242,142 @@ def _run_on(s: Structure, folder, st: dict, m: dict) -> list:
         return [move]
     move.update({"command": command, "words": f"{words}. {command} Restate it then: {restate}"})
     return [move]
+
+
+RUN_ON_STEP_M = 0.05  # how much longer each further run on is tried than the one before. A choice of this tool
+RUN_ON_TRIES = 5  # how many lengths of run on are tried, from the shortest up. A choice of this tool
+
+
+def _bolts_to_try(st: dict) -> list:
+    """The bolts a restated lap is asked about, in order: the stated one (for a meeting stated bolted), then each other in the catalogue; [None] where there is neither."""
+    bolts = [st.get("with")] if st.get("with") and st.get("what") == "bolted" else [None]
+    try:
+        from . import pieces
+        book = pieces.details_book() or {}
+        listed = book.get("bolts") or {}
+        listed = list(listed) if isinstance(listed, dict) else [x.get("id") for x in listed if isinstance(x, dict)]
+        bolts += [x for x in listed if x and x not in bolts]
+    except Exception:  # noqa: BLE001 - no catalogue: only the stated bolt is asked about
+        pass
+    return bolts
+
+
+def _stub(line, at_start: bool, other) -> float:
+    """How far a timber's end runs on past another it has crossed, along its longest edge: from where each of its four edges and its middle come out of the other to its end, the most."""
+    st = line.path.station_at(0.0 if at_start else line.path.length)
+    back = tuple(c for c in st.tangent) if at_start else tuple(-c for c in st.tangent)
+    stations = [x for x in other.path.stations(0.005) if math.dist(x.point, st.point) <= RUN_ON_MOST_M + PIECE_M] or list(other.path.stations(0.005))
+    most = 0.0
+    for i, j in ((0, 0), (1, 1), (1, -1), (-1, 1), (-1, -1)):
+        base = tuple(c + w * line.width / 2.0 * i + d * line.depth / 2.0 * j for c, w, d in zip(st.point, st.width_axis, st.depth_axis))
+        t = 0.0
+        while t <= RUN_ON_MOST_M + PIECE_M:
+            p = tuple(c + b * t for c, b in zip(base, back))
+            q = min(stations, key=lambda x: math.dist(p, x.point))
+            if structure.off_section(p, q, other) < 0.0:
+                most = max(most, t)
+                break
+            t += 0.005
+    return most
+
+
+def _lengths_said(failed: list) -> str:
+    """Each run on tried and why it did not pass, the lengths with the same reason said together: "at 120 and 170 mm, Y and Z would then pass into each other"."""
+    by_why = {}
+    for e, why in failed:
+        by_why.setdefault(why, []).append(e)
+    return "; ".join(f"at {_and_words([str(round(e * 1000.0)) for e in es])} mm, {why}" for why, es in by_why.items())
+
+
+def _run_on_searched(s: Structure, folder, st: dict, m: dict, end_id: str, other_id: str, at_start: bool, out_e: float) -> list:
+    """The run on past the other and flush lap, as the table's `extend` makes it, searched from short to long: first the least that brings the middle of the end out of the other's
+    far side and RUN_ON_MARGIN_M more, then RUN_ON_STEP_M longer each time, RUN_ON_TRIES lengths at most and never past RUN_ON_MOST_M. Each length is tried against this check (the two then
+    cross where a lap can be cut), the table's own rules and the stems' room (`_harm`, which names a third timber the run on would pass into), and the maker's check of the lap with the
+    stated bolt, fewer of them, or another in the catalogue. The shortest that passes is offered as one change of two moves; where none does, what stood in the way at each length."""
+    (la, at_a), (lb, at_b) = _ends_of(st)
+    lines = {x.id: x for x in s.lines}
+    end_line = structure.as_filed(lines[end_id])
+    first = out_e + RUN_ON_MARGIN_M
+    lengths = []
+    for k in range(RUN_ON_TRIES):
+        e = round(min(first + k * RUN_ON_STEP_M, RUN_ON_MOST_M), 4)
+        if not lengths or e > lengths[-1] + 1e-6:
+            lengths.append(e)
+    lap = {"id": st["id"], "what": "lap", "joins": st["joins"], "cut_share": LAP_SHARE}
+    bolts = _bolts_to_try(st)
+    stated_count = st.get("count") if isinstance(st.get("count"), int) and st["count"] > 0 and st.get("what") == "bolted" else None
+    stated_with = st.get("with") if st.get("what") == "bolted" else None
+    pair = {la, lb}
+    failed = []  # (length, why), each length that did not pass
+    maker_only = True
+    for added in lengths:
+        try:
+            trial, moved, fallen = _extended(s, end_id, at_start, added)
+        except (ValueError, StructureError) as error:
+            failed.append((added, f"it does not hold together ({error})"))
+            maker_only = False
+            continue
+        if fallen:
+            failed.append((added, "the table would leave " + _and_words(sorted({str(w) for w, _, _ in fallen})) + f" off {end_id}"))
+            maker_only = False
+            continue
+        here = _pair_at(trial, la, lb, m["at"], max(NEAR_M, PIECE_M))
+        if here is None or _as_stated(lap, here)[0] == "no":
+            failed.append((added, f"its end is still in {other_id}, where a lap cannot be cut"))
+            maker_only = False
+            continue
+        harm = _harm(s, trial, moved, (la, lb), mean_into=True, stated_id=st["id"])
+        if harm:
+            failed.append((added, "; ".join(harm)))
+            maker_only = False
+            continue
+        ats = {e["line"]: e["at_m"] for e in here["between"]}
+        base = {"id": st["id"], "what": "lap", "cut_share": LAP_SHARE, "joins": [{"line": la, "at_m": round(ats[la], 4)}, {"line": lb, "at_m": round(ats[lb], 4)}],
+                **{k: st[k] for k in ("holds",) if st.get(k) is not None}}  # as the join restates it
+        lapped_of = lambda lap_now: replace(trial, lines=[x for x in trial.lines if x.id in pair], meetings=[lap_now], cables=[], living_members=[], bonds=[], sensors=[], ties=[],  # noqa: E731
+                                            feet=[f for f in trial.feet if isinstance(f, dict) and f.get("line") in pair], modules=[])  # the two alone: the maker's check of this one meeting
+        maker, fits, count = [], None, None
+        tries = [(bolt, n) for bolt in bolts for n in ([stated_count] + list(range(stated_count - 1, 0, -1)) if stated_count and bolt else [stated_count])]
+        for bolt, n in tries:  # the stated bolts first, then fewer of them, then each other bolt in the catalogue: the first the maker's check says no to nothing of
+            lap_now = {**base, **({"with": bolt} if bolt else {}), **({"count": n} if n else {})}
+            lapped = lapped_of(lap_now)
+            nos = _kept_or("faces", _disk_key("maker", lap_now, [_stable(x) for x in lapped.lines], lapped.feet), lambda: {"nos": _maker_nos(lapped, st["id"])})["nos"]
+            if not nos:
+                fits, count = bolt, n
+                break
+            maker = maker or nos
+        if fits is None and maker:
+            failed.append((added, f"the lap passes this check, but not the maker's with any bolt in the catalogue ({', '.join(b for b in bolts if b) or 'none listed'}): " + "; ".join(maker)))
+            continue
+        restate = f"python -m bower.table join {folder} {st['id']} {la}@{ats[la]:.4f} {lb}@{ats[lb]:.4f} --what=lap --cut=half"
+        if fits is not None and (fits != stated_with or count != stated_count):
+            restate += f" --with={fits}" + (f" --count={count}" if count else "")
+        new_end = structure.as_filed(next(x for x in trial.lines if x.id == end_id))
+        p_end = new_end.path.station_at(0.0 if at_start else new_end.path.length).point
+        other_now = structure.as_filed(next(y for y in trial.lines if y.id == other_id))
+        q = min(other_now.path.stations(FINE_STEP_M), key=lambda x: math.dist(p_end, x.point))
+        proud = max(0.0, structure.off_section(p_end, q, other_now))
+        stub = _stub(new_end, at_start, other_now)
+        copies = sorted(moved - {end_id})
+        command = f"python -m bower.table extend {folder} {end_id} --{'start' if at_start else 'end'}={added:.4f}"
+        stated_said = f"{stated_count or ''} {stated_with or ''}".strip()
+        bolted = "" if not fits else (f", held with {count or ''} {fits}".replace("  ", " ") + ("" if (fits, count) == (stated_with, stated_count) else f", not the stated {stated_said}, for which the maker's check finds too little wood" if stated_with else ""))
+        shorter = ""
+        if failed:
+            shorter = " A shorter run on was tried first and did not pass: " + _lengths_said(failed) + "."
+        words = (f"Run {end_id} on {_mm(added)} past {other_id} at its {'start' if at_start else 'end'}, straight along its own way, everything stated along it kept where it is"
+                 f"{' (its copies ' + ', '.join(copies) + ' with it)' if copies else ''}: a stub of {end_id} then stands proud of {other_id} by up to {_mm(stub)} along its longest edge "
+                 f"(the middle of its end stands {_mm(proud)} proud of {other_id}'s far side). That stub shows, and how it looks "
+                 f"is the designer's to judge. Then lap the two flush on one layer where they cross, {ats[la]:.2f} m along {la} and {ats[lb]:.2f} m along {lb}, cut half from each "
+                 f"(a lap {_mm(-here['gap_m'])} deep in all){bolted}. The shortest run on of those tried that passes this check, the stems' room, the table's own rules{_bent_too().replace(' and ', ', ')} "
+                 f"and the maker's check (the notch fits, no hole lands in it, the bolts have their wood).{shorter} {command} Restate it then: {restate}")
+        return [{"do": "extend", "line": end_id, "end": "start" if at_start else "end", "by_m": round(added, 4), "then": "lap", "proud_mm": round(proud * 1000.0), "stub_mm": round(stub * 1000.0),
+                 "at": m["at"], "command": command, "and_then": restate, "words": words}]
+    said = _lengths_said(failed)
+    if maker_only:
+        return [{"at": m["at"], "words": f"Running {end_id} on past {other_id} and lapping them passes this check, but not the maker's with any bolt in the catalogue, at any length tried: {said}."}]
+    return [{"at": m["at"], "words": f"Running {end_id} on past {other_id} to lap them, tried from {_mm(lengths[0])} to {_mm(lengths[-1])}, passes at no length: {said}. "
+                                     f"Move what stands in the way, or redraw the end so that it crosses {other_id}, or restate it as another kind."}]
 
 
 def _onto_face(s: Structure, folder, st: dict, m: dict) -> list:
@@ -2555,6 +2660,31 @@ def fixings_in_notches(s: Structure, only_meetings=None) -> list:
     return out
 
 
+def notch_clear_place(s: Structure, line_id: str, at: float):
+    """The nearest place along a timber, to a fixing at `at`, that lies in no stated lap's notch (nor within NOTCH_CLEAR_M of one): (metres along, how far from `at`), or None where the
+    timber has no such place."""
+    cut = notches(s).get(line_id, [])
+    member = next((x for x in s.lines if x.id == line_id), None)
+    if member is None:
+        return None
+    length = structure.as_filed(member).path.length
+    free = [x for lo, hi, _ in cut for x in (lo - 1e-3, hi + 1e-3) if 0.0 <= x <= length and not any(a <= x <= b for a, b, _ in cut)]
+    if not any(a <= at <= b for a, b, _ in cut):
+        return at, 0.0
+    if not free:
+        return None
+    best = min(free, key=lambda x: abs(x - at))
+    return best, abs(best - at)
+
+
+def _notch_words(s: Structure, cid, lid, at, mid, verb: str = "would be") -> str:
+    """One fixing in a lap's notch, in words: which cable, where, and how far it would have to move to clear the cut."""
+    place = notch_clear_place(s, lid, at)
+    clear = (f": it would have to move {_mm(place[1])}, to {place[0]:.2f} m along {lid}, to clear the cut" if place is not None
+             else f", and nowhere along {lid} is clear of its notches")
+    return f"{cid}'s fixing {at:.2f} m along {lid} {verb} in {mid}'s notch{clear}"
+
+
 def _finish(s: Structure, folder, notes: list) -> None:
     """Each offer made whole: one of two commands carries them both (`commands`) and says first, in one line, that it is two moves made as one change; and each offer is tried, as the
     table would make it, against the wants this table measures itself, those it breaks named in its own words and sorted after the offers that break none."""
@@ -2579,7 +2709,7 @@ def _finish(s: Structure, folder, notes: list) -> None:
                 hit = fixings_in_notches(trial, set(laps)) if trial is not None else []
                 if hit:
                     mv["notch"] = [list(h) for h in hit]
-                    said = "; ".join(f"{cid}'s fixing {at:.2f} m along {lid} would be in {mid}'s notch" for cid, lid, at, mid in hit)
+                    said = "; ".join(_notch_words(trial, cid, lid, at, mid) for cid, lid, at, mid in hit)
                     mv["words"] = f"Not offered to take as it stands: {said}. Move that fixing clear of the notch first (restring it), then this. " + mv["words"]
                     for k2 in ("command", "commands", "and_then"):
                         mv.pop(k2, None)
@@ -2703,6 +2833,11 @@ def check(s: Structure, found: list | None = None, folder=None, only=None, cures
                 facing = None
         if st.get("what") == "lap" and says == "costs":
             figures["notch_m"] = [round(LAP_SHARE * -m["gap_m"], 4), round((1 - LAP_SHARE) * -m["gap_m"], 4)]
+        if st.get("what") == "lap":  # a cable fixed where the notch is cut: said in the lap's own note, with how far the fixing would have to move
+            in_notch = fixings_in_notches(s, {st["id"]})
+            if in_notch:
+                text += " " + "; ".join(_notch_words(s, cid, lid, at, mid, "is") for cid, lid, at, mid in in_notch) + "."
+                figures["fixings_in_notch"] = [{"cable": cid, "line": lid, "at_m": at, "clear_at_m": None if (p := notch_clear_place(s, lid, at)) is None else round(p[0], 3)} for cid, lid, at, _ in in_notch]
         a, b = m["between"]
         text, figures = _while(s, m, text, figures)
         late = says == "no" and not cures

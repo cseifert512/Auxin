@@ -184,6 +184,11 @@ def _counts(notes: list) -> dict:
     return {w: sum(1 for n in notes if n.get("says") == w) for w in ("no", "costs", "unknown", "fine")}
 
 
+def _heard(answer: dict | None, of: str) -> bool:
+    """Whether a voice's answer about the folder is of its present state and whole: a before the try can be set against."""
+    return bool(answer) and answer.get("of") == of and not answer.get("failed") and isinstance(answer.get("notes"), list)
+
+
 def _key(n: dict) -> tuple:
     """Which note a note is, by the table's own rule (table.note_key: check, kind, what it is about in any order, year; never its words), so the card and `take` never disagree."""
     return T.note_key(n)
@@ -376,7 +381,7 @@ class Try:
     def _older(self, check: str, voices_of=()) -> bool:
         """Whether the folder's notes for this stage were made by older code than the try's (a builder changed a check, or a voice, since the folder's last look)."""
         if voices_of:
-            return any(voices.changed_since(voices.answer_of(self.folder, v), self.registry[v]) for v in voices_of if v in self.registry)
+            return any(voices.changed_since(voices.answer_of(self.folder, v), self.registry[v], self.folder) for v in voices_of if v in self.registry)
         return self.code_newer
 
     def _said(self, check: str, checks: list, notes: list, failed: str | None = None, **more) -> None:
@@ -393,6 +398,11 @@ class Try:
         extra = {"failed": self.shown(failed)} if failed else {}
         voices_of = next((v for c, _, v in STAGES if c == check), ())
         older = self._older(check, voices_of)
+        extra["unheard"] = bool(voices_of) and not before and not any(_heard(voices.answer_of(self.folder, v), self.of) for v in voices_of if v in self.registry)
+        if extra["unheard"]:  # the folder's last look had no answer from this stage's voices for its state: nothing to set the try against, which is not "nothing open"
+            if came:  # nor did they come with the move: there was nothing to come against
+                extra["aside"] = f"{len(came)} open after the move, none set against a before: Look again, then try it, to see which the move makes"
+                came = []
         if older and self.touched:  # against an older before, what came and went about things the move did not touch is the checks' change, not the move's: counted, not listed
             mine = lambda n: any(a.split(".")[0] in self.touched for a in n.get("about") or [])  # T3.start.foot is about T3
             aside = [n for n in came + went if not mine(n)] + [b for a, b in changed if not mine(b)]

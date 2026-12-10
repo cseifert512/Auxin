@@ -391,14 +391,34 @@ def test_a_span_through_a_timber_says_where_and_how_far_off_its_centre_line_and_
     assert moves and all(mv["command"].startswith("python -m bower.table restring here S1 --") for mv in moves)
     for mv in moves:  # each taken, as offered: the span runs clear
         moved = three_ribs(middle_to=1.6)
-        k = 0 if "from_end" in mv else 1
-        moved.cables[0]["ends"][k] = mv["from_end" if k == 0 else "to_end"]
+        if "through" in mv:  # kept where it is, threaded through the rib
+            moved.cables[0]["through"] = mv["through"]
+        else:
+            k = 0 if "from_end" in mv else 1
+            moved.cables[0]["ends"][k] = mv["from_end" if k == 0 else "to_end"]
         assert [n["says"] for n in span_notes(moved)] == ["fine"], mv
 
 
 def test_a_span_no_end_can_clear_says_so_and_a_clear_one_is_fine():
     (note,) = span_notes(three_ribs())  # the middle rib runs the whole way: no end along its own timber clears it, and it may be stated through
-    assert note["says"] == "no" and not [mv for mv in note["moves"] if mv.get("do") == "restring" and "along it, from" in mv["words"]] and "state that it passes through R.B" in note["moves"][-1]["words"]
+    assert note["says"] == "no" and not [mv for mv in note["moves"] if mv.get("do") == "restring" and "along it, from" in mv["words"]]
+    (thread,) = [mv for mv in note["moves"] if mv.get("through")]  # kept where it is and threaded through the rib it passes inside: a command, offered first
+    assert thread is note["moves"][0] and thread["command"].split()[-1] == "--through=R.B" and "nothing that shows moves" in thread["words"], thread
+    s = three_ribs()
+    s.cables[0]["through"] = thread["through"]  # taken as offered: the span then runs clear
+    assert [n["says"] for n in span_notes(s)] == ["fine"]
+
+
+def test_a_thread_through_a_timber_the_maker_refuses_is_said_and_not_offered():
+    was = room._maker_cable_nos
+    room._maker_cable_nos = lambda s, cid, keep=False: set() if not any(c.get("through") for c in s.cables if isinstance(c, dict)) else {"S1: a hole inside a notch"}
+    try:
+        (note,) = span_notes(three_ribs())
+    finally:
+        room._maker_cable_nos = was
+    assert not [mv for mv in note["moves"] if mv.get("through")], note["moves"]
+    (said,) = [mv for mv in note["moves"] if "maker's check does not allow it" in mv["words"]]
+    assert "command" not in said and "S1: a hole inside a notch" in said["words"]
     (fine,) = span_notes(three_ribs(middle_to=0.5))
     assert fine["says"] == "fine"
 
@@ -417,7 +437,7 @@ def test_a_span_no_end_along_its_own_timber_clears_is_offered_an_end_on_another_
     s = three_ribs()
     s.lines = s.lines + [three_ribs().lines[2].__class__("R.D", "primary", 0.06, 0.14, BezierPath((Anchor((3.6, 0.2, 1.0), (3.6, 0.2, 0.7), (3.6, 0.2, 1.3), (1.0, 0.0, 0.0)), Anchor((3.6, 0.2, 2.0), (3.6, 0.2, 1.7), (3.6, 0.2, 2.3), (1.0, 0.0, 0.0)))), family="rib")]
     (note,) = span_notes(s)
-    moves = [mv for mv in note["moves"] if mv.get("do") == "restring"]
+    moves = [mv for mv in note["moves"] if mv.get("do") == "restring" and "through" not in mv]  # the thread through R.B is offered first, beside it
     assert len(moves) == 1 and moves[0]["moved_mm"] > 0 and "from where it is" in moves[0]["words"], note["moves"]
     k = 0 if "from_end" in moves[0] else 1
     s.cables[0]["ends"][k] = moves[0]["from_end" if k == 0 else "to_end"]
