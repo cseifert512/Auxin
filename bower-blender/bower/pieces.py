@@ -550,7 +550,7 @@ def _closest_mid(pa, ta, pb, tb) -> np.ndarray:
     return ((pa + sa * ta) + (pb + sb * tb)) / 2.0
 
 
-def bolt_holes(s: Structure, meeting: dict, details: dict | None) -> dict:
+def bolt_holes(s: Structure, meeting: dict, details: dict | None, trying: bool = False) -> dict:
     """Where a stated bolted meeting's bolts go, in site coordinates, worked out the same whichever timber asks: one line each, square through both timbers.
 
     Crossing timbers are bolted square to both (along the common normal) within the patch the
@@ -629,6 +629,10 @@ def bolt_holes(s: Structure, meeting: dict, details: dict | None) -> dict:
             sp = bolt.get("spacing_mm", 2.0 * edge)
             need = (bolt.get("end_mm", edge) if end_line is not None else edge) + (count - 1) * sp + edge
             out["would"] = {"count": len(pts) or None, "bolt": smaller[0]["id"] if smaller else None, "face_mm": round(need, 0)}
+            most = float(face["side"][inside].max()) if inside.any() else 0.0
+            if inside.any() and fs["face_m"] >= BOLT_FACE_ECHO_M and most < edge / 1000.0 - 1e-9:  # too narrow across, seen along the bolt: no longer stretch makes room
+                out["would"]["face_mm"] = None
+                out["would"]["across"] = _across(s, meeting, details, (la, sa), (lb, sb), axis, most, edge, trying)
         return out
     else:
         d = pb - pa
@@ -671,6 +675,40 @@ def bolt_holes(s: Structure, meeting: dict, details: dict | None) -> dict:
     return out
 
 
+def _across(s: Structure, meeting: dict, details: dict, a, b, axis, most: float, edge_mm: float, trying: bool) -> dict:
+    """Where a bolt has too little wood to each side, seen along it: each timber too narrow that way (narrowest first) and how wide it is so, what the bolt has
+    and wants, and the sections of those timbers that would take the bolts as stated, tried, each first as wide as the bolt's two edge distances, then widened together 5 mm at a time
+    (`widen`: [{"line", "section_mm"}], None where none up to twice their size does, or where this is itself a try)."""
+    import copy
+    from dataclasses import replace
+
+    sides = []
+    for line, st in (a, b):
+        n = _unit(np.cross(axis, np.asarray(st.tangent)))
+        h = _extent(st, (line.width, line.depth), n)
+        dim = "width" if abs(float(np.dot(n, st.width_axis))) >= abs(float(np.dot(n, st.depth_axis))) else "depth"
+        sides.append((h, line, dim))
+    sides.sort(key=lambda t: t[0])
+    narrow = [t for t in sides if t[0] < edge_mm / 1000.0 - 1e-9] or sides[:1]
+    out = {"line": narrow[0][1].id, "dim": narrow[0][2], "band_mm": round(2000.0 * narrow[0][0], 0), "has_mm": round(most * 1000.0, 0), "wants_mm": edge_mm,
+           "narrow": [{"line": line.id, "dim": dim, "band_mm": round(2000.0 * h, 0)} for h, line, dim in narrow], "widen": None}
+    if trying:
+        return out
+    now = {line.id: round((line.width if dim == "width" else line.depth) * 1000.0) for _, line, dim in narrow}
+    for k in range(1, int(max(now.values()) / 5) + 1):
+        size = {lid: max(int(math.ceil(mm / 5.0) * 5) + 5, int(math.ceil(2.0 * edge_mm / 5.0) * 5)) + 5 * (k - 1) for lid, mm in now.items()}  # from wide enough for one bolt's two sides
+        if any(size[lid] > 2 * now[lid] for lid in now):
+            break
+        dims = {line.id: dim for _, line, dim in narrow}
+        s2 = copy.copy(s)
+        s2.lines = [replace(m, **{dims[m.id]: size[m.id] / 1000.0}) if m.id in size else m for m in s.lines]
+        if bolt_holes(s2, meeting, details, trying=True)["fits"]:
+            out["widen"] = [{"line": line.id, "section_mm": [size[line.id], round(line.depth * 1000.0)] if dim == "width" else [round(line.width * 1000.0), size[line.id]]}
+                            for _, line, dim in narrow]
+            break
+    return out
+
+
 FIXING_EDGE_D = 4.0  # a fixing's hole whose catalogue entry gives no edge distance is kept this many diameters from an edge, an end or another hole: this tool's own figure
 
 
@@ -703,6 +741,7 @@ SHORT = {  # the kind of each trouble the maker's check finds, in plain words: t
     "no_face": "bolted with nothing to bolt through",
     "short_face": "too short an overlap for its bolts",
     "edge": "bolts too near an edge or each other",
+    "narrow": "a timber too narrow for its bolts",
 }
 BOLT_FACE_ECHO_M = 0.02  # under this the meetings check says a bolted meeting has nothing to bolt through (its BOLT_FACE_LEAST_M): the fact is its own
 PARALLEL_COS = 0.1  # a hole whose axis is within this cosine of square to a notch's floor runs beside the floor, not into it
@@ -992,7 +1031,14 @@ def machine_features(s: Structure, line, origin=None, rot=None, details: dict | 
                               "diameter_mm": bolt["hole_mm"], "depth_mm": round(through * 1000.0, 1), "goes_through": True, "washer_mm": bolt["washer_mm"],
                               "centre_mm": _in_frame(origin, rot, p=centre), "axis": _in_frame(origin, rot, v=axis), "edge_mm": holes["edge_mm"], "edge_least_mm": holes["edge_least_mm"],
                               "stated": [f"bolt {bolt['id']}, {len(holes['points'])} of them"], "not_stated": [] if bolt.get("edge_mm") is not None else ["the least edge distance (the catalogue's bolt gives none)"]})
-            if holes["fits"] is False and "room" in holes:
+            if holes["fits"] is False and "room" in holes and holes["would"].get("across"):
+                would, x = holes["would"], holes["would"]["across"]
+                cures = ([f"{st['count']} {would['bolt']}"] if would["bolt"] else []) + ([" with ".join(f"{w_['line']} at {w_['section_mm'][0]:g} x {w_['section_mm'][1]:g} mm" for w_ in x["widen"])] if x["widen"] else [])
+                widths = " and ".join(f"{n_['line']} {n_['band_mm']:.0f} mm" for n_ in x["narrow"][1:])
+                faults.append({"for": st["id"], "says": "no", "short": SHORT["narrow"], "lines": [e["line"] for e in st["joins"]], "would": would,
+                               "text": f"{st['id']}: {x['line']} is {x['band_mm']:.0f} mm across" + (f" (and {widths})" if widths else "") + ", seen along the bolt:" + f" {'an' if bolt['id'][:1].upper() in 'AEFHILMNORSX' else 'a'} {bolt['id']} wants {x['wants_mm']:g} mm of wood from its middle to each side "
+                               f"(the catalogue's) and has {x['has_mm']:.0f}, however long the two face each other" + (f"; would fit, tried: {' or '.join(cures)}" if cures else "; no smaller bolt in the catalogue fits")})
+            elif holes["fits"] is False and "room" in holes:
                 would = holes["would"]
                 face_mm = holes["face_m"] * 1000.0
                 where = (f"the two face each other over {face_mm:.0f} mm" + (f" of {holes['end_line']} from its end" if holes["end_line"] else "")) if face_mm > 0 else "the two do not face each other at all, seen along the bolt"
@@ -1508,7 +1554,7 @@ def main(argv) -> int:
 
         try:
             s = structure.read(args[0], sound=False)
-            told = model.write(s, opts["model"], details_book())
+            told = model.write(s, opts["model"], details_book(), folder=args[0])
         except (StructureError, BookError) as error:
             print(error)
             return 1

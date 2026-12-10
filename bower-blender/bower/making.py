@@ -1218,6 +1218,11 @@ def _send(s: Structure, folder, details) -> tuple[list, list]:
                 moves.append({"do": "join", "words": f"Bolt it with {w['count']} {m.get('with')}.", "command": joined(m, **{"with": m.get("with"), "count": w["count"]})})
             if w.get("bolt"):
                 moves.append({"do": "join", "words": f"Bolt it with {m.get('count')} {w['bolt']}.", "command": joined(m, **{"with": w["bolt"], "count": m.get("count")})})
+            x_ = w.get("across") or {}
+            if x_.get("widen"):
+                secs = [(w_["line"], f"{w_['section_mm'][0]:g}x{w_['section_mm'][1]:g}") for w_ in x_["widen"]]
+                moves.append({"do": "reshape", "words": "Make " + " and ".join(f"{lid} {sec} mm" for lid, sec in secs) + f", so {m.get('count')} {m.get('with')} have the wood they want each side: tried for the bolts, not for the rest of the design.",
+                              "command": " ; ".join(f"{table} reshape {folder_word} {lid} --section={sec}" for lid, sec in secs)})
             if w.get("face_mm"):
                 end = [e for e in m["joins"] if min(float(e["at_m"]), filed_len.get(e["line"], 0.0) - float(e["at_m"])) <= P.END_MEETING_M]
                 other = [e["line"] for e in m["joins"] if e not in end]
@@ -1230,6 +1235,10 @@ def _send(s: Structure, folder, details) -> tuple[list, list]:
         mid = m.get("id")
         if meeting_faults(m, filed):
             continue
+        if m.get("what") == "lap" and m.get("with") is not None and isinstance(m.get("count"), int):
+            add([mid], "unknown", f"{mid}: the catalogue says nothing of how many bolts a notched lap needs, if any (its shoulders bear some of what a bolt would): "
+                f"{m['count']} {m['with']} is the design's word, for the engineer to confirm or the maker to say",
+                waits_on="engineer", short="bolts in a lap the book says nothing of")
         if m.get("what") == "lap" and not isinstance(m.get("cut_share"), (int, float)):
             add([mid], "unknown", f"{mid}: how the lap's pass is shared between the two timbers is not stated, so neither notch's depth is known", short="a lap's cut not stated",
                 moves=[{"do": "join", "words": "State the lap's cut: half from each, or a share.", "command": joined(m, cut="half")}])

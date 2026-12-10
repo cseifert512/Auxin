@@ -876,6 +876,17 @@ volumes and not cut from the timber, and the file says so. Tested: every timber 
 closed, its volume is the schedule's within 1%, and both files written twice are the
 same to the byte. A ten-piece screen is 77 bodies and 6,052 triangles (564 KB as GLB).
 
+**The years in the model.** A design is not one object: it is one for every year. The
+model carries `"years"` (one for each phase: its id, year, name and how many metres of
+cable are covered by then), and bodies that belong to one year say which: `cover`, a
+tube along each cable as far as each plant has got by that year, once at the slow pace
+and once at the fast (the plants' voice's own figures, from its last answer in the
+folder); `stem`, a trained stem at that year's thickness; `plant`, a marker at each
+bed. A timber or cable with a life in years carries `from` and `until`. A viewer shows
+the bodies of the year it is at; the report page and the live page have a slider. On a
+ten-piece screen: 172 bodies with the years, 18 m of cable covered at year 1 and 46 m
+at year 10.
+
 **A form laid flat, for each way a piece bends.** Any press for a curved laminated
 piece is set from points along the form. `making.plan.set_out` gives, for each bending
 direction, the piece's centre line and the stack's inner and outer faces as points on a
@@ -989,6 +1000,12 @@ nudge of the timber that is in it, in millimetres; nothing ever offers changing 
 `meetings.how_near(s, a, b)` is the one measure of how two lines lie to each other
 (clear distance surface to surface, the stations, which way), and `parts` and the near
 picture both use it.
+
+**A bolt needs wood beside it as well as along it.** Where a lap is long enough and its
+bolts are still refused, the maker's check says which way the wood runs out: "B5 is 60
+mm wide: an M12 wants 48 mm of wood from its middle to each side and has 41", and
+offers what fits, tried: the bolt size that does, or a wider section. Whether a notched
+lap needs two bolts at all is an engineer's or the maker's to say, and the note says so.
 
 **Bolted needs something to bolt through.** A meeting stated bolted is a no where, seen
 along the bolt, the two timbers do not face each other over at least 20 mm (this tool's

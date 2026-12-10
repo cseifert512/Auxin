@@ -18,6 +18,16 @@ A body is one thing, in site coordinates, metres:
     block    a block (a wall) as its box
     place    a place as its box, up to its headroom
 
+Where the design has phases, the model holds its years (`years`: id, year, name, and `covered_m`,
+how far the plants' routes are covered that year when slow, where that is known). A body of a line
+the file gives a life says `from` and `until` (phase ids), and these belong to one year (`year`):
+
+    cover    a tube COVER_RADIUS_M round a plant's route as far as it is covered that year, `pace`
+             slow, and fast where that differs (the plants' voice's plants.cover, as the sketch's
+             --years reads it; where there is none, no cover, and `extras` says so)
+    stem     a trained stem swept at its thickness that year (the notes' figure, else as bought)
+    plant    a small marker at each bed with a plant
+
 Cuts are shown as volumes, not cut from the timber: there is no boolean cutting, and the file says
 so. Positions are rounded to 0.1 mm, triangles are indexed; a body is written the same, to the byte,
 each time it is written from the same structure.
@@ -28,6 +38,7 @@ from __future__ import annotations
 import json
 import math
 import struct
+from pathlib import Path
 
 import numpy as np
 
@@ -42,6 +53,14 @@ ROD_SIDES = 8  # a hole, a tie or a cable is a prism of this many sides
 CABLE_RADIUS_M = 0.003  # the least a cable's tube is drawn, where its diameter is smaller or not given
 TIE_RADIUS_M = 0.005  # a tie's rod
 HOLE_RADIUS_M = 0.006  # a hole whose diameter is not stated
+COVER_RADIUS_M = 0.04  # a plant's cover, drawn as a tube this far round its route
+COVER_CHECK = "plants.cover"  # the plants' voice's measure of how far each plant's route is covered by each year (what the sketch's --years reads)
+STEM_STEP_M = 0.05  # a trained stem is sampled this far apart
+STEM_SIDES = 8
+COVER_SIDES = 6
+THIN_M = 0.1  # a cover or a stem keeps a point of its run no closer than this to the last kept, unless its run turns there
+THIN_TURN_DEG = 8.0
+PLANT_MARKER_M = (0.15, 0.15)  # a plant's marker at its bed: across, up
 PLATE_M = 0.002  # an end cut's plate
 SHOE_M = (0.12, 0.12, 0.05)  # a shoe's marker box: across, across, up
 COLOURS = {  # fixed per kind: a pale wood, cuts dark, cables steel, blocks and places pale grey
@@ -54,7 +73,11 @@ COLOURS = {  # fixed per kind: a pale wood, cuts dark, cables steel, blocks and 
     "cable": [0.62, 0.65, 0.68],
     "block": [0.82, 0.82, 0.80],
     "place": [0.90, 0.90, 0.88],
+    "cover": [0.30, 0.62, 0.25],
+    "stem": [0.45, 0.33, 0.20],
+    "plant": [0.20, 0.50, 0.20],
 }
+MORE = ("from", "until", "year", "pace", "length_m", "diameter_mm")  # what a body may say beyond its shape, where it says it
 EXTRAS = {"schema": SCHEMA, "units": "m", "frame": "site", "cuts": "cuts are shown as volumes, not cut from the timber"}
 
 
@@ -239,19 +262,116 @@ def _cable_points(s: Structure, cable: dict, lines: dict) -> list | None:
     return out
 
 
-def bodies(s: Structure, details: dict | None = None) -> list:
-    """Every body of the model, in a fixed order: timbers by line, each piece's features on each of its copies, cables, blocks, places."""
+class Bodies(list):
+    """The bodies of a model, a list as before, carrying the design's years (`years`, [] where it has none) and what is said once of them all (`extras`)."""
+
+    years: list
+    extras: dict
+
+
+def _life(s: Structure, line_id) -> dict:
+    """When a line is there, where the file gives it a life: {"from": phase} and/or {"until": phase}; {} where it is there always."""
+    stay = (s.line_phases or {}).get(line_id) if isinstance(s.line_phases, dict) else None
+    stay = stay.get("phases", stay) if isinstance(stay, dict) else None
+    if not isinstance(stay, dict):
+        return {}
+    return {k: stay[k] for k in ("from", "until") if isinstance(stay.get(k), str)}
+
+
+def _phases(s: Structure) -> list:
+    """The design's phases in order of year: [(id, year, name)]."""
+    years = structure.phase_years(s)
+    named = {p["id"]: p.get("name") for p in s.phases if isinstance(p, dict) and isinstance(p.get("id"), str)}
+    return sorted(((pid, y, named.get(pid) or pid) for pid, y in years.items()), key=lambda t: t[1])
+
+
+def _route_points(s: Structure, route: list, upto: float) -> tuple[list, float]:
+    """A plant's route (the plants' voice's legs) as points from its bed, as far as `upto` metres along it, each leg measured by its own figures; and how far that is."""
+    from . import sketch
+
+    pts, done = [], 0.0
+    for leg in route:
+        if not isinstance(leg, dict) or done >= upto - 1e-9:
+            break
+        a, b = float(leg.get("from_m") or 0.0), float(leg.get("to_m") or 0.0)
+        ends = leg.get("between")
+        if leg.get("on") is None and isinstance(ends, list) and len(ends) == 2:
+            p0, p1 = (np.asarray(e, dtype=float) for e in ends)
+            run = [p0, p1]
+        else:
+            run = [np.asarray(q, dtype=float) for q in sketch._along(s, leg.get("on"), a, b)]
+        if len(run) < 2:
+            continue
+        chord = np.concatenate([[0.0], np.cumsum([np.linalg.norm(q - p) for p, q in zip(run, run[1:])])])
+        nominal = abs(b - a) if abs(b - a) > 1e-9 else float(chord[-1])
+        if nominal <= 1e-9 or chord[-1] <= 1e-9:
+            continue
+        take = min(nominal, upto - done)
+        cut = take / nominal * chord[-1]
+        k = int(np.searchsorted(chord, cut, side="right"))
+        part = run[:k]
+        if k < len(run) and cut > chord[k - 1] + 1e-9:
+            f = (cut - chord[k - 1]) / (chord[k] - chord[k - 1])
+            part = part + [run[k - 1] + f * (run[k] - run[k - 1])]
+        pts += part
+        done += take
+    return pts, done
+
+
+def _thin(pts: list) -> list:
+    """A run's points, those closer than THIN_M to the last kept dropped unless the run turns there by more than THIN_TURN_DEG: on the run still, and as long to within a hair."""
+    pts = [np.asarray(p, dtype=float) for p in pts]
+    pts = [p for k, p in enumerate(pts) if k == 0 or np.linalg.norm(p - pts[k - 1]) > 1e-6]
+    if len(pts) <= 2:
+        return pts
+    out = [pts[0]]
+    for k in range(1, len(pts) - 1):
+        a, b = _unit(pts[k] - out[-1]), _unit(pts[k + 1] - pts[k])
+        turn = math.degrees(math.acos(max(-1.0, min(1.0, float(np.dot(a, b))))))
+        if np.linalg.norm(pts[k] - out[-1]) >= THIN_M or turn > THIN_TURN_DEG:
+            out.append(pts[k])
+    return out + [pts[-1]]
+
+
+def _cover_notes(cover: dict | None) -> list:
+    if not isinstance(cover, dict) or not any(isinstance(c, dict) and c.get("id") == COVER_CHECK for c in cover.get("checks") or []):
+        return []
+    return [n for n in cover.get("notes") or [] if isinstance(n, dict) and n.get("check") == COVER_CHECK and isinstance((n.get("figures") or {}).get("by_phase"), dict)
+            and (n.get("figures") or {}).get("route")]
+
+
+def _read_beside(folder):
+    """The notes and the plants' voice beside a folder, each None where there is none or it is stale for the folder, by the sketch's own rule for its years."""
+    from . import notes as N
+    from . import sketch
+
+    if folder is None:
+        return None, None, "no folder was given, so no notes or plants' voice were read"
+    path = Path(folder) / N.NOTES_FILE
+    found = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+    cover = sketch._cover(folder)
+    stale = found is not None and not N.fresh(folder, found)
+    if stale or (cover is not None and cover.get("of") not in (None, N.state(folder))):
+        return (None if stale else found), None, "the notes or the plants' voice are stale for this state of the folder, so they were not read"
+    return found, cover, None
+
+
+def bodies(s: Structure, details: dict | None = None, folder=None, found: dict | None = None, cover: dict | None = None) -> Bodies:
+    """Every body of the model, in a fixed order: timbers by line, each piece's features on each of its copies, cables, blocks, places; then, where the design has
+    phases, for each year its plants' cover, its trained stems and a marker at each bed with a plant. A body of a line with a life says `from` and `until`;
+    a body of one year says `year`. `folder` is where the notes and the plants' voice are read from, where `found` and `cover` are not given."""
     from . import pieces
 
     lines = {m.id: structure.as_filed(m) for m in s.lines}
-    out = []
+    out = Bodies()
+    out.years, out.extras = [], {}
 
-    def add(ident: str, kind: str, of, mesh) -> None:
+    def add(ident: str, kind: str, of, mesh, **more) -> None:
         pts, tris = mesh
-        out.append({"id": ident, "kind": kind, "of": of, "color": COLOURS[kind], "positions": pts, "indices": tris})
+        out.append({"id": ident, "kind": kind, "of": of, "color": COLOURS[kind], "positions": pts, "indices": tris} | {k: v for k, v in more.items() if v is not None})
 
     for m in s.lines:
-        add(m.id, "timber", None, timber_body(m))
+        add(m.id, "timber", None, timber_body(m), **_life(s, m.id))
     for p in pieces.of(s, details=details):
         feats = ((p.get("making") or {}).get("features") or {}).get("features") or []
         for place in p["places"]:
@@ -261,7 +381,7 @@ def bodies(s: Structure, details: dict | None = None) -> list:
                 for kind, mesh in _feature_bodies(f, at, way, lines[place["line"]], place["sense"] != "as drawn"):
                     base = f"{place['line']}:{kind}:{f.get('for') or f.get('end') or ''}"
                     seen[base] = seen.get(base, 0) + 1
-                    add(base + (f":{seen[base]}" if seen[base] > 1 else ""), kind, place["line"], mesh)
+                    add(base + (f":{seen[base]}" if seen[base] > 1 else ""), kind, place["line"], mesh, **_life(s, place["line"]))
     for c in s.cables:
         if not isinstance(c, dict):
             continue
@@ -275,6 +395,80 @@ def bodies(s: Structure, details: dict | None = None) -> list:
     for pl in s.places:
         if isinstance(pl, dict) and pl.get("at") is not None and pl.get("size") is not None:
             add(str(pl.get("id")), "place", None, _box(structure.place_box(s, pl)))
+    phases = _phases(s)
+    if not phases:
+        return out
+    from . import sketch
+
+    said = None
+    if found is None and cover is None:
+        found, cover, said = _read_beside(folder)
+    covers = _cover_notes(cover)
+    if not covers:
+        out.extras["cover"] = "no cover is drawn: " + (said or "the plants' voice gives no cover measure (plants.cover) for this design")
+    beds = {b.get("id"): b for b in s.beds if isinstance(b, dict)}
+    planted = list(dict.fromkeys(pl.get("bed") for pl in s.plants if isinstance(pl, dict) and pl.get("bed") in beds))
+    unsized = []
+    for pid, year, name in phases:
+        covered = 0.0
+        for note in covers:
+            figures = note["figures"]
+            reach = figures["by_phase"].get(pid)
+            if not isinstance(reach, dict):
+                continue
+            plant = next((a for a in note.get("about") or [] if isinstance(a, str)), "?")
+            slow, fast = (float(reach.get(k) or 0.0) for k in ("slow_m", "fast_m"))
+            for pace, upto in (("slow", slow), ("fast", fast)):
+                if upto <= 0.0 or (pace == "fast" and abs(fast - slow) < 1e-6):
+                    continue
+                pts, got = _route_points(s, figures["route"], upto)
+                if pace == "slow":
+                    covered += got
+                mesh = _tube(_thin(pts), COVER_RADIUS_M, COVER_SIDES) if len(pts) >= 2 else None
+                if mesh is not None:
+                    add(f"{plant}:cover:{pid}:{pace}", "cover", plant, mesh, year=pid, pace=pace, length_m=round(got, 4))
+        panel = sketch.thickness(s, found, pid)
+        for member in s.living_members:
+            if not isinstance(member, dict) or not isinstance(member.get("id"), str):
+                continue
+            d, _, _ = sketch._thickness(s, found, pid, member, panel)
+            if not d:
+                if member["id"] not in unsized:
+                    unsized.append(member["id"])
+                continue
+            try:
+                pts = [np.asarray(q[1], dtype=float) for q in structure.stem_points(s, member, d, STEM_STEP_M)]
+            except structure.StructureError:
+                continue
+            mesh = _tube(_thin(pts), d / 2000.0, STEM_SIDES)
+            if mesh is not None:
+                add(f"{member['id']}:{pid}", "stem", member.get("plant"), mesh, year=pid, diameter_mm=round(float(d), 1))
+        for bed_id in planted:
+            x, y, z = (float(v) for v in beds[bed_id].get("at_m") or (0.0, 0.0, 0.0))
+            a, h = PLANT_MARKER_M
+            sq = [np.array([x + i * a / 2.0, y + j * a / 2.0, z]) for i, j in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+            add(f"{bed_id}:plant:{pid}", "plant", bed_id, _box(sq + [c + np.array([0.0, 0.0, h]) for c in sq]), year=pid)
+        out.years.append({"id": pid, "year": year, "name": name} | ({"covered_m": round(covered, 3)} if covers else {}))
+    if unsized:
+        out.extras["stems"] = f"not drawn, as nothing gives their thickness: {', '.join(unsized)}"
+    return out
+
+
+def at_year(record: dict, phase: str) -> list:
+    """The bodies of a model (bower.model/1, as written) to be seen in one year: those there then (from its `from` until its `until`), and of the bodies of one year, that year's."""
+    years = {y["id"]: y["year"] for y in record.get("years") or []}
+    y = years[phase]
+    out = []
+    for b in record.get("bodies") or []:
+        if "year" in b:
+            if b["year"] == phase:
+                out.append(b)
+            continue
+        if b.get("from") in years and years[b["from"]] > y:
+            continue
+        if b.get("until") in years and years[b["until"]] <= y:
+            continue
+        out.append(b)
     return out
 
 
@@ -293,9 +487,13 @@ def as_json(bs: list) -> dict:
     out = []
     for b in bs:
         pts, tris = _rounded(b)
-        out.append({"id": b["id"], "kind": b["kind"], "of": b["of"], "color": b["color"],
-                    "positions": [round(float(x), ROUND_M) + 0.0 for x in pts.reshape(-1)], "indices": [int(i) for i in tris.reshape(-1)]})
-    return {"schema": SCHEMA, "units": "m", "frame": "site", "extras": dict(EXTRAS), "colors": COLOURS, "bodies": out}
+        out.append({"id": b["id"], "kind": b["kind"], "of": b["of"], "color": b["color"]} | {k: b[k] for k in MORE if k in b}
+                   | {"positions": [round(float(x), ROUND_M) + 0.0 for x in pts.reshape(-1)], "indices": [int(i) for i in tris.reshape(-1)]})
+    record = {"schema": SCHEMA, "units": "m", "frame": "site", "extras": dict(EXTRAS) | dict(getattr(bs, "extras", None) or {}), "colors": COLOURS}
+    if getattr(bs, "years", None):
+        record["years"] = [dict(y) for y in bs.years]
+    record["bodies"] = out
+    return record
 
 
 def write_json(bs: list, path) -> dict:
@@ -334,12 +532,13 @@ def glb_bytes(bs: list) -> bytes:
         accessors.append({"bufferView": iv, "componentType": 5125, "count": len(index), "type": "SCALAR"})
         k = len(accessors)
         meshes.append({"name": b["id"], "primitives": [{"attributes": {"POSITION": k - 3, "NORMAL": k - 2}, "indices": k - 1, "material": kinds.index(b["kind"])}]})
-        nodes.append({"name": b["id"], "mesh": len(meshes) - 1, "extras": {"kind": b["kind"], "of": b["of"]}})
+        nodes.append({"name": b["id"], "mesh": len(meshes) - 1, "extras": {"kind": b["kind"], "of": b["of"]} | {k: b[k] for k in MORE if k in b}})
     while len(blob) % 4:
         blob.append(0)
     doc = {"asset": {"version": "2.0", "generator": "bower.model"}, "scene": 0, "scenes": [{"nodes": list(range(len(nodes)))}], "nodes": nodes, "meshes": meshes,
            "materials": [{"name": k, "pbrMetallicRoughness": {"baseColorFactor": COLOURS[k] + [1.0], "metallicFactor": 0.0, "roughnessFactor": 0.9}} for k in kinds],
-           "accessors": accessors, "bufferViews": views, "buffers": [{"byteLength": len(blob)}], "extras": dict(EXTRAS)}
+           "accessors": accessors, "bufferViews": views, "buffers": [{"byteLength": len(blob)}],
+           "extras": dict(EXTRAS) | dict(getattr(bs, "extras", None) or {}) | ({"years": [dict(y) for y in bs.years]} if getattr(bs, "years", None) else {})}
     if not nodes:
         doc.pop("buffers")
         doc.pop("bufferViews")
@@ -359,11 +558,11 @@ def write_glb(bs: list, path) -> int:
     return len(data)
 
 
-def write(s: Structure, path, details: dict | None = None) -> dict:
+def write(s: Structure, path, details: dict | None = None, folder=None) -> dict:
     """Write the model to `path`: .glb as binary glTF, anything else as JSON. Gives what was written: bodies by kind, triangles, bytes."""
     from pathlib import Path
 
-    bs = bodies(s, details)
+    bs = bodies(s, details, folder)
     if str(path).lower().endswith(".glb"):
         size = write_glb(bs, path)
     else:

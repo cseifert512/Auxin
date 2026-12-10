@@ -1265,6 +1265,91 @@ def test_a_cable_end_moved_far_for_a_hole_is_said_to_be_a_design_change_and_how_
     assert "P1.c1 would run 3.01 m, 0.09 m shorter." in p1["moves"][0]["words"] and "100 mm" not in p1["moves"][0]["words"]
 
 
+def test_the_model_s_cover_runs_as_far_as_the_plants_voice_says_each_year():
+    if not HEDGESCREEN.exists():
+        print("    passed over: no finish-1/hedgescreen on this machine")
+        return
+    from bower import model
+
+    with tempfile.TemporaryDirectory() as tmp:
+        folder, s = _hedgescreen_copy(tmp)
+        import shutil
+        shutil.copy(HEDGESCREEN / "voice.plants.json", folder / "voice.plants.json")
+        cover = json.loads((folder / "voice.plants.json").read_text(encoding="utf-8"))
+        bs = model.bodies(s, a_hedgescreen_catalogue(), found={}, cover=cover)
+    figures = {n["about"][0]: n["figures"] for n in cover["notes"] if n["check"] == "plants.cover" and n["figures"].get("by_phase")}
+    covers = [b for b in bs if b["kind"] == "cover"]
+    assert covers and [y["id"] for y in bs.years] == ["y1", "y3", "y5", "y10"] and all("covered_m" in y for y in bs.years)
+    for b in covers:
+        pts = np.asarray(b["positions"]).reshape(-1, model.COVER_SIDES, 3).mean(axis=1)
+        run = float(np.linalg.norm(np.diff(pts, axis=0), axis=1).sum())
+        f = figures[b["of"]]
+        want = min(float(f["by_phase"][b["year"]][b["pace"] + "_m"]), sum(abs(float(leg["to_m"]) - float(leg["from_m"])) for leg in f["route"]))
+        assert abs(run - want) <= 0.010, (b["id"], run, want)
+    for y in bs.years:
+        assert abs(y["covered_m"] - sum(b["length_m"] for b in covers if b["year"] == y["id"] and b["pace"] == "slow")) < 0.002
+
+
+def test_a_body_taken_away_at_a_year_is_not_in_the_model_seen_that_year_and_a_design_without_phases_has_no_years():
+    if HEDGESCREEN.exists():
+        from bower import model
+
+        def life(record):
+            record["lines"] = {"B5": {"phases": {"from": None, "until": "y5"}}}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder, s = _hedgescreen_copy(tmp, life)
+            record = model.as_json(model.bodies(s, a_hedgescreen_catalogue(), found={}, cover={}))
+        b5 = [b for b in record["bodies"] if b["id"] == "B5" or b.get("of") == "B5"]
+        assert b5 and all(b["until"] == "y5" for b in b5)
+        assert not any(b["id"] == "B5" or b.get("of") == "B5" for b in model.at_year(record, "y5"))
+        assert any(b["id"] == "B5" for b in model.at_year(record, "y3"))
+        assert {b["year"] for b in record["bodies"] if b["kind"] == "plant"} == {"y1", "y3", "y5", "y10"} and "no cover is drawn" in record["extras"]["cover"]
+    from bower import model
+
+    record = model.as_json(model.bodies(_curved_through_a_skew()))
+    assert "years" not in record and not any("year" in b for b in record["bodies"])
+
+
+def _narrow_branch_lapped(width=0.06):
+    """An 80 x 110 timber along x and a narrower branch lapped over it at 45 degrees, stated with two M12, which a catalogue's edge distance cannot fit across the branch."""
+    a = replace(_straight_for_shop("A", (0.0, 0.0, 0.0), (2.0, 0.0, 0.0)), width=0.08, depth=0.11)
+    d = np.array([math.cos(math.radians(45.0)), math.sin(math.radians(45.0)), 0.0])
+    mid = np.array([1.0, 0.0, 0.06])
+    b = replace(_straight_for_shop("B", tuple(mid - 0.5 * d), tuple(mid + 0.5 * d)), width=width, depth=0.08)
+    s = Structure("narrow-lap", [a, b])
+    s.meetings = [{"id": "L.1", "what": "lap", "cut_share": 0.5, "with": "M12", "count": 2, "joins": [{"line": "A", "at_m": 1.0}, {"line": "B", "at_m": 0.5}]}]
+    return s
+
+
+def _narrow_catalogue():
+    return a_catalogue(bolts=[{"id": "M12", "hole_mm": 13, "washer_mm": 36, "edge_mm": 48, "end_mm": 84, "spacing_mm": 60, "status": "guess", "source": MADE_UP},
+                              {"id": "M6", "hole_mm": 7, "washer_mm": 18, "edge_mm": 24, "end_mm": 42, "spacing_mm": 30, "status": "guess", "source": MADE_UP}])
+
+
+def test_a_bolt_too_wide_for_a_narrow_branch_says_so_across_it_and_offers_what_fits_tried():
+    s, cat = _narrow_branch_lapped(), _narrow_catalogue()
+    holes = pieces.bolt_holes(s, s.meetings[0], cat)
+    x = holes["would"]["across"]
+    assert holes["fits"] is False and holes["would"]["face_mm"] is None  # no longer stretch makes room across
+    assert x["line"] == "B" and x["band_mm"] == 60 and x["has_mm"] == 30 and x["wants_mm"] == 48
+    assert [n["line"] for n in x["narrow"]] == ["B", "A"]  # the 80 mm timber has 40 each side, short of 48 too
+    (fault,) = [f for f in pieces.machine_features(s, s.lines[1], details=cat)["faults"] if f["for"] == "L.1"]
+    assert fault["text"].startswith("L.1: B is 60 mm across, seen along the bolt: an M12 wants 48 mm of wood from its middle to each side (the catalogue's) and has 30, however long the two face each other; would fit, tried: 2 M6".replace("B is 60 mm across,", "B is 60 mm across (and A 80 mm),"))
+    assert fault["short"] == "a timber too narrow for its bolts"
+    sizes = {w["line"]: w["section_mm"] for w in x["widen"]}
+    wider = Structure("narrow-lap", [replace(m, width=sizes[m.id][0] / 1000.0, depth=sizes[m.id][1] / 1000.0) if m.id in sizes else m for m in s.lines])
+    wider.meetings = s.meetings
+    assert pieces.bolt_holes(wider, wider.meetings[0], cat)["fits"] is True  # the wider branch offered does take them
+    small = dict(s.meetings[0], **{"with": "M6"})
+    assert pieces.bolt_holes(s, small, cat)["fits"] is True
+    _, notes = making._send(s, None, cat)
+    (no,) = [n for n in notes if n["about"][:1] == ["L.1"] and n["says"] == "no"]
+    assert any(m.get("command") == " ; ".join(f"python -m bower.table reshape narrow-lap {w['line']} --section={w['section_mm'][0]:g}x{w['section_mm'][1]:g}" for w in x["widen"]) for m in no["moves"])
+    (ask,) = [n for n in notes if n["about"] == ["L.1"] and n["says"] == "unknown"]
+    assert ask["waits_on"] == "engineer" and "the catalogue says nothing of how many bolts a notched lap needs" in ask["text"]
+
+
 def _tangent(line: Member, k: int):
     path = line.path
     return path.station_at(path._lengths[k * BezierPath.TABLE_STEPS]).tangent
