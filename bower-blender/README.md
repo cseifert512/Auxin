@@ -1278,6 +1278,14 @@ no where its point is more than 5 mm off the block's faces (this tool's own figu
 gives each tie's length and its angle from square to the block's face, and judges
 neither: a tie far from square pulls along the wall as much as off it, and it says so.
 
+**An offer is tried against the maker before it is offered.** A cure the meetings check
+offers (a nudge that brings two timbers to touch, or parts them) is weighed against the
+maker's tightest bend for the rib it moves; one that would kink the rib is not offered,
+and the note says "no nudge clears this without bending the rib tighter than it can be
+made" with what a person would do. A promise in an offer ("it would be a bound
+meeting") is measured again as the table makes it. Where the largest piece is too long
+to travel, the offer is the joint to make on site that brings it inside the lorry, tried.
+
 **Someone hangs from it, or leans on it.** (`standing.people`, in `--part=is`) A Bower
 stands where people are. One person's weight is hung, at one place at a time, about
 every half metre along every timber within reach of the ground; and a sideways push is

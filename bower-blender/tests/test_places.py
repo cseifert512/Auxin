@@ -123,6 +123,57 @@ def test_a_frozen_bench_is_offered_the_place_command_filled_in_from_its_rings():
     assert move["command"] == "python -m bower.table place work/beam A.bench --at=-2.7,0 --size=2.4x2.4" and "2.20 m" in move["words"] and "1.12 m across its middle" in move["words"]
 
 
+def care(ground=1.6, steps=2.6, tower=3.6, limit=3.6):
+    """A book of care figures chosen for a test, as the reach tests make one."""
+    import json
+    import tempfile
+
+    from bower import book as books
+    from bower import reach
+    figures = {f: {"value": v, "unit": "m above the ground", "status": "guess", "source": "made up for a test", "read": False} for f, v in zip(reach.FIGURES, (ground, steps, tower, limit))}
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "care.json"
+        path.write_text(json.dumps({"schema": books.SCHEMA, "name": "a test's care", "figures": figures}), encoding="utf-8")
+        return reach.book_of_care(path)
+
+
+def potted(height: float, **c) -> Structure:
+    """An upright post with a 60 l container (400 x 300 x 300 mm) hung at `height` on it, from year 0 to year 5."""
+    s = Structure("post", [straight("P", (0.0, 0.0, 0.0), (0.0, 0.0, 4.0), (1.0, 0.0, 0.0))])
+    s.phases = [{"id": "y0", "name": "Planted", "year": 0}, {"id": "y5", "name": "Five", "year": 5}]
+    s.containers = [{"id": "C1", "on": {"line": "P", "at_m": height, "side": "width+"}, "volume_l": 60, "size_mm": [400, 300, 300], "from": "y0", "until": "y5", "until_bond": None, "watered_by": None, **c}]
+    return s
+
+
+def test_a_container_is_a_place_to_tend_reached_in_the_reach_checks_words_and_taken_off_in_its_year():
+    checks, notes = places.tend(potted(2.0), book=care())
+    (note,) = notes
+    assert checks[0]["id"] == places.TEND and note["says"] == "costs" and note["short"] == "a container tended from steps" and note["waits_on"] == "designer"
+    assert "2.15 m above the ground (its top), from steps or a low platform: watered by hand, since no route serves it" in note["text"]
+    assert "In year 5 (y5, its until) someone must reach it there, from steps or a low platform, with it in hand: 60 l of soil, wet, to carry down." in note["text"]
+    (low,) = places.tend(potted(1.0), book=care())[1]
+    assert low["says"] == "fine" and "short" not in low and "from the ground" in low["text"]
+    s = potted(2.0, until=None)
+    s.routes = [{"id": "R1", "what": "water", "along": [{"line": "P", "from_m": 0.0, "to_m": 2.0, "as": "bore"}], "serves": ["C1"]}]
+    (served,) = places.tend(s, book=care())[1]
+    assert "watered by R1" in served["text"] and "no until" in served["text"]
+    from bower import reach
+    was = reach.book_of_care
+    reach.book_of_care = lambda path=None: None  # no book of care on the machine
+    try:
+        (unknown,) = places.tend(potted(2.0))[1]
+    finally:
+        reach.book_of_care = was
+    assert unknown["says"] == "unknown" and unknown["waits_on"] == "site" and unknown["short"] == "how a container is reached is not known"
+
+
+def test_tending_is_told_with_the_places_and_without_them():
+    s = potted(2.0)
+    assert [c["id"] for c in places.check(s)[0]] == [places.TEND]
+    s.places = [{"id": "PL.1", "at": [5.0, 5.0], "size": [1.0, 1.0], "turned": 0, "headroom_m": 2.2, "note": ""}]
+    assert [c["id"] for c in places.check(s)[0]] == [places.CHECK, places.TEND]
+
+
 if __name__ == "__main__":
     tests = [(name, fn) for name, fn in sorted(globals().items()) if name.startswith("test_")]
     for name, fn in tests:

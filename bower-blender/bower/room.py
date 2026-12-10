@@ -759,7 +759,7 @@ def check(s: Structure, folder=None, tried: bool = True) -> tuple[list, list, di
                 notes.append(_short(N.note(CHECK, mid, "unknown", f"From year {until} {mid} has no timber along it: {along} is taken away then. What then holds it up is not this check's to say.",
                                     {"line": along, "until": until}, phase=gone), "a stem with no timber left under it"))
     checks = [{"id": CHECK, "asks": ASKS, "book": None, "stems": counts}] if members else []
-    for more in (_bonds_check, _spans_check, _ties_check):  # whether each bond's two come together, and whether each span runs clear
+    for more in (_bonds_check, _spans_check, _ties_check, _containers_check, _routes_check):  # whether each bond's two come together, and whether each span runs clear
         more_checks, more_notes = more(s, folder, worked, tried)
         checks, notes = checks + more_checks, notes + more_notes
     for n in notes:  # who must answer: a stem with no timber left under it waits on whether something holds it; all else the table can change
@@ -1486,3 +1486,454 @@ def _ties_check(s: Structure, folder, worked: dict, tried: bool = True) -> tuple
         note["at"] = measure["at"]
         notes.append(note)
     return [{"id": TIES, "asks": TIES_ASK, "book": None, "ties": counts}], notes
+
+
+# --- containers: is there room for each, in the years it hangs there; routes: does each conduit run where it says -------
+
+CONTAINERS = "room.containers"
+CONTAINERS_ASK = "Is there room for each container, in the years it hangs there?"
+ROUTES = "room.routes"
+ROUTES_ASK = "Does each conduit run where it says, and reach what it serves?"
+SERVE_M = 0.3  # a plant's cable or line, or a conduit's end, further than this from its container is too far. This tool's own figure
+INTO_M = 0.005  # into a container's box by no more than this is not said to come in: the drawing is not that exact. This tool's own figure
+BOX_STEP_M = 0.05  # how finely things near a container are sampled
+SLIDE_MOST_M = 1.0  # how far along its timber, either way, a container is tried moved to find it room
+SLIDE_STEP_M = 0.1
+CONTAINER_WORK = {"boxes": 0}  # container boxes measured against what is near: read by the tests, which count work, never time
+FOLLOW_ON_M = 0.05  # two stretches of a conduit follow on where their ends are no further apart than the two timbers' half sections and this. This tool's own figure
+AS_WORDS = {"channel": "a channel cut in the face", "bore": "a hole bored through the timber", "clipped": "a pipe clipped to the face"}
+
+
+def _unit(v):
+    n = math.sqrt(sum(c * c for c in v))
+    return tuple(c / n for c in v) if n > 1e-12 else None
+
+
+def _cross3(a, b):
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def container_size(c: dict) -> tuple:
+    """A container's box, (long, deep, tall) in metres, and whether it was given: where `size_mm` is not, a box of its volume as deep as it is tall and twice as long (this tool's choice)."""
+    size = c.get("size_mm")
+    if isinstance(size, (list, tuple)) and len(size) == 3 and all(isinstance(x, (int, float)) and x > 0 for x in size):
+        return tuple(x / 1000.0 for x in size), True
+    litres = c.get("volume_l")
+    if not isinstance(litres, (int, float)) or litres <= 0:
+        return None, False
+    side = (litres / 1000.0 / 2.0) ** (1.0 / 3.0)
+    return (2.0 * side, side, side), False
+
+
+def _face_point(s: Structure, line_id: str, at_m: float, side: str):
+    """Where a face of a timber is at a station, and its outward way: (point on the face, normal, the station)."""
+    m = structure.as_filed(next(x for x in s.lines if x.id == line_id))
+    st = m.path.station_at(min(max(at_m, 0.0), m.path.length))
+    axis, sign = structure.SIDES[side]
+    way = st.width_axis if axis == "width" else st.depth_axis
+    half = (m.width if axis == "width" else m.depth) / 2.0
+    n = tuple(sign * c for c in way)
+    return tuple(p + q * half for p, q in zip(st.point, n)), n, st
+
+
+def container_box(s: Structure, c: dict) -> dict | None:
+    """A container's box where it hangs: {centre, axes (long, deep, up), half, sits}. Its back against the face it is on, its middle at the station's height; on a face that looks up or down it
+    sits on it. None where it does not hold together."""
+    size, _ = container_size(c)
+    on = c.get("on") if isinstance(c.get("on"), dict) else {}
+    if size is None:
+        return None
+    try:
+        if "line" in on:
+            p, n, st = _face_point(s, on["line"], float(on["at_m"]), on["side"])
+            along = st.tangent
+        elif "block" in on:
+            block = next(b for b in s.blocks if isinstance(b, dict) and b.get("id") == on["block"])
+            _, n, p = _on_block(s, block, on["point"])
+            along = (1.0, 0.0, 0.0)
+        else:
+            return None
+    except (StopIteration, KeyError, TypeError, ValueError, StructureError):
+        return None
+    up = (0.0, 0.0, 1.0)
+    flat = _unit((n[0], n[1], 0.0))
+    if flat is None or abs(n[2]) > 0.7:  # a face that looks up (or down): it sits on it
+        long_ = _unit((along[0], along[1], 0.0)) or (1.0, 0.0, 0.0)
+        deep = _cross3(up, long_)
+        z = 1.0 if n[2] > 0 else -1.0
+        centre = tuple(a + b for a, b in zip(p, (0.0, 0.0, z * size[2] / 2.0)))
+        return {"centre": centre, "axes": (long_, deep, up), "half": (size[0] / 2.0, size[1] / 2.0, size[2] / 2.0), "sits": True}
+    deep = flat
+    long_ = _cross3(up, deep)
+    centre = tuple(a + b * size[1] / 2.0 for a, b in zip(p, deep))
+    return {"centre": centre, "axes": (long_, deep, up), "half": (size[0] / 2.0, size[1] / 2.0, size[2] / 2.0), "sits": False}
+
+
+def _box_into(box: dict, p, r: float = 0.0) -> float:
+    """How far a point (or a ball of radius r about it) is inside a container's box: below nothing where it is outside."""
+    d = tuple(a - b for a, b in zip(p, box["centre"]))
+    return min(h + r - abs(sum(x * y for x, y in zip(d, ax))) for h, ax in zip(box["half"], box["axes"]))
+
+
+def _box_distance(box: dict, p) -> float:
+    """How far a point is from a container's box (nothing where it is in it)."""
+    d = tuple(a - b for a, b in zip(p, box["centre"]))
+    return math.sqrt(sum(max(0.0, abs(sum(x * y for x, y in zip(d, ax))) - h) ** 2 for h, ax in zip(box["half"], box["axes"])))
+
+
+def _box_points(box: dict, k: int = 4) -> list:
+    """Points over a container's box, its corners among them: k + 1 a side."""
+    out = []
+    for i in range(k + 1):
+        for j in range(k + 1):
+            for m in range(k + 1):
+                f = (2.0 * i / k - 1.0, 2.0 * j / k - 1.0, 2.0 * m / k - 1.0)
+                out.append(tuple(box["centre"][c] + sum(f[a] * box["half"][a] * box["axes"][a][c] for a in range(3)) for c in range(3)))
+    return out
+
+
+def _years_of(s: Structure, c: dict) -> list:
+    """The phases a container hangs in: from its `from` to before its `until` (all where neither is said)."""
+    years = structure.phase_years(s)
+    lo, hi = years.get(c.get("from"), -math.inf), years.get(c.get("until"), math.inf)
+    return [p for p, y in sorted(years.items(), key=lambda kv: kv[1]) if lo <= y < hi]
+
+
+def _things_near(s: Structure, c: dict, box: dict, phases: list, worked_members: dict) -> list:
+    """What might come into a container's box in the years it hangs: each (what, kind, [(point, radius)]), sampled near the box only. A stem at its thickest in those years."""
+    reach = math.sqrt(sum(h * h for h in box["half"])) + 0.5
+    near = lambda p: math.dist(p, box["centre"]) <= reach  # noqa: E731
+    on = c.get("on") or {}
+    years = structure.phase_years(s)
+    out = []
+    for m in s.lines:
+        if phases and not any(_there(s, m.id, ph) for ph in phases):
+            continue
+        line = structure.as_filed(m)
+        pts = []
+        for st in line.path.stations(BOX_STEP_M):
+            if not near(st.point):
+                continue
+            for fw in (-1.0, 0.0, 1.0):
+                for fd in (-1.0, 0.0, 1.0):
+                    pts.append((tuple(q + fw * w * line.width / 2.0 + fd * d * line.depth / 2.0 for q, w, d in zip(st.point, st.width_axis, st.depth_axis)), 0.0))
+        if pts:
+            out.append((m.id, "own timber" if m.id == on.get("line") else "timber", pts))
+    for cable in s.cables:
+        if not isinstance(cable, dict):
+            continue
+        try:
+            pts = [(tuple(p), (cable.get("diameter_mm") or 0.0) / 2000.0) for p in structure.cable_points(s, cable, BOX_STEP_M) if near(p)]
+        except (StructureError, KeyError, TypeError, ValueError):
+            continue
+        if pts:
+            out.append((cable["id"], "cable", pts))
+    for mid, member in worked_members.items():
+        asked, stock = _diameter(member), structure.stock_diameter_mm(s, member)
+        by = member["counts"].get("by") if isinstance(member.get("counts"), dict) else None
+        grown = asked is not None and (not phases or by not in years or any(years[ph] >= years[by] for ph in phases) or c.get("until") is None)
+        d = asked if grown else (stock or asked)
+        if not d:
+            continue
+        try:
+            pts = [(tuple(p), d / 2000.0) for _, p, _ in structure.stem_points(s, member, d, BOX_STEP_M) if near(p)]
+        except (StructureError, KeyError, TypeError, ValueError):
+            continue
+        if pts:
+            out.append((mid, "stem", pts))
+    lines = {m.id: structure.as_filed(m) for m in s.lines}
+    for tie in getattr(s, "ties", None) or []:
+        if isinstance(tie, dict) and tie.get("line") in lines and isinstance(tie.get("point"), list):
+            try:
+                run, _, _ = _tie_run(s, tie, lines[tie["line"]], tie["point"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            pts = [(p, 0.0) for p in run if near(p)]
+            if pts:
+                out.append((tie["id"], "tie", pts))
+    return out
+
+
+def _box_hits(s: Structure, c: dict, box: dict, phases: list, members: dict) -> list:
+    """What comes into a container's box, deepest first: each (what, kind, how far in, mm). Its own timber, and the block it is on, only where they come in past touching it."""
+    CONTAINER_WORK["boxes"] += 1
+    hits = []
+    for what, kind, pts in _things_near(s, c, box, phases, members):
+        deepest = max(_box_into(box, p, r) for p, r in pts)
+        if deepest > INTO_M:
+            hits.append((what, "timber" if kind == "own timber" else kind, deepest * 1000.0))
+    on = c.get("on") or {}
+    corners = _box_points(box, 4)
+    for block in s.blocks:
+        if not isinstance(block, dict) or not all(k in block for k in ("at", "size")):
+            continue
+        try:
+            local, _, (hu, hv), low, top, _ = _block_frame(s, block)
+        except (KeyError, TypeError, ValueError, StructureError):
+            continue
+        deepest = 0.0
+        for p in corners:
+            u, v, z = local(p)
+            deepest = max(deepest, min(hu - abs(u), hv - abs(v), z - low, top - z))
+        if deepest > INTO_M:
+            hits.append((block.get("id"), "block", deepest * 1000.0))
+    try:
+        from . import places as P
+        for place in s.places:
+            if isinstance(place, dict) and "at" in place and "size" in place:
+                frame = P._frame(s, place)
+                deepest = max(P._into(frame, p) for p in corners)
+                if deepest > INTO_M:
+                    hits.append((place.get("id"), "place", deepest * 1000.0))
+    except (ImportError, StructureError, KeyError, TypeError, ValueError):
+        pass
+    return sorted(hits, key=lambda h: -h[2])
+
+
+def _container_command(folder, c: dict, on: dict) -> str | None:
+    """The table's command to hang a container where `on` says, all else it states given again as it is; None where the table has no such move."""
+    if not meetings._table_has("container"):
+        return None
+    where = f"{on['line']}@{on['at_m']:g} --side={on['side']}" if "line" in on else f"--on-block={on['block']} --at={','.join(f'{x:g}' for x in on['point'])}"
+    kept = [f"--volume={c['volume_l']:g}"]
+    if isinstance(c.get("size_mm"), (list, tuple)):
+        kept.append("--size=" + "x".join(f"{x:g}" for x in c["size_mm"]))
+    kept += [f"--{flag}={c[key]}" for flag, key in (("from", "from"), ("until", "until"), ("until-bond", "until_bond"), ("watered-by", "watered_by")) if c.get(key) is not None]
+    return f"python -m bower.table container {folder} {c['id']} {where} " + " ".join(kept)
+
+
+def _container_room(s: Structure, folder, c: dict, phases: list, members: dict) -> dict | None:
+    """The nearest place on the timber a container hangs on where its box is clear: another face at its station, then a station along any face. A move, or None."""
+    on = c.get("on") or {}
+    if "line" not in on:
+        return None
+    line = structure.as_filed(next(x for x in s.lines if x.id == on["line"]))
+    tries = [(0.0, side, on["at_m"]) for side in structure.SIDES if side != on["side"]]
+    k = 1
+    while k * SLIDE_STEP_M <= SLIDE_MOST_M + 1e-9:
+        for sign in (-1.0, 1.0):
+            at = on["at_m"] + sign * k * SLIDE_STEP_M
+            if 0.0 <= at <= line.path.length:
+                tries += [(k * SLIDE_STEP_M, side, round(at, 4)) for side in structure.SIDES]
+        k += 1
+    for moved, side, at in tries:
+        there = {**on, "side": side, "at_m": at}
+        box = container_box(s, {**c, "on": there})
+        if box is None or _box_hits(s, {**c, "on": there}, box, phases, members):
+            continue
+        how = f"on its {side} face" + (f", {_mm_words(moved)} {'up' if at > on['at_m'] else 'down'} {on['line']}" if moved else ", where it is along it")
+        command = _container_command(folder, c, there)
+        move = {"do": "container", "container": c["id"], "on": there, "words": f"Hang it {how}: its box is then clear in every year it hangs, tried." + (f" {command}" if command else " (The table cannot yet move a container: change its `on` by hand.)")}
+        if command:
+            move["command"] = command
+        return move
+    return None
+
+
+def _containers_check(s: Structure, folder, worked: dict, tried: bool = True) -> tuple[list, list]:
+    """room.containers: is there room for each container, in the years it hangs there? And is its plant's cable or line near enough to it? A measure of how high each hangs."""
+    containers = [c for c in getattr(s, "containers", None) or [] if isinstance(c, dict) and isinstance(c.get("id"), str)]
+    if not containers:
+        return [], []
+    level = s.site.get("ground", {}).get("level_m", 0.0) if isinstance(s.site, dict) and isinstance(s.site.get("ground"), dict) else 0.0
+    counts = {word: 0 for word in N.SAYS}
+    notes = []
+    for c in containers:
+        box = container_box(s, c)
+        if box is None:
+            counts["unknown"] += 1
+            notes.append(_short(N.note(CONTAINERS, c["id"], "unknown", f"{c['id']} does not hold together (where it is on, and on which face, its volume or size), so nothing can be said of its room."), "a container that does not hold together"))
+            continue
+        _, given = container_size(c)
+        phases = _years_of(s, c)
+        bottom, top = box["centre"][2] - box["half"][2] - level, box["centre"][2] + box["half"][2] - level
+        sized = "" if given else f" (no size given: taken as a box of its {c['volume_l']:g} l, as deep as it is tall and twice as long, this tool's choice)"
+        figures = {"bottom_m": round(bottom, 3), "top_m": round(top, 3), "size_m": [round(2 * h, 3) for h in box["half"]], "size_given": given, "phases": phases}
+        measure = N.note(CONTAINERS, c["id"], "fine", f"{c['id']} hangs from {bottom:.2f} m to {top:.2f} m above the ground{sized}.", figures)
+        measure["measure"] = True
+        measure["at"] = [round(x, 4) + 0.0 for x in box["centre"]]
+        notes.append(measure)
+        hits = _box_hits(s, c, box, phases, worked["members"])
+        said_no = False
+        if hits:
+            said_no = True
+            said = "; ".join(f"{'the place ' if k == 'place' else 'the block ' if k == 'block' else 'the stem ' if k == 'stem' else 'the cable ' if k == 'cable' else 'the tie ' if k == 'tie' else ''}{w}, {into:.0f} mm in"
+                             + (" (below the place's headroom)" if k == "place" else "") for w, k, into in hits)
+            moves = []
+            if tried:
+                found = _container_room(s, folder, c, phases, worked["members"])
+                moves.append(found or {"words": f"No other face of its timber, nor any station within {SLIDE_MOST_M:g} m along it, gives it room, tried: hang it elsewhere, or make it smaller."})
+            else:
+                moves.append({"words": LOOK_TRIES})
+            short = "a container over a place, below its headroom" if all(h[1] == "place" for h in hits) else "something comes into a container's box"
+            note = _short(N.note(CONTAINERS, [c["id"], *dict.fromkeys(h[0] for h in hits)], "no", f"{c['id']}'s box, in the years it hangs, has in it: {said}.",
+                                 {**figures, "in_it": [{"what": w, "kind": k, "into_mm": round(i, 1)} for w, k, i in hits]}, moves=moves), short)
+            note["at"] = measure["at"]
+            notes.append(note)
+        for plant in s.plants:  # the plant it holds: its cable or line within reach of the box
+            if not (isinstance(plant, dict) and plant.get("bed") == c["id"]):
+                continue
+            far = []
+            for step in (plant.get("climbs") or [])[:1]:
+                pts = []
+                cable = next((x for x in s.cables if isinstance(x, dict) and x.get("id") == step), None)
+                try:
+                    if cable is not None:
+                        pts = structure.cable_points(s, cable, BOX_STEP_M)
+                    elif step in {x.id for x in s.lines}:
+                        pts = [st.point for st in structure.as_filed(next(x for x in s.lines if x.id == step)).path.stations(BOX_STEP_M)]
+                except (StructureError, KeyError, TypeError, ValueError):
+                    pts = []
+                if pts:
+                    d = min(_box_distance(box, p) for p in pts)
+                    if d > SERVE_M:
+                        far.append((step, d))
+            for member in s.living_members:
+                if isinstance(member, dict) and member.get("plant") == plant.get("id") and member.get("after") is None:
+                    try:
+                        start = structure.stem_points(s, member, None, BOX_STEP_M)[0][1]
+                    except (StructureError, KeyError, TypeError, ValueError, IndexError):
+                        continue
+                    d = _box_distance(box, start)
+                    if d > SERVE_M:
+                        far.append((member["id"], d))
+            if far:
+                said_no = True
+                note = _short(N.note(CONTAINERS, [c["id"], plant["id"], *(f[0] for f in far)], "no",
+                                     f"{plant['id']} grows from {c['id']}, but " + "; ".join(f"{w} starts {d:.2f} m from its box" for w, d in far)
+                                     + f": the plant reaches it from no further than {SERVE_M:g} m (this tool's own figure).", {**figures, "far_m": {w: round(d, 3) for w, d in far}},
+                                     moves=[{"words": f"Hang {c['id']} where {far[0][0]} starts, or run {far[0][0]} down to it."}]), "a container's plant far from what it climbs")
+                note["at"] = measure["at"]
+                notes.append(note)
+        counts["no" if said_no else "fine"] += 1
+    return [{"id": CONTAINERS, "asks": CONTAINERS_ASK, "book": None, "containers": counts}], notes
+
+
+def _stretch_points(s: Structure, stretch: dict, step: float = 0.01) -> list:
+    """A conduit's stretch, every `step`: points on its face (on the centre line for a bore), each (along, point, station)."""
+    m = structure.as_filed(next(x for x in s.lines if x.id == stretch["line"]))
+    a, b = float(stretch.get("from_m") or 0.0), float(m.path.length if stretch.get("to_m") is None else stretch["to_m"])
+    count = max(1, math.ceil(abs(b - a) / step))
+    out = []
+    for k in range(count + 1):
+        at = a + (b - a) * k / count
+        if stretch.get("as") == "bore" or stretch.get("face") not in structure.SIDES:
+            st = m.path.station_at(min(max(at, 0.0), m.path.length))
+            out.append((at, st.point, st))
+        else:
+            p, _, st = _face_point(s, stretch["line"], at, stretch["face"])
+            out.append((at, p, st))
+    return out
+
+
+def _thing_point(s: Structure, sid: str):
+    """Where a thing a conduit serves is: a container's box, a sensor's station, a bed's middle. (box or None, point or None)."""
+    c = next((x for x in getattr(s, "containers", None) or [] if isinstance(x, dict) and x.get("id") == sid), None)
+    if c is not None:
+        return container_box(s, c), None
+    sensor = next((x for x in s.sensors if isinstance(x, dict) and x.get("id") == sid), None)
+    if sensor is not None and sensor.get("line") in {x.id for x in s.lines} and isinstance(sensor.get("at_m"), (int, float)):
+        m = structure.as_filed(next(x for x in s.lines if x.id == sensor["line"]))
+        return None, m.path.station_at(min(max(sensor["at_m"], 0.0), m.path.length)).point
+    bed = next((x for x in s.beds if isinstance(x, dict) and x.get("id") == sid), None)
+    if bed is not None and isinstance(bed.get("at_m"), (list, tuple)) and len(bed["at_m"]) >= 2:
+        level = s.site.get("ground", {}).get("level_m", 0.0) if isinstance(s.site, dict) and isinstance(s.site.get("ground"), dict) else 0.0
+        return None, (bed["at_m"][0], bed["at_m"][1], level)
+    return None, None
+
+
+def _routes_check(s: Structure, folder, worked: dict, tried: bool = True) -> tuple[list, list]:
+    """room.routes: does each conduit run where it says, and reach what it serves? A measure of each: its length, how much is channel, bore and clipped, and the meetings it crosses."""
+    routes = [r for r in getattr(s, "routes", None) or [] if isinstance(r, dict) and isinstance(r.get("id"), str)]
+    if not routes:
+        return [], []
+    lines = {m.id: structure.as_filed(m) for m in s.lines}
+    stated = [x for x in s.meetings if isinstance(x, dict) and isinstance(x.get("joins"), list) and len(x["joins"]) == 2]
+    counts = {word: 0 for word in N.SAYS}
+    notes = []
+    for r in routes:
+        along = r.get("along") if isinstance(r.get("along"), list) else []
+        if not along or not all(isinstance(x, dict) and x.get("line") in lines and x.get("as") in AS_WORDS for x in along):
+            counts["unknown"] += 1
+            notes.append(_short(N.note(ROUTES, r["id"], "unknown", f"{r['id']} does not hold together (each stretch a line of this structure, and channel, bore or clipped), so nothing can be said of where it runs."),
+                                "a conduit that does not hold together"))
+            continue
+        runs = [_stretch_points(s, x) for x in along]
+        how = {k: 0.0 for k in AS_WORDS}
+        crossed = []
+        troubles = []  # each (short, words, about)
+        for x, run in zip(along, runs):
+            length = abs(run[-1][0] - run[0][0])
+            how[x["as"]] += length
+            lo, hi = sorted((run[0][0], run[-1][0]))
+            for mt in stated:
+                for j, other in ((mt["joins"][0], mt["joins"][1]), (mt["joins"][1], mt["joins"][0])):
+                    if j.get("line") == x["line"] and isinstance(j.get("at_m"), (int, float)) and lo - 0.05 <= j["at_m"] <= hi + 0.05 and mt.get("id") not in crossed:
+                        crossed.append(mt.get("id"))
+            if x["as"] != "bore":  # a face another timber lies on: where it laps or binds
+                n = _face_point(s, x["line"], run[0][0], x["face"])[1] if x.get("face") in structure.SIDES else None
+                if n is None:
+                    troubles.append(("a conduit stretch on no face", f"its stretch on {x['line']} names no face (width+, width-, depth+ or depth-)", [x["line"]]))
+                    continue
+                out_pts = []
+                for at, p, st in run:
+                    nn = _face_point(s, x["line"], at, x["face"])[1]
+                    out_pts.append(tuple(a + b * 0.002 for a, b in zip(p, nn)))
+                stretches = _point_stretches(out_pts)
+                box = _box(out_pts)
+                for lid, line in lines.items():
+                    if lid == x["line"]:
+                        continue
+                    sampled = _line_stretches(line, STEP_M)
+                    if _boxes_apart(box, _line_box(line.path, line.width, line.depth)) >= sampled[2]:
+                        continue
+                    deepest, i = _into_line(out_pts, line, STEP_M, -TOUCH_M + 1e-9, sampled, stretches)
+                    if i is not None and deepest > -TOUCH_M:
+                        mt = next((m["id"] for m in stated if {j.get("line") for j in m["joins"]} == {lid, x["line"]}), None)
+                        what = next((m.get("what") for m in stated if m.get("id") == mt), None)
+                        troubles.append(("a conduit runs where a timber meets", f"its {x['as']} on {x['line']}'s {x['face']} face runs where {lid} lies on that face, {run[i][0]:.2f} m along {x['line']}"
+                                         + (f" ({mt}, stated {what})" if mt else ""), [x["line"], lid] + ([mt] if mt else [])))
+            if x["as"] == "clipped":  # a pipe on a face where a cable or a stem runs on that face
+                for cable in s.cables:
+                    if isinstance(cable, dict) and cable.get("kind") == "along" and cable.get("line") == x["line"] and cable.get("side") == x.get("face"):
+                        a0, a1 = cable.get("from_m") or 0.0, lines[x["line"]].path.length if cable.get("to_m") is None else cable["to_m"]
+                        if min(hi, a1) > max(lo, a0):
+                            troubles.append(("a clipped pipe under a cable or stem", f"its clipped pipe on {x['line']}'s {x['face']} face lies under the cable {cable['id']}, from {max(lo, a0):.2f} m to {min(hi, a1):.2f} m", [x["line"], cable["id"]]))
+                for member in s.living_members:
+                    if isinstance(member, dict) and member.get("along") == x["line"] and member.get("side") == x.get("face"):
+                        a0, a1 = member.get("from_m") or 0.0, lines[x["line"]].path.length if member.get("to_m") is None else member["to_m"]
+                        if min(hi, a1) > max(lo, a0):
+                            troubles.append(("a clipped pipe under a cable or stem", f"its clipped pipe on {x['line']}'s {x['face']} face lies under the stem {member['id']}, from {max(lo, a0):.2f} m to {min(hi, a1):.2f} m", [x["line"], member["id"]]))
+        for (x, run), (y, nxt) in zip(list(zip(along, runs))[:-1], list(zip(along, runs))[1:]):
+            gap = math.dist(run[-1][1], nxt[0][1])
+            allowed = math.hypot(lines[x["line"]].width, lines[x["line"]].depth) / 2.0 + math.hypot(lines[y["line"]].width, lines[y["line"]].depth) / 2.0 + FOLLOW_ON_M
+            if gap > allowed:
+                troubles.append(("a conduit's stretches do not follow on", f"its stretch on {x['line']} ends {gap:.2f} m from where the next, on {y['line']}, starts: more than the two timbers' half sections and {_mm_words(FOLLOW_ON_M)} (this tool's own figure)", [x["line"], y["line"]]))
+        end = runs[-1][-1][1]
+        for sid in r.get("serves") or []:
+            box, p = _thing_point(s, sid)
+            if box is None and p is None:
+                troubles.append(("a conduit serves what is not there", f"it serves {sid}, which is no container, sensor or bed of this structure (or has no place)", [sid]))
+                continue
+            d = _box_distance(box, end) if box is not None else math.dist(end, p)
+            if d > SERVE_M:
+                troubles.append(("a conduit ends far from what it serves", f"it ends {d:.2f} m from {sid}, which it serves: more than {SERVE_M:g} m (this tool's own figure)", [sid]))
+        total = sum(how.values())
+        made = ", ".join(f"{v:.2f} m {k}" for k, v in how.items() if v > 0)
+        figures = {"length_m": round(total, 3), **{f"{k}_m": round(v, 3) for k, v in how.items()}, "meetings_crossed": crossed}
+        joints = (f"; it crosses {len(crossed)} meeting{'s' if len(crossed) != 1 else ''} ({_and(crossed)}), each a joint in the pipe there" if crossed else "; it crosses no meeting, so its pipe needs no joint at one")
+        measure = N.note(ROUTES, [r["id"], *dict.fromkeys(x["line"] for x in along)], "fine", f"{r['id']} ({r.get('what') or 'a conduit'}) runs {total:.2f} m along its timbers: {made}{joints}.", figures)
+        measure["measure"] = True
+        measure["at"] = [round(c, 4) + 0.0 for c in runs[0][0][1]]
+        notes.append(measure)
+        if not troubles:
+            counts["fine"] += 1
+            continue
+        counts["no"] += 1
+        for short in dict.fromkeys(t[0] for t in troubles):
+            mine = [t for t in troubles if t[0] == short]
+            note = _short(N.note(ROUTES, [r["id"], *dict.fromkeys(a for t in mine for a in t[2])], "no", f"{r['id']}: " + "; ".join(t[1] for t in mine) + ".", figures,
+                                 moves=[{"words": "Move the stretch to another face, or make it a bore there." if "meets" in short or "under" in short else "Restate where it runs (its stretches, or what it serves)."}]), short)
+            note["at"] = measure["at"]
+            notes.append(note)
+    return [{"id": ROUTES, "asks": ROUTES_ASK, "book": None, "routes": counts}], notes

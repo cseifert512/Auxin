@@ -84,7 +84,8 @@ def test_a_stem_up_a_post_is_counted_by_band():
     assert "--to=1.6" in member["moves"][0]["command"] and "--to=2.6" in member["moves"][1]["command"]
     assert "--side=depth-" in member["moves"][0]["command"] and "--tie=0.5" in member["moves"][0]["command"]  # every field given again, or train would put back its defaults
     whole = next(n for n in found if n["about"] == [])
-    assert whole["figures"]["above_ground"] == 5 and whole["says"] == "no"
+    assert whole["figures"]["above_ground"] == 5 and whole["says"] == "fine" and whole["measure"]  # the tally is a measure; each place's own note judges
+    assert member["short"] == "a place to tend out of reach" and member["waits_on"] == "designer" and all(n.get("waits_on") for n in found)
     assert paint["LM0"]["says"][0] == "f" and paint["LM0"]["says"][-1] == "n" and "c" in paint["LM0"]["says"]
     assert len(paint["LM0"]["says"]) == 41 and math.isclose(paint["LM0"]["step_m"], 0.1)
     assert all(n["rests_on"] and n["rests_on"][0]["status"] == "guess" for n in found)
@@ -155,10 +156,10 @@ def answers(found) -> str:
     return hashlib.sha256(json.dumps(found, sort_keys=True).encode()).hexdigest()[:16]
 
 
-WAS = {  # reach.check's checks, notes and paint with the real book of care, taken before lines could come and go; retaken when the check came to say the heights it used (its more only)
-    REPO.parent / "releases" / "crossed-willows-v1": "a51c3fc27c0d0d71",
+WAS = {  # reach.check's checks, notes and paint with the real book of care, taken before lines could come and go; retaken when the check came to say the heights it used (its more only), and when each note came to say who it waits on and the short name of its trouble, and the tally came to be a measure, and each cable's high fixings came to be told
+    REPO.parent / "releases" / "crossed-willows-v1": "b6d14d198c9f7637",
     REPO.parent / "releases" / "trial-grove-stop1": "f8898481b7116f14",
-    REPO / "work" / "room-slow" / "grove-trees-1": "b10854b2a945dd2c",  # a working folder, not in git, passed over where absent
+    REPO / "work" / "room-slow" / "grove-trees-1": "d9a7d961fdf3276b",  # a working folder, not in git, passed over where absent
 }
 
 

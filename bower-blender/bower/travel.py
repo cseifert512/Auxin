@@ -616,12 +616,12 @@ def check(s: Structure, bk: Book | None, found: list | None = None, folder=None)
     With `folder` a working folder, every box worked out is kept there (KEPT_FILE) by all it reads."""
     path = _kept_path(folder)
     if path is None:
-        return _check(s, bk, found)
+        return _check(s, bk, found, folder)
     was = _read_kept(path)
     _DISK.clear()
     _DISK.update({"was": was, "used": {}, "asked": 0})
     try:
-        out = _check(s, bk, found)
+        out = _check(s, bk, found, folder)
     finally:
         used, asked = _DISK["used"], _DISK["asked"]
         _DISK.clear()
@@ -631,7 +631,53 @@ def check(s: Structure, bk: Book | None, found: list | None = None, folder=None)
     return out
 
 
-def _check(s: Structure, bk: Book | None, found: list | None = None) -> tuple[list, list, dict]:
+SPLIT_WORK = {"tried": 0}  # meetings tried made on site, to bring the largest piece onto a lorry: read by the tests, which count work, never time
+
+
+def _split_cure(s: Structure, unit: dict, fig, found: list, folder) -> dict | None:
+    """Where a piece as stated fits no lorry, the cure a designer makes: say where it comes apart. Each meeting made in the shop inside that piece is tried made on site instead,
+    and the one that leaves the smallest largest piece, on a lorry, is offered as a move ("said" holds the sentence for the note). None where no one meeting does it."""
+    from dataclasses import replace as _replace
+
+    from . import meetings as M
+
+    measure = lambda lines: _measure(s, {"id": "piece", "type": None, "lines": lines}, fig)  # noqa: E731
+    hold = held(s, unit, found)
+    over = [p for p in hold["shut"] if _verdict(measure(p), fig)[0] == "no"]
+    if not over:
+        return None
+    inside = set(over[0])
+    best = None
+    for m in getattr(s, "meetings", None) or []:
+        ends = M._ends_of(m) if isinstance(m, dict) else None
+        if not ends or not all(line in inside for line, _ in ends) or (m.get("made") or "shop") != "shop":
+            continue
+        SPLIT_WORK["tried"] += 1
+        trial = _replace(s, meetings=[{**x, "made": "site"} if x is m else x for x in s.meetings])
+        pieces = [measure(p) for p in held(trial, unit, found)["shut"]]
+        said = [_verdict(p, fig) for p in pieces]
+        if any(v[0] == "no" for v in said):
+            continue
+        largest = max(pieces, key=_size)
+        if best is None or _size(largest) < _size(best[1]):
+            best = (m, largest, _verdict(largest, fig))
+    names = _names(sorted(inside))
+    if best is None:
+        return {"said": f"The cure is to split it: no one meeting inside the piece {names} made on site instead of in the shop brings every piece onto a lorry, tried; say where it comes apart (join with --made=site), at more than one place.",
+                "words": f"Split the piece {names} where it can come apart: state two or more of its meetings made on site (join with --made=site). No single one does it, tried."}
+    m, largest, (word, _, vfig) = best
+    (la, at_a), (lb, at_b) = M._ends_of(m)
+    keep = "".join(f" --{flag}={m[key]:g}" if isinstance(m.get(key), (int, float)) else f" --{flag}={m[key]}" for flag, key in (("over", "over_m"), ("with", "with"), ("count", "count"), ("holds", "holds")) if m.get(key) is not None)
+    if m.get("cut_share") is not None:
+        keep += f" --cut={m['cut_share']:g}"
+    command = f"python -m bower.table join {folder or s.name} {m['id']} {la}@{at_a:g} {lb}@{at_b:g} --what={m.get('what')}{keep} --made=site"
+    head = _headline(word, vfig, fig)
+    return {"said": f"The cure is to split it: make {m['id']} ({m.get('what')}, {la} to {lb}) on site, not in the shop, and the largest piece is then {head}, tried.",
+            "do": "join", "meeting": m["id"], "made": "site", "command": command,
+            "words": f"Split it where {m['id']} joins {la} and {lb}: make that meeting on site, not in the shop, and no piece is then beyond every lorry in the book; the largest is {head}. Of the meetings tried made on site one at a time, this leaves the smallest largest piece. Tried against the travel check. {command}"}
+
+
+def _check(s: Structure, bk: Book | None, found: list | None = None, folder=None) -> tuple[list, list, dict]:
     if not s.lines:
         return [], [], {}
     s, first_year = _in_the_first_year(s)
@@ -673,7 +719,12 @@ def _check(s: Structure, bk: Book | None, found: list | None = None) -> tuple[li
         text = text.replace("{OF}", name).replace("{WHO}", name)
         text = text[0].upper() + text[1:]
         more = ([f"{' and '.join(ids)} travel alike: one note for all of them."] if len(ids) > 1 else []) + ([none_said] if none_said else []) + more
-        note = N.note(CHECK, ids, says, text, figures, rests_on=rests)
+        cure = _split_cure(s, unit, fig, found, folder) if fig is not None and any(p.get("says") == "no" for p in figures.get("pieces") or []) else None
+        if cure is not None:  # said plainly in the note, its detail behind it and in its move
+            said = cure.pop("said")
+            text = text.rstrip(".") + "; the cure for the piece that fits no lorry is to split it where it comes apart, as its move says."
+            more = [said] + more
+        note = N.note(CHECK, ids, says, text, figures, rests_on=rests, moves=[cure] if cure else ())
         note["more"] = [one for line in more for one in re.split(r"(?<=\.) +(?=[A-Z0-9])", line)]  # each its own short sentence
         notes.append(note)
         counts[says] += len(ids)

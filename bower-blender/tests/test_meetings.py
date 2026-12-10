@@ -218,14 +218,42 @@ def answers(found) -> str:
     return hashlib.sha256(json.dumps(found, sort_keys=True).encode()).hexdigest()[:16]
 
 
-WAS = {"crossed-willows-v1": "508859f17f03c629", "trial-grove-stop1": "cbde7da3a0e37c77"}  # meetings.at_table's checks, notes and paint, taken before lines could come and go; the grove's retaken when offers came to be tried against the check (only its offered joins changed), and again when a gap came to be the larger of the pieces' and the fine boxes' (two near meetings, 3.5 mm apart now 3.8 mm), and again when timbers passing within a section's depth came to be asked about, each with its tried nudges, and again when bound came to mean side by side, and again when the nudges came to say what they do once and plainly, and again when each note came to say who it waits on (waits_on, nothing else changed), and both again when each open note came to carry a short name (short, nothing else changed)
+WAS = {"crossed-willows-v1": "508859f17f03c629", "trial-grove-stop1": "b56e89b1453086e2"}  # meetings.at_table's checks, notes and paint, taken before lines could come and go; the grove's retaken when offers came to be tried against the check (only its offered joins changed), and again when a gap came to be the larger of the pieces' and the fine boxes' (two near meetings, 3.5 mm apart now 3.8 mm), and again when timbers passing within a section's depth came to be asked about, each with its tried nudges, and again when bound came to mean side by side, and again when the nudges came to say what they do once and plainly, and again when each note came to say who it waits on (waits_on, nothing else changed), and both again when each open note came to carry a short name (short, nothing else changed), and again when a nudge came to be tried against the maker's bending rule, measured as the table makes it, and to offer the statement to make after it
 
 
 def test_with_no_line_phases_the_answer_is_as_it_was():
-    for name, was in WAS.items():
-        folder = RELEASES / name
-        if folder.exists():
-            assert answers(M.at_table(structure.read(folder, sound=False), "here")[:3]) == was, name
+    was_book = M._making_book
+    M._making_book = lambda: None  # taken with no book of making (book/ is not in git): the same answer on every machine, whatever another test has set
+    try:
+        for name, was in WAS.items():
+            folder = RELEASES / name
+            if folder.exists():
+                assert answers(M.at_table(structure.read(folder, sound=False), "here")[:3]) == was, name
+    finally:
+        M._making_book = was_book
+
+
+def test_a_nudge_that_would_bend_a_rib_tighter_than_it_can_be_made_is_not_offered_and_the_words_say_so():
+    sys.path.insert(0, str(REPO / "tests"))
+    from test_making import a_book
+
+    up, h = (0.0, 0.0, 1.0), 0.15
+    anchors = [Anchor((x, 0.0, 1.0), (x - h, 0.0, 1.0), (x + h, 0.0, 1.0), up) for x in (0.0, 1.0, 2.0)]
+    s = Structure("kinked", [Member("X", "primary", SIDE, SIDE, BezierPath(tuple(anchors)), family="rib")])
+    trial, moved = M._nudged(s, "X", 1, (0.0, 0.0, 0.4))  # its middle thrown up 400 mm on short handles: a bend no lamella takes
+    was_book = M._making_book
+    M._making_book = lambda: a_book()
+    try:
+        kinks = M._kinks(s, trial, moved)
+        assert kinks and all(M.KINK in k and "the least it can be made to is" in k for k in kinks), kinks
+        assert not M._kinks(s, s, moved)  # as drawn: nothing new
+    finally:
+        M._making_book = was_book
+    M._making_book = lambda: None
+    try:
+        assert not M._kinks(s, trial, moved)  # no book: no kink weighed, none said
+    finally:
+        M._making_book = was_book
 
 
 def in_years(s, **stays):

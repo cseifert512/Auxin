@@ -1282,6 +1282,7 @@ def _harm(s: Structure, trial: Structure, moved: set, pair: tuple, mean_into: bo
     It is the table's own rule (structure.faults), every meeting of a moved line (none newly into another timber, the pair aside where they are meant to be: a lap), and every stated meeting on a moved line."""
     was = _faults_of(s)
     out = [f for f in structure.faults(trial) if f not in was]
+    out += _kinks(s, trial, moved)
     regions = _moved_regions(s, trial, moved)
     found = find(s)  # the search, already made
     before = [x for x in found if x["gap_m"] < -TOUCH_M and any(e["line"] in regions and math.dist(x["at"], regions[e["line"]][0]) <= regions[e["line"]][1] for e in x["between"])]
@@ -1309,6 +1310,44 @@ def _harm(s: Structure, trial: Structure, moved: set, pair: tuple, mean_into: bo
 
         for key in sorted(room._no_keys(trial, ids) - room._no_keys(s, ids), key=str):
             out.append(f"the stems of {', '.join(map(str, key[1:]))} would then pass into each other where they are bonded" if key[0] == "bond" else f"{key[0]} would then run into {key[1]} at the thickness asked of it")
+    return out
+
+
+KINK = "bent tighter than it can be made"  # the words a trial's kink is said in, so that where every nudge kinks a rib the offer can say so plainly
+
+
+def _bent_too() -> str:
+    return " and the maker's bending rule" if _making_book() is not None else ""
+
+
+def _making_book():
+    try:
+        from . import table as T
+        return T.book_of_making()
+    except Exception:  # noqa: BLE001 - no book, or the table not there: no kink can be weighed, and none is said
+        return None
+
+
+def _kinks(s: Structure, trial: Structure, moved: set) -> list[str]:
+    """Each moved timber that the change bends tighter than the maker's laminate rule lets it be made (making.laminate, the book of making), where as drawn it could be: in words."""
+    book = _making_book()
+    if book is None:
+        return []
+    from . import making
+
+    before = {x.id: x for x in s.lines}
+    out = []
+    for x in trial.lines:
+        if x.id not in moved or x.id not in before:
+            continue
+        try:
+            now, was = making.laminate(structure.as_filed(x), book), making.laminate(structure.as_filed(before[x.id]), book)
+        except Exception:  # noqa: BLE001 - a curve the laminate rule cannot read: not weighed here
+            continue
+        for way in ("deep", "wide"):
+            r, least, r_was = now[way].get("radius_m"), now[way].get("least_radius_m"), was[way].get("radius_m")
+            if r is not None and least is not None and r < least and (r_was is None or r_was >= least or r < r_was - 1e-3):
+                out.append(f"{x.id} would be {KINK}: bent to a {r:.2f} m radius in its {'depth' if way == 'deep' else 'width'}, where the least it can be made to is {least:.2f} m")
     return out
 
 
@@ -1436,6 +1475,13 @@ def _nudges_tried(s: Structure, folder, m: dict, aim: str, stated_id=None) -> li
         if harm:
             why_not.append(f"nudging anchor {k} of {mine['line']} {_mm(d)} would do it, but " + "; ".join(harm))
             continue
+        here = _pair_at(trial, mine["line"], theirs["line"], m["at"], reach)  # measured again as the command makes it (rounded, its copies with it): what the words promise is this, not the search's
+        if here is None:
+            why_not.append(f"nudging anchor {k} of {mine['line']} {_mm(d)}, as the table makes it, loses the meeting from sight")
+            continue
+        if aim == "touch" and here["gap_m"] > TOUCH_M + NUDGE_TOL_M:
+            why_not.append(f"nudging anchor {k} of {mine['line']} {_mm(d)}, as the table makes it, leaves them {_mm(here['gap_m'])} apart")
+            continue
         if aim != "layer" and here["gap_m"] < -TOUCH_M:
             why_not.append(f"nudging anchor {k} of {mine['line']} does not bring them face to face: this check's measure goes from apart to {_mm(-here['gap_m'])} into each other there")
             continue
@@ -1456,10 +1502,20 @@ def _nudges_tried(s: Structure, folder, m: dict, aim: str, stated_id=None) -> li
         else:
             result = f"the two then stand {_mm(here['gap_m'])} apart, the nearest this check can bring them"
         words = (f"Nudge anchor {k} of {mine['line']} {_mm(d)} {towards}{' (its copies ' + ', '.join(copies) + ' with it)' if copies else ''}: {result}, {WOULD[kinds[0][0]]}. "
-                 f"Tried against this check, the stems' room and the table's own rules. {command}")
-        return [{"do": "nudge", "line": mine["line"], "anchor": k, "by_m": by, "then": kinds[0][0], "found": {key: here[key] for key in ("between", "gap_m", "angle_deg", "word", "over_m", "ends", "lap") if key in here},
-                 "at": m["at"], "command": command, "words": words}]
+                 f"Tried against this check, the stems' room, the table's own rules{_bent_too()}. {command}")
+        move = {"do": "nudge", "line": mine["line"], "anchor": k, "by_m": by, "then": kinds[0][0], "found": {key: here[key] for key in ("between", "gap_m", "angle_deg", "word", "over_m", "ends", "lap") if key in here},
+                "at": m["at"], "command": command, "words": words}
+        if stated_id is None:  # a meeting it would be only once it is stated: the statement to make after it, as the trial found them
+            ea, eb = here["between"]
+            mid = f"MT.{ea['line']}.{eb['line']}"  # named by its pair, so that two such offers taken one after the other never restate each other's
+            then = kinds[0][0]
+            move["and_then"] = (f"python -m bower.table join {folder} {mid} {ea['line']}@{ea['at_m']:.4f} {eb['line']}@{eb['at_m']:.4f} --what={then}"
+                                + (f" --over={round(together_m(here), 3):g}" if then == "bound" else ""))
+            move["words"] = words + f" State it then, or it stays a meeting nothing holds: {move['and_then']}"
+        return [move]
     aims = {"touch": "brings them face to face", "apart": "parts them", "layer": "brings them onto one layer"}
+    if why_not and all(KINK in w for w in why_not):  # every nudge that would do it kinks a rib: said plainly, with what a person would do instead
+        return [{"at": m["at"], "words": f"No nudge clears this without bending the rib tighter than it can be made ({'; '.join(why_not)}). Move the other timber instead, put one on another face, or, if they are not meant to meet, draw them apart."}]
     return [{"at": m["at"], "words": f"No nudge of one anchor of either timber that {aims[aim]} passes the trial: " + "; ".join(why_not) + "."}] if why_not else []
 
 
@@ -1782,7 +1838,7 @@ def _run_on(s: Structure, folder, st: dict, m: dict) -> list:
                  "command": command, "and_then": restate, "words": words}]
     words = (f"Run {end_id} on past {other_id}: nudge its end anchor {k} {_mm(by_m)} along its own way{' (its copies ' + ', '.join(copies) + ' with it)' if copies else ''}, "
              f"so that it crosses the whole of {other_id} and the middle of its end stands {_mm(proud)} proud of {other_id}'s far side, where the look changes; then lap the two flush on one layer, cut half from each "
-             f"(a lap {_mm(-here['gap_m'])} deep in all). Tried against this check, the stems' room and the table's own rules")
+             f"(a lap {_mm(-here['gap_m'])} deep in all). Tried against this check, the stems' room, the table's own rules{_bent_too()}")
     move = {"do": "nudge", "line": end_id, "anchor": k, "by_m": list(by), "then": "lap", "proud_mm": round(proud * 1000.0), "at": m["at"], "and_then": restate}
     if shifted:  # not to be taken as it stands: the table would leave these where they were in metres, on a timber now longer at its start
         move["shifts"] = {"by_m": round(grown, 4), "things": shifted}
@@ -1938,9 +1994,19 @@ def check(s: Structure, found: list | None = None, folder=None) -> tuple[list, l
             about = [st["id"]] + [x for x in (la, lb) if x in swept]
             if why:
                 text = f"{st['id']} is stated {st.get('what')!r} between {la} at {at_a:.2f} m and {lb} at {at_b:.2f} m, but {why}."
-            else:
+            elif apart >= NEAR_M:
                 text = (f"{st['id']} is stated {st.get('what')!r} between {la} at {at_a:.2f} m and {lb} at {at_b:.2f} m, but nothing meets there: "
                         f"the two timbers are about {_mm(apart) if apart < 1 else f'{apart:.2f} m'} apart at those places, further than the {_mm(NEAR_M)} this tool calls near.")
+            else:  # near by the rough measure between the two places, yet no meeting of the two found there: say where they are found, not that they are far
+                pair = [m for m in found if {e["line"] for e in m["between"]} == {la, lb}]
+                if pair:
+                    best = min(pair, key=lambda m: sum(abs(at - e["at_m"]) for (line, at) in ends for e in m["between"] if e["line"] == line))
+                    where = {e["line"]: e["at_m"] for e in best["between"]}
+                    text = (f"{st['id']} is stated {st.get('what')!r} between {la} at {at_a:.2f} m and {lb} at {at_b:.2f} m, but the two are found meeting elsewhere: "
+                            f"at {where[la]:.2f} m along {la} and {where[lb]:.2f} m along {lb}, more than {_mm(STATED_REACH_M)} along either from where it is stated.")
+                else:
+                    text = (f"{st['id']} is stated {st.get('what')!r} between {la} at {at_a:.2f} m and {lb} at {at_b:.2f} m, but this check finds the two neither touching nor near there, "
+                            f"though a rough measure across, from one place to the other, makes them about {_mm(max(apart, 0.0))} apart: look at them there.")
             note = N.note(CHECK, about, "no", text, {"meeting": st["id"], "apart_m": None if apart is None else round(apart, 4)},
                           moves=[{"words": "Move the meeting to where the two timbers meet, or bring the timbers together there."}])
             _short(note, "a stated meeting where nothing meets")

@@ -255,6 +255,10 @@ def _whole_run(s: Structure, member: dict) -> float | None:
     return structure.cable_length(s, cable) if cable is not None else None
 
 
+def _and_m(own: list) -> str:
+    return " and ".join(f"{p['height_m']:.2f} m" for p in own)
+
+
 def _fmt(x) -> str:
     return "" if x is None else f"{x:g}"
 
@@ -473,6 +477,25 @@ def check(s: Structure, book: Book | None, folder=None) -> tuple[list, list, dic
         note["more"] = [_said(p)] + ([] if moves or figs is None else ["The two stems meet nowhere lower that is easier to reach: to bring the join down, what they follow would have to cross lower."])
         notes.append(note)
 
+    by_cable = {}
+    for p in places:
+        if p["what"] == "cable_fixing" and p["band"] != "ground":
+            by_cable.setdefault(p["of"], []).append(p)
+    for cid, own in by_cable.items():  # a cable's fixings above the ground: each cable told once, its worst end first
+        own.sort(key=lambda p: -p["height_m"])
+        says = N.worst(p["says"] for p in own)
+        if figs is None:
+            text = f"{cid} is fixed {_and_m(own)} up; what reaching it takes is not known."
+        else:
+            text = f"{cid} is fixed " + " and ".join(f"{p['height_m']:.2f} m up, {SHORT[p['band']]}" for p in own) + ": a climber is tied to it there."
+        moves = []
+        if figs is not None and says == "no":
+            moves.append({"words": f"Fix {cid} lower, within {figs['reach.planned_limit_m'].value:g} m of the ground (its end on its timber moved down: span --at or restring), or let the plant stop short of its top end."})
+        note = N.note(CHECK, [cid], says, text, {"heights_m": [p["height_m"] for p in own], "bands": [p["band"] for p in own], "band": own[0]["band"]}, rests_on=rests, moves=moves)
+        note["at"] = own[0]["at"]
+        note["more"] = [_said(p) for p in own]
+        notes.append(note)
+
     tally = _tally(places)
     above = sum(n for b, n in tally.items() if b != "ground")
     whole = N.worst(p["says"] for p in places) if places else "unknown"
@@ -486,9 +509,25 @@ def check(s: Structure, book: Book | None, folder=None) -> tuple[list, list, dic
         (y0, n0, _), (y1, n1, gone) = first_last
         text += f" In year {y0} there are {n0} to tend and in year {y1}, {n1}: a tie on timber that is not there is not tended ({', '.join(gone)})."
         figures["by_year"] = [[y0, n0], [y1, n1]]
-    note = N.note(CHECK, [], whole, text, figures, rests_on=rests)
+    note = N.note(CHECK, [], whole if figs is None else "fine", text, figures, rests_on=rests)  # a tally of the places, not a judgement: each place's own note says no or costs
+    if figs is not None:
+        note["measure"] = True
     note["more"] = [_said(p) for p in sorted(places, key=lambda p: -p["height_m"])]
     notes.append(note)
+    for n in notes:  # who must answer, and the short name of each kind of trouble
+        worst_band = n["figures"].get("band") or next((b for b in ("beyond", "between", "tower", "steps") if (n["figures"].get("by_band") or {}).get(b)), None)
+        if n["says"] == "unknown" and figs is None:
+            n.setdefault("short", "how high a gardener reaches is not known")
+            n.setdefault("waits_on", "site")
+            continue
+        if n["says"] == "unknown" and worst_band is None:
+            n.setdefault("short", "a place to tend that does not hold together")
+        elif n["says"] != "fine":
+            n.setdefault("short", {"beyond": "a place to tend out of reach", "between": "a place to tend with no way to reach it", "tower": "a place to tend from a tower or lift",
+                                   "steps": "a place to tend from steps"}.get(worst_band, "a place to tend"))
+        if n["says"] == "no" and not any("command" in m or "words" in m for m in n["moves"]):
+            n["moves"].append({"words": f"Bring it within {figs['reach.planned_limit_m'].value:g} m of the ground: end the stem lower, train it along a lower timber, or join it lower down."})
+        n.setdefault("waits_on", "designer")
 
     counts = {word: 0 for word in N.SAYS}
     for p in places:

@@ -504,6 +504,106 @@ def test_open_notes_of_the_room_checks_carry_a_short_name():
     assert "a tie that misses its block" in shorts and all(len(x.split()) <= 8 for x in shorts)
 
 
+# --- room.containers and room.routes ------------------------------------------------------------------------------------
+
+def hung(**c):
+    """The tied post and its neighbour, with a container C1 hung on P at 1.5 m on its width+ face (60 l, 400 x 300 x 300 mm) from year 0 to year 5, and what `c` changes."""
+    s = tied()
+    s.ties = []
+    s.phases = [{"id": "y0", "name": "Planted", "year": 0}, {"id": "y5", "name": "Five", "year": 5}, {"id": "y10", "name": "Ten", "year": 10}]
+    s.containers = [{"id": "C1", "on": {"line": "P", "at_m": 1.5, "side": "width+"}, "volume_l": 60, "size_mm": [400, 300, 300], "from": "y0", "until": "y5", "until_bond": None, "watered_by": None, **c}]
+    return s
+
+
+def of(s, check, tried=True):
+    return [n for n in room.check(s, "here", tried=tried)[1] if n["check"] == check]
+
+
+def test_a_clear_container_is_measured_by_how_high_it_hangs_and_a_box_with_no_size_is_said_to_be_taken():
+    (measure,) = of(hung(), room.CONTAINERS)
+    assert measure["says"] == "fine" and measure["figures"]["bottom_m"] == 1.35 and measure["figures"]["top_m"] == 1.65 and "1.35 m to 1.65 m above the ground" in measure["text"]
+    (measure,) = of(hung(size_mm=None), room.CONTAINERS)
+    side = (0.06 / 2.0) ** (1 / 3)
+    assert "no size given: taken as a box of its 60 l, as deep as it is tall and twice as long, this tool's choice" in measure["text"] and abs(measure["figures"]["size_m"][0] - 2 * side) < 1e-3
+
+
+def test_a_timber_through_a_container_is_a_no_with_a_tried_commanded_place_that_clears():
+    s = hung()
+    box = room.container_box(s, s.containers[0])
+    x, y, z = box["centre"]
+    s.lines.append(Member("R", "primary", 0.08, 0.08, BezierPath((Anchor((x, y - 1.0, z), (x, y - 1.3, z), (x, y - 0.7, z), (1.0, 0.0, 0.0)), Anchor((x, y + 1.0, z), (x, y + 0.7, z), (x, y + 1.3, z), (1.0, 0.0, 0.0)))), family="rib"))
+    room.CONTAINER_WORK["boxes"] = 0
+    (no,) = [n for n in of(s, room.CONTAINERS) if n["says"] == "no"]
+    assert no["about"] == ["C1", "R"] and no["short"] == "something comes into a container's box" and no["waits_on"] == "designer"
+    (move,) = no["moves"]
+    assert room.CONTAINER_WORK["boxes"] > 1 and move["command"].startswith("python -m bower.table container here C1 P@") and "--volume=60 --size=400x300x300 --from=y0 --until=y5" in move["command"]
+    s.containers[0]["on"] = move["on"]
+    assert not [n for n in of(s, room.CONTAINERS) if n["says"] == "no"]
+    assert not [mv for n in of(hung(), room.CONTAINERS, tried=False) for mv in n["moves"] if "command" in mv]
+
+
+def test_a_container_over_a_place_below_its_headroom_is_a_no():
+    s = hung()
+    s.places = [{"id": "path", "at": [0.0, 0.0], "size": [4.0, 4.0], "turned": 0, "headroom_m": 2.2, "note": ""}]
+    (no,) = [n for n in of(s, room.CONTAINERS, tried=False) if n["says"] == "no"]
+    assert no["short"] == "a container over a place, below its headroom" and "below the place's headroom" in no["text"]
+
+
+def test_a_stem_counts_at_the_thickness_it_has_in_the_years_the_container_hangs():
+    s = hung()
+    s.plants = [{"id": "PL.P", "bed": "bed1", "climbs": [], "taxon": "x", "stock": {"diameter_mm": 10, "length_m": None, "age_years": None, "standing": {"status": "given", "source": "made up for a test"}}}]
+    s.living_members = [{"id": "LM.Q", "plant": "PL.P", "along": "P", "from_m": 0.0, "to_m": None, "side": "depth+", "gap_m": 0.0, "after": None, "tie_every_m": None,
+                         "counts": {"diameter_mm": 120, "by": "y10", "standing": {"status": "given", "source": "a target made up for a test"}}}]
+    clear = [n for n in of(s, room.CONTAINERS, tried=False) if n["says"] == "no" and "LM.Q" in n["about"]]
+    s.containers[0]["until"] = None  # hangs on past year 10, when the stem is 120 mm
+    grown = [n for n in of(s, room.CONTAINERS, tried=False) if n["says"] == "no" and "LM.Q" in n["about"]]
+    assert not clear and grown and "the stem LM.Q" in grown[0]["text"]
+
+
+def test_a_plant_whose_cable_starts_far_from_its_container_is_a_no_saying_this_tools_figure():
+    s = hung()
+    s.cables = [{"id": "Q.c", "kind": "along", "line": "Q", "from_m": 0.0, "to_m": None, "side": "width+", "off_m": 0.05, "diameter_mm": 4.0, "standing": {"status": "guess", "source": "made up"}}]
+    s.plants = [{"id": "PL.C", "bed": "C1", "climbs": ["Q.c"], "taxon": "x"}]
+    (no,) = [n for n in of(s, room.CONTAINERS) if n["says"] == "no"]
+    assert no["short"] == "a container's plant far from what it climbs" and "0.3 m (this tool's own figure)" in no["text"]
+
+
+def routed(*along, serves=("C1",)):
+    s = hung()
+    s.routes = [{"id": "R1", "what": "water", "from": [0.0, 0.0, 0.0], "along": list(along), "serves": list(serves), "diameter_mm": 16}]
+    return s
+
+
+def test_a_route_is_measured_by_length_kind_and_the_meetings_it_crosses():
+    s = routed({"line": "P", "from_m": 0.0, "to_m": 1.4, "as": "channel", "face": "width+"})
+    s.meetings = [{"id": "MT.1", "what": "bolted", "joins": [{"line": "P", "at_m": 0.8}, {"line": "Q", "at_m": 0.8}]}]
+    notes = of(s, room.ROUTES)
+    (measure,) = notes
+    assert measure["says"] == "fine" and measure["figures"]["length_m"] == 1.4 and measure["figures"]["channel_m"] == 1.4 and measure["figures"]["meetings_crossed"] == ["MT.1"]
+    assert "each a joint in the pipe there" in measure["text"]
+
+
+def test_a_route_that_does_not_follow_on_ends_far_or_is_clipped_under_a_cable_is_a_no_of_each_kind():
+    s = routed({"line": "P", "from_m": 0.0, "to_m": 1.0, "as": "clipped", "face": "width-"}, {"line": "Q", "from_m": 0.0, "to_m": 0.5, "as": "bore"})
+    s.cables = [{"id": "P.c", "kind": "along", "line": "P", "from_m": 0.5, "to_m": None, "side": "width-", "off_m": 0.05, "diameter_mm": 4.0, "standing": {"status": "guess", "source": "made up"}}]
+    shorts = {n["short"] for n in of(s, room.ROUTES) if n["says"] == "no"}
+    assert shorts == {"a clipped pipe under a cable or stem", "a conduit's stretches do not follow on", "a conduit ends far from what it serves"}
+    assert all(n["waits_on"] == "designer" for n in of(s, room.ROUTES))
+
+
+def test_a_route_on_a_face_another_timber_lies_on_is_a_no():
+    s = routed({"line": "P", "from_m": 0.0, "to_m": 1.45, "as": "channel", "face": "width+"})
+    face, n, _ = room._face_point(s, "P", 0.5, "width+")
+    c = tuple(a + b * 0.04 for a, b in zip(face, n))  # a rail lying on that face, across it
+    across = room._cross3(n, (0.0, 0.0, 1.0))
+    a, b = tuple(p - q * 0.5 for p, q in zip(c, across)), tuple(p + q * 0.5 for p, q in zip(c, across))
+    third = tuple((q - p) / 3.0 for p, q in zip(a, b))
+    s.lines.append(Member("R", "primary", 0.08, 0.08, BezierPath((Anchor(a, tuple(p - d for p, d in zip(a, third)), tuple(p + d for p, d in zip(a, third)), n),
+                                                                  Anchor(b, tuple(p - d for p, d in zip(b, third)), tuple(p + d for p, d in zip(b, third)), n))), family="rib"))
+    (no,) = [x for x in of(s, room.ROUTES) if x["says"] == "no"]
+    assert no["short"] == "a conduit runs where a timber meets" and "R" in no["about"]
+
+
 if __name__ == "__main__":
     tests = [fn for name, fn in sorted(globals().items()) if name.startswith("test_")]
     for fn in tests:

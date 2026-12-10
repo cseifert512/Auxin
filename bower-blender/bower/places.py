@@ -278,7 +278,7 @@ def check(s: Structure, folder=None) -> tuple[list, list, dict]:
     """What comes into each place: the check run, its notes, and paint along each line where it comes into one. `folder` is the working folder as a move's command names it (the structure's name where none is given)."""
     places = [p for p in s.places if isinstance(p, dict)]
     if not places:
-        return [], [], {}
+        return tend(s, folder) + ({},)
     folder = s.name if folder is None else folder
     counts = {word: 0 for word in N.SAYS}
     notes, inside, cures = [], {}, {}
@@ -353,4 +353,60 @@ def check(s: Structure, folder=None) -> tuple[list, list, dict]:
         if n["says"] != "fine":  # the short name of its kind of trouble, the same for every note of the kind
             n.setdefault("short", "a place not given as a box" if "not given as a box" in n["text"] else "a place that does not hold together" if "does not hold together" in n["text"]
                          else "something comes into a place's headroom")
-    return [{"id": CHECK, "asks": ASKS, "book": None, "places": counts, "more": more}], notes, paint
+    tend_checks, tend_notes = tend(s, folder)
+    return [{"id": CHECK, "asks": ASKS, "book": None, "places": counts, "more": more}] + tend_checks, notes + tend_notes, paint
+
+
+# --- tending: each container is a place to tend: watered, looked at, and taken off -------------------------------------
+
+TEND = "place.tend"
+TEND_ASKS = "Can each container be tended: watered, looked at, and taken off when its time comes?"
+TEND_SHORT = {"ground": "a container tended from the ground", "steps": "a container tended from steps", "tower": "a container tended from a tower or lift",
+              "between": "a container higher than anything said reaches", "beyond": "a container out of reach", "unknown": "how a container is reached is not known"}
+
+
+def tend(s: Structure, folder=None, book=None) -> tuple[list, list]:
+    """place.tend: for each container, how high it is to be reached (its top, above the ground), and from what, in the words of the reach check (bower/reach.py, its book of care);
+    whether a route waters it or someone must by hand; and in which year someone must reach it with it in hand, to take it off."""
+    containers = [c for c in getattr(s, "containers", None) or [] if isinstance(c, dict) and isinstance(c.get("id"), str)]
+    if not containers:
+        return [], []
+    from . import reach
+    from . import room
+    figs, why = reach._figures(reach.book_of_care() if book is None else book)
+    level = reach._ground(s)
+    years = structure.phase_years(s)
+    counts = {word: 0 for word in N.SAYS}
+    notes = []
+    for c in containers:
+        box = room.container_box(s, c)
+        if box is None:
+            counts["unknown"] += 1
+            note = N.note(TEND, c["id"], "unknown", f"{c['id']} does not hold together (where it is on, and on which face, its volume or size), so how it is reached cannot be said.")
+            note["short"], note["waits_on"] = "a container that does not hold together", "designer"
+            notes.append(note)
+            continue
+        top = box["centre"][2] + box["half"][2] - level
+        band = reach.band(top, figs)
+        says = reach.SAYS[band]
+        routes = [r["id"] for r in getattr(s, "routes", None) or [] if isinstance(r, dict) and c["id"] in (r.get("serves") or [])]
+        if c.get("watered_by") and c["watered_by"] not in routes:
+            routes.append(c["watered_by"])
+        watered = f"watered by {', '.join(routes)}" if routes else "watered by hand, since no route serves it"
+        if c.get("until") in years:
+            off = f"In year {years[c['until']]} ({c['until']}, its until) someone must reach it there, {reach.FROM[band]}, with it in hand: {c.get('volume_l', 0):g} l of soil, wet, to carry down."
+        elif c.get("until_bond"):
+            off = f"When {c['until_bond']} has held, someone must reach it there, {reach.FROM[band]}, with it in hand: {c.get('volume_l', 0):g} l of soil, wet, to carry down; nothing says which year."
+        else:
+            off = "Nothing says when it comes off (no until), so no year is named for carrying it down."
+        text = f"{c['id']} is tended at {top:.2f} m above the ground (its top), {reach.FROM[band]}: {watered}, and looked at. {off}" + ("" if figs else f" {why}")
+        figures = {"top_m": round(top, 3), "band": band, "watered_by": routes, "off_year": years.get(c.get("until")), "volume_l": c.get("volume_l")}
+        note = N.note(TEND, c["id"], says, text, figures, phase=c.get("until") if c.get("until") in years else None)
+        note["at"] = [round(x, 4) + 0.0 for x in box["centre"]]
+        if says != "fine":
+            note["short"] = TEND_SHORT[band]
+        note["waits_on"] = "site" if band == "unknown" else "designer"
+        counts[says] += 1
+        notes.append(note)
+    more = ["How high a container is reached is its top above the ground: from there it is watered, looked at, and lifted off.", "The heights and their words are the reach check's (bower/reach.py), from its book of care."]
+    return [{"id": TEND, "asks": TEND_ASKS, "book": "care" if figs else None, "containers": counts, "more": more}], notes
