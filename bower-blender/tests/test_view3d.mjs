@@ -154,3 +154,33 @@ test("the live page says what it is doing while it works, and keeps the shell co
   assert.deepEqual(cut, { words: "Tie T1 to the wall", command: "python -m bower.table tie work/live/hedgescreen T1 B5@0.89 --to=wall" });
   assert.deepEqual(L.offerParts({ words: "Move it 44 mm in", commands: ["python -m bower.table nudge x"] }), { words: "Move it 44 mm in", command: "python -m bower.table nudge x" });
 });
+
+test("a handle dragged moves in the plane facing the eye through its start, or up and down only, snapped to 5 mm, said as the table's nudge", () => {
+  const view = { target: [0, 0, 1], yaw: Math.PI, pitch: 0, distance: 10, radius: 2 };  // from the south, level: the picture's plane is east and up
+  const start = [0, 0, 1], inv = V.invert(V.viewProjection(view, 1));
+  const ray = V.rayFromPixel(60, 40, 100, 100, inv), d = V.dragDelta(start, ray, view);
+  near(d[1], 0, 1e-9);  // nothing toward or away from the eye
+  const hit = V.rayPlane(ray, start, V.viewAxes(view).z);
+  near(hit[0] - start[0], d[0]); near(hit[2] - start[2], d[2]);
+  const up = V.dragDelta(start, ray, view, true);
+  assert.equal(up[0], 0); assert.equal(up[1], 0); near(up[2], d[2], 1e-9);
+  assert.deepEqual(V.snap([0.0123, -0.0026, 0.0474]), [0.01, -0.005, 0.045]);
+  assert.deepEqual(V.snap([0.0123, -0.0026, 0.0474], V.SNAP_ALT_M), [0.01, 0, 0.05]);
+  assert.equal(V.mmOf([0.03, 0, 0.04]), 50);
+  assert.equal(V.nudgeMove("B1", 2, [0.005, 0, -0.01]), "nudge B1 2 0.005 0 -0.01");  // as bower/handles.py's nudge_words says it
+  assert.equal(V.nudgeMove("R.A", 0, [-0, 0.12345, 1]), "nudge R.A 0 0 0.1235 1");
+});
+
+test("the keys move a held handle across the picture or straight up, and the ray picks the nearest ball", () => {
+  const view = { target: [0, 0, 1], yaw: Math.PI, pitch: 0, distance: 10, radius: 2 };
+  const right = V.keyStep(view, "ArrowRight"), up = V.keyStep(view, "PageUp");
+  near(Math.hypot(...right), 0.005); near(right[1], 0, 1e-12); assert.deepEqual(up, [0, 0, 0.005]);
+  assert.equal(V.keyStep(view, "a"), null);
+  const hs = [{ line: "P1", anchor: 1, at: [0, 0, 2], kind: "end" }, { line: "P1", anchor: 0, at: [0, 0, 0], kind: "end" }, { line: "B1", anchor: 0, at: [0, -3, 1], kind: "end" }];
+  assert.deepEqual(V.handlesOf(hs, "P1").map((h) => h.anchor), [0, 1]);
+  const ray = { origin: [0, -10, 1], dir: [0, 1, 0] };
+  assert.equal(V.pickHandle(hs, ray, 0.1).line, "B1");  // nearer the eye than nothing else on that ray
+  assert.equal(V.pickHandle(V.handlesOf(hs, "P1"), ray, 0.1), null);
+  assert.deepEqual(V.sketchRun(V.handlesOf(hs, "P1"), 1, [0.1, 0, 0]), [[0, 0, 0], [0.1, 0, 2]]);
+  assert.ok(V.LEAST_MOVE_M === 0.005);
+});

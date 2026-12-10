@@ -155,7 +155,9 @@ def _box(bid, kind, lo, hi, **more):
 
 MODEL = {"schema": "bower.model/1", "units": "m", "frame": "site", "years": [{"id": "y0", "year": 0, "name": "Planted"}, {"id": "y3", "year": 3, "name": "Year 3"}],
          "bodies": [_box("P1", "timber", [-0.05, -0.05, 0], [0.05, 0.05, 3], word="post"), _box("B1", "timber", [0, -0.05, 2], [2, 0.05, 2.1], word="branch", **{"from": "y3"}),
-                    _box("cov", "cover", [-0.1, 0.06, 0], [-0.02, 0.12, 1.5], of="P1.c1", year="y3", pace="slow"), _box("WALL", "block", [-2, 0.8, 0], [3, 1.0, 2.6])]}
+                    _box("cov", "cover", [-0.1, 0.06, 0], [-0.02, 0.12, 1.5], of="P1.c1", year="y3", pace="slow"), _box("WALL", "block", [-2, 0.8, 0], [3, 1.0, 2.6])],
+         "handles": [{"line": "P1", "anchor": 0, "at": [0, 0, 0], "kind": "end"}, {"line": "P1", "anchor": 1, "at": [0, 0, 1.5], "kind": "middle"}, {"line": "P1", "anchor": 2, "at": [0, 0, 3], "kind": "end"},
+                     {"line": "B1", "anchor": 0, "at": [0, 0, 2.05], "kind": "end"}, {"line": "B1", "anchor": 1, "at": [2, 0, 2.05], "kind": "end"}]}
 
 
 def stub(port: int = 0):
