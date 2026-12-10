@@ -1036,6 +1036,19 @@ page as text, never as HTML, and the page's one script runs under a nonce. `GET 
 (`bower.live/1`) holds the stops, offers, wants and last moves; `GET /model` the solids;
 `POST /take`, `/try`, `/back`, `/look`, `/move` change or ask.
 
+The page it serves (`bower/live.html`) has the model on the left, turning (drag, wheel,
+double click to frame it; the arrow keys and + and - do the same), with a slider through
+the design's years, a 1.75 m figure for scale, kinds to show and hide, and "what needs
+you" painting each timber by its worst open note; click a timber for what is said of it.
+On the right, what stops the design, group by group, each offer with "try" and "take".
+A try comes back as a card: what would change, drawn over the model where the timber
+moves, with "take it" or "leave it"; while it is being tried the page says what is being
+tried and for how long. The view (`bower/view3d.mjs`) is WebGL written by hand, no
+library, nothing fetched from outside; its arithmetic is tested under node
+(`node tests/test_view3d.mjs`). The same view is at the top of the report page, and
+`python -m bower.report <folder> --out=<dir> --model-only` writes it alone, as a page
+that opens from disk.
+
 **Where a design stands, as a page.** `python -m bower.report <folder> --out=<dir>`
 writes one HTML page for a person with two minutes: the design as it stands, large; one
 sentence of what stops it, with a line for each group of who has to answer; what it is

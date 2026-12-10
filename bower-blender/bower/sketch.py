@@ -112,6 +112,8 @@ SENSOR = (0.15, 0.40, 0.85)
 PERSON = (0.58, 0.58, 0.60)
 CABLE = (0.02, 0.42, 0.52)  # a blue-green, dark enough to read against pale timber and against the sky
 CABLE_PX = 5  # a cable's width drawn at twice the size: 2.5 pixels in the picture
+TIE = (0.30, 0.31, 0.34)  # a tie to a block: dark grey steel, apart from the blue-green cables
+TIE_PX = 7  # a tie is a rod, thicker than a cable
 CABLE_OFF_M = 0.012  # how much further off its face a cable along a line is drawn than it is, so that the face does not hide it
 PLACE_EDGE = (0.47, 0.56, 0.72)  # a place's box: faint
 PLACE_PX = 2
@@ -612,6 +614,22 @@ def build(s: Structure, found: dict | None = None, phase: str | None = None, che
             scene.segments.append((a, b, colour, cable["id"], CABLE_PX))
             along += step
         scene.place(cable["id"], pts)
+
+    lines_by_id = {m.id: m for m in s.lines}
+    for tie in s.ties:  # a timber held to a block: a short dark rod from its station to the block's point
+        if not isinstance(tie, dict) or tie.get("line") not in lines_by_id or not isinstance(tie.get("at_m"), (int, float)):
+            continue
+        point = tie.get("point")
+        if not (isinstance(point, (list, tuple)) and len(point) == 3 and all(isinstance(v, (int, float)) for v in point)):
+            continue
+        try:
+            start = tuple(structure.as_filed(lines_by_id[tie["line"]]).path.station_at(float(tie["at_m"])).point)
+        except (StructureError, KeyError, TypeError, ValueError):
+            continue
+        tid = str(tie.get("id") or f"{tie['line']}@{tie['at_m']}")
+        letters = _letters(paint, tid)
+        scene.segments.append((start, tuple(float(v) for v in point), _colour_at(letters, 0.0, TIE, tones.get(tid)), tid, TIE_PX))
+        scene.place(tid, [start, tuple(float(v) for v in point)])
 
     diameters = {}
     panel = thickness(s, found, phase)
@@ -2234,7 +2252,10 @@ def _dimension(img, cam: Camera, p, q, label: str) -> None:
     pen.text(tuple(at), label, fill=_rgb(DIMENSION), font=font, anchor="mm")
 
 
-def near(folder, a: str, b: str, size=(1400, 900), phase: str | None = None, **choices) -> "Image.Image":
+NEAR_TILT_DEG = 30.0  # two timbers that cross are seen from across the face where they meet, this far to one side, so each is seen at its width and the gap still reads
+
+
+def near(folder, a: str, b: str, size=(1400, 900), phase: str | None = None, seen: dict | None = None, **choices) -> "Image.Image":
     """A close picture of where two lines come nearest: seen square to the gap (both lines across the picture, the gap between them in it), both full and the rest faint,
     the gap drawn as a dimension in mm, and a small view from above in a corner. The caption says where along each, how the figure was had, and which way the second lies."""
     if Image is None:
@@ -2249,6 +2270,10 @@ def near(folder, a: str, b: str, size=(1400, 900), phase: str | None = None, **c
     look = max(sides, key=lambda v: float(np.linalg.norm(v)))  # both lines seen across the picture
     look = look - (look @ across) * across  # square to the gap, so the gap is seen at its length
     look = _unit(look) if np.linalg.norm(look) > 1e-9 else _unit(np.cross(across, [0.0, 0.0, 1.0]))
+    crossing = bool(np.linalg.norm(np.cross(got["ta"], got["tb"])) > 0.05)
+    if crossing:  # they cross at an angle (a lap, a crossing): seen along the edge of the face they meet on, both are a sliver
+        tilt = math.radians(NEAR_TILT_DEG)
+        look = _unit(across * math.cos(tilt) + look * math.sin(tilt))
     middle = (got["pa"] + got["pb"]) / 2.0
     reach = max(0.5, 8.0 * abs(got["clear_m"]), max(m.depth for m in s.lines if m.id in (a, b)) * 5.0)
     around = np.array([p for x in (a, b) for p in scene.points.get(x, []) if np.linalg.norm(np.asarray(p) - middle) <= reach] + [middle], dtype=float)
@@ -2257,6 +2282,8 @@ def near(folder, a: str, b: str, size=(1400, 900), phase: str | None = None, **c
         cam = _fitted(scene, Camera(middle - way * reach * 4.0, middle, size, 50.0), 0.8, around)
         cams.append((_in_the_way(scene, cam, around, {a, b}), cam))
     cam = min(cams, key=lambda c: c[0])[1]
+    if seen is not None:  # for a test: the camera, the scene and the part of each line it was framed on
+        seen.update(cam=cam, scene=scene, around=around, reach=reach, middle=middle)
     img = draw(scene, cam, s)
     clear = got["clear_m"]
     label = f"{clear * 1000:.0f} mm clear" if clear >= 0 else f"{-clear * 1000:.0f} mm into each other"
@@ -2277,7 +2304,7 @@ def near(folder, a: str, b: str, size=(1400, 900), phase: str | None = None, **c
     lies = got.get("lies") or {}
     where = (f"; {b} lies {lies['up_down']}" + (f", to the {lies['compass']}" if lies.get("compass") and lies.get("up_down") == "level" else f" and to the {lies['compass']}" if lies.get("compass") else "") + f" of {a}") if lies else ""
     _caption(img, f"{Path(folder).name}; {a} and {b} come nearest {got['at_a']:.2f} m along {a} and {got['at_b']:.2f} m along {b}: {label}, {got['how']}{where}; "
-                  f"seen square to the gap, {a} and {b} full and the rest faint; the corner: from above")
+                  + ("seen from across the face where they cross, a little to one side" if crossing else "seen square to the gap") + f", {a} and {b} full and the rest faint; the corner: from above")
     return img
 
 

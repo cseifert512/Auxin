@@ -293,6 +293,25 @@ def test_shade_by_a_year_takes_the_grown_leaves_by_the_same_rule_beside_the_timb
     assert one(s, [sun])["shady"]["says"] == "unknown" and "grown" not in one(s, [sun])["shady"]["text"]  # no grown figure: as before
 
 
+def test_a_want_s_note_carries_the_kind_of_its_trouble_in_eight_plain_words_and_who_it_waits_on():
+    from bower import wants as W
+    cover = {"what": "cover", "of": "P1.c1"}
+    fed = [{"check": "plants.cover", "about": ["P1.c1"], "says": "fine", "waits_on": "growth", "text": "it climbs all of P1.c1"}]
+    who = W.waits_on(cover, "unknown", fed, None)
+    assert who == "growth" and W.short_of(cover, "unknown", who) == "cover not shown without a growth run"
+    assert W.short_of(cover, "no", W.waits_on(cover, "no", [], None)) == "cover wanted and not held" and W.waits_on(cover, "no", [], None) == "designer"
+    assert W.waits_on(cover, "unknown", [], "waiting for the plants voice: nothing until a growth run") == "growth"
+    assert W.short_of(cover, "fine", None) is None and W.waits_on(cover, "fine", fed, None) is None
+    hold = {"what": "hold-down", "of": "T3.start.foot"}
+    feet = [{"check": "standing.feet", "about": ["T3.start.foot"], "says": "fine", "rests_on": [{"id": "wood.density", "status": "guess"}], "text": "at most 0.15 kN up"}]
+    assert W.waits_on(hold, "no", feet, None) == "designer" and W.waits_on(hold, "unknown", feet, None) == "engineer"  # a wood's guessed weight is not the plant library's
+    assert W.waits_on(cover, "unknown", [dict(fed[0], waits_on=None, rests_on=[{"status": "guess"}], text="")], None) == "library"
+    for what in W.WHAT:
+        for says, waits in (("no", "designer"), ("unknown", "growth"), ("unknown", None), ("unknown", "library")):
+            words = W.short_of({"what": what}, says, waits)
+            assert len(words.split()) <= 8 and not any(ch.isdigit() for ch in words), words
+
+
 if __name__ == "__main__":
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
     for name, fn in tests:

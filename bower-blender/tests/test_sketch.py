@@ -471,6 +471,37 @@ def test_a_near_miss_is_seen_square_to_the_gap_with_its_figure_from_the_meetings
         assert sketch.main([str(WILLOWS), "--near=R.A", f"--out={Path(tmp) / 'n.png'}"]) == 1  # one line is refused in words
 
 
+def test_two_timbers_that_cross_are_seen_from_across_their_face_each_filling_a_tenth_of_the_picture():
+    size = (700, 450)
+    seen = {}
+    sketch.near(WILLOWS, "R.A", "R.B", size, seen=seen)
+    cam, scene, middle, reach = seen["cam"], seen["scene"], seen["middle"], seen["reach"]
+    w, h = size
+    for line in ("R.A", "R.B"):
+        pts = sketch.np.array([p for p in scene.points[line] if sketch.np.linalg.norm(sketch.np.asarray(p) - middle) <= reach * 2], dtype=float)
+        xy, z = cam.project(pts)
+        xy = xy[z > 0]
+        x0, y0 = sketch.np.clip(xy.min(axis=0), 0, [w, h])
+        x1, y1 = sketch.np.clip(xy.max(axis=0), 0, [w, h])
+        share = (x1 - x0) * (y1 - y0) / (w * h)
+        assert share >= 0.1, (line, round(float(share), 3))
+
+
+def test_a_tie_to_a_block_is_drawn():
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp) / WILLOWS.name
+        shutil.copytree(WILLOWS, folder)
+        path = folder / "structure.json"
+        s = json.loads(path.read_text(encoding="utf-8"))
+        s["blocks"] = [{"id": "house", "at": [0.0, 3.0], "size": [6.0, 2.0], "turned": 0.0, "height_m": 4.0}]
+        s["ties"] = [{"id": "TY1", "line": "R.A", "at_m": 1.0, "to": "house", "point": [0.0, 2.0, 1.0], "holds": "pin"}]
+        path.write_text(json.dumps(s, indent=2), encoding="utf-8")
+        st, found = sketch._read(folder)
+        scene = sketch.build(st, found, sketch._phase(st, None, None), None, "known")
+        rods = [seg for seg in scene.segments if seg[3] == "TY1"]
+        assert len(rods) == 1 and tuple(rods[0][1]) == (0.0, 2.0, 1.0) and rods[0][4] == sketch.TIE_PX, rods
+
+
 def test_one_sheet_for_a_look_has_the_picture_the_plan_the_years_and_the_moves_under_them():
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "needs.png"

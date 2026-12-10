@@ -4,6 +4,7 @@ Writes pages for a copy of a frozen snapshot from ../releases in a scratch folde
 """
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -15,7 +16,7 @@ sys.path.insert(0, str(REPO))
 from bower import report  # noqa: E402
 
 WILLOWS = REPO.parent / "releases" / "crossed-willows-v1"
-FOLDED = re.compile(r"(?s)<details.*?</details>")
+FOLDED = re.compile(r"(?s)<details.*?</details>|<script.*?</script>")  # folded, or the 3D view's own source and data
 
 
 def note(check, about, text, says="no"):
@@ -26,9 +27,49 @@ def test_notes_of_one_kind_are_said_once_with_a_count_and_the_tool_s_names_stay_
     items = [note("making.send", [c], f"{c[:2]}: the hole for {c} at 0.000 m is 0 mm from its start, where 44 mm is asked") for c in ("B2.c1", "B3.c1", "P1.c1", "P2.c1")]
     items.append(note("timber.meet", ["MT.1"], "MT.1 is stated bound, but P1 and B1 are not side by side there"))
     got = report.merged(items)
-    assert got[0][0] == 4 and got[0][1].startswith("B2.c1, B3.c1, P1.c1 and 1 more: the hole for B2.c1") and got[1][0] == 1, got
+    assert got[0] == (4, "4: the hole for B2.c1 at 0.000 m is 0 mm from its start (B2.c1, B3.c1 and 2 more)") and got[1][0] == 1, got
     words = "By year 3 it covers 3.10 m (plants.cover). It rests on these guessed figures: clematis-armandi: extension.leaderMPerSeason 2.50 m. Fine  [standing.timber]"
     assert report._plain(words) == "By year 3 it covers 3.10 m. Fine", report._plain(words)
+
+
+def test_a_summary_line_is_the_note_s_short_else_a_whole_clause_and_an_echo_is_counted_once_under_its_owner():
+    items = [dict(note("making.send", [c], f"{c}: the hole sits 12 mm from the end, where 44 mm is asked"), short="a hole too near a timber's end") for c in ("B2.c1", "B3.c1", "B4.c1")]
+    items.append(dict(note("standing.timber", ["B2.c1"], "B2.c1: the hole is near the end"), echo_of="making.send"))
+    items.append(note("timber.meet", ["MT.1"], "MT.1: the two (P1, B1) are not side by side there. They miss by 40 mm"))
+    items.append(note("plants.cover", ["covP1"], "covP1 (cover of P1.c1, at least 3.05 m by year 3): not reached"))
+    got = report.merged(items)
+    assert got[0] == (3, "3: a hole too near a timber's end (B2.c1, B3.c1 and 1 more)"), got
+    assert (1, "the two (P1, B1) are not side by side there (MT.1)") in got and (1, "cover of P1.c1, at least 3.05 m by year 3 (covP1)") in got, got
+    assert sum(c for c, _ in got) == 5 and not any("..." in line for _, line in got)
+    assert report.clause("it moves 0.63 mm at most. Then more") == "it moves 0.63 mm at most" and report.clause("held by 2.5 kN; bare") == "held by 2.5 kN"
+
+
+def test_the_3d_view_s_arithmetic_passes_under_node_and_its_page_carries_the_model_and_the_same_source():
+    node = shutil.which("node")
+    if not node:
+        print("    skipped: no node on this machine, so the 3D view's arithmetic (tests/test_view3d.mjs) is not run")
+    else:
+        done = subprocess.run([node, "--test", "tests/test_view3d.mjs"], cwd=REPO, capture_output=True, text=True, timeout=120)
+        assert done.returncode == 0, done.stdout[-2000:] + done.stderr[-2000:]
+    box = {"id": "P1", "kind": "timber", "of": None, "color": [0.8, 0.7, 0.5], "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "indices": [0, 1, 2]}
+    hole = dict(box, id="P1:hole:P1.c1", kind="hole", of="P1")
+    found = {"notes": [note("making.send", ["P1.c1"], "P1.c1: a hole near the end, by 3 mm", "no"), note("timber.post", ["P1"], "P1: unknown sway", "unknown"),
+                       dict(note("standing.timber", ["P1"], "P1: echo", "no"), echo_of="making.send")]}
+    info = report.model_info({"bodies": [box, hole]}, found, {"P1": {"word": "post", "section_mm": [80, 110], "length_m": 2.731}})
+    assert info["P1"]["label"] == "P1, a post, 80 x 110 mm, 2.73 m: 1 note" and info["P1"]["worst"] == "unknown", info
+    assert info["P1:hole:P1.c1"]["label"].startswith("a hole for P1.c1 in P1: 1 note") and info["P1:hole:P1.c1"]["worst"] == "no", info
+    page = report.viewer({"bodies": [box, hole]}, info, "<figure>flat</figure>")
+    assert report.VIEW_SOURCE.read_text(encoding="utf-8") in page and 'data-g="cuts"' in page and 'data-g="needs"' in page and '<details id="v3flat">' in page
+    assert 'id="v3years"' not in page  # no years in the model: no slider
+    years = [{"id": "y0", "year": 0, "name": "Planted"}, {"id": "y3", "year": 3, "name": "Year 3"}]
+    cover = dict(box, id="cov:c1:y3", kind="cover", of="c1", year="y3", pace="fast")
+    grown = {"years": years, "bodies": [dict(box, until="y3"), cover]}
+    info = report.model_info(grown, found, {}, {"P1": "branch"})
+    assert info["P1"]["label"] == "P1, a branch: 1 note" and info["cov:c1:y3"]["label"].startswith("cover along c1, as far as the plant has got by Year 3 (fast growth)"), info
+    page = report.viewer(grown, info, "")
+    assert 'id="v3years"' in page and 'max="1"' in page and 'data-g="plants" checked' in page and '"until":"y3"' in page and '"pace":"fast"' in page
+    assert report.note_line(note("timber.meet", ["P3"], "P3 is stated bolted, but P1 and P3 are not side by side there (by 40 mm); move one")) == "P3 is stated bolted, but P1 and P3 are not side by side there (by 40 mm)"
+    assert report.note_line(dict(note("timber.meet", ["P3"], "P3 is stated bolted, but no"), short="bolted where they do not touch")) == "bolted where they do not touch"
 
 
 def test_what_shows_is_counted_without_the_folded_parts():
@@ -62,7 +103,13 @@ def test_a_page_is_short_with_the_rest_folded_its_pictures_beside_it_nothing_out
         named = set(re.findall(r'(?:src|href)="([^"]+)"', page))
         assert named and all((path.parent / n).exists() for n in named), [n for n in named if not (path.parent / n).exists()]
         assert not re.search(r"[A-Za-z]:[\\/]|\\\\|/Users/|/home/|file:|https?:", page), re.search(r".{40}(?:[A-Za-z]:[\\/]|/Users/|/home/|file:|https?:).{40}", page)
-        assert "<script" not in page and "@import" not in page and "url(" not in page
+        scripts = re.findall(r"(?s)<script([^>]*)>(.*?)</script>", page)
+        assert all('type="application/json"' in a or 'type="module"' in a for a, _ in scripts) and not re.search(r"import[^;]*from|fetch\(|XMLHttpRequest", "".join(s for _, s in scripts))
+        assert ("<canvas" in page) == bool(scripts) and "@import" not in page and "url(" not in page
+        alone = report.model_page(folder, scratch / "model")[0].read_text(encoding="utf-8")
+        assert "<canvas" in alone and "<h2>" not in alone
+        words = report.timber_words(folder)
+        assert words and all(w for w in words.values()), words
         assert "a picture of each piece" not in spent  # --quick
         again, took_again, _ = report.report(folder, scratch / "one", quick=True, one_file=True)  # the notes now kept: reused
         single = again.read_text(encoding="utf-8")
@@ -70,6 +117,125 @@ def test_a_page_is_short_with_the_rest_folded_its_pictures_beside_it_nothing_out
         print(f"    {report.shown_chars(page)} characters shown; {took:.0f} s with the checks, {took_again:.0f} s with the notes kept; {time.perf_counter() - began:.0f} s in all")
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
+
+
+HOSTILE = '<img src=x onerror=alert(1)> & "B2"'  # what a design's author could type into an id or a note
+
+
+def test_no_text_from_the_design_reaches_the_page_as_markup():
+    items = [note("making.send", [HOSTILE], f"{HOSTILE}: a hole too near the end, by 3 mm")]
+    line = report.merged(items)[0][1]
+    assert HOSTILE in line and "<img" not in report._list([line]) and "&amp;" in report._list([line])
+    body = {"id": HOSTILE, "kind": "timber", "of": None, "color": [1, 1, 1], "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0], "indices": [0, 1, 2]}
+    info = report.model_info({"bodies": [body]}, {"notes": items}, {}, {})
+    page = report.viewer({"bodies": [body]}, info, "")
+    assert "<img" not in page and "</script><img" not in page and "\\u003cimg" in page, page[-600:]
+    assert all("<img src=x" not in x for x in (report._img(HOSTILE, "", HOSTILE), report._img(None, HOSTILE, "")))
+
+
+# --- a stub of the table's live server (bower/serve.py), with a /state written by hand: the live page tried against it ---
+
+STATE = {"schema": "bower.live/1", "name": "stub", "state": "s1", "version": "v1", "busy": True, "model_state": "m1", "model_ready": True, "model": None,
+         "stops": {"line": "Of 3 things open, 2 are yours with a move and 1 waits on a growth run.", "echoes": 1,
+                   "groups": [{"who": "designer", "title": "Yours, with a move", "count": 2,
+                               "rows": [{"short": "a hole too near a timber's end", "count": 2, "about": ["P1.c1", "B1.c1"], "check": "making.send", "word": "no", "text": "", "offers": [1]},
+                                        {"short": None, "count": 1, "about": ["P1"], "check": "timber.meet", "word": "unknown", "text": HOSTILE, "offers": [2]}]},
+                              {"who": "growth", "title": "A growth run", "count": 1, "rows": [{"short": "cover not shown without a growth run", "count": 1, "about": ["covP1"], "check": "wants.held", "word": "unknown", "text": "", "offers": []}]}],
+                   "unanswered": [{"voice": "plants", "how": "", "left_out": []}]},
+         "offers": {"1": {"words": "move the hole 44 mm in from the end", "commands": ["nudge P1 ..."], "check": "making.send"}, "2": {"words": HOSTILE, "commands": [], "check": "timber.meet"}},
+         "wants": [{"id": "glue", "words": "at most 500 glue lines", "answer": "fine", "why": "held"}, {"id": "covP1", "words": "cover of P1.c1", "answer": "no", "why": HOSTILE}],
+         "journal": [{"did": "restring", "words": "restring S8", "by": "agent"}], "answer": "covP1 no longer holds.\nglue holds.\n\nThe rest of the table's words."}
+
+
+def _box(bid, kind, lo, hi, **more):
+    (x0, y0, z0), (x1, y1, z1) = lo, hi
+    return {"id": bid, "kind": kind, "of": None, "color": [0.86, 0.74, 0.55], "positions": [x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1],
+            "indices": [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7], **more}
+
+
+MODEL = {"schema": "bower.model/1", "units": "m", "frame": "site", "years": [{"id": "y0", "year": 0, "name": "Planted"}, {"id": "y3", "year": 3, "name": "Year 3"}],
+         "bodies": [_box("P1", "timber", [-0.05, -0.05, 0], [0.05, 0.05, 3], word="post"), _box("B1", "timber", [0, -0.05, 2], [2, 0.05, 2.1], word="branch", **{"from": "y3"}),
+                    _box("cov", "cover", [-0.1, 0.06, 0], [-0.02, 0.12, 1.5], of="P1.c1", year="y3", pace="slow"), _box("WALL", "block", [-2, 0.8, 0], [3, 1.0, 2.6])]}
+
+
+def stub(port: int = 0):
+    """A server shaped as bower/serve.py's: the page with a fresh nonce and its policy, /state and /model with the token, the POSTs answered in words."""
+    import json
+    import secrets
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from urllib.parse import parse_qs, urlparse
+    token, posted = "stub-token", []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def send(self, status, body, kind="application/json", headers=()):
+            data = body if isinstance(body, bytes) else json.dumps(body).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", kind + "; charset=utf-8")
+            for k, v in headers:
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            url, query = urlparse(self.path), parse_qs(urlparse(self.path).query)
+            if url.path == "/":
+                nonce = secrets.token_urlsafe(12)
+                page = report.LIVE_PAGE.read_text(encoding="utf-8").replace("__NONCE__", nonce).encode("utf-8")
+                return self.send(200, page, "text/html", [("Content-Security-Policy", f"default-src 'self'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'")])
+            if (query.get("t") or [""])[0] != token:
+                return self.send(403, {"ok": False, "answer": "refused: no token"})
+            if url.path == "/state":
+                return self.send(200, STATE)
+            if url.path == "/model":
+                return self.send(200, MODEL)
+            self.send(404, {"ok": False, "answer": "no such"})
+
+        def do_POST(self):
+            url, query = urlparse(self.path), parse_qs(urlparse(self.path).query)
+            if (query.get("t") or [""])[0] != token:
+                return self.send(403, {"ok": False, "answer": "refused: no token"})
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+            posted.append((url.path, body))
+            out = {"ok": True, "answer": f"{url.path[1:]} {json.dumps(body)}: done (a stub)", "state": "s1"}
+            if url.path == "/try":
+                out["ghost"] = {"schema": "bower.model/1", "bodies": [_box("B1", "timber", [0, -0.05, 2.3], [2, 0.05, 2.4])], "lines": ["B1"]}
+            self.send(200, out)
+
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    return server, token, posted
+
+
+def test_the_live_page_is_served_with_its_nonce_and_the_stub_answers_as_the_table_s_server_does():
+    import json
+    import threading
+    from urllib.error import HTTPError
+    from urllib.request import Request, urlopen
+    assert report.live_view(report.LIVE_PAGE.read_text(encoding="utf-8")) == report.VIEW_SOURCE.read_text(encoding="utf-8").strip("\n"), "run python -m bower.report --build-live"
+    server, token, posted = stub()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+        page = urlopen(f"{base}/?t={token}").read().decode("utf-8")
+        assert "__NONCE__" not in page and re.search(r'<script type="module" nonce="[\w-]+">', page)
+        try:
+            urlopen(f"{base}/state")
+            raise AssertionError("a /state without the token was answered")
+        except HTTPError as error:
+            assert error.code == 403
+        assert json.loads(urlopen(f"{base}/state?t={token}").read())["model"] is None and json.loads(urlopen(f"{base}/model?t={token}").read())["bodies"]
+        said = json.loads(urlopen(Request(f"{base}/try?t={token}", data=b'{"n": 1}', headers={"Content-Type": "application/json"})).read())
+        assert said["ok"] and said["ghost"]["lines"] == ["B1"] and posted == [("/try", {"n": 1})]
+    finally:
+        server.shutdown()
+
+
+if __name__ == "__main__" and sys.argv[1:2] == ["--stub"]:  # python tests/test_report.py --stub [port]: the live page against the stub, to try in a browser
+    server, token, _ = stub(int(sys.argv[2]) if len(sys.argv) > 2 else 5319)
+    print(f"http://127.0.0.1:{server.server_address[1]}/?t={token}", flush=True)
+    server.serve_forever()
 
 
 if __name__ == "__main__":

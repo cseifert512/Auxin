@@ -1,9 +1,12 @@
 """One page that says where a design stands, made from its folder (bower/report.py).
 
     python -m bower.report <folder> --out=<dir> [--quick] [--look] [--one-file]
+    python -m bower.report <folder> --model-only --out=<dir> [--one-file]   the model alone, to turn in 3D
+    python -m bower.report --build-live   put bower/view3d.mjs into bower/live.html (the table's live page)
 
-writes <dir>/index.html and its pictures beside it: plain HTML and CSS in the one file, no scripts, no web
-fonts, nothing fetched, the pictures by relative path, readable on a phone and printable. It is for a person
+writes <dir>/index.html and its pictures beside it: plain HTML and CSS in the one file, no script but the
+model's own view (bower/view3d.mjs, put inside the page: WebGL by hand, no library), no web fonts, nothing
+fetched, the pictures by relative path, readable on a phone and printable. It is for a person
 with two minutes: what shows is short, and the rest is folded. The words are the tool's own, taken from the
 notes, the table, the pieces and the assembly; notes of one kind are said once with a count. Every picture is
 one the sketch makes. A section whose source fails says so in one line, and the page is still written.
@@ -116,27 +119,54 @@ def _says(line: str) -> str:
 
 
 def _unprefixed(text: str, about: list) -> str:
-    """A note's text without the "B2: " its own thing opens it with."""
+    """A note's text without the "B2: " (or "S11, " or "covP1 ") its own thing opens it with."""
     first = (about or [""])[0]
-    for lead in (f"{first}: ", ):
+    for lead in (f"{first}: ", f"{first}, ", f"{first} "):
         if first and text.startswith(lead):
             return text[len(lead):]
     m = re.match(r"^[A-Z][\w.]*: ", text)
     return text[m.end():] if m else text
 
 
-def _kind(note: dict) -> str:
-    """What makes two notes the same kind: their check, and their words with every id and figure taken out."""
-    words = _unprefixed(str(note.get("text") or ""), note.get("about") or [])
-    words = re.sub(r"\b[A-Za-z]+\d[\w.]*\b|\b\d+(?:\.\d+)?\b", "#", words.split(";")[0])
-    return f"{note.get('check')}|{words[:90]}"
+def clause(text: str) -> str:
+    """The words up to the first colon, comma or full stop that is not inside brackets nor in a figure: a whole clause, never cut with dots."""
+    text = re.sub(r"\s+", " ", CHECK_NAME.sub("", str(text))).strip()
+    if text.startswith("(") and ")" in text:  # "(cover of P1.c1, at least 3.05 m by year 3): ..." says its thing in the brackets
+        return text[1:text.index(")")].strip()
+    depth = 0
+    for k, ch in enumerate(text):
+        depth += (ch == "(") - (ch == ")")
+        if depth == 0 and ch in ":,;" and k > 0:
+            return text[:k].strip()
+        if depth == 0 and ch == "." and (k + 1 == len(text) or text[k + 1] == " ") and not text[k - 1:k].isdigit():
+            return text[:k].strip()
+    return text
+
+
+def short_of(note: dict) -> str:
+    """The kind of trouble in a few plain words: the note's own `short` where it carries one, else its first clause."""
+    return str(note.get("short") or "").strip() or clause(_unprefixed(_plain(str(note.get("text") or "")), note.get("about") or []))
+
+
+def _key(note: dict) -> str:
+    """What makes two notes the same kind: their `short`, or their check and first clause with every id and figure taken out."""
+    if note.get("short"):
+        return f"short|{note['short']}"
+    return f"{note.get('check')}|" + re.sub(r"\b[A-Za-z]+\d[\w.]*\b|\b\d+(?:\.\d+)?\b", "#", short_of(note))
+
+
+def _names(names: list) -> str:
+    return ", ".join(names[:2]) + (f" and {len(names) - 2} more" if len(names) > 2 else "")
 
 
 def merged(items: list) -> list:
-    """Notes of one kind said once: [(how many, the line)], the most first. The line names the first few things and the first note's words."""
+    """Notes of one kind said once: [(how many, the line)], the most first: "7: a hole too near a timber's end (B2.c1, B3.c1 and 5 more)". A note that is
+    the echo of another check's (`echo_of`) is not counted here: its owner's note counts it."""
     kinds = {}
     for n in items:
-        kinds.setdefault(_kind(n), []).append(n)
+        if n.get("echo_of"):
+            continue
+        kinds.setdefault(_key(n), []).append(n)
     out = []
     for group in kinds.values():
         names = []
@@ -144,15 +174,15 @@ def merged(items: list) -> list:
             a = (n.get("about") or [""])[0]
             if a and a not in names:
                 names.append(a)
-        lead = ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
-        words = _plain(_unprefixed(str(group[0].get("text") or ""), group[0].get("about") or [])).split("; ")[0]
-        out.append((len(group), (f"{lead}: " if lead and len(group) > 1 else (f"{lead}: " if lead else "")) + words))
+        words = short_of(group[0])
+        line = (f"{len(group)}: " if len(group) > 1 else "") + words + (f" ({_names(names)})" if names else "")
+        out.append((len(group), line))
     return sorted(out, key=lambda x: -x[0])
 
 
 def shown_chars(page: str) -> int:
     """How many characters of words a page shows outside its folded parts."""
-    page = re.sub(r"(?s)<style.*?</style>|<details.*?</details>|<head.*?</head>", "", page)
+    page = re.sub(r"(?s)<style.*?</style>|<script.*?</script>|<details.*?</details>|<head.*?</head>", "", page)
     text = html.unescape(re.sub(r"<[^>]+>", " ", page))
     return len(re.sub(r"\s+", " ", text).strip())
 
@@ -221,7 +251,7 @@ def _wants_table(found: dict, s) -> tuple[str, str]:
         text = str(n.get("text") or "")
         m = re.match(r"^\S+ \((.*?)\):\s*(.*?)\.\s+(.*)$", text, re.S)
         wanted, why = (m.group(1), m.group(3)) if m else ((n.get("about") or ["?"])[0], text)
-        why = _cut(_plain(why).split("; ")[0], 80)
+        why = _plain(why).split("; ")[0]
         rows.append(f'<tr class="{_e(n.get("says"))}"><td>{_e(wanted)}</td><td class="word">{_e(SAYS_WORD.get(n.get("says"), n.get("says")))}</td><td>{_e(why)}</td></tr>')
     for n in found.get("notes") or []:
         if n.get("check") == "plants.cover":
@@ -293,6 +323,178 @@ def _feet_table(found: dict) -> str:
             "<th>turned (own weight)</th></tr></thead><tbody>" + "".join(rows) + "</tbody></table>")
 
 
+# --- the model seen in 3D ---------------------------------------------------------------------
+
+VIEW_SOURCE = Path(__file__).with_name("view3d.mjs")
+GROUP_ORDER = ("timber", "cuts", "fixings", "cables", "plants", "blocks", "places")
+KIND_WORDS = {"hole": "a hole", "notch": "a notch", "end_cut": "an end cut", "shoe": "a shoe", "cable": "a cable", "tie": "a tie", "block": "a neighbour", "place": "a place"}
+GROUPS_3D = {"timber": "timber", "notch": "cuts", "hole": "cuts", "end_cut": "cuts", "cable": "cables", "tie": "cables", "shoe": "fixings", "block": "blocks", "place": "places", "cover": "plants", "stem": "plants", "plant": "plants"}  # as view3d.mjs's GROUPS
+KEPT = ("id", "kind", "of", "color", "positions", "indices", "from", "until", "year", "pace", "name", "word")  # what the page keeps of each body
+
+
+def _model(run: Run, out: Path) -> tuple[dict | None, str]:
+    """The model as solids, from the pieces module (schema bower.model/1): (it, or None; the failure in a line)."""
+    where = out / "model.json"
+    ok, said = run("pieces", f"--model={where.resolve()}")
+    run.commands[-1] = run.commands[-1].replace(str(where.resolve()), "<page>/model.json")
+    if not ok or not where.exists():
+        return None, said if not ok else "the pieces wrote no model"
+    try:
+        model = json.loads(where.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return None, "the pieces' model is not JSON"
+    where.unlink()  # it lives inside the page
+    if not isinstance(model.get("bodies"), list) or not model["bodies"]:
+        return None, "the pieces' model has no bodies"
+    return model, ""
+
+
+def note_line(note: dict) -> str:
+    """A note in the list under a picked body: its `short`, else its whole first clause, up to the first semicolon or full stop outside brackets, with its subject."""
+    if str(note.get("short") or "").strip():
+        return str(note["short"]).strip()
+    text = re.sub(r"\s+", " ", _plain(str(note.get("text") or ""))).strip()
+    first = (note.get("about") or [""])[0]
+    if first and text.startswith(f"{first}: "):
+        text = text[len(first) + 2:]
+    depth = 0
+    for k, ch in enumerate(text):
+        depth += (ch == "(") - (ch == ")")
+        if depth == 0 and (ch == ";" or (ch == "." and (k + 1 == len(text) or text[k + 1] == " ") and not text[k - 1:k].isdigit())):
+            return text[:k].strip()
+    return text
+
+
+def timber_words(folder) -> dict:
+    """What each timber is, by what the design's files say of it: a post where it stands on a foot, a branch where it starts on another timber, else its family."""
+    folder = Path(folder)
+    try:
+        s = json.loads((folder / "structure.json").read_text(encoding="utf-8"))
+        lines = json.loads((folder / s["timber"]["file"]).read_text(encoding="utf-8")).get("members") or []
+    except (OSError, KeyError, TypeError, json.JSONDecodeError):
+        return {}
+    footed = {f.get("line") for f in s.get("feet") or [] if isinstance(f, dict)}
+    started = set()
+    for m in s.get("meetings") or []:
+        joins = [j for j in m.get("joins") or [] if isinstance(j, dict)]
+        for j in joins:
+            if isinstance(j.get("at_m"), (int, float)) and j["at_m"] <= 0.02 and any(o is not j for o in joins):
+                started.add(j.get("line"))
+    words = {}
+    for m in lines:
+        lid = m.get("id")
+        words[lid] = "post" if lid in footed else "branch" if (lid in started or m.get("parent")) else (m.get("family") or m.get("role") or "timber")
+    return words
+
+
+def model_info(model: dict, found: dict, rows: dict, words: dict | None = None) -> dict:
+    """For each body, what a pointer over it is told: {id: {"label", "notes", "worst"}}. A timber says what it is (the model's own word, else timber_words),
+    its section and length from the schedule, and every body counts the open notes about it (no or unknown; an echo of another check's note not counted)."""
+    words = words or {}
+    years = {y.get("id"): y for y in model.get("years") or [] if isinstance(y, dict)}
+    open_notes = [n for n in found.get("notes") or [] if n.get("says") in ("no", "unknown") and not n.get("echo_of")]
+    out = {}
+    for b in model.get("bodies") or []:
+        bid, kind = str(b.get("id")), b.get("kind")
+        parts = bid.split(":")
+        thing = bid if kind == "timber" else (parts[2] if len(parts) > 2 else parts[0])
+        mine = [n for n in open_notes if thing in (n.get("about") or [])]
+        shorts = []
+        for n in mine:
+            s = note_line(n)
+            if s and s not in shorts:
+                shorts.append(s)
+        count = f"{len(mine)} note{'s' if len(mine) != 1 else ''}" if mine else "nothing open"
+        if kind == "timber":
+            r = rows.get(bid) or {}
+            sec = r.get("section_mm") or []
+            word = b.get("word") or words.get(bid) or r.get("word") or "timber"
+            said = [bid, f"{'an' if word[:1] in 'aeiou' else 'a'} {word}"] + ([" x ".join(f"{v:g}" for v in sec) + " mm"] if sec else [])                 + ([f"{r['length_m']:.2f} m"] if isinstance(r.get("length_m"), (int, float)) else [])
+            label = ", ".join(said) + f": {count}"
+        elif kind in ("cover", "stem"):
+            y = years.get(b.get("year")) or {}
+            when = y.get("name") or b.get("year") or ""
+            label = (f"cover along {b.get('of') or thing}, as far as the plant has got by {when}" + (f" ({b['pace']} growth)" if b.get("pace") else "") if kind == "cover"
+                     else f"a trained stem on {b.get('of') or thing}, at its thickness in {when}") + f": {count}"
+        elif kind == "plant":
+            label = f"a plant, {b.get('name') or thing}" + (f", in {b['of']}" if b.get("of") else "") + f": {count}"
+        else:
+            label = f"{KIND_WORDS.get(kind, kind)} for {thing}" + (f" in {b.get('of')}" if b.get("of") and b.get("of") != thing else "") + f": {count}"
+        out[bid] = {"label": label, "notes": shorts[:12], "worst": N.worst(n.get("says") for n in mine) if mine else None}
+    return out
+
+
+def viewer(model: dict, info: dict, flat: str) -> str:
+    """The model in a canvas to turn, with its tick boxes, the line a pointer is told, and the flat picture folded under it; the view's own source inside."""
+    present = []
+    for b in model.get("bodies") or []:
+        g = GROUPS_3D.get(b.get("kind"), b.get("kind"))
+        if g not in present:
+            present.append(g)
+    present.sort(key=lambda g: GROUP_ORDER.index(g) if g in GROUP_ORDER else len(GROUP_ORDER))
+    boxes = "".join(f'<label><input type="checkbox" data-g="{_e(g)}"{"" if g == "places" else " checked"}> {_e(g)}</label>' for g in present)
+    boxes += '<label><input type="checkbox" data-g="needs"> what needs you</label>'
+    keep = {"bodies": [{k: b[k] for k in KEPT if k in b} for b in model["bodies"]]}
+    years = [y for y in model.get("years") or [] if isinstance(y, dict) and y.get("id")]
+    if years:
+        keep["years"] = years
+    slider = ('<div class="v3years" id="v3yearsbar"><button type="button" id="v3play">Play</button> '
+              f'<input type="range" id="v3years" min="0" max="{len(years) - 1}" step="1" value="0" aria-label="the year"> <span id="v3year"></span></div>') if years else ""
+    data = lambda x: json.dumps(x, separators=(",", ":")).replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e")  # noqa: E731 - no markup from the design in the page: nothing in it may close the script
+    source = VIEW_SOURCE.read_text(encoding="utf-8")
+    return (f'<div class="v3"><canvas id="v3c" tabindex="0" aria-label="the model: drag or use the arrow keys to turn it, plus and minus to come nearer"></canvas>'
+            f'{slider}<div class="v3bar">{boxes}</div><p id="v3legend" class="v3line"></p><p id="v3line" class="v3line"><noscript>This page\'s model needs scripts to turn: the flat picture is under it.</noscript></p><ul id="v3notes"></ul></div>'
+            + f'<details id="v3flat"><summary>The flat picture</summary>{flat}</details>'
+            + f'<script type="application/json" id="v3model">{data(keep)}</script><script type="application/json" id="v3info">{data(info)}</script>'
+            + f'<script type="module">\n{source}\nconst q = (id) => document.getElementById(id); const boxes = {{}};\n'
+            + 'document.querySelectorAll(".v3bar input").forEach((b) => { boxes[b.dataset.g] = b; });\n'
+            + 'start(q("v3c"), JSON.parse(q("v3model").textContent), JSON.parse(q("v3info").textContent), { line: q("v3line"), notes: q("v3notes"), legend: q("v3legend"), boxes, flat: q("v3flat"), years: q("v3years"), play: q("v3play"), yearLine: q("v3year"), yearsBar: q("v3yearsbar") });\n</script>')
+
+
+LIVE_PAGE = Path(__file__).with_name("live.html")
+VIEW_BEGINS, VIEW_ENDS = "/* view3d.mjs: begins */", "/* view3d.mjs: ends */"
+
+
+def live_view(page: str) -> str:
+    """The 3D view's source as live.html carries it, between its two marks."""
+    return page[page.index(VIEW_BEGINS) + len(VIEW_BEGINS):page.index(VIEW_ENDS)].strip("\n")
+
+
+def build_live() -> bool:
+    """Put bower/view3d.mjs, as it stands, into bower/live.html between its marks (the live page is one file, nothing fetched): True where it changed."""
+    page = LIVE_PAGE.read_text(encoding="utf-8")
+    source = VIEW_SOURCE.read_text(encoding="utf-8").strip("\n")
+    if live_view(page) == source:
+        return False
+    if "</script" in source.lower():
+        raise ValueError("view3d.mjs holds a closing script tag, which would end the page's script")
+    LIVE_PAGE.write_text(page[:page.index(VIEW_BEGINS) + len(VIEW_BEGINS)] + "\n" + source + "\n" + page[page.index(VIEW_ENDS):], encoding="utf-8", newline="\n")
+    return True
+
+
+def model_page(folder, out, one_file: bool = False) -> tuple[Path, float]:
+    """The model alone, to turn: the notes beside the folder paint what needs you, as they stand (said, if they are of another state)."""
+    began = time.perf_counter()
+    folder, out = Path(folder), Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    run = Run(folder)
+    found = N.read(folder) or {}
+    fresh = bool(found) and N.fresh(folder, found)
+    ok, sched_json = run("pieces", "--schedule", "--json")
+    try:
+        rows = {r.get("id"): r for r in json.loads(sched_json).get("rows") or []} if ok else {}
+    except json.JSONDecodeError:
+        rows = {}
+    model, failed = _model(run, out)
+    plain, plain_failed = _sketch(folder, out, "plain.png", "--plain", "--size=1400x620")
+    body = [viewer(model, model_info(model, found, rows, timber_words(folder)), _img(plain, plain_failed, "as it stands", "wide")) if model else f'<p class="failed">{_e(failed)}</p>' + _img(plain, plain_failed, "as it stands", "wide")]
+    note = "" if fresh else (" The notes beside it are of another state, so what needs you may be out of date: python -m bower.table look renews them." if found else " No notes beside it, so nothing needs you yet.")
+    from bower import sketch
+    s, _ = sketch._read(folder)
+    took = time.perf_counter() - began
+    return _write_page(out, s.name or folder.name, f"The model of {run.shown}, made {datetime.now().strftime('%Y-%m-%d %H:%M')}.{note}", body, one_file), took
+
+
 def report(folder, out, quick: bool = False, look: bool = False, one_file: bool = False) -> tuple[Path, float, dict]:
     """Write the page: (its path, seconds taken, seconds by part)."""
     began = time.perf_counter()
@@ -333,19 +535,36 @@ def report(folder, out, quick: bool = False, look: bool = False, one_file: bool 
     state = str(found.get("of") or "")[:12]
     body = []
 
-    # TOP: the picture, the sentence, a line a group, the needs picture
+    ok, sched_json = run("pieces", "--schedule", "--json")
+    sched = None
+    if ok:
+        try:
+            sched = json.loads(sched_json)
+        except json.JSONDecodeError:
+            sched = None
+    lap("the schedule")
+
+    # TOP: the model to turn (else the picture), the sentence, a line a group, the needs picture
     plain, plain_failed = _sketch(folder, out, "plain.png", "--plain", "--size=1400x620")  # wide and low, so that the sentence under it is on the first screen
     needs, needs_failed = _sketch(folder, out, "needs.png")
     lap("the two pictures at the top")
+    model, model_failed = _model(run, out)
+    flat = _img(plain, plain_failed, "as it stands", "wide")
+    first_view = viewer(model, model_info(model, found, {r.get("id"): r for r in (sched or {}).get("rows") or []}, timber_words(folder)), flat) if model else flat
+    lap("the model")
     top = [f'<p class="whole">{_e(_plain(first))}</p>']
     if fallback:
         top.append(f'<p class="failed">{_e(fallback)}</p>')
     lines = []
     for label, items in groups[:TOP_GROUPS]:
-        best = merged(items)[0][1] if items else ""
-        lines.append(f"{label}, {len(items)}: {_cut(best, 80)}")
+        kinds = merged(items)
+        if kinds:
+            c, line = kinds[0]
+            lines.append(f"{label}, {len(items)}. Most often" + (f", {c} times" if c > 1 else "") + ": " + re.sub(r"^\d+: ", "", line))
     top.append(_list(lines, "groups"))
-    body.append(_img(plain, plain_failed, "as it stands", "wide") + "".join(top) + _img(needs, needs_failed, "painted by what needs you, with the numbered moves", "wide"))
+    if not model:
+        top.append(f'<p class="note">No model to turn: {_e(model_failed)}</p>')
+    body.append(first_view + "".join(top) + _img(needs, needs_failed, "painted by what needs you, with the numbered moves", "wide"))
 
     def section(k: int, inner: str) -> None:
         body.append(f'<section id="s{k}"><h2>{_e(SECTIONS[k - 1])}</h2>\n{inner}\n</section>')
@@ -358,8 +577,8 @@ def report(folder, out, quick: bool = False, look: bool = False, one_file: bool 
     parts = []
     for label, items in groups:
         kinds = merged(items)
-        shown = [f"{c} like this: {_cut(t)}" if c > 1 else _cut(t) for c, t in kinds[:GROUP_LINES]]
-        rest = [f"{c} like this: {t}" if c > 1 else t for c, t in kinds[GROUP_LINES:]]
+        shown = [t for _, t in kinds[:GROUP_LINES]]
+        rest = [t for _, t in kinds[GROUP_LINES:]]
         parts.append(f"<h3>{_e(label)}, {len(items)}</h3>" + _list(shown) + (_fold(f"{len(rest)} more kinds", _list(rest)) if rest else ""))
         everything = [f"{(n.get('about') or [''])[0]}: {_plain(n.get('text') or '')}" for n in items]
         parts.append(_fold(f"each of the {len(items)}, in full", _list(everything)))
@@ -382,13 +601,13 @@ def report(folder, out, quick: bool = False, look: bool = False, one_file: bool 
     parts = []
     if wind:
         two = re.split(r"(?<=[^.\d][.])\s+", _plain(run.clean(str(wind.get("text") or ""))))[:2]
-        parts.append(f"<p>{_e(' '.join(_cut(x.split('; ')[0], 170) for x in two))}</p>")
+        parts.append(f"<p>{_e(' '.join(x.split('; ')[0].rstrip('.') + '.' for x in two))}</p>")
         pic, failed = _sketch(folder, out, "wind.png", "--check=standing.wind")
         parts.append(_img(pic, failed, "the wind at the feet", "wide"))
         offers = [m for n in found.get("notes") or [] if str(n.get("check", "")).startswith("standing.") for m in n.get("moves") or [] if isinstance(m, dict)]
         best = next((m for m in offers if isinstance(m.get("would"), dict)), offers[0] if offers else None)
         if best:
-            parts.append(f"<p>Offered: {_e(_cut(_plain(run.clean(str(best.get('words') or ''))), 170))}</p>")
+            parts.append(f"<p>Offered: {_e(_first_sentence(_plain(run.clean(str(best.get('words') or ''))).split(' python -m')[0]).rstrip(':'))}</p>")
     else:
         parts.append("<p>No wind is asked of it yet: python -m bower.table look --check=standing.wind asks it.</p>")
     parts.append(_feet_table(found))
@@ -399,14 +618,7 @@ def report(folder, out, quick: bool = False, look: bool = False, one_file: bool 
     lap("standing")
 
     # CAN IT BE MADE
-    ok, sched_json = run("pieces", "--schedule", "--json")
     parts = []
-    sched = None
-    if ok:
-        try:
-            sched = json.loads(sched_json)
-        except json.JSONDecodeError:
-            sched = None
     if not sched:
         parts.append(f'<p class="failed">{_e(sched_json if not ok else "the pieces gave no schedule")}</p>')
     else:
@@ -414,9 +626,9 @@ def report(folder, out, quick: bool = False, look: bool = False, one_file: bool 
         making = [run_clean_note(run, n) for n in found.get("notes") or [] if str(n.get("check", "")).startswith(("making.", "make.")) and n.get("says") == "no"]
         kinds = merged(making)
         if kinds:
-            parts.append(_list([f"{c} like this: {_cut(t)}" if c > 1 else _cut(t) for c, t in kinds[:GROUP_LINES]]))
+            parts.append(_list([t for _, t in kinds[:GROUP_LINES]]))
             if len(kinds) > GROUP_LINES:
-                parts.append(_fold(f"{len(kinds) - GROUP_LINES} more kinds in the way", _list([f"{c} like this: {t}" if c > 1 else t for c, t in kinds[GROUP_LINES:]])))
+                parts.append(_fold(f"{len(kinds) - GROUP_LINES} more kinds in the way", _list([t for _, t in kinds[GROUP_LINES:]])))
         rows, ids = [], []
         for r in sched.get("rows") or []:
             st, sec, mass = r.get("stack") or {}, r.get("section_mm") or [], r.get("mass_kg")
@@ -429,7 +641,6 @@ def report(folder, out, quick: bool = False, look: bool = False, one_file: bool 
         parts.append("<table><thead><tr><th>piece</th><th>section</th><th>length</th><th>lamellae</th><th>glue lines</th><th>weight</th></tr></thead><tbody>" + "".join(rows)
                      + f"</tbody><tfoot><tr><td>{_e(t.get('pieces', ''))} pieces</td><td></td><td></td><td>{_e(t.get('timber_m3', ''))} m3</td><td>{_e(t.get('glue_lines', ''))}</td>"
                      + f"<td>{_e(round(t['mass_kg'])) if isinstance(t.get('mass_kg'), (int, float)) else ''} kg</td></tr></tfoot></table>")
-        lap("the schedule")
         if quick:
             parts.append('<p class="note">--quick: no picture of each piece.</p>')
         elif ids:
@@ -488,10 +699,19 @@ def report(folder, out, quick: bool = False, look: bool = False, one_file: bool 
     section(7, inner)
 
     made = datetime.now().strftime("%Y-%m-%d %H:%M")
+    head_line = f"Made {made} from {run.shown}, state {state or 'not known'}{', the notes reused' if reused else ''}."
+    return _write_page(out, name, head_line, body, one_file), took, spent
+
+
+def _write_page(out: Path, name: str, head_line: str, body: list, one_file: bool) -> Path:
     page = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{_e(name)}: where it stands</title>
 <style>
+.v3 canvas {{ width: 100%; height: 62vh; max-height: 560px; min-height: 280px; display: block; background: #fafaf8; border: 1px solid #ddd; touch-action: none; }}
+.v3 canvas:focus {{ outline: 2px solid #7aa7d6; }} .v3bar {{ font-size: 0.9em; margin: 0.3em 0; }} .v3bar label {{ margin-right: 0.9em; white-space: nowrap; }}
+.v3years {{ display: flex; align-items: center; gap: 0.6em; margin: 0.3em 0; font-size: 0.95em; }} .v3years input {{ flex: 1; }} #v3year {{ min-width: 14em; }}
+.v3line {{ font-size: 0.9em; color: #333; min-height: 1.4em; margin: 0.2em 0; }} #v3notes {{ font-size: 0.85em; color: #444; }}
 body {{ font-family: system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; margin: 0 auto; max-width: 1000px; padding: 0.8em; color: #222; line-height: 1.4; }}
 h1 {{ font-size: 1.5em; margin: 0.2em 0; }} h2 {{ border-top: 1px solid #ccc; padding-top: 0.5em; margin-top: 1.2em; font-size: 1.2em; }} h3 {{ font-size: 1em; margin: 0.8em 0 0.2em; }} h4 {{ margin: 0.5em 0 0; }}
 .made {{ color: #666; font-size: 0.85em; margin: 0; }} .whole {{ font-size: 1.15em; font-weight: 600; }} .note {{ color: #666; }} .failed {{ color: #a00; }}
@@ -504,7 +724,7 @@ pre {{ white-space: pre-wrap; font-size: 0.8em; background: #f6f6f6; padding: 0.
 @media print {{ body {{ max-width: none; }} section {{ break-inside: avoid-page; }} a {{ color: inherit; text-decoration: none; }} }}
 </style></head><body>
 <h1>{_e(name)}</h1>
-<p class="made">Made {_e(made)} from {_e(run.shown)}, state {_e(state or 'not known')}{', the notes reused' if reused else ''}. A page whose state is not the table's <code>of</code> is stale.</p>
+<p class="made">{_e(head_line)} A page whose state is not the table's <code>of</code> is stale.</p>
 {chr(10).join(body)}
 </body></html>
 """
@@ -516,19 +736,26 @@ pre {{ white-space: pre-wrap; font-size: 0.8em; background: #f6f6f6; padding: 0.
         page = re.sub(r'(src)="([^"]+\.png)"', inline, page)
     path = out / "index.html"
     path.write_text(page, encoding="utf-8")
-    return path, took, spent
+    return path
 
 
 def main(argv) -> int:
+    if argv == ["--build-live"]:
+        print("bower/live.html now carries bower/view3d.mjs as it stands" if build_live() else "bower/live.html already carries bower/view3d.mjs as it stands")
+        return 0
     args = [a for a in argv if not a.startswith("--")]
     opts = dict(a[2:].split("=", 1) if "=" in a else (a[2:], "") for a in argv if a.startswith("--"))
-    wrong = sorted(set(opts) - {"out", "quick", "look", "one-file"})
+    wrong = sorted(set(opts) - {"out", "quick", "look", "one-file", "model-only"})
     if len(args) != 1 or not opts.get("out") or wrong:
         print(f"not known: --{', --'.join(wrong)}" if wrong else __doc__.strip().splitlines()[2].strip())
         return 2
     if not (Path(args[0]) / "structure.json").exists():
         print(f"{args[0]} holds no structure.json")
         return 1
+    if "model-only" in opts:
+        path, took = model_page(args[0], opts["out"], "one-file" in opts)
+        print(f"wrote {path} in {took:.1f} s (the model alone, to turn)")
+        return 0
     path, took, spent = report(args[0], opts["out"], "quick" in opts, "look" in opts, "one-file" in opts)
     page = path.read_text(encoding="utf-8")
     print(f"wrote {path} in {took:.1f} s ({'; '.join(f'{k} {v:.1f} s' for k, v in spent.items())}); {shown_chars(page)} characters shown outside the folded parts")

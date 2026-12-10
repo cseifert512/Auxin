@@ -161,7 +161,7 @@ def _faults(s: Structure, want, seen: set = frozenset()) -> list[str]:
             elif kind["of"] == "structure":
                 out.append(f"{what} is of the structure: give of as \"structure\", not {of!r}")
             else:
-                out.append(f"there is no {kind['of']} {of!r} in the structure")
+                out.append(f"there is no {kind['of']} {of!r} in the structure" + (": a want of cover is of one cable or line, and none is of every cable at once, so give one for each" if what == "cover" else ""))
     years = structure.phase_years(s)
     by = want.get("by")
     if by is not None and by not in years:
@@ -808,6 +808,47 @@ def _waiting(kind: dict, notes: list) -> str:
     return f"{kind['check']} has given nothing for this state of the folder"
 
 
+# --- the kind of trouble, and who it waits on ---------------------------------------------
+
+MEASURE_WORDS = {"cover": "cover", "sun": "sun", "shade": "shade", "glue-lines": "few glue lines", "moves": "little movement",
+                 "hums": "a safe frequency", "largest-piece": "pieces that travel", "clear-height": "headroom", "apart": "room from neighbours",
+                 "hold-down": "feet held down", "hidden": "a neighbour hidden", "flowerless-months": "something in flower"}  # what a want asks for, in plain words
+WAITERS = ("designer", "growth", "library", "maker", "engineer", "site")
+
+
+def short_of(want: dict, says: str, waits: str | None) -> str | None:
+    """The kind of trouble a want's note is, in at most eight plain words, no ids and no figures; None where nothing is open."""
+    if says not in ("no", "unknown"):
+        return None
+    words = MEASURE_WORDS.get(want.get("what"), str(want.get("what") or "it"))
+    if says == "no":
+        return f"{words} wanted and not held"
+    if waits == "growth":
+        return f"{words} not shown without a growth run" if len(words.split()) <= 2 else f"{words} waits on a growth run"  # the plants' voice's own words for cover
+    return f"{words} wanted, not known yet" if waits != "library" else f"{words} wanted, no library figure"
+
+
+def waits_on(want: dict, says: str, mine: list, waiting: str | None) -> str | None:
+    """Who a want's open note waits on, from what it rests on: the notes of the measure about its thing (their own waits_on, the most of them), else
+    a growth run where the figures wait for one, the plant library where they rest on its guesses, the designer where it is not held."""
+    if says not in ("no", "unknown"):
+        return None
+    kind = WHAT.get(want.get("what"), {})
+    plants = kind.get("voice") == "plants" or str(kind.get("check", "")).startswith(("plants.", "grown."))
+    near = [n for n in mine if want.get("of") in (n.get("about") or [])] or (mine if want.get("of") == "structure" else [])
+    votes = [n.get("waits_on") for n in near if n.get("waits_on") in WAITERS and (plants or n.get("waits_on") != "library")]
+    if votes:
+        return max(WAITERS, key=votes.count)
+    said = " ".join([waiting or ""] + [str(n.get("text") or "") for n in near])
+    if plants and ("growth run" in said or "grown run" in said or str(kind.get("check", "")).startswith("grown.")):
+        return "growth"
+    if says == "no":
+        return "designer"  # not held: the design must change to hold it
+    if plants and any(r.get("status") == "guess" for n in near for r in n.get("rests_on") or [] if isinstance(r, dict)):
+        return "library"  # the plant library's guessed figures; a structural measure's guesses (a wood's weight) are not the plant library's
+    return "engineer" if kind.get("voice") == "standing" else None
+
+
 # --- the check -----------------------------------------------------------------------------
 
 def check(s: Structure, notes: list, folder=None) -> tuple[list, list, dict]:
@@ -822,7 +863,7 @@ def check(s: Structure, notes: list, folder=None) -> tuple[list, list, dict]:
         faults = _faults(s, want, seen)
         seen.add(wid)
         if faults:
-            note = N.note(CHECK, [wid], "unknown", f"{wid} cannot be judged: {'; '.join(faults)}.")
+            note = N.note(CHECK, [wid], "unknown", f"{wid} cannot be judged: {'; '.join(faults)}.") | {"short": "a want that cannot be judged", "waits_on": "designer"}
             out.append(note)
             counts["unknown"] += 1
             continue
@@ -866,6 +907,11 @@ def check(s: Structure, notes: list, folder=None) -> tuple[list, list, dict]:
                 said, carried = offered(want, reading, notes)
                 text += f" {said}" if said else ""
         note = N.note(CHECK, about, says, text, figures, phase=want.get("by"), moves=carried)
+        who = waits_on(want, says, mine, reading if isinstance(reading, str) else None)
+        if who:
+            note["waits_on"] = who
+        if short_of(want, says, who):
+            note["short"] = short_of(want, says, who)
         if at is not None:
             note["at"] = at
         if isinstance(want.get("note"), str) and want["note"]:
