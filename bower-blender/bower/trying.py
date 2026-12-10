@@ -82,6 +82,14 @@ class TryError(Exception):
     """A try refused, or a take refused, said in words."""
 
 
+def no_work(*_, **__):
+    """Where no server holds the work one at a time (a try made from code alone): nothing to wait for."""
+    return contextlib.nullcontext()
+
+
+TRYING_PRIORITY = 1  # serve.TRYING: a try's checks go after the model, the ghost and a move, before a look
+
+
 # --- the ghost ---------------------------------------------------------------------------------
 
 
@@ -318,10 +326,11 @@ def changes(before: list, after: list) -> dict:
 class Try:
     """One try in a thread of its own, on a copy of the folder. Read its record(); stop it with cancel()."""
 
-    def __init__(self, folder, what: list, words: str, number: int, registry: dict | None = None, book=None, changed=None):
+    def __init__(self, folder, what: list, words: str, number: int, registry: dict | None = None, book=None, changed=None, work=None):
         self.folder = Path(folder)
         self.what, self.words = list(what), words
         self.id = f"try-{number}"
+        self.work = work or no_work
         self.began = time.time()
         self.of = N.state(self.folder)
         self.registry = voices.VOICES if registry is None else registry
@@ -371,6 +380,10 @@ class Try:
             if any(st.get("older") for st in self.stages):
                 out["older"] = self.older_words
         return out  # every word in it was put through shown() as it was said: the copy is never named
+
+    def _working(self, doing: str):
+        """One stage's work, through the server's one-at-a-time work: between stages (and while the voices answer apart) the model, a move or a look may go."""
+        return self.work(f"trying {self.words}: {doing}", TRYING_PRIORITY, of=self.of, kind="try", short="this try", **{"try": self.id})
 
     def _set(self, check: str, **what) -> None:
         with self.lock:
@@ -493,7 +506,11 @@ class Try:
     def _run(self) -> None:
         told = {}
         try:
-            with T.trying(self.folder, self.what, told) as scratch:
+            with contextlib.ExitStack() as copy:
+                with self._working("making the move on a copy"):  # the copy made and the moves made in it, in the work; removing it after is not
+                    if self.stopping.is_set():  # stopped while it waited for the work
+                        return
+                    scratch = copy.enter_context(T.trying(self.folder, self.what, told))
                 self.scratch = scratch
                 self._stages(scratch, told)
                 self.harvest = self._harvest()
@@ -540,13 +557,18 @@ class Try:
         def everything():
             return [n for notes in said.values() for n in notes]
 
+        titles = {c: t[:1].lower() + t[1:] for c, t, _ in STAGES}
+
         def run(check, ask, into=None):
             if self.stopping.is_set():
                 return False
-            self._set(check, state="asking")
-            checks, notes = ask()
-            said[into or check] = notes
-            self._said(check, checks, notes)
+            with self._working(titles.get(check, check)):  # one stage in the work at a time: what a person is looking at may go between two
+                if self.stopping.is_set():
+                    return False
+                self._set(check, state="asking")
+                checks, notes = ask()
+                said[into or check] = notes
+                self._said(check, checks, notes)
             return True
 
         def unlooked(check):  # beside a quick no: what has not been looked for yet
@@ -601,17 +623,8 @@ class Try:
             if not run("cures", cures, into="cures"):
                 return
             said.pop("cures", None)
-            cured = sum(1 for n in said["meetings"] + said["room"] if n.get("says") == "no" and _has_cure(n))  # a move to take, not words saying a look would offer one
-            noes = sum(1 for n in said["meetings"] + said["room"] if n.get("says") == "no")
-            self._set("cures", cured=f"{cured} of {noes} no have a cure to offer" if noes else "no no to cure")
-            cured_by_key = {}
-            for n in said["meetings"] + said["room"]:
-                if _has_cure(n):
-                    cured_by_key.setdefault(_key(n), n)
-            self.looking_in = set()
-            for check in ("meetings", "room"):  # each row that came there, its cures under it now
-                rows = self.came_of.get(check, [])
-                self._set(check, pending=None, came_cures=[self._cures_for(cured_by_key.get(_key(n), n)) for n in rows], came_looking=[False] * len(rows))
+            with self._working("laying each way out under its row"):
+                self._lay_cures(said)
         if book is not None and T.MORE_MAKING and callable(T.MORE_MAKING[0]):  # in this process, while the voices answer apart
             def send_and_travel():  # with how each module travels, as the look asks it: what a want of the largest piece reads
                 send = kept("making.send", lambda: T.MORE_MAKING[0](s, book, scratch), extra=book_key)
@@ -621,9 +634,28 @@ class Try:
                 return
         elif any(st["check"] == "making.send" for st in self.stages):
             self._set("making.send", state="said", failed="no book of making figures in this checkout")
+        self._after_quick(scratch, kept, here, due, said, s, everything, run)
+
+    def _lay_cures(self, said: dict) -> None:
+        """After the cures stage: how many no have a cure, and each row that came under meetings and room with its cures under it now."""
+        cured = sum(1 for n in said["meetings"] + said["room"] if n.get("says") == "no" and _has_cure(n))  # a move to take, not words saying a look would offer one
+        noes = sum(1 for n in said["meetings"] + said["room"] if n.get("says") == "no")
+        self._set("cures", cured=f"{cured} of {noes} no have a cure to offer" if noes else "no no to cure")
+        cured_by_key = {}
+        for n in said["meetings"] + said["room"]:
+            if _has_cure(n):
+                cured_by_key.setdefault(_key(n), n)
+        self.looking_in = set()
+        for check in ("meetings", "room"):  # each row that came there, its cures under it now
+            rows = self.came_of.get(check, [])
+            self._set(check, pending=None, came_cures=[self._cures_for(cured_by_key.get(_key(n), n)) for n in rows], came_looking=[False] * len(rows))
+
+    def _after_quick(self, scratch: Path, kept, here: list, due: dict, said: dict, s, everything, run) -> None:
+        """The voices' stages as each voice answers (the voice runs as a process of its own, out of the work; what is made of its answer is in it), then what it is for."""
         kept.save()
         now = N.state(scratch)
         left = [(c, v) for c, _, v in here if v]
+        titles = {c: t[:1].lower() + t[1:] for c, t, _ in STAGES}
         while left:
             if self.stopping.is_set():
                 return
@@ -633,24 +665,8 @@ class Try:
                 if any(x in self.jobs for x in mine):
                     self._set(c, state="asking")
                     continue
-                checks, notes, failed, asked, missing = [], [], [], [], []
-                for x in mine:  # each voice asked whole, as a look asks it (its own command, its every check): what it answered, how long it took, and any check it answered for the folder and not here
-                    answer = voices.answer_of(scratch, x) or {}
-                    if answer.get("of") == now and not answer.get("failed") and not voices._out_of_shape(x, answer):
-                        checks += answer["checks"]
-                        notes += [{"figures": {}, "rests_on": [], "moves": [], **n} for n in answer["notes"]]
-                        took = answer.get("took_s")
-                        asked.append(f"{x}: {len(answer['checks'])} checks" + (f" in {took:.0f} s" if isinstance(took, (int, float)) else ""))
-                        was = {c.get("id") for c in ((voices.answer_of(self.folder, x) or {}).get("checks") or []) if isinstance(c, dict)}
-                        missing += sorted(was - {c.get("id") for c in answer["checks"]})
-                    else:
-                        failed.append(f"the {x} voice did not answer: {answer.get('failed') or 'nothing came'}")
-                if c == "sun" and T.places_check is not None and s.places:
-                    more = T.places_check(s)
-                    checks, notes = checks + more[0], notes + more[1]
-                said[c] = notes
-                self._said(c, checks, notes, "; ".join(failed) or None, asked="asked whole, as a look asks: " + "; ".join(asked) if asked else None,
-                           **({"unanswered": "answered for the folder, not here: " + ", ".join(missing)} if missing else {}))
+                with self._working(titles.get(c, c)):
+                    self._voice_said(scratch, now, c, mine, said, s)
                 left.remove((c, v))
             if left:
                 time.sleep(0.1)
@@ -659,6 +675,27 @@ class Try:
         elif s.wants:
             self._set("wants", state="said", failed="bower/wants.py is not in this checkout")
 
+    def _voice_said(self, scratch: Path, now: str, c: str, mine: list, said: dict, s) -> None:
+        """One stage said from its voices' answers, as a look reads them."""
+        checks, notes, failed, asked, missing = [], [], [], [], []
+        for x in mine:  # each voice asked whole, as a look asks it (its own command, its every check): what it answered, how long it took, and any check it answered for the folder and not here
+            answer = voices.answer_of(scratch, x) or {}
+            if answer.get("of") == now and not answer.get("failed") and not voices._out_of_shape(x, answer):
+                checks += answer["checks"]
+                notes += [{"figures": {}, "rests_on": [], "moves": [], **n} for n in answer["notes"]]
+                took = answer.get("took_s")
+                asked.append(f"{x}: {len(answer['checks'])} checks" + (f" in {took:.0f} s" if isinstance(took, (int, float)) else ""))
+                was = {k.get("id") for k in ((voices.answer_of(self.folder, x) or {}).get("checks") or []) if isinstance(k, dict)}
+                missing += sorted(was - {k.get("id") for k in answer["checks"]})
+            else:
+                failed.append(f"the {x} voice did not answer: {answer.get('failed') or 'nothing came'}")
+        if c == "sun" and T.places_check is not None and s.places:
+            more = T.places_check(s)
+            checks, notes = checks + more[0], notes + more[1]
+        said[c] = notes
+        self._said(c, checks, notes, "; ".join(failed) or None, asked="asked whole, as a look asks: " + "; ".join(asked) if asked else None,
+                   **({"unanswered": "answered for the folder, not here: " + ", ".join(missing)} if missing else {}))
+
 
 # --- the tries of one folder --------------------------------------------------------------------
 
@@ -666,9 +703,10 @@ class Try:
 class Tries:
     """The one try of a folder at a time: a newer one stops the one before it."""
 
-    def __init__(self, folder, registry: dict | None = None, book=None):
+    def __init__(self, folder, registry: dict | None = None, book=None, work=None):
         self.folder = Path(folder)
         self.registry, self.book = registry, book
+        self.work = work or no_work  # the server's one-at-a-time work (bower/serve.py Work): each stage's checks go through it, a stage at a time
         self.current: Try | None = None
         self.count = 0
         self.mark = 0  # moves on as anything said changes: part of /state's version
@@ -717,7 +755,7 @@ class Tries:
             if self.current is not None:
                 self.current.cancel()
             self.count += 1
-            self.current = Try(self.folder, what, words, self.count, self.registry, self.book, self._changed)
+            self.current = Try(self.folder, what, words, self.count, self.registry, self.book, self._changed, work=self.work)
             self.current.thread.start()
         self._changed()
         return self.current

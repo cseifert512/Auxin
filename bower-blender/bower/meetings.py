@@ -1354,9 +1354,27 @@ _FAULTS = []  # the last structure's faults, kept while it is the one looked at:
 
 
 def _faults_of(s: Structure) -> set:
+    """The table's own faults of a structure, by identity (fault_keys), kept while it is the one looked at."""
     if not _FAULTS or _FAULTS[0][0] is not s:
-        _FAULTS[:] = [(s, set(structure.faults(s)))]
+        _FAULTS[:] = [(s, set(fault_keys(s)))]
     return _FAULTS[0][1]
+
+
+def fault_keys(s: Structure) -> dict:
+    """The table's own faults (structure.fault_notes), each by its identity (kind, about sorted, and how many of that identity came before it): {identity: its words}."""
+    out, seen = {}, {}
+    for n in structure.fault_notes(s):
+        base = (n["kind"], tuple(n["about"]))
+        seen[base] = seen.get(base, 0) + 1
+        out[base + (seen[base],)] = n["words"]
+    return out
+
+
+def new_faults(was, trial: Structure) -> list[str]:
+    """The table's own faults of a trial that the design did not have, by identity (kind, about), never by words: a fault whose figures only change is not new.
+    `was` is the design, or its fault identities already read. Each new fault in its words."""
+    known = set(fault_keys(was)) if isinstance(was, Structure) else set(was)
+    return [words for k, words in fault_keys(trial).items() if k not in known]
 
 
 def _copy_map(s: Structure) -> dict:
@@ -1431,8 +1449,7 @@ def _found_near(s: Structure, regions: dict, near_m: float | None = None) -> lis
 def _harm(s: Structure, trial: Structure, moved: set, pair: tuple, mean_into: bool = False, stated_id=None) -> list[str]:
     """What a trial change would do that the table would refuse, or that this check would then say no to, in words: empty where it does none of it.
     It is the table's own rule (structure.faults), every meeting of a moved line (none newly into another timber, the pair aside where they are meant to be: a lap), and every stated meeting on a moved line."""
-    was = _faults_of(s)
-    out = [f for f in structure.faults(trial) if f not in was]
+    out = new_faults(_faults_of(s), trial)
     out += _kinks(s, trial, moved)
     regions = _moved_regions(s, trial, moved)
     found = find(s, only=set(moved) | set(pair))  # the search, already made: of the pairs with a moved line, all that is read here
@@ -2025,8 +2042,7 @@ def _in_the_way(s: Structure, line_id: str, anchors: list) -> list[str]:
         given = [Anchor(tuple(a[0]), tuple(a[1]), tuple(a[2]), tuple(a[3]) if len(a) > 3 else None) for a in anchors]
         path = structure.path_of(given)
         trial = replace(s, lines=[replace(x, path=path) if x.id == line_id else x for x in s.lines])
-        was = set(structure.faults(s))
-        return [f for f in structure.faults(trial) if f not in was]
+        return new_faults(s, trial)  # by identity (kind, about): a fault whose figures only change is not one the cut makes
     except Exception as e:  # noqa: BLE001 - a cut whose trial cannot be read is said, not hidden
         return [f"the cut could not be tried against the structure's own rules ({e})"]
 
@@ -2334,22 +2350,22 @@ def _run_on_searched(s: Structure, folder, st: dict, m: dict, end_id: str, other
         ats = {e["line"]: e["at_m"] for e in here["between"]}
         base = {"id": st["id"], "what": "lap", "cut_share": LAP_SHARE, "joins": [{"line": la, "at_m": round(ats[la], 4)}, {"line": lb, "at_m": round(ats[lb], 4)}],
                 **{k: st[k] for k in ("holds",) if st.get(k) is not None}}  # as the join restates it
-        lapped_of = lambda lap_now: replace(trial, lines=[x for x in trial.lines if x.id in pair], meetings=[lap_now], cables=[], living_members=[], bonds=[], sensors=[], ties=[],  # noqa: E731
-                                            feet=[f for f in trial.feet if isinstance(f, dict) and f.get("line") in pair], modules=[])  # the two alone: the maker's check of this one meeting
+        lapped_of = lambda lap_now: replace(trial, meetings=[lap_now if isinstance(x, dict) and x.get("id") == st["id"] else x for x in trial.meetings])  # noqa: E731 - the whole trial, the meeting restated:
+        # the maker is asked of the whole design, never of the two alone (the cut of a lap is the whole design's order's; a fixing or route in the notch is the maker's no too)
         maker, fits, count = None, None, None
         tries = [(bolt, n) for bolt in bolts for n in ([stated_count] + list(range(stated_count - 1, 0, -1)) if stated_count and bolt else [stated_count])]
         for bolt, n in tries:  # the stated bolts first, then fewer of them, then each other bolt in the catalogue: the first the maker's check says no to nothing of
             lap_now = {**base, **({"with": bolt} if bolt else {}), **({"count": n} if n else {})}
             lapped = lapped_of(lap_now)
-            maker_key = (lap_now, [_stable(x) for x in lapped.lines], lapped.feet)
-            nos = _kept_or("faces", _disk_key("maker-first", *maker_key), lambda: {"nos": _maker_nos(lapped, st["id"])})["nos"]  # whether it says no: its first pass
+            maker_key = (lap_now, _order_key(lapped), json.dumps([lapped.cables, lapped.ties, lapped.routes], sort_keys=True, default=repr), _details_key())
+            nos = _kept_or("faces", _disk_key("maker-first-id", *maker_key), lambda: {"nos": _maker_nos(lapped, st["id"])})["nos"]  # whether it says no: its first pass, by identity
             if not nos:
                 fits, count = bolt, n
                 break
-            maker = maker or (lapped, maker_key)
+            maker = maker or (lapped, maker_key, nos)
         if fits is None and maker:
-            lapped, maker_key = maker  # the words of the first refused, as the maker's whole answer says them: asked only for the words shown
-            said = _kept_or("faces", _disk_key("maker", *maker_key), lambda: {"nos": _maker_nos(lapped, st["id"], cures=True)})["nos"]
+            lapped, maker_key, first = maker  # the words of the first refused, as the maker's whole answer says the same nos (by identity): asked only for the words shown
+            said = _said_as(first, _kept_or("faces", _disk_key("maker-id", *maker_key), lambda: {"nos": _maker_nos(lapped, st["id"], cures=True)})["nos"])
             failed.append((added, f"the lap passes this check, but not the maker's with any bolt in the catalogue ({', '.join(b for b in bolts if b) or 'none listed'}): " + "; ".join(said)))
             continue
         restate = f"python -m bower.table join {folder} {st['id']} {la}@{ats[la]:.4f} {lb}@{ats[lb]:.4f} --what=lap --cut=half"
@@ -2398,6 +2414,15 @@ def _onto_face(s: Structure, folder, st: dict, m: dict) -> list:
     return ran + ([{"at": m["at"], "words": "Nor does bringing the end onto the other's face pass its trial: " + "; ".join(why_not) + "."}] if why_not else [])
 
 
+def _details_key() -> str:
+    """The book of details as the maker reads it (pieces.details_book), for a key of what the maker said: a changed book is never served an old answer."""
+    try:
+        from . import pieces as P
+        return json.dumps(P.details_book(), sort_keys=True, default=repr)
+    except Exception:  # noqa: BLE001 - no book to read: said as such in the key
+        return "no book"
+
+
 def _table_has(move: str) -> bool:
     """Whether the table takes a move by this name (read from its list of moves, so that an offer is commanded only once the table can make it)."""
     try:
@@ -2411,16 +2436,31 @@ MAKER_ASKED = []  # (meeting id, cures) each time `_maker_nos` asked the maker's
 
 
 def _maker_nos(s: Structure, meeting_id: str, cures: bool = False) -> list:
-    """What the maker's check (making.send) says no to about one meeting, in words: empty where it says none, or where it cannot be read.
-    Asked as a first pass (cures False: none of the maker's own cures is tried inside this trial), which says no to the same things as the whole answer; only the
-    words of a bolt short of wood differ (the whole answer adds the wider sections it tried), so the words a designer reads are asked with `cures` True, once."""
+    """What the maker's check (making.send) says no to about one meeting: [{"identity": [check, kind, about sorted, how many of that identity came before it + 1], "text": its words}],
+    empty where it says none. Where it cannot be run here, one entry of identity ["maker", "not run", [meeting id], 1]: said, never taken as a pass.
+    Asked as a first pass (cures False: none of the maker's own cures is tried inside this trial), which says no to the same things as the whole answer; its words may differ
+    (a bolt short of wood: the whole answer adds the wider sections it tried), so the words a designer reads are asked with `cures` True, once, and matched by identity (_said_as)."""
     try:
         from . import making
         MAKER_ASKED.append((meeting_id, cures))
         _, notes, _ = making.send_check(s, cures=cures)
     except Exception as error:  # the maker's check could not be run here: said, not taken as a pass
-        return [f"the maker's check could not be run ({type(error).__name__})"]
-    return [n["text"] for n in notes if n.get("says") == "no" and meeting_id in (n.get("about") or [])]
+        return [{"identity": ["maker", "not run", [meeting_id], 1], "text": f"the maker's check could not be run ({type(error).__name__})"}]
+    out, seen = [], {}
+    for n in notes:
+        if n.get("says") != "no" or meeting_id not in (n.get("about") or []):
+            continue
+        base = (str(n.get("check")), str(n.get("kind") or kind_word(n)), tuple(sorted(str(a) for a in n.get("about") or [])))
+        seen[base] = seen.get(base, 0) + 1
+        out.append({"identity": [base[0], base[1], list(base[2]), seen[base]], "text": n.get("text", "")})
+    return out
+
+
+def _said_as(first: list, whole: list) -> list:
+    """The words a designer reads for the maker's first-pass nos (`first`), each in the whole answer's words for the same no by identity (`whole`), never matched by text;
+    a no the whole answer does not give (it cured or folded it) keeps its first-pass words. Only the nos of the first pass are said: they decided the trial."""
+    by_id = {json.dumps(e["identity"]): e["text"] for e in whole}
+    return [by_id.get(json.dumps(e["identity"]), e["text"]) for e in first]
 
 
 JUDGE_RAISES = False  # set to see a fault itself, where the look would say it could not judge: for the tests and for mending
@@ -2547,7 +2587,7 @@ def _apply(s: Structure, command: str) -> Structure | None:
             if "cut" in opts:
                 meeting["cut_share"] = {"half": 0.5, "first": 1.0, "second": 0.0}.get(opts["cut"], None) if opts["cut"] in ("half", "first", "second") else float(opts["cut"])
             return replace(s, meetings=[x for x in s.meetings if not (isinstance(x, dict) and x.get("id") == mid)] + [meeting])
-        if move == "restring" and len(rest) >= 2:  # a cable's fixing moved along (--from/--to; a span's as <line>@<m>): the cable alone, its copies not followed
+        if move == "restring" and len(rest) >= 2:  # a cable's fixing moved along (--from/--to; a span's as <line>@<m>), its copies with it as the table's restring carries them
             opts = dict(a[2:].split("=", 1) for a in rest[1:] if a.startswith("--") and "=" in a)
             cable = next((c for c in s.cables if isinstance(c, dict) and c.get("id") == rest[0]), None)
             if cable is None or not opts or set(opts) - {"from", "to"}:
@@ -2566,10 +2606,21 @@ def _apply(s: Structure, command: str) -> Structure | None:
                 for key, field in (("from", "from_m"), ("to", "to_m")):
                     if key in opts:
                         new[field] = float(opts[key])
-            return replace(s, cables=[new if c is cable else c for c in s.cables])
+            return _with_copies_of(s, new)
     except (ValueError, KeyError, IndexError, TypeError, StructureError):
         return None
     return None
+
+
+def _with_copies_of(s: Structure, cable: dict) -> Structure:
+    """The structure with one cable changed, and each copy of it already there changed with it, by the table's own rule for a cable's copies (table._with_copies, as the
+    table's restring carries them); the cable alone where the table cannot carry them here."""
+    try:
+        from . import table as T  # imported here, since the table imports this module
+        made, _ = T._with_copies(s, cable)
+    except Exception:  # noqa: BLE001 - copies that cannot be carried: the cable alone, and what is tried after says what it finds
+        made = {cable["id"]: cable}
+    return replace(s, cables=[made.get(c.get("id"), c) if isinstance(c, dict) else c for c in s.cables])
 
 
 THREE_WORK = {"tried": 0}  # fixings moved clear of an offered lap's notch and the whole change tried: counted, so a test can count work
@@ -2621,7 +2672,49 @@ def _fixing_cleared(s: Structure, commands: list, laps: list, hit: list, folder)
     was_in = {(c, l_, m_) for c, l_, _, m_ in fixings_in_notches(s)}
     if any((c, l_, m_) not in was_in for c, l_, _, m_ in fixings_in_notches(whole)):
         return None
+    harm = _moved_fixing_harm(s, whole, sorted(by_cable), folder)
+    if harm:
+        return "; ".join(harm)
     return restrings, "; ".join(said)
+
+
+MOVED_FIXING_ASK = []  # (cable ids, which check) each time a moved fixing was put to the room or reach check: read by the tests, which count work
+
+
+def _moved_fixing_harm(s: Structure, whole: Structure, cables: list, folder) -> list:
+    """What moving these cables' fixings does that the room check (their spans clear, asked as a first pass) or the reach check (their fixings within reach) did not say
+    of the design as drawn: each new no about one of them, by identity (check, kind, about), in the check's own words. Empty where neither says anything new."""
+    out = []
+    ids = set(cables)
+
+    def nos(notes):
+        found = {}
+        for n in notes:
+            if n.get("says") == "no" and ids & set(n.get("about") or []):
+                key = (n.get("check"), n.get("kind") or kind_word(n), tuple(sorted(str(a) for a in n.get("about") or [])))
+                found.setdefault(key, n.get("text", ""))
+        return found
+
+    try:
+        from . import room
+        MOVED_FIXING_ASK.append((tuple(cables), "room"))
+        was, now = (nos(room.check(x, folder, tried=False, cures=False)[1]) for x in (s, whole))
+        out += [f"the room check would then say: {now[k].rstrip('.')}" for k in now if k not in was]
+    except Exception as error:  # noqa: BLE001 - a check that cannot be run here: said, not taken as a pass
+        out.append(f"the room check could not be asked of it ({type(error).__name__})")
+    try:
+        from . import reach
+        book = reach.book_of_care()
+        MOVED_FIXING_ASK.append((tuple(cables), "reach"))
+        reach._TRYING.append(True)  # its own lower-fixing offer is a cure: not looked for inside this trial
+        try:
+            was, now = (nos(reach.check(x, book, folder)[1]) for x in (s, whole))
+        finally:
+            reach._TRYING.pop()
+        out += [f"the reach check would then say: {now[k].rstrip('.')}" for k in now if k not in was]
+    except Exception as error:  # noqa: BLE001 - as above
+        out.append(f"the reach check could not be asked of it ({type(error).__name__})")
+    return out
 
 
 def _want_readings(s: Structure, wants: list, folder) -> dict:
@@ -2656,7 +2749,7 @@ def _want_readings(s: Structure, wants: list, folder) -> dict:
     if "clear-height" in whats and s.places:
         from . import places
 
-        notes += places.check(s)[1]
+        notes += places.check(s, cures=False)[1]  # the want reads only the clear-height figures: no nudge out of a place is solved inside this trial
     if "apart" in whats and s.blocks:
         from . import blocks
 
@@ -2706,7 +2799,17 @@ NOTCH_CLEAR_M = 0.03  # a fixing this near a lap's notch, or in it, is in the wa
 
 
 NOTCH_ASK = []  # (meeting id, line) each time the maker's notch was asked (pieces.lap_notch), not served from what this check keeps: read by the tests, which count work
-_NOTCH_KEPT: dict = {}  # {(the lap as stated, its two timbers, which timber): (from_m, to_m, by, why)}: the maker's notch asked once a lap and timber, however many fixings or trials ask
+_NOTCH_KEPT: dict = {}  # {(the lap as stated, which timber, the whole design's order key): (from_m, to_m, by, why)}: the maker's notch asked once a lap and timber and design
+
+
+def _order_key(s: Structure):
+    """What the maker's cut of a lap turns on: the whole design's order, read by the maker's own key for it (pieces._state_key: every timber, the meetings as stated, the feet,
+    the books), read afresh each time (a structure changed in place is never served an old key); None where it cannot be read, and then nothing is kept."""
+    try:
+        from . import pieces as P
+        return repr(P._state_key(s))
+    except Exception:  # noqa: BLE001 - a key that cannot be read: the notch asked afresh
+        return None
 
 
 def notch_of(s: Structure, st: dict, lid: str, trials=()) -> tuple | None:
@@ -2722,10 +2825,11 @@ def notch_of(s: Structure, st: dict, lid: str, trials=()) -> tuple | None:
         return None
     (la, at_a), (lb, at_b) = ends
     at, other = (at_a, lb) if lid == la else (at_b, la)
-    key = None
-    if st.get("id") not in set(trials or ()):
-        key = (json.dumps(st, sort_keys=True, default=repr), lid, _stable(structure.as_filed(lines[la])), _stable(structure.as_filed(lines[lb])))
-        if key in _NOTCH_KEPT:
+    key, stated = None, st.get("id") not in set(trials or ())
+    if stated:
+        order = _order_key(s)  # the cut as the order makes it turns on the whole design, not the lap's two timbers alone
+        key = None if order is None else (json.dumps(st, sort_keys=True, default=repr), lid, order)
+        if key is not None and key in _NOTCH_KEPT:
             return _NOTCH_KEPT[key]
         from . import pieces as P
 
@@ -2737,9 +2841,10 @@ def notch_of(s: Structure, st: dict, lid: str, trials=()) -> tuple | None:
         if cut is not None and isinstance(cut.get("at_m"), (int, float)) and isinstance(cut.get("length_m"), (int, float)):
             half = cut["length_m"] / 2.0 + (cut.get("across_m") or 0.0) / 2.0 * abs(math.tan(math.radians(min(abs(cut.get("skew_deg") or 0.0), 80.0))))
             found = (cut["at_m"] - half - NOTCH_CLEAR_M, cut["at_m"] + half + NOTCH_CLEAR_M, "maker", "the maker's notch")
-            if len(_NOTCH_KEPT) > MEMO_MOST:
-                _NOTCH_KEPT.clear()
-            _NOTCH_KEPT[key] = found
+            if key is not None:
+                if len(_NOTCH_KEPT) > MEMO_MOST:
+                    _NOTCH_KEPT.clear()
+                _NOTCH_KEPT[key] = found
             return found
     filed = {x: structure.as_filed(lines[x]) for x in (la, lb)}
     try:
@@ -2748,20 +2853,21 @@ def notch_of(s: Structure, st: dict, lid: str, trials=()) -> tuple | None:
         return None
     sin = max(math.sin(math.radians(_angle_deg(ta, tb))), 0.2)
     half = max(filed[other].width, filed[other].depth) / sin / 2.0 + NOTCH_CLEAR_M
-    why = "approximated, the lap not stated yet" if key is None else "approximated, the maker cutting no notch there as drawn"
+    why = "approximated, the lap not stated yet" if not stated else "approximated, the maker cutting no notch there as drawn"
     found = (at - half, at + half, "approximated", why)
     if key is not None:
         _NOTCH_KEPT[key] = found
     return found
 
 
-def notches(s: Structure, only_lines=None, trials=()) -> dict:
+def notches(s: Structure, only_lines=None, trials=(), only_meetings=None) -> dict:
     """Where each stated lap is cut along each of its two timbers: {line: [(from_m, to_m, meeting id)]}, NOTCH_CLEAR_M more each side (notch_of: the maker's notch, or
-    approximated for a lap in `trials`). Only along those lines, where given: the maker is asked only of a timber something wants to know about."""
+    approximated for a lap in `trials`). Only along those lines, and of those meetings, where given: the maker is asked only of a timber something wants to know about,
+    and always of the whole structure `s` (a lap's cut is a fact of the whole design's order, never of a part of it)."""
     out = {}
     for st in _stated(s):
         ends = _ends_of(st)
-        if st.get("what") != "lap" or ends is None:
+        if st.get("what") != "lap" or ends is None or (only_meetings is not None and st.get("id") not in only_meetings):
             continue
         for lid, _ in ends:
             if only_lines is not None and lid not in only_lines:
@@ -2781,9 +2887,7 @@ def fixings_in_notches(s: Structure, only_meetings=None, trials=()) -> list:
     """Each cable fixing that lies in a stated lap's notch (or within NOTCH_CLEAR_M of it): (cable, line, at_m, meeting id). Only of those meetings, where given; the laps in
     `trials` are trials of a join, their notch approximated (notch_of)."""
     fixed = {lid for c in s.cables if isinstance(c, dict) for lid, _ in _fixing_places(c)}
-    if only_meetings is not None:
-        s = replace(s, meetings=[m for m in _stated(s) if m.get("id") in only_meetings])
-    cut = notches(s, fixed, trials)
+    cut = notches(s, fixed, trials, only_meetings)  # asked of the whole structure: the notch is cut as the whole design's order makes it
     out = []
     for c in s.cables:
         if not isinstance(c, dict):
@@ -2856,9 +2960,11 @@ def _finish(s: Structure, folder, notes: list) -> None:
                 if hit:
                     mv["notch"] = [list(h) for h in hit]
                     cleared = _fixing_cleared(s, commands, laps, hit, folder)
-                    if cleared is None:
+                    if cleared is None or isinstance(cleared, str):
                         said = "; ".join(_notch_words(trial, cid, lid, at, mid, trials=set(laps)) for cid, lid, at, mid in hit)
-                        mv["words"] = f"Not offered to take as it stands: {said}. No move of that fixing along its timber clears the notch with the rest of this holding, tried. " + mv["words"]
+                        why = ("No move of that fixing along its timber clears the notch with the rest of this holding, tried." if cleared is None else
+                               f"The fixing moved clear of the notch was tried, but {cleared}.")
+                        mv["words"] = f"Not offered to take as it stands: {said}. {why} " + mv["words"]
                         for k2 in ("command", "commands", "and_then"):
                             mv.pop(k2, None)
                         continue
@@ -2871,7 +2977,7 @@ def _finish(s: Structure, folder, notes: list) -> None:
                     mv.pop("and_then", None)
                     mv["moved_fixings"] = [r.split()[5] for r in restrings]
                     mv["words"] = (f"{count} moves, made as one change and judged once at the end: " + ", then ".join(_verb(c) for c in commands)
-                                   + f". First move {said}, so the lap is not cut where a cable is fixed; tried whole, every move made. " + words)
+                                   + f". First move {said}, so the lap is not cut where a cable is fixed; tried whole, every move made, and the room and reach checks say nothing new against the moved fixing. " + words)
             if not wants:
                 continue
             if rest is None:

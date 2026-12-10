@@ -36,6 +36,7 @@ Pure Python (no bpy).
 """
 from __future__ import annotations
 
+import copy
 import json
 import math
 from dataclasses import replace
@@ -1331,7 +1332,9 @@ def _threaded(s: Structure, folder, cable: dict, hits: list, lines: dict, stems:
     holes = "; ".join(f"{what}, {along:.2f} m along it and {off:.0f} mm off its centre line" for what, _, _, _, along, off, _, _ in hits)
     if left:
         return {"words": f"Threading {cable['id']} through {_and(drilled)} where it is does not clear it, tried: it would still run into {_and(sorted({h[0] for h in left}))}."}
-    before, after = _maker_cable_nos(s, cable["id"], keep=True), _maker_cable_nos(trial, cable["id"])
+    whole = getattr(s, "_whole", s)  # the maker is asked of the whole design, never of the part this check narrowed itself to
+    made = replace(whole, cables=[new if isinstance(c, dict) and c.get("id") == cable["id"] else c for c in whole.cables])  # the trial, in the whole design
+    before, after = _maker_cable_nos(whole, cable["id"], keep=True), _maker_cable_nos(made, cable["id"])
     command = f"python -m bower.table restring {folder} {cable['id']} --through={','.join(names)}"
     head = f"Keep {cable['id']} where it is and thread it through {_and(drilled)}, a hole drilled in {'each' if len(drilled) > 1 else 'it'} where it passes ({holes}): nothing that shows moves, and the pieces then give the holes."
     if before is None or after is None:
@@ -1340,9 +1343,9 @@ def _threaded(s: Structure, folder, cable: dict, hits: list, lines: dict, stems:
     new_nos = sorted(text for k, text in after.items() if k not in before)  # new by identity: the same trouble said in other figures is not new
     if new_nos:
         return {"words": f"{head} But the maker's check does not allow it, tried: " + "; ".join(new_nos) + ". Move an end instead, or span it between other places."}
-    was_open, now_open = _maker_cable_unknowns(s, cable["id"], keep=True), _maker_cable_unknowns(trial, cable["id"])
+    was_open, now_open = _maker_cable_unknowns(whole, cable["id"], keep=True), _maker_cable_unknowns(made, cable["id"])
     new_open = [n for k, n in (now_open or {}).items() if k not in (was_open or {})]
-    records, hole_words = _holes_said(trial, cable["id"], drilled)
+    records, hole_words = _holes_said(made, cable["id"], drilled)
     by_line = dict(zip([r["line"] for r in records], hole_words))
     sized = [n for n in new_open if n.get("kind") == "thread_hole"]
     other = [n for n in new_open if n.get("kind") != "thread_hole"]
@@ -1371,7 +1374,9 @@ def _threaded(s: Structure, folder, cable: dict, hits: list, lines: dict, stems:
 def _spans_check(s: Structure, folder, worked: dict, tried: bool = True) -> tuple[list, list]:
     keep = getattr(s, "_span_cables", None)
     if keep is not None:  # asked about some lines only: the spans near them
+        whole = getattr(s, "_whole", s)
         s = replace(s, cables=[c for c in s.cables if not isinstance(c, dict) or c.get("id") in set(keep)])
+        s._whole = whole  # the maker is still asked of the whole design (`_threaded`)
         return _spans_check_all(s, folder, worked, tried)
     return _spans_check_all(s, folder, worked, tried)
 
@@ -1424,9 +1429,19 @@ def _spans_check_all(s: Structure, folder, worked: dict, tried: bool = True) -> 
             moves.append({"words": f"{'Or keep' if moves else 'Keep'} it where it is and state that it passes through {_and(drilled)} (the span's through), so that each is drilled where said: the pieces then give the hole."})
         if tried and not moves:
             moves.append({"words": f"No move of an end, along its own timber or to another, clears it, tried with this check: span it between other places."})
-        note = _short(N.note(SPANS, [cable["id"], *dict.fromkeys(h[0] for h in hits)], "no", text, figures, moves=moves), "a cable runs through a timber" if any(h[1] == "line" for h in hits) else "a cable runs through a stem")
-        note["at"] = [round(c, 4) + 0.0 for c in hits[0][7]]
-        notes.append(note)
+        del text, figures  # one note per thing the span runs through, each with its own figures: a move of the cable clears them all, so each carries the same moves
+        by_what = {}
+        for hit, words, record in zip(hits, said, [{"what": what, "kind": kind, "at_m": round(at, 3), "into_mm": round(into, 1), **({"along_m": round(along, 3), "off_centre_mm": round(off, 1), "through": through} if kind == "line" else {"along_m": round(along, 3)})}
+                                                    for what, kind, at, into, along, off, through, _ in hits]):
+            by_what.setdefault(hit[0], []).append((hit, words, record))
+        for what, own in by_what.items():  # a timber or stem it passes twice is one thing: one note, both places said
+            text = f"{cable['id']}, spanned between {ends}, runs through " + "; and ".join(w for _, w, _ in own) + "."
+            note = _short(N.note(SPANS, [cable["id"], what], "no", text, {"runs_through": [r for _, _, r in own]}, moves=copy.deepcopy(moves)),
+                          "a cable runs through a timber" if own[0][0][1] == "line" else "a cable runs through a stem")
+            if len(by_what) > 1:  # where a move cures more than this one, the note says which others it clears with it
+                note["more"] = [f"{cable['id']} also runs through {_and(sorted(set(by_what) - {what}))}: each of its moves clears {'them' if len(by_what) > 2 else 'it'} too, and is offered on each."]
+            note["at"] = [round(c, 4) + 0.0 for c in own[0][0][7]]
+            notes.append(note)
     return [{"id": SPANS, "asks": SPANS_ASK, "book": None, "spans": counts}], notes
 
 
@@ -2228,4 +2243,5 @@ def _with_cables_for_others(s: Structure, looked: Structure) -> Structure:
     something else (a stem, a tie, a container, a route)."""
     out = replace(looked, cables=s.cables)
     out._span_cables = [c.get("id") for c in looked.cables if isinstance(c, dict)]
+    out._whole = getattr(s, "_whole", s)  # the whole design, which the maker is asked of: what it cuts and drills is a fact of the whole, never of this part
     return out

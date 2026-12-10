@@ -203,7 +203,8 @@ STATE = {"schema": "bower.live/1", "name": "stub", "state": "s1", "version": "v1
          "wants": [{"id": "glue", "words": "at most 500 glue lines", "answer": "fine", "why": "held"}, {"id": "covP1", "words": "cover of P1.c1", "answer": "no", "why": HOSTILE}],
          "journal": [{"did": "restring", "words": "restring S8", "by": "agent"}], "answer": "covP1 no longer holds.\nglue holds.\n\nThe rest of the table's words.",
          "now": {"line": STUB_LINE, "offers": [{"n": 1, "words": "move the hole 44 mm in from the end", "about": ["P1.c1"], "unjudged": False}], "more_offers": 1, "costs": None, "untried": None, "numbered": True},
-         "order": {"head": "2 steps; on the feet as stated none needs a prop.", "fresh": True, "steps": [{"n": 1, "words": f"1. P1 on its foot: stands. {HOSTILE}", "pieces": ["P1"]}, {"n": 2, "words": "2. P2 on its foot: stands.", "pieces": ["P2"]}]}}
+         "order": {"head": "2 steps; on the feet as stated none needs a prop.", "fresh": True, "steps": [{"n": 1, "words": f"1. P1 on its foot: stands. {HOSTILE}", "pieces": ["P1"]}, {"n": 2, "words": "2. P2 on its foot: stands.", "pieces": ["P2"]}]},
+         "work": None}  # what the server is working out and what waits behind it (serve.Work.said), or null
 
 
 def _box(bid, kind, lo, hi, **more):

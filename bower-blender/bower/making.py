@@ -1257,11 +1257,9 @@ def check(s: Structure, book: Book, step: float = STEP_M, folder=None, cures: bo
     notes, paint, weighed = {}, {}, {}
 
     def tell(check_id: str, line: Member, says: str, text: str, figures: dict, rests_on, moves=()) -> None:
-        """Lines that get the same answer word for word share one note: they are one shape to the maker."""
-        if (check_id, text) in notes:
-            notes[check_id, text]["about"].append(line.id)
-        else:
-            notes[check_id, text] = N.note(check_id, line.id, says, text, figures, rests_on, moves) | {"waits_on": waits_on(check_id, says), "kind": KIND_CHECK.get((check_id, says), says)} | (
+        """One note a line, with its own figures, even where lines get the same words: a note is about one thing, so adding a line never changes another's note (the table folds same-kind notes when it prints)."""
+        if (check_id, line.id) not in notes:
+            notes[check_id, line.id] = N.note(check_id, line.id, says, text, figures, rests_on, moves) | {"waits_on": waits_on(check_id, says), "kind": KIND_CHECK.get((check_id, says), says)} | (
                 {"short": SHORT_CHECK.get((check_id, says)) or SHORT_UNKNOWN} if says in ("no", "costs", "unknown") else {}) | (
                 {CURES_KEY: CURES_NOT_YET} if not cures and check_id == LAMINATE and says != "fine" else {})  # a first pass: the easing that would be offered was not looked for
 
@@ -1656,7 +1654,7 @@ def send_check(s: Structure, book: Book | None = None, folder=None, details: dic
     path = None if path is None else path.with_name(SEND_KEPT_FILE)
     import hashlib
 
-    key = hashlib.sha256(json.dumps([_code_hash(), str(folder), [repr(as_filed(m)) for m in s.lines], s.meetings, s.cables, s.feet, P.ties_of(s), details], sort_keys=True, default=repr).encode()).hexdigest()
+    key = hashlib.sha256(json.dumps([_code_hash(), str(folder), [repr(as_filed(m)) for m in s.lines], s.meetings, s.cables, s.feet, P.ties_of(s), details, s.containers, s.routes], sort_keys=True, default=repr).encode()).hexdigest()
     paths = [path] if path is None or cures else [path, path.with_name(SEND_FIRST_FILE)]  # a first pass takes the whole answer where it is kept, else its own
     for p_ in paths:
         if p_ is not None and p_.exists():
@@ -1981,8 +1979,9 @@ def _moved_cable(cable: dict, moved: dict, length: float | None = None) -> dict:
 
 
 def _ends_together(s: Structure, notes: list, cables: dict, details, restrung) -> None:
-    """The cables whose only trouble is a fixing too near a timber's end, each moved in to its nearest clear place: one note for all of them with one offer that
-    moves them all, where all moved together were tried and every one then clears (two moved fixings can come near each other); else each keeps its own."""
+    """The cables whose only trouble is a fixing too near a timber's end, each moved in to its nearest clear place: where all moved together were tried and every one
+    then clears (two moved fixings can come near each other), one offer that moves them all, naming them, hangs on each cable's own note in place of its own restring
+    (figures.together names them); else each keeps its own. The notes stay one a cable, as the first pass gives them."""
     import copy
 
     from . import pieces as P
@@ -2003,7 +2002,6 @@ def _ends_together(s: Structure, notes: list, cables: dict, details, restrung) -
     if not all(commands):
         return
     most = max(abs(v - float(k.rsplit("@", 1)[1])) for n in group for k, v in n["figures"]["moved_m"].items())
-    text = f"{_runs(ids)}: each has a fixing too near its timber's end, nearer than the catalogue allows"
     import re
 
     runs = [r.group(1) for n in group for r in [re.search(r"(\S+ would run \d+\.\d+ m, (?:\d+\.\d+ m (?:shorter|longer)|the same length))", n["moves"][0]["words"])] if r]
@@ -2017,15 +2015,13 @@ def _ends_together(s: Structure, notes: list, cables: dict, details, restrung) -
             return f"{cid}, whose end moves {n['figures']['far_mm']:.0f} mm, a change to the design: its own offer can be taken after this one"
         return f"{cid}, which is in another's way too: its own offer can be taken after this one"
 
-    told = f"This cures {len(group)} of the {len(group) + len(rest)} cables with a fixing too near a timber's end" + (f"; not {'; nor '.join(why_not(n) for n in rest)}" if rest else "") + ". "
-    move = {"do": "restring", "words": told + f"Move each of those fixings in from its timber's end to the nearest place that clears everything, at most {most * 1000.0:.0f} mm, all in one: tried together, every one then clears"
+    told = f"This cures {_runs(ids)}, {len(group)} of the {len(group) + len(rest)} cables with a fixing too near a timber's end" + (f"; not {'; nor '.join(why_not(n) for n in rest)}" if rest else "") + ". "
+    move = {"do": "restring", "words": told + f"Move each of their fixings in from its timber's end to the nearest place that clears everything, at most {most * 1000.0:.0f} mm, all in one: tried together, every one then clears"
             + (f" ({'; '.join(runs)})." if runs else "."),
             "command": commands[0], "commands": commands}
-    first = notes.index(group[0])
-    for n in group:
-        notes.remove(n)
-    notes.insert(first, N.note(SEND, ids, "no", text, {"moved_m": {i: n["figures"]["moved_m"] for i, n in zip(ids, group)}, "faults": [f for n in group for f in n["figures"]["faults"]]}, (), [move])
-                 | {"waits_on": "designer", "kind": "cable_end", "short": P.SHORT["end"]})
+    for n in group:  # each cable keeps its own note (a note is about one thing); the one move that cures them all hangs on each, the same commands, so the table numbers it once
+        n["moves"] = [dict(move, commands=list(commands))]
+        n["figures"]["together"] = list(ids)
 
 
 def _echoed(s: Structure, meeting_id: str, about: list, kind: str) -> dict:
@@ -2194,7 +2190,7 @@ def _send(s: Structure, folder, details, cures: bool = True) -> tuple[list, list
                     moves.append(turn)
                 elif why:
                     x = dict(x, text=f"{x['text']}. {why.rstrip('.')}")
-        add(about, x["says"], x["text"], {k: x[k] for k in ("move_mm", "would") if k in x}, moves, waits_on=x.get("waits_on", "designer"), short=x.get("short"), kind=kind_of(x), **extra)
+        add(about, x["says"], x["text"], {k: x[k] for k in ("move_mm", "would", "drilled") if k in x}, moves, waits_on=x.get("waits_on", "designer"), short=x.get("short"), kind=kind_of(x), **extra)
     if cures:  # the cables moved together are a trial: a first pass leaves each its own note
         _ends_together(s, notes, cables, details, restrung)
     # what is not stated, of each meeting, cable and foot
@@ -2236,12 +2232,14 @@ def _send(s: Structure, folder, details, cures: bool = True) -> tuple[list, list
     ties = P.ties_of(s)
     anchors = sorted((cat.get("anchors") or {}).keys())
     bare = [str(t.get("id")) for t in ties if not P.tie_fixing(t)]
-    if bare and anchors:
-        add(bare, "unknown", f"{_runs(bare)}: no fixing is stated for {'it' if len(bare) == 1 else 'them'}", short="a tie's fixing not stated", kind="tie_fixing",
-            moves=[{"do": "tie", "words": f"Name each one's fixing: {table} tie {folder_word} <tie> ... --with=<{'|'.join(anchors)}>"}])
-    elif bare:
-        add(bare, "unknown", f"{_runs(bare)}: no fixing is stated, and the catalogue holds none for fixing a timber to a wall or building: what it is, the hole or plate it asks of the timber, and what it carries are the maker's to give",
-            short="a tie's fixing not stated", waits_on="maker", kind="tie_fixing")
+    for tid in bare:  # one note a tie: a note is about one thing, so one more tie adds one note and leaves the rest as they were
+        if anchors:
+            add([tid], "unknown", f"{tid}: no fixing is stated for it", short="a tie's fixing not stated", kind="tie_fixing",
+                moves=[{"do": "tie", "words": f"Name its fixing: {table} tie {folder_word} {tid} ... --with=<{'|'.join(anchors)}>"}])
+            continue
+        drilled = [f"Its hole {f['drilled_words'].rstrip('.')}" for fs in feats_of.values() for f in fs if f.get("kind") == "tie" and f.get("for") == tid and f.get("drilled_words")]  # said here, its one unknown
+        add([tid], "unknown", f"{tid}: no fixing is stated, and the catalogue holds none for fixing a timber to a wall or building: what it is, the hole or plate it asks of the timber, and what it carries are the maker's to give"
+            + "".join(f". {d}" for d in drilled), short="a tie's fixing not stated", waits_on="maker", kind="tie_fixing")
     for t in ties:
         named = P.tie_fixing(t)
         if named and named not in (cat.get("anchors") or {}) and named not in (cat.get("fixings") or {}):
@@ -2250,12 +2248,11 @@ def _send(s: Structure, folder, details, cures: bool = True) -> tuple[list, list
     heavy = [c for c in s.containers if isinstance(c, dict) and isinstance(c.get("on"), dict) and c["on"].get("line")]
     hangers = sorted((cat.get("hangers") or {}).values(), key=lambda h: h["holds_kg"])
     unhung = [c for c in heavy if isinstance(c.get("volume_l"), (int, float)) and not any(h["holds_kg"] >= float(c["volume_l"]) * P.SOIL_WET_KG_PER_L for h in hangers)]
-    if unhung:
-        ids = [str(c.get("id")) for c in unhung]
-        most = max(float(c["volume_l"]) * P.SOIL_WET_KG_PER_L for c in unhung)
-        add(ids, "unknown", f"{_runs(ids)}: the catalogue holds no hanger made to carry {'it' if len(ids) == 1 else 'them'} (up to {most:.0f} kg, the soil wet at {P.SOIL_WET_KG_PER_L:g} kg a litre, this tool's own guess)"
+    for c in unhung:  # one note a container, its own weight
+        kg = float(c["volume_l"]) * P.SOIL_WET_KG_PER_L
+        add([str(c.get("id"))], "unknown", f"{c.get('id')}: the catalogue holds no hanger made to carry it ({kg:.0f} kg, the soil wet at {P.SOIL_WET_KG_PER_L:g} kg a litre, this tool's own guess)"
             + ("" if not hangers else f"; its strongest carries {hangers[-1]['holds_kg']:g} kg") + ": what hangs it and the holes it asks of the timber are the maker's to give",
-            short="a container with no hanger in the book", kind="no_hanger", waits_on="maker")
+            short="a container with no hanger in the book", kind="no_hanger", waits_on="maker", figures={"kg": round(kg, 1)})
     for c in heavy:
         if c["on"].get("side") not in SIDES:
             add([c.get("id")], "unknown", f"{c.get('id')}: the face it hangs on is not stated", short="a container's face not stated", kind="container_face",
@@ -2264,9 +2261,8 @@ def _send(s: Structure, folder, details, cures: bool = True) -> tuple[list, list
         if not isinstance(r.get("diameter_mm"), (int, float)):
             add([r.get("id")], "unknown", f"{r.get('id')}: the pipe's diameter is not stated, so how wide a channel or bore it asks is not known", short="a route's diameter not stated", kind="route_diameter",
                 moves=[{"do": "route", "words": f"State it: {_route_command(table, folder_word, r, None, lengths={m.id: as_filed(m).path.length for m in s.lines})} --diameter=<mm>"}])
-    for block in dict.fromkeys(str(t.get("to")) for t in ties):
-        named = [str(t.get("id")) for t in ties if str(t.get("to")) == block]
-        add(named, "unknown", f"Whether {_runs(named)} may be fixed to {block}, and whether it can take them, is the site's to say.", waits_on="site", short="ties the site must allow", kind="site_ties")
+    for t in ties:  # one note a tie, naming what it is fixed to
+        add([str(t.get("id"))], "unknown", f"Whether {t.get('id')} may be fixed to {t.get('to')}, and whether it can take it, is the site's to say.", waits_on="site", short="ties the site must allow", kind="site_ties")
     if details is None:
         add([], "unknown", "There is no book of details (book/details.json), so no bolt, fixing or shoe can be sized", moves=[{"do": "book", "words": "Give the book of details."}], waits_on="maker", short="no book of details", kind="no_book")
     if not notes:

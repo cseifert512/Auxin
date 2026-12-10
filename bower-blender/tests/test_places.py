@@ -117,6 +117,35 @@ def test_a_place_not_clear_offers_the_tried_nudge_of_the_timber_in_it_and_never_
     assert places.check(moved)[1][0]["says"] == "fine"  # taken, the place is clear
 
 
+def test_a_first_pass_solves_no_nudge_marks_what_is_to_come_and_the_cures_give_the_whole_answer():
+    import json
+
+    from bower import meetings as M
+    s = beam_at(2.0)  # the beam 250 mm into the place's headroom: a nudge out would be looked for
+    s.lines = [Member("B", "primary", SIDE, SIDE, BezierPath((Anchor((-1.0, 0.0, 2.0), (-1.5, 0.0, 2.0), (-0.5, 0.0, 2.0), (0.0, 0.0, 1.0)),
+                                                          Anchor((0.0, 0.0, 2.0), (-0.3, 0.0, 2.0), (0.3, 0.0, 2.0), (0.0, 0.0, 1.0)),
+                                                          Anchor((1.0, 0.0, 2.0), (0.5, 0.0, 2.0), (1.5, 0.0, 2.0), (0.0, 0.0, 1.0)))), family="rib")]
+    s.places[0]["size"] = [0.6, 0.6]  # its middle anchor in the headroom: one nudge takes it out
+    was_book = M._making_book
+    M._making_book = lambda: None
+    try:
+        asked = len(places.NUDGE_ASK)
+        first = places.check(s, "here", cures=False)
+        assert len(places.NUDGE_ASK) == asked  # no nudge solved or tried
+        whole = places.check(s, "here")
+        assert len(places.NUDGE_ASK) > asked  # the cures pass does look for it
+        again = places.check(s, "here", cures=True)
+    finally:
+        M._making_book = was_book
+    (f,), (w,) = first[1], whole[1]
+    assert f["says"] == w["says"] == "no" and f["text"] == w["text"] and f["figures"] == w["figures"] and f["about"] == w["about"]
+    assert f[M.CURES_KEY] == M.CURES_NOT_YET == "not looked for yet" and M.CURES_KEY not in w
+    assert not [mv for mv in f["moves"] if mv.get("do") == "nudge"] and [mv for mv in w["moves"] if mv.get("do") == "nudge"]
+    assert json.dumps(whole, sort_keys=True, default=repr) == json.dumps(again, sort_keys=True, default=repr)  # cures on: the whole answer, as it was
+    fine = places.check(beam_at(3.0), cures=False)[1]
+    assert fine and all(M.CURES_KEY not in n for n in fine)  # a fine note has no cure to come
+
+
 def test_a_frozen_bench_is_offered_the_place_command_filled_in_from_its_rings():
     s = beam_at(3.0)
     s.places = [{"id": "A.bench", "word": "bench", "level_m": 0.45, "clear_above_m": None,

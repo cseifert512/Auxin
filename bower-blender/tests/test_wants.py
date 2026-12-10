@@ -225,6 +225,60 @@ def test_a_want_of_cover_carries_only_offers_about_its_own_cable_and_what_is_on_
     assert got["text"].endswith("It rests on guesses, and plants.cover names no figure: ask the plants' voice note for which."), got["text"]
 
 
+GROWN = {"check": "grown.cover", "about": ["B", "P.1"], "says": "fine", "measure": True, "waits_on": "growth", "text": "B (a line 4.00 m long), climbed by P.1: grown, ...",
+          "rests_on": [{"id": "lonicera-periclymenum.model.extension.leaderMPerSeason", "status": "guess", "value": 0.8}, {"id": "the simulator", "status": "provisional"}],
+          "figures": {"support": "B", "kind": "line", "length_m": 4.0, "plants": ["P.1"], "falls": [], "not_given": [],
+                      "by_phase": {"y2": {"year": 2, "low_m": 2.1, "as_modelled_m": 2.6, "high_m": 3.0, "plants": {"P.1": {"low_m": 2.1, "as_modelled_m": 2.6, "high_m": 3.0}}, "estimate": {"slow_m": 2.0, "fast_m": 4.0}},
+                                   "y10": {"year": 10, "low_m": None, "as_modelled_m": 3.8, "high_m": None, "plants": {"P.1": {"low_m": None, "as_modelled_m": 3.8, "high_m": None}}}}}}
+GROWN_OLD = {"check": "grown.cover", "about": ["B"], "says": "unknown", "short": "the grown run predates the cover measure", "text": "The grown run for this folder was made before ... Grow it again.",
+             "figures": {}, "rests_on": [], "moves": [{"do": "grow", "command": "python -m bower.table grow f", "words": "Grow it."}]}
+
+
+def test_cover_judged_by_a_grown_run_of_this_state_held_no_either_side_bound_and_a_run_from_before_the_measure():
+    s = frame(want("held", "cover", "B", "y2", least=2.0), want("short", "cover", "B", "y2", least=3.5), want("between", "cover", "B", "y2", least=2.95),
+              want("bound", "cover", "B", "y10", least=3.5), dict(want("half", "cover", "B", "y2", least=0.5), **{"as": "share"}))
+    lead = {"check": "plants.lead", "about": ["P.1", "B"], "says": "unknown", "text": "Words.", "moves": [{"words": "Lead P.1 up B sooner.", "command": "python -m bower.table plant P.1 x"}]}
+    got = one(s, [COVER, GROWN, lead])
+    assert len(got) == 5, sorted(got)
+    for k, n in got.items():  # judged by the grown figure of this state, never waiting on a growth run, carrying what it rests on
+        assert "growth run settles it" not in n["text"] and n.get("waits_on") != "growth" and "grown run of this state" in n["text"], (k, n["text"])
+        assert any(r.get("id") == "lonicera-periclymenum.model.extension.leaderMPerSeason" for r in n["rests_on"]), (k, n["rests_on"])
+    assert got["held"]["says"] == "fine" and "held by the grown run of this state: grown, 2.10 m to 3.00 m by year 2, the least to the most of the grown runs (2.60 m as modelled); the want is at least 2.00 m" in got["held"]["text"], got["held"]["text"]
+    assert got["short"]["says"] == "no" and got["short"]["waits_on"] == "designer" and "not held by the grown run of this state" in got["short"]["text"], got["short"]["text"]
+    assert got["short"]["moves"] and got["short"]["moves"][0]["words"] == "Lead P.1 up B sooner.", got["short"]["moves"]  # the offers the estimate's no carries, where they still apply
+    between = got["between"]
+    assert between["says"] == "unknown" and "not known: grown, 2.10 m to 3.00 m by year 2, the least to the most of the grown runs (2.60 m as modelled); the want is at least 2.95 m" in between["text"], between["text"]
+    assert "What would narrow it: the plant library's range for a year's growth (lonicera-periclymenum), not another run" in between["text"] and between["waits_on"] == "library"
+    assert between["missing"] == ["lonicera-periclymenum.model.extension.leaderMPerSeason"] and between["short"] == "cover wanted, grown band either side of it"
+    bound = got["bound"]
+    assert bound["says"] == "unknown" and "grown, 3.80 m by year 10 as modelled, from one run with no slow and fast ends (the stems are bound" in bound["text"], bound["text"]
+    assert bound["short"] == "cover wanted, one grown figure only" and bound["waits_on"] == "library"
+    assert got["half"]["says"] == "fine" and "52% to 75% of its length by year 2" in got["half"]["text"], got["half"]["text"]  # a share: the grown metres over the support's length
+    from bower import table as T
+    groups = T.stops({"of": "s", "notes": list(got.values()), "offers": []})
+    assert any(x["about"][0] == "between" for x in groups.get("library") or []) and not any(x["about"][0] in got for x in groups.get("growth") or []), {k: [x["about"] for x in v] for k, v in groups.items() if isinstance(v, list)}
+    before = one(s, [COVER, lead])
+    after = one(s, [COVER, GROWN_OLD, lead])  # a run of this state made before cover was measured: the wants read exactly as before
+    assert before and all(after[k]["text"] == before[k]["text"] and after[k]["says"] == before[k]["says"] and after[k].get("waits_on") == before[k].get("waits_on") for k in before), [(k, after[k]["text"]) for k in before]
+    assert before["held"]["says"] == "unknown" and "grown run" not in before["held"]["text"] and "the furthest the plants' figures allow" in before["held"]["text"]  # the estimate alone, as it was
+
+
+def test_cover_by_grown_runs_judges_the_least_and_the_most_of_the_runs_whichever_run_covers_more():
+    def grown(**y2):
+        return {**GROWN, "figures": {**GROWN["figures"], "by_phase": {"y2": {"year": 2, **y2}}}}
+    s = frame(want("held", "cover", "B", "y2", least=2.0), want("between", "cover", "B", "y2", least=2.95), want("short", "cover", "B", "y2", least=3.5))
+    swapped = grown(low_m=3.0, as_modelled_m=2.6, high_m=2.1)  # the slow run covered MORE than the fast one: low and high name runs, not ends; no least_m or most_m (an older note)
+    got = one(s, [COVER, swapped])
+    assert got["between"]["says"] == "unknown" and "grown, 2.10 m to 3.00 m by year 2, the least to the most of the grown runs (2.60 m as modelled)" in got["between"]["text"], got["between"]["text"]
+    assert got["held"]["says"] == "fine" and got["short"]["says"] == "no", (got["held"]["text"], got["short"]["text"])
+    assert "slow" not in got["between"]["text"] and "fast" not in got["between"]["text"], got["between"]["text"]
+    given = grown(low_m=2.4, as_modelled_m=2.6, high_m=2.2, least_m=2.0, most_m=3.0)  # least_m and most_m, where the note gives them, are read as given
+    got = one(s, [COVER, given])
+    assert got["held"]["says"] == "fine" and got["between"]["says"] == "unknown" and "2.00 m to 3.00 m by year 2" in got["between"]["text"], got["between"]["text"]
+    every = one(frame(want("p4", "cover", "B", "y2", least=2.55)), [COVER, grown(low_m=2.59, as_modelled_m=2.59, high_m=2.59, least_m=2.59, most_m=2.59)])["p4"]
+    assert every["says"] == "fine" and "2.59 m by year 2 in every grown run" in every["text"], every["text"]
+
+
 def feet_note(**cases):
     return {"check": "standing.feet", "about": ["F.1"], "says": "fine", "measure": True, "text": "Words.", "figures": cases}
 

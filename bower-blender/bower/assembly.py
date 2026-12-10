@@ -590,16 +590,15 @@ def bench_order(s: Structure, group: list, shop: list, down) -> dict:
                     opposed.append((piece, [x[0] for x in pair], [x[2]["second"] if piece == x[2]["first"] else x[2]["first"] for x in pair]))
     kept = {}
     lap_key = {mid: P._laps_key(s, [(mid, m)]) for mid, m, _ in shop}  # what each lap's notches turn on: its statement and its two timbers' geometry
-    down_key = tuple(round(float(x), 12) for x in down)
 
     def step(piece, laid, records=False):
         made = [(mid, m, w) for mid, m, w in lap_of.get(piece, []) if (w["second"] if piece == w["first"] else w["first"]) in laid]
         key = (piece, frozenset(mid for mid, _, _ in made), records)
         if key in kept:
             return kept[key]
-        whole = None if any(lap_key[mid] is None for mid, _, _ in made) else (piece, frozenset((mid, lap_key[mid]) for mid, _, _ in made), records, down_key, P.PLAY_POOR_MM)
-        if whole is not None and whole in _STEP_KEPT:  # worked out before for the same laps, timbers and lie (another state, a trial that leaves them alone): taken up
-            kept[key] = _STEP_KEPT[whole]
+        whole = None if any(lap_key[mid] is None for mid, _, _ in made) else (piece, frozenset((mid, lap_key[mid]) for mid, _, _ in made), records, P.PLAY_POOR_MM)
+        if whole is not None and whole in _STEP_KEPT:  # worked out before for the same laps and timbers (another state, the other way up, a trial that leaves them alone): taken up
+            kept[key] = _laid_way(_STEP_KEPT[whole])
             return kept[key]
         WORK["steps"] += 1
         kept[key] = _step_out(piece, made, records)
@@ -608,6 +607,13 @@ def bench_order(s: Structure, group: list, shop: list, down) -> dict:
                 _STEP_KEPT.pop(next(iter(_STEP_KEPT)))
             _STEP_KEPT[whole] = kept[key]
         return kept[key]
+
+    def _laid_way(st):
+        """A kept step as this piece lies: its motion, plays and fits turn on its laps alone; only whether it comes up from below turns on the way the piece lies."""
+        if st.get("_motion") is None:
+            return st
+        below = float(np.dot(st["_motion"], down)) < 0.0
+        return st if st["from_below"] == below else dict(st, from_below=below)
 
     def _step_out(piece, made, records):
         if not made:
@@ -717,7 +723,7 @@ def _bench_words(group: list, bench: dict, laid: str | None) -> tuple[str, str]:
 
 
 _BENCH_KEPT: dict = {}
-_STEP_KEPT: dict = {}  # one step of a bench order (a timber laid onto those already there), by what it turns on: the laps it makes (statement and timbers' geometry), the lie, the fit figure
+_STEP_KEPT: dict = {}  # one step of a bench order (a timber laid onto those already there), by what it turns on: the laps it makes (statement and timbers' geometry) and the fit figure; never the lie (from_below is read again for the way the piece lies)
 WORK["steps"] = 0  # bench steps worked out afresh, not taken up: counted, as the rest
 WORK["benches"] = 0  # a shop piece's bench orders searched afresh (both ways up), not served from what is kept: counted, as the rest
 

@@ -359,6 +359,64 @@ def _cover_verdict(s, want: dict, reading: dict, says: str):
     return None
 
 
+GROWN_COVER = "grown.cover"  # the plants' voice's cover from a grown run of this very state (drawings-in-code/table/plants.mjs)
+NARROWS = "the plant library's range for a year's growth"  # what would narrow a grown band that straddles a want: its slow and fast ends are the library's
+
+
+def _grown_cover(s, want: dict, notes: list, estimate) -> dict | None:
+    """A cover want judged by the grown run of this state (the plants' grown.cover note for its support, that year's band): held where the low end meets it, a no where the
+    high end misses it, else unknown saying the band; with no ends (the stems bound: one run only) unknown on the as-modelled figure alone. None where no such note gives that
+    year (no run, a stale run, or a run made before cover was measured): the library's estimate stands."""
+    thing, by = want["of"], want.get("by")
+    note = next((n for n in notes if isinstance(n, dict) and n.get("check") == GROWN_COVER and (n.get("about") or [None])[0] == thing
+                 and isinstance((n.get("figures") or {}).get("by_phase"), dict) and isinstance(n["figures"]["by_phase"].get(by), dict)), None)
+    if note is None:
+        return None
+    f, b = note["figures"], note["figures"]["by_phase"][by]
+    length = f.get("length_m") if _num(f.get("length_m")) else (estimate.get("length") if isinstance(estimate, dict) else None)
+    share = want.get("as") == "share"
+    if share and (not _num(length) or length <= 0):
+        return None
+    unit = "share" if share else "m"
+    scaled = lambda v: (min(v / length, 1.0) if share else float(v)) if _num(v) else None  # noqa: E731 - metres of the support, or a share of its length
+    runs = [b.get(k) for k in ("low_m", "as_modelled_m", "high_m") if _num(b.get(k))]  # low and high name the slow and fast RUNS, not the ends: the slow run may cover more
+    least_m = b.get("least_m") if _num(b.get("least_m")) else (min(runs) if len(runs) > 1 else None)
+    most_m = b.get("most_m") if _num(b.get("most_m")) else (max(runs) if len(runs) > 1 else None)
+    lo, mid, hi = scaled(least_m), scaled(b.get("as_modelled_m")), scaled(most_m)
+    if mid is None and (lo is None or hi is None):
+        return None
+    year = _year(s, by)
+    rests = [r for r in note.get("rests_on") or [] if isinstance(r, dict)]
+    taxa = list(dict.fromkeys(str(r["id"]).split(".model.")[0] for r in rests if r.get("id") and ".model." in str(r["id"])))
+    plants = [p for p in (note.get("about") or [])[1:]]
+    long = f" ({_fmt(length, 'm')} long)" if _num(length) else ""
+    of_len = " of its length" if share else ""
+    caveat = ("the grown figure is of this state, from one grown run, and rests on the growth figures' guesses" + (f" ({', '.join(taxa)})" if taxa else "")
+              + "; covered means a stretch a stem is held on in the simulator's own record, a stretch two stems share counted once")
+    target = _wanted(want, unit) + of_len
+    if lo is None or hi is None:  # the stems bound: one run only, no slow and fast ends
+        says = "unknown"
+        verdict = f"not known: grown, {_fmt(mid, unit)}{of_len}{year} as modelled, from one run with no slow and fast ends (the stems are bound, so the growth models' ends were not grown); the want is {target}"
+        lo_v, hi_v, band = mid, mid, None
+        words = f"{year.strip()} the grown run of this state covers {_fmt(mid, unit)} of {thing}{long} as modelled"
+    else:
+        says = _judge(lo, hi, want)
+        band = (lo, hi)
+        got = (f"{_fmt(lo, unit)} to {_fmt(hi, unit)}{of_len}{year}, the least to the most of the grown runs" + (f" ({_fmt(mid, unit)} as modelled)" if mid is not None else "")
+               if hi - lo > 0.0005 else f"{_fmt(lo, unit)}{of_len}{year} in every grown run")
+        verdict = {"fine": f"held by the grown run of this state: grown, {got}; the want is {target}",
+                   "no": f"not held by the grown run of this state: grown, {got}; the want is {target}"}.get(says) or f"not known: grown, {got}; the want is {target}"
+        lo_v, hi_v = lo, hi
+        words = (f"{year.strip()} the grown run of this state covers {_fmt(lo, unit)} to {_fmt(hi, unit)} of {thing}{long}" if hi - lo > 0.0005
+                 else f"{year.strip()} the grown run of this state covers {_fmt(lo, unit)} of {thing}{long}")
+    if says == "unknown":
+        verdict += f". What would narrow it: {NARROWS}" + (f" ({', '.join(taxa)})" if taxa else "") + ", not another run"
+    on = list(estimate.get("on") or []) if isinstance(estimate, dict) else []
+    on = list(dict.fromkeys(on + [thing] + plants))
+    return {"lo": lo_v, "hi": hi_v, **({"band": band} if band else {}), "judged": (says, verdict), "words": words, "caveat": caveat, "at": estimate.get("at") if isinstance(estimate, dict) else None,
+            "length": length, "on": on, "rests": [r for r in rests if r.get("status") == "guess"], "grown": True, "rests_on": rests, "unit": unit}
+
+
 def _as_share(want: dict, reading):
     """A reading of cover in metres as shares of the cable's or line's own length, with both said; words where its length is not known."""
     if isinstance(reading, str):
@@ -474,13 +532,24 @@ def _living(s, want, mine, hums: bool):
             "caveat": "the kindest case that stands, under its own weight and the sideways share alone: no wind, snow or people, so a floor under the real figure" + trees + hope}
 
 
+def _piece_words(lines: list) -> str:
+    """A piece by its timbers: "T2" alone, else "the piece of 16 timbers (T2, T3, ...)", every timber named."""
+    lines = [str(x) for x in lines or []]
+    return lines[0] if len(lines) == 1 else f"the piece of {len(lines)} timbers ({', '.join(lines)})"
+
+
 def _travel(s, want, mine):
-    whole, least_end, pieces = 0.0, 0.0, True
+    whole, least_end, pieces, biggest, unmade = 0.0, 0.0, True, None, []
     for n in mine:
         f = n.get("figures") or {}
         if isinstance(f.get("pieces"), list) and f["pieces"]:
-            longest = max(max(p.get("box_m") or [0.0]) for p in f["pieces"] if isinstance(p, dict))
+            got = [p for p in f["pieces"] if isinstance(p, dict)]
+            top = max(got, key=lambda p: max(p.get("box_m") or [0.0]))
+            longest = max(top.get("box_m") or [0.0])
+            if biggest is None or longest > max(biggest.get("box_m") or [0.0]):
+                biggest = top
             whole, least_end = max(whole, longest), max(least_end, longest)
+            unmade += [str(x) for x in f.get("unmade") or [] if str(x) not in unmade]
         else:
             pieces = False
             w = max((f.get("whole") or {}).get("box_m") or [0.0])
@@ -489,7 +558,12 @@ def _travel(s, want, mine):
                 return f"make.travel gives no size of what travels: {_first(n.get('text'))}"
             whole, least_end = max(whole, w), max(least_end, t)
     if pieces:
-        return {"lo": whole, "hi": whole, "words": f"its largest piece as it travels is {_fmt(whole, 'm')} along its longest side", "caveat": "held as its stated meetings hold it", "at": None}
+        lines = list((biggest or {}).get("lines") or [])
+        named = f", {_piece_words(lines)}," if lines else ""
+        caveat = "make.travel's reading as stated, with every stated meeting kept shut, not opened for the road"
+        if unmade:
+            caveat += f"; {', '.join(unmade)} {'does' if len(unmade) == 1 else 'do'} not say where {'it is' if len(unmade) == 1 else 'they are'} made, and {'is' if len(unmade) == 1 else 'are'} taken as made in the shop"
+        return {"lo": whole, "hi": whole, "words": f"as stated, its largest piece{named} is {_fmt(whole, 'm')} along its longest side", "caveat": caveat, "at": None, "lines": lines}
     return {"lo": least_end, "hi": whole, "band": (least_end, whole), "at": None,
             "words": f"its largest piece as it travels is between {_fmt(least_end, 'm')} (its largest timber) and {_fmt(whole, 'm')} (the whole) along its longest side",
             "caveat": "nothing says how all its timbers are held to each other"}
@@ -539,7 +613,7 @@ def _feet(s, want, mine):
     if note is None:
         return f"standing.feet said nothing of {thing}"
     years = structure.phase_years(s)
-    cases = {k: v for k, v in (note.get("figures") or {}).items() if isinstance(v, dict) and _num(v.get("down_kn"))}
+    cases = {k: v for k, v in (note.get("figures") or {}).items() if isinstance(v, dict) and _num(v.get("down_kn")) and k not in FEET_SUMMARY}  # each case; the foot's summary of the worst is not a case of its own
     if by is not None:
         starts = {k: k.split(".", 1)[0] for k in cases}
         held = [years[p] for p in starts.values() if p in years and years[p] <= years[by]]
@@ -580,6 +654,7 @@ def _feet(s, want, mine):
     return {"lo": lo, "hi": hi, "band": (lo, hi), "words": f"{when}{words}", "caveat": "a steady wind (standing.wind), no snow or people; in leaf it is between the two", "at": note.get("at")}
 
 
+FEET_SUMMARY = ("hold_down",)  # standing.feet's own summary of a foot's worst case ({"down_kn", "by"}), beside the cases: read as a case, it was said as "own weight (hold_down)"
 WIND_CASES = {"bare": "bare", "sheet": "as a sheet"}  # the wind's cases standing.feet carries for each foot, by the words ending their keys (standing's WIND_BOUND_WORDS)
 
 
@@ -610,6 +685,7 @@ def _month_names(months: list) -> str:
 
 # --- offered moves that would bring a figure back ------------------------------------------
 
+TRIED = ()  # the figures measured again here with an offer made on a copy (filled in below, once trials are whole)
 OFFERED = 3  # how many offered moves a want carries as its own, best first
 FEEDS = {"glue-lines": ("making.",), "moves": ("standing.",), "hums": ("standing.",), "largest-piece": ("make.", "making."), "hold-down": ("standing.",),
          "cover": ("plants.", "living."), "sun": ("sun.",), "shade": ("sun.",), "clear-height": ("place.",), "apart": ("site.",), "flowerless-months": ("gives.",)}  # the checks whose offers feed each figure, by the start of their ids
@@ -630,7 +706,8 @@ def _short(move: dict, about: list) -> str:
     words = str(move.get("words") or move.get("do") or "a move").strip()
     cut = min([k for k in (words.find(" ("), words.find(":"), words.find(",")) if k > 0] or [len(words)])
     short = words[:cut].strip().rstrip(".")
-    short = short[:1].lower() + short[1:]
+    if short[1:2].islower():  # a word, lowered; an id ("B4c at 120x100 mm") kept as it is written
+        short = short[:1].lower() + short[1:]
     thing = move.get("line") or move.get("thing") or move.get("plant") or (about[0] if about else None)
     return short if not thing or str(thing) in short else f"{thing}: {short}"
 
@@ -641,11 +718,14 @@ def _change(v: float, unit: str) -> str:
     return f"{_fmt(abs(v), unit)} {word}"
 
 
-def offered(want: dict, reading, notes: list) -> tuple[str, list]:
+def offered(want: dict, reading, notes: list, s: Structure | None = None, folder=None) -> tuple[str, list]:
     """The offered moves that would move a want's figure the right way, as words and as moves to carry (each a copy of the offer, its command unchanged).
-    Ranked by how far, where offers carry `would`; else the feeding checks' offers, unranked; else words saying nothing offered moves it."""
+    Where the figure can be measured again here (TRIED) and the folder is given, each offer is tried against it (`_tried`): only those that move it are said.
+    Else ranked by how far, where offers carry `would`; else the feeding checks' offers, unranked; else words saying nothing offered moves it."""
     if isinstance(reading, str) or not isinstance(want, dict):
         return "", []
+    if want.get("what") in TRIED and s is not None and folder is not None and _way(want, reading):
+        return _tried(want, reading, notes, s, folder)
     what, kind = want["what"], WHAT[want["what"]]
     unit, way = kind["unit"], _way(want, reading)
     scale = 1.0
@@ -894,7 +974,10 @@ def check(s: Structure, notes: list, folder=None) -> tuple[list, list, dict]:
         mine = [n for n in notes if isinstance(n, dict) and n.get("check") == kind["check"]]
         reading = READ[want["what"]](s, want, mine) if mine else _waiting(kind, notes)
         unit = kind["unit"]
-        if want.get("as") == "share":  # cover as a share of its own length
+        grown = _grown_cover(s, want, notes, reading) if want["what"] == "cover" else None  # a grown run of this very state settles what the library's pace cannot
+        if grown is not None:
+            reading, unit = grown, grown["unit"]
+        elif want.get("as") == "share":  # cover as a share of its own length
             reading, unit = _as_share(want, reading), "share"
         if want["what"] == "shade":
             reading = _with_leaves(s, want, reading, notes)
@@ -933,13 +1016,22 @@ def check(s: Structure, notes: list, folder=None) -> tuple[list, list, dict]:
                 figures["length_m"] = round(reading["length"], 4)
             at = reading.get("at")
             if says in ("no", "unknown"):
-                said, carried = offered(want, reading, notes)
+                said, carried = offered(want, reading, notes, s, folder)
                 text += f" {said}" if said else ""
         note = N.note(CHECK, about, says, text, figures, phase=want.get("by"), moves=carried)
+        grown_here = isinstance(reading, dict) and reading.get("grown")
         who = waits_on(want, says, mine, reading if isinstance(reading, str) else None)
+        if grown_here:  # judged by a grown run: never waits on a growth run; a no is the designer's; a band either side waits on the library's range for a year's growth
+            note["rests_on"] = reading["rests_on"]
+            who = {"no": "designer", "unknown": "library"}.get(says)
         if who:
             note["waits_on"] = who
-        if short_of(want, says, who):
+        if grown_here and says == "unknown":
+            guessed = [str(r["id"]) for r in reading.get("rests") or [] if r.get("id")]
+            if guessed:  # what would narrow it, listed with the plant library's other figures to find
+                note["missing"] = guessed
+            note["short"] = "cover wanted, grown band either side of it" if reading.get("band") else "cover wanted, one grown figure only"
+        elif short_of(want, says, who):
             note["short"] = short_of(want, says, who)
         if at is not None:
             note["at"] = at

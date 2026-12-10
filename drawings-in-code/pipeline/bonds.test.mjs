@@ -286,3 +286,94 @@ test('phase year n is read on the planting day n years on, after n growing seaso
   assert.equal(cal.phaseOf('2031-02-01'), 1); // a bind on the winter visit after one season
   assert.equal(cal.phaseOf('2031-10-01'), 2);
 });
+
+// ---- the grown cover of each support (pipeline/cover.mjs) -----------------------------------------------------------
+
+/** A climber of the plant library that holds a cable by itself: the one the designers' screens plant most. */
+const CLIMBER = 'clematis-armandi';
+/** A straight run of points from a to b, n pieces: the shape of a cable in a test, not a figure about plants. */
+const straight = (a, b, n = 20) => Array.from({ length: n + 1 }, (_, i) => a.map((c, k) => Number((c + ((b[k] - c) * i) / n).toFixed(4))));
+/** A structure folder of cables and beds, with a post for the graph to stand on, three phases, and the plants given. */
+function cableFolder({ cables, beds, plants }) {
+  const dir = mkdtempSync(join(tmpdir(), 'bonds-cover-'));
+  scratch.push(dir);
+  const axes = { up: '+Z', north: '+Y' };
+  writeFileSync(join(dir, 'centrelines.json'), JSON.stringify({ units: 'm', axes, members: [{ id: 'POST', width_m: 0.1, depth_m: 0.1, points_m: [[-0.5, 0.5, 0], [-0.5, 0.5, 3]] }] }));
+  writeFileSync(join(dir, 'structure.json'), JSON.stringify({ schema: 'bower.structure/1', name: 'cover-test', units: 'm', axes, phases: [{ id: 'y1', year: 1 }, { id: 'y2', year: 2 }, { id: 'y3', year: 3 }], cables, beds, plants }));
+  return dir;
+}
+const RUNS = ['low', 'as_modelled', 'high'];
+
+test('the grown cover: two climbers on one cable from its two ends, each figure a band within the cable\'s length that never falls unless the simulator took stem away, and the old keys as they were', needs, async () => {
+  const dir = cableFolder({
+    cables: [{ id: 'C', diameter_mm: 6, points_m: straight([0, 0, 0.3], [3, 0, 0.6]) }],
+    beds: [{ id: 'b1', at_m: [0, 0, 0] }, { id: 'b2', at_m: [3, 0, 0] }],
+    plants: [{ id: 'p1', taxon: CLIMBER, bed: 'b1', climbs: ['C'] }, { id: 'p2', taxon: CLIMBER, bed: 'b2', climbs: ['C'] }],
+  });
+  const { report, text } = await bondsReport(dir, { sim: S });
+  assert.equal(report.grownWith, 'plain');
+  const c = report.cover?.supports?.C;
+  assert.ok(c, 'the report has the cover of C');
+  assert.deepEqual(c.plants, ['p1', 'p2']);
+  assert.match(report.cover.what, /measured along its own centre line from its first point/);
+  assert.ok(c.by_phase.length > 0);
+  assert.deepEqual(c.by_phase.map((p) => p.phase), ['y1', 'y2', 'y3']);
+  const bands = c.by_phase.flatMap((p) => [p.together_m, ...Object.values(p.plants)]);
+  assert.ok(bands.length > 0);
+  for (const b of bands) {
+    for (const r of RUNS) assert.ok(typeof b[r] === 'number' && b[r] >= 0 && b[r] <= c.length_m + 1e-9, `${r}: ${b[r]} of ${c.length_m} m`);
+    // low and high name the runs; the band is least to most of the three (on the real screen the slow run covered
+    // more of some supports than the fast one, its stems finding another way on), and as modelled is within it
+    assert.equal(b.least, Math.min(b.low, b.as_modelled, b.high));
+    assert.equal(b.most, Math.max(b.low, b.as_modelled, b.high));
+    assert.ok(b.least <= b.as_modelled && b.as_modelled <= b.most);
+  }
+  // together is never less than either plant's, nor more than the two summed
+  for (const p of c.by_phase) for (const r of RUNS) {
+    assert.ok(p.together_m[r] + 1e-9 >= Math.max(p.plants.p1[r], p.plants.p2[r]));
+    assert.ok(p.together_m[r] <= p.plants.p1[r] + p.plants.p2[r] + 1e-9);
+  }
+  // something is grown on it by the last phase, and it is said
+  assert.ok(c.by_phase.at(-1).together_m.as_modelled > 0);
+  // a figure that falls from one phase to the next is listed, with what the simulator did then; and only those
+  for (const r of RUNS) for (const id of ['p1', 'p2', null]) {
+    const seq = c.by_phase.map((p) => (id ? p.plants[id][r] : p.together_m[r]));
+    for (let k = 1; k < seq.length; k++) {
+      if (seq[k] >= seq[k - 1] - 0.0005) continue;
+      const f = report.cover.falls.find((x) => x.run === r && x.plant === id && x.phase === c.by_phase[k].phase);
+      assert.ok(f && f.why.length > 0, `${id ?? 'together'} falls by ${c.by_phase[k].phase} (${r}) and the report does not say why`);
+    }
+  }
+  assert.match(text, /COVER OF THE SUPPORTS/);
+  assert.match(text, /  C, a cable 3\.\d\d m long, climbed by p1, p2: year 1: /);
+  // the old keys as they were: measuring the cover reads the run and changes nothing in it, so the feet are those of
+  // the same planting grown without it
+  const { bower, plan } = await simulatorInputs(dir, { horti: S.planting, description: S.description });
+  const design = S.description.readBower(bower, 'converted');
+  const library = S.load.loadGrowable(resolve(S.dir, 'species'), { band: null });
+  const sim = new Simulation(S.planting.plantingOn(design.bower, S.planting.parsePlantingPlan(plan), { taxa: library, plantingYear: PLANTING_YEAR_ASSUMED, years: 3, seed: 7 }));
+  const { feetByYear } = await import('./bonds.mjs');
+  const feet = feetByYear(sim, PLANTING_YEAR_ASSUMED, report.until);
+  for (const id of ['p1', 'p2']) for (const row of report.feet.plants[id]) assert.equal(row.as_modelled, feet.get(PLANTING_YEAR_ASSUMED + row.year - 1).get(id).plant);
+});
+
+test('a climber that meets its cable at the far end is tied there and grown back along it, and the conversion says so (structure.mjs climberRoute, engine leadWay)', needs, async () => {
+  // the bed leads on to D, so the stem is led to C; it meets C nearer C's last point than its first
+  const dir = cableFolder({
+    cables: [{ id: 'C', diameter_mm: 6, points_m: straight([0.3, 0, 2.6], [0.2, 0, 0.5]) }, { id: 'D', diameter_mm: 6, points_m: straight([0, 0, 0.05], [-0.4, 0, 2]) }],
+    beds: [{ id: 'b1', at_m: [0, 0, 0] }],
+    plants: [{ id: 'p1', taxon: CLIMBER, bed: 'b1', climbs: ['C'] }],
+  });
+  const { plan, notes } = await simulatorInputs(dir, { horti: S.planting, description: S.description });
+  assert.ok(plan.plants[0].train.leads, 'it is given a lead');
+  assert.ok(notes.some((n) => /^p1's bed b1 does not lead on to C: its stem is grown free from the bed to the end of C \(its last point\), tied there and led back along C$/.test(n)), notes.join('\n'));
+  assert.ok(!notes.some((n) => /led along none of it/.test(n)));
+  const { report } = await bondsReport(dir, { sim: S });
+  const c = report.cover.supports.C;
+  assert.ok(c.by_phase.length > 0);
+  // grown along it, not along none of it: something by year 1, and more by the last phase than by the first
+  assert.ok(c.by_phase[0].together_m.as_modelled > 0, JSON.stringify(c.by_phase[0]));
+  assert.ok(c.by_phase.at(-1).together_m.as_modelled >= c.by_phase[0].together_m.as_modelled);
+  // D, which it is not given, is no support of the cover
+  assert.equal(report.cover.supports.D, undefined);
+});

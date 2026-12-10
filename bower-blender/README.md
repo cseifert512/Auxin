@@ -866,6 +866,15 @@ one run on provisional assumptions is a scenario. A want of shade by a year uses
 run's figure with leaves the same way, beside the timber-alone floor. Where the folder
 has not been grown, or has changed since, the want says so and how to grow it.
 
+A want of `cover` is judged by the grown run of this very state where there is one (the
+plants' `grown.cover` note for that cable or timber, that year): held where the least of
+the grown runs meets it, no where the most of them misses it, and otherwise unknown with
+both, waiting on the plant library's figures and never on "a growth run", since one has
+been made. The least and the most are of the runs, not of slow and fast growth: on a real
+screen the slow run covered more of some cables than the fast one. The words say that the figure is from one grown run and rests on the
+growth figures' guesses. With no run of this state, or one made before cover was
+measured, the library's estimate stands as before and the want says how to grow it.
+
 **Trying before making.** `try <folder> <n> [<n> ...]` (or quoted commands) makes the moves
 on a scratch copy, looks, prints what would change in what the checks say and then the
 measures that would move, before and after, and throws the copy away: the folder is the
@@ -1141,11 +1150,39 @@ no cut to the curve, no clear place for a fixing, no restring, no other face, no
 section). A trial asks only what it reads. A trial that the meetings or the room check
 makes of its own cure reads whether a no of the maker's would come that is not there
 now, so it asks the maker with cures off and compares noes by what they are about, never
-by their words. Known gap: the table's own judging of an offer still asks every check
-with cures on. On 10 December 2026, eleven of the twelve times the maker was asked in
-one look of a finished screen were the table trying an offer with every one of the
-maker's cure trials switched on inside it, which is most of what a first look takes;
-it is being changed to the same rule, and the look to ask the maker in two stages.
+by their words. The same holds for the structure's own faults: `structure.fault_notes`
+gives each fault a kind and what it is about beside its words (`faults` returns the
+words), and a trial is refused only for a fault that is new by kind and thing, so a
+fault whose figure merely changes in a trial no longer reads as a new one. Known gap:
+the kind is still read off the words with their figures taken out, until each fault
+names its own kind where it is found. The places check can be asked with cures off too.
+The table's own judging of an offer follows the same rule: the trial asks every
+check with cures off, and is set against one look of the unchanged copy made the same
+way, by what each note is about. A look asks the maker in two stages: its first pass at
+once (every no and why, no cure tried), and its cures in the pass that runs apart, or at
+once with `--wait=all`, numbered after the offers already printed. On 10 December 2026
+this took one whole look of a finished screen from 45 s to 37 s and its first answer to
+15 s, the maker asked with its cures on once where it had been sixteen times.
+
+**A note is about one thing, and the table folds.** A check says one note for each
+thing (each hole, each tie, each cable through each timber), so a note keeps its identity
+when another thing is added. The table prints notes of one check, kind and short words
+as one row: "21: a hole far off square or long (S1, S2 and 19 more); the book lacks
+drill.most_off_square_deg, drill.longest_mm; 7 to 62 degrees off square", names in
+their natural order, and a figure the book lacks said once on the row. "Waiting on
+others" counts rows as printed (one question to one party about many things); what is
+yours and what costs are counted note by note. Where one move cures several notes the
+offer names them all and hangs on each.
+
+**The command line waits for the checks that run apart.** A look, a move, a take, a
+back and a try wait by default for the checks that run as their own processes, and say
+on one line which they waited for and how long each took; `--wait=<seconds>` shortens
+it and `--wait=0` does not wait. Each such check is named by the question it answers
+(`voices.NAMES`): whether it stands up (its weight and a steady wind), what would help
+it stand, whether it can be put together and in what order, what the plants can climb
+and how far they get, sun and shade, what the planting gives through the year. Known
+gaps, being built: a try's own words still speak mostly of noes, and the count after a
+move does not yet say which checks it leaves uncounted.
 
 **The years on one sheet.** `python -m bower.sketch <folder> --years --sheet` draws one
 picture per phase from one camera and one framing, with the year under each and what the
@@ -1349,6 +1386,18 @@ row says what came and what went. A newer try, or any move in the folder, stops 
 in hand and leaves no process and no folder behind (`POST /try/cancel`). The staged work
 is in `bower/trying.py`; `tests/test_trying.py` and `tests/test_serve.py` hold it, the
 second by feeding the server's real answers to the page's own functions.
+
+**One thing at a time inside the page's server.** The table's computing code keeps what
+it has worked out in memory that is shared across the process, so two threads inside it
+at once gave a blank model and words about the tool's own insides. The server now lets
+one thread at a time into that code (`serve.Work`, a lock a thread may take again):
+making the model, a ghost, a try's stages, and every move a person makes. What a person
+is looking at goes first: a move they made, then the model of their change, then a try,
+then looking for cures. Reading kept files and serving the page stay outside it, so the
+page never freezes; where something waits, the page says behind what and for how long
+("Your move first (9 s so far), then drawing the model of your change, then this try.").
+Known gap: a ghost asked for while a long look is running still waits for it; if that
+wait stays long once the look is faster, a move's look becomes its own process.
 
 **Where a design stands, as a page.** `python -m bower.report <folder> --out=<dir>`
 writes one HTML page for a person with two minutes: the design as it stands, large; one

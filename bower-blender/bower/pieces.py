@@ -1673,7 +1673,46 @@ SHORT = {  # the kind of each trouble the maker's check finds, in plain words: t
     "channel_share": "a channel taking much of the section",
     "bore": "a long bore that is not a drill's work",
     "cut_unknown": "a notch this tool could not work out",
+    "drilled": "a hole far off square or long",
 }
+HOLE_SQUARE_SAY_DEG = 5.0  # a hole more than this off square to the face it enters by is said to be skew: a few degrees, this tool's own figure
+HOLE_LONG_SAY_MM = 1.0  # and one this much longer than the timber is deep across that face is said to be long: this tool's own figure, a millimetre for rounding
+DRILL_FIGURES = ("drill.most_off_square_deg", "drill.longest_mm")  # what the making book would hold for a drill: how far off square it may enter, and its longest reach
+
+
+def _drilled_said(f: dict, line, book) -> dict | None:
+    """Whether a hole (or a tie's hole) is skew (more than HOLE_SQUARE_SAY_DEG off square to its face) or long (more than the timber is deep across that face), and what is
+    said of it: {"says", "text" (from the verb on, without the timber and hole), "figures"}; None where it is neither. Judged by the making book's drill figures where it holds
+    them; where it does not, an unknown naming each figure it lacks, by the name the book would hold it under."""
+    if f.get("kind") not in ("hole", "tie"):
+        return None
+    deg = f.get("from_square_deg")
+    face = f.get("face")
+    long_mm = f.get("depth_mm") if f.get("goes_through") or f.get("threaded") else None
+    across = None if not isinstance(face, str) else (line.width if face.startswith("width") else line.depth) * 1000.0
+    skew = isinstance(deg, (int, float)) and deg > HOLE_SQUARE_SAY_DEG
+    long_ = isinstance(long_mm, (int, float)) and across is not None and long_mm > across + HOLE_LONG_SAY_MM
+    if not skew and not long_:
+        return None
+    book = book() if callable(book) else book  # read only where a hole is skew or long
+    held = {k: (book.value(k) if book is not None and k in book else None) for k in DRILL_FIGURES}
+    what = []
+    if skew:
+        what.append(f"is drilled {deg:.0f} degrees off square to its {face} face")
+    if long_:
+        what.append(f"runs {long_mm:.0f} mm through wood {across:.0f} mm deep, longer than the timber is deep")
+    figures = {"off_square_deg": deg if skew else None, "length_mm": long_mm if long_ else None, "deep_mm": round(across, 1) if long_ else None, "book": {k: v for k, v in held.items() if v is not None}}
+    past = ([f"more than the {held[DRILL_FIGURES[0]]:g} degrees off square the making book allows a drill"] if skew and held[DRILL_FIGURES[0]] is not None and deg > held[DRILL_FIGURES[0]] else []) + \
+           ([f"longer than a drill's {held[DRILL_FIGURES[1]]:g} mm reach in the making book"] if long_mm is not None and held[DRILL_FIGURES[1]] is not None and long_mm > held[DRILL_FIGURES[1]] else [])
+    if past:
+        return {"says": "no", "text": " and ".join(what) + ": " + " and ".join(past) + ".", "figures": figures}
+    lacking = [k for k, v in held.items() if v is None]  # a skew hole is a long one too: both are named where the book lacks them
+    if not lacking:
+        return None  # within what the book allows a drill
+    names = {DRILL_FIGURES[0]: f"how far off square a hole may be drilled ({DRILL_FIGURES[0]})", DRILL_FIGURES[1]: f"a drill's longest reach ({DRILL_FIGURES[1]})"}
+    return {"says": "unknown", "figures": figures,
+            "text": " and ".join(what) + ": the making book holds no figure for " + " or for ".join(names[k] for k in lacking)
+                    + f", so whether a drill can make it is the maker's to say (a hole more than {HOLE_SQUARE_SAY_DEG:g} degrees off square is said to be skew: this tool's own figure)."}
 BOLT_FACE_ECHO_M = 0.02  # under this the meetings check says a bolted meeting has nothing to bolt through (its BOLT_FACE_LEAST_M): the fact is its own
 PARALLEL_COS = 0.1  # a hole whose axis is within this cosine of square to a notch's floor runs beside the floor, not into it
 
@@ -2386,6 +2425,26 @@ def machine_features(s: Structure, line, origin=None, rot=None, details: dict | 
                                   "centre_mm": None, "axis": None, "stated": [f"shoe {entry['id']}"], "not_stated": ["where on the piece the shoe's holes fall (the shoe's own drawing)"]})
                 if entry.get("holes"):
                     not_here.append(f"{foot.get('id')}: where shoe {entry['id']}'s holes fall on the piece is the shoe's own drawing, not held here")
+    read = []
+
+    def book():
+        if not read:
+            read.append(making_book())
+        return read[0]
+    for f in feats:  # a hole drilled far off square, or longer than the timber is deep: whether a drill can make it is the maker's to say, in the one unknown that hole has
+        said = _drilled_said(f, line, book)
+        if said is None:
+            continue
+        f["drilled"] = said["figures"]
+        mine = next((x for x in faults if x.get("short") == SHORT["thread_hole"] and x.get("for") == f.get("for") and x.get("piece") == lid), None)
+        if mine is not None:  # its size waits on the maker already: said in that note, never a second
+            mine["text"] = mine["text"].rstrip(".") + ". It " + said["text"]
+            mine["drilled"] = said["figures"]
+        elif f["kind"] == "tie" and not f.get("fixing") and not (details or {}).get("anchors"):
+            f["drilled_words"] = said["text"]  # its fixing waits on the maker already (the maker's check's tie note): said there
+        else:
+            faults.append({"for": f.get("for"), "with": lid, "piece": lid, "at_m": f["at_m"], "says": said["says"], "waits_on": "maker", "short": SHORT["drilled"], "drilled": said["figures"],
+                           "text": f"{lid}: the {'tie' if f['kind'] == 'tie' else 'hole'} for {f.get('for')} at {f['at_m']:.2f} m " + said["text"]})
     feats.sort(key=lambda f: (f["at_m"], f["kind"]))
     faults += clashes(lid, length, feats, details)
     return {"schema": FEATURES_SCHEMA, "frame": "the piece's own: origin at its start, x along the chord, z the normal of its best plane; points in mm, directions as unit vectors", "features": feats, "not_here": not_here, "faults": faults}

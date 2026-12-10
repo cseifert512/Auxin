@@ -176,9 +176,10 @@ def _book_path(name: str, variable: str) -> Path:
     return (Path(folder) if folder else BOOKS) / name
 JOURNAL_FILE = "journal.jsonl"
 ACCEPTED_FILE = "accepted.json"  # costs the designer has said yes to, beside the structure and not in it: a yes is a judgement of a note, not a fact of the building, so no check, voice, kept answer or look's numbers turn on it; journalled, so back takes one back
-MORE_MAKING = (lambda s, book, folder: making.send_check(s, book, folder),)  # checks on making beyond making.check, run in the look beside it and kept with it: making.send, the maker's verdict as a check at the table
+MORE_MAKING = (lambda s, book, folder, cures=True: making.send_check(s, book, folder, cures=cures),)  # checks on making beyond making.check, run in the look beside it and kept with it: making.send, the maker's verdict as a check at the table (cures False: its first pass, no trial made)
+SEND_CHECK = getattr(making, "SEND", "making.send")
 OFFERS_KEPT_FILE = "offers.kept.json"  # what was found when each offer was made on a scratch copy and judged, for one state of the folder
-KEPT_FILES = (making.KEPT_FILE, getattr(making, "SEND_KEPT_FILE", "making.send.kept.json"), "meetings.kept.json", "travel.kept.json", "checks.kept.json", OFFERS_KEPT_FILE)  # the checks' kept answers in a working folder (each written through a .part): cleared by start, carried by a try
+KEPT_FILES = (making.KEPT_FILE, getattr(making, "SEND_KEPT_FILE", "making.send.kept.json"), getattr(making, "SEND_FIRST_FILE", "making.send.first.kept.json"), "meetings.kept.json", "travel.kept.json", "checks.kept.json", OFFERS_KEPT_FILE)  # the checks' kept answers in a working folder (each written through a .part): cleared by start, carried by a try
 SOUND = "file.sound"
 ASKS_SOUND = "Does the description hold together?"
 CABLE_DEFAULTS = {"from_m": 0.0, "to_m": None, "side": "depth+", "off_m": 0.05, "diameter_mm": 4.0}  # a cable put along a line where nothing else is said
@@ -380,6 +381,7 @@ def _numbered(notes: list, pairs: dict | None = None) -> list:
                 same = by_command[key]
                 move["n"] = same["n"]
                 same["notes"].append(at)
+                same["about"] += [a for a in n.get("about") or [] if a not in same["about"]]  # an offer on several notes acts on all they are about: the page lights each, the line names each
                 continue
             verb = command.split()[3] if len(command.split()) > 3 else None
             original = next((o for o in offers if o["verb"] == verb and o["check"] == n["check"] and n["about"] and o["about"] and o["note"] != at and not set(n["about"]) & set(o["about"])
@@ -427,9 +429,10 @@ def _refused_offers(folder, notes: list, book: Book | None = None, judge: bool =
     for n in notes:
         for m in n.get("moves") or []:
             if isinstance(m, dict) and _takeable(m.get("command")):
-                owners.setdefault(tuple(offer_commands(m)), {"about": set(), "keys": []})
+                owners.setdefault(tuple(offer_commands(m)), {"about": set(), "keys": [], "notes": []})
                 owners[tuple(offer_commands(m))]["about"].update(str(a) for a in n.get("about") or [])
                 owners[tuple(offer_commands(m))]["keys"].append(note_key(n))
+                owners[tuple(offer_commands(m))]["notes"].append(n)
     first = lambda n: (n.get("says") != "no", n.get("waits_on") not in (None, "designer"))  # noqa: E731 - the designer's own noes are judged first: a pass stopped by a move has done those
     moves = [m for n in sorted(notes, key=first) for m in n.get("moves") or [] if isinstance(m, dict) and _takeable(m.get("command")) and (only is None or id(m) in only)]
     if not moves:
@@ -468,6 +471,10 @@ def _refused_offers(folder, notes: list, book: Book | None = None, judge: bool =
                 stale.add(commands)
     if judge:
         moves.sort(key=lambda m: tuple(offer_commands(m)) in stale)
+        shadow = copy.deepcopy(notes)  # which offers are copies (the same move about the copies in another module): made with their original, so judged with it and never tried apart
+        _numbered(shadow, _pairs(read(folder)))
+        copies = {id(m) for n, sn in zip(notes, shadow) for m, sm in zip(n.get("moves") or [], sn.get("moves") or []) if isinstance(sm, dict) and "copy_of" in sm}
+        moves = [m for m in moves if id(m) not in copies]
     scratch = Path(_tempfile.mkdtemp(prefix="bower-offer-")) / read(folder).name
     try:
         scratch.mkdir()
@@ -478,6 +485,7 @@ def _refused_offers(folder, notes: list, book: Book | None = None, judge: bool =
             for kept in KEPT_FILES:  # what each check answered, kept by what it reads: an offer that leaves a rib as it was does not work it out again
                 if (Path(folder) / kept).exists():
                     shutil.copyfile(Path(folder) / kept, scratch / kept)
+        base = []  # the state the offers are judged against, asked as each trial is asked (every check's first pass, cures off), once and only where an offer is tried
         for move in moves:
             commands = tuple(offer_commands(move))
             if any("<" in c for c in commands):
@@ -488,6 +496,8 @@ def _refused_offers(folder, notes: list, book: Book | None = None, judge: bool =
             if commands not in tried:
                 why, verdict = None, None
                 try:
+                    if judge and not base and not REFUSED_WORDS.search(move.get("words", "")):  # first pass against first pass: a check's whole answer may tell a trouble by another kind or other words
+                        base.append(look(scratch, book, ask=False, numbered=False, tried=False, cures=False)["notes"])
                     results = []
                     for c in commands:
                         args = _command_args(folder, c, offered=True)
@@ -495,11 +505,12 @@ def _refused_offers(folder, notes: list, book: Book | None = None, judge: bool =
                     if judge and not REFUSED_WORDS.search(move.get("words", "")):
                         touched = set(owners[commands]["about"]) | {str(i) for r in results for i in (r if isinstance(r, (list, tuple)) else []) if isinstance(i, str)}
                         touched |= {m["id"] for m in read(scratch).living_members if isinstance(m, dict) and m.get("along") in touched}
-                        after = look(scratch, book, ask=False, numbered=False, tried=False, cures=False)["notes"]  # the checks' first pass: their noes, with no cure looked for
+                        after = look(scratch, book, ask=False, numbered=False, tried=False, cures=False)["notes"]  # the checks' first pass, the maker's too: their noes, with no cure looked for and no trial made
                         JUDGED["offers"] += 1
-                        against = [{"check": x.get("check"), "about": list(x.get("about") or []), "short": _no_short(x)} for x in _counted_against(notes, after, touched)]
-                        still = {note_key(x) for x in after if x.get("says") == "no"}
-                        verdict = (against, not any(k in still for k in owners[commands]["keys"]))
+                        against = [{"check": x.get("check"), "about": list(x.get("about") or []), "short": _no_short(x)} for x in _counted_against(base[0], after, touched)]
+                        noes = [x for x in after if x.get("says") == "no"]
+                        still = {note_key(x) for x in noes}
+                        verdict = (against, not any(note_key(o) in still or _told_the_other_way(o, noes) is not None for o in owners[commands]["notes"]))  # its own notes, which may be the whole answer's, matched by identity
                 except (TableError, StructureError, R.RecordError, BookError) as error:
                     why = str(error).replace(str(scratch), str(folder))
                 except Exception as error:  # noqa: BLE001 - a move that breaks is refused all the same, and said
@@ -745,8 +756,20 @@ def _cure_key(folder, n: dict, book) -> str:
     import hashlib
 
     book_key = None if book is None else [book.name, sorted((k, repr(v)) for k, v in book.figures.items())]
-    return hashlib.sha256(json.dumps([list(map(str, note_key(n))), n.get("figures"), n.get("says"), _records_of(folder, n.get("about") or []), _sources_key(_sources_stamp()), book_key],
+    whole = _reads_of(folder, "making.send") if n.get("check") == SEND_CHECK else None  # a lap's turn is judged by the bench order of the shop piece it is in, which a timber added to that piece changes: the maker's cures turn on all it reads
+    return hashlib.sha256(json.dumps([list(map(str, note_key(n))), n.get("figures"), n.get("says"), _records_of(folder, n.get("about") or []), _sources_key(_sources_stamp()), book_key, whole],
                                      sort_keys=True, default=str).encode()).hexdigest()
+
+
+def _reads_of(folder, name: str) -> list | None:
+    """What one in-process check reads of the folder's structure (CHECK_READS, with the floor every check reads), as JSON in a fixed order: None where it cannot be read."""
+    try:
+        record = json.loads((Path(folder) / structure.STRUCTURE_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    reads = CHECK_READS.get(name)
+    keys = sorted(record) if reads is None else sorted({k for k in reads if k != "lines"} | (set(LINE_KEYS) if "lines" in reads else set()) | {k for k in record if k not in LEAVABLE_KEYS})
+    return [json.dumps([k, record.get(k)], sort_keys=True, default=str) for k in keys]
 
 
 def _bare_note(n: dict) -> dict:
@@ -1036,7 +1059,45 @@ WAIT_ALL_S = 1800.0  # --wait=all: each voice is waited for as long as it takes,
 
 def _timeout_for(wait_s) -> float:
     """How long a voice may take before it is stopped: as long as it takes (WAIT_ALL_S) where every voice is waited for, else the usual."""
-    return WAIT_ALL_S if wait_s is None else voices.TIMEOUT_S
+    return WAIT_ALL_S if wait_s is None else max(voices.TIMEOUT_S, float(wait_s))
+
+
+WAIT_EVERY = "every"  # the command line's own default: every check that runs apart waited for, as long as each takes (--wait=<s> shortens it, --wait=0 waits for none)
+
+
+def wait_for_checks(folder, wait_s, registry: dict | None = None, then=None) -> tuple[dict, object]:
+    """Every check that runs apart (`voices`) and has not finished for the folder as it stands is asked in a process of its own (one already being asked of this state is not asked
+    twice); `then()`, where given, is called while they work; then they are waited for, no longer than `wait_s` seconds (None: as long as each takes, up to WAIT_ALL_S).
+    Gives back ({voice id: the seconds it took, or None where it had not finished when the wait ended}, what then() gave back)."""
+    registry = voices.VOICES if registry is None else registry
+    s, now = read(folder), N.state(folder)
+
+    def unfinished():
+        return {v for v in voices.due(s, registry) if (voices.answer_of(folder, v) or {}).get("of") != now or voices.changed_since(voices.answer_of(folder, v), registry[v], folder)}
+    due = unfinished()
+    if due:
+        voices.ask_apart(folder, {v: registry[v] for v in due}, now, _timeout_for(wait_s))
+    got = then() if then is not None else None
+    deadline = time.perf_counter() + (WAIT_ALL_S if wait_s is None else float(wait_s))
+    still = set(due)
+    while still and time.perf_counter() < deadline:
+        time.sleep(0.05)
+        still = unfinished() & due
+    return {v: (None if v in still else (voices.answer_of(folder, v) or {}).get("took_s")) for v in sorted(due)}, got
+
+
+def waited_words(waited: dict, wait_s=None, on: str = "") -> list:
+    """One line: which checks that run apart were waited for, and how long each took; those that had not finished when the wait ended, and how to wait longer. Nothing where none was waited for."""
+    if not waited:
+        return []
+    done = [f"{voices.named(v)} ({took:.0f} s)" if isinstance(took, (int, float)) else voices.named(v) for v, took in waited.items() if took is not None]
+    still = [voices.named(v) for v, took in waited.items() if took is None]
+    out = (f"Waited{on} for: " + "; ".join(done) + "." if done else "")
+    if still:
+        how = "not waited for (--wait=0)" if wait_s == 0 else f"the wait ended after {float(wait_s):g} s" if wait_s is not None else "the wait ended"
+        out += (" " if out else "") + (f"Not finished{on} ({how}): the check{'s' if len(still) > 1 else ''} of {'; '.join(still)}. What {'it says' if len(still) == 1 else 'they say'} of the design as it stands is not in,"
+                                       " so nothing above or below is counted as cured or as new because of it. Leave out --wait= to wait for every check.")
+    return [out]
 
 
 def _move_labels(folder, what) -> list:
@@ -1075,9 +1136,61 @@ def _cures(before: list, after: list, answered=None) -> list:
 
 
 def _cures_words(cured: list, worse: list) -> str:
-    """One sentence a try leads with: what it cures, and whether a new no comes."""
-    head = ("It cures " + "; ".join(cured[:4]) + (f"; and {len(cured) - 4} more noes" if len(cured) > 4 else "") + ".") if cured else "It cures no no."
-    return head + (" No new no." if not worse else f" {len(worse)} new no{'es' if len(worse) != 1 else ''}: " + "; ".join(f"{', '.join(x.get('about') or []) or 'the structure'} ({x['check']})" for x in worse[:3]) + ".")
+    """What a try says of noes, after what happens to what the offer hangs on: what else it cures (where it cures any), and whether a new no comes. Never "it cures no no": a move is not judged by noes alone."""
+    head = ("It cures " + "; ".join(cured[:4]) + (f"; and {len(cured) - 4} more noes" if len(cured) > 4 else "") + ". ") if cured else ""
+    return head + ("No new no." if not worse else f"{len(worse)} new no{'es' if len(worse) != 1 else ''}: " + "; ".join(f"{', '.join(x.get('about') or []) or 'the structure'} ({x['check']})" for x in worse[:3]) + ".")
+
+
+SHARE_SAID = {"bare": "bare", "sheet": "as a sheet"}  # the two bounds a note's share of the strength is given for, as said
+
+
+def _figure_moves(was: dict, now: dict) -> list:
+    """How a note's figures moved, in words, each said as better or worse against its limit where it has one: a want's figure against its least or most; a share of the strength
+    against the whole of it ("the wind as a sheet: 123% to 152% of the strength: worse"); else the plain figures that differ, before and after."""
+    a, b = was.get("figures") if isinstance(was.get("figures"), dict) else {}, now.get("figures") if isinstance(now.get("figures"), dict) else {}
+    out = []
+    want = a.get("want") if isinstance(a.get("want"), dict) else None
+    if want is not None:
+        most = isinstance(want.get("most"), (int, float))
+        side = "high" if most else "low"
+        x, y = a.get(side), b.get(side)
+        if isinstance(x, (int, float)) and isinstance(y, (int, float)) and abs(x - y) > 1e-9 * max(1.0, abs(x)):
+            share = want.get("as") == "share"
+            fmt = (lambda v: f"{100 * v:.0f}%") if share else (lambda v: f"{v:.3g}")  # noqa: E731
+            limit = want.get("most") if most else want.get("least")
+            better = (y < x) if most else (y > x)
+            out.append(f"its figure moves {fmt(x)} to {fmt(y)} ({'at most' if most else 'at least'} {fmt(limit) if isinstance(limit, (int, float)) else limit}): {'better' if better else 'worse'}")
+        return out
+    what = "the wind" if str(was.get("check", "")).endswith("wind") else "it"
+    for key, said in SHARE_SAID.items():
+        x, y = (a.get(key) or {}).get("share_of_strength") if isinstance(a.get(key), dict) else None, (b.get(key) or {}).get("share_of_strength") if isinstance(b.get(key), dict) else None
+        if isinstance(x, (int, float)) and isinstance(y, (int, float)) and round(100 * x) != round(100 * y):
+            out.append(f"{what} {said}: {100 * x:.0f}% to {100 * y:.0f}% of the strength: {'better' if y < x else 'worse'}")
+    if out:
+        return out
+    la, lb = _leaves(a), _leaves(b)
+    moved = [k for k in la if k in lb and abs(la[k] - lb[k]) > 1e-9 * max(1.0, abs(la[k]))]
+    return [f"{k.replace('_', ' ')} {la[k]:.3g} to {lb[k]:.3g}" for k in moved[:3]]
+
+
+def _hung_words(x: dict, after: list, answered: set) -> str:
+    """What a try does to one note an offer hangs on, whatever it says: it goes; it stays; it becomes another word; or its figure moves, better or worse. Cannot yet be told where its check has not finished on the copy."""
+    who = f"[{x.get('says')}] {', '.join(x.get('about') or []) or 'the structure'} ({x['check']})"
+    if x["check"] not in answered:
+        return f"{who}: cannot yet tell: its check has not finished on the copy"
+    them = [y for y in after if note_key(y) == note_key(x)] or [y for y in after if _key(y) == _key(x)]
+    if not them:
+        return f"{who}: it goes"
+    y = them[0]
+    if y.get("says") != x.get("says"):
+        word = {"costs": "a cost", "unknown": "an unknown", "fine": "fine", "no": "a no"}.get(y.get("says"), y.get("says"))
+        return f"{who}: it becomes {word}: {_first_sentence(y.get('text', '')).rstrip('.')}"
+    moved = _figure_moves(x, y)
+    if moved:
+        return f"{who}: it stays {x.get('says')}, and " + "; ".join(moved)
+    if _first_sentence(x.get("text", "")) != _first_sentence(y.get("text", "")):
+        return f"{who}: it stays {x.get('says')}: {_how_changed(x.get('text', ''), y.get('text', ''))}"
+    return f"{who}: it stays as it was"
 
 
 def _first_step_with(folder, what, keys: set, book, wait_s) -> int:
@@ -1242,6 +1355,7 @@ def noes_set_against(before: list, after: list) -> tuple[list, list]:
     for x in before or []:
         if x.get("says") == "no":
             was.setdefault(note_key(x), x)
+    two_ways = [x for x in was.values() if x.get("check") == SEND_CHECK and x.get("kind") in SEND_TWO_WAYS]
     new, staying = [], []
     for x in after or []:
         if x.get("says") != "no":
@@ -1249,14 +1363,33 @@ def noes_set_against(before: list, after: list) -> tuple[list, list]:
         k = note_key(x)
         if k in was:
             staying.append((was[k], x))
+        elif _told_the_other_way(x, two_ways) is not None:
+            staying.append((_told_the_other_way(x, two_ways), x))
         else:
             new.append(x)
     return new, staying
 
 
+SEND_TWO_WAYS = ("cable_end", "cable_in_way")  # the one trouble the maker's send check tells by another kind in each pass: with cures, the cables whose only trouble is an end are one cable_end no about all of them; its first pass keeps one cable_in_way no each
+
+
+def _told_the_other_way(x: dict, others: list) -> dict | None:
+    """The no among `others` that is the same trouble as `x`, told by the maker's other pass: a cable_in_way no whose cable (the first it is about) is one of a cable_end no's; or a cable_end
+    no every one of whose cables has a cable_in_way no among them. None where there is none: compared by check, kind and what each is about, never by words."""
+    if x.get("check") != SEND_CHECK or x.get("kind") not in SEND_TWO_WAYS:
+        return None
+    if x.get("kind") == "cable_in_way":
+        cable = str((x.get("about") or [""])[0])
+        return next((o for o in others if o.get("check") == SEND_CHECK and o.get("kind") == "cable_end" and cable in {str(a) for a in o.get("about") or []}), None)
+    ways = [o for o in others if o.get("check") == SEND_CHECK and o.get("kind") == "cable_in_way" and o.get("about")]
+    cables = {str(a) for a in x.get("about") or []}
+    return ways[0] if cables and cables <= {str(o["about"][0]) for o in ways} else None
+
+
 def staying_words(staying: list, touched=None, most: int = 3) -> list:
     """One line for each standing no a move changed the words of (of what it touched, where given): "The no on S11, B1, P2 stays (room.spans): 24 mm where it was 27 mm.". A standing no whose words did not change is not said."""
-    moved = [(a, b) for a, b in staying if _first_sentence(a.get("text", "")) != _first_sentence(b.get("text", "")) and (touched is None or set(b.get("about") or []) & set(touched))]
+    moved = [(a, b) for a, b in staying if _first_sentence(a.get("text", "")) != _first_sentence(b.get("text", "")) and (touched is None or set(b.get("about") or []) & set(touched))
+             and a.get("kind") == b.get("kind")]  # one trouble told by the maker's other pass (_told_the_other_way) has other words, not other figures
     out = [f"The no on {', '.join(b.get('about') or []) or 'the structure'} stays ({b.get('check')}): {_how_changed(a.get('text', ''), b.get('text', ''))}." for a, b in moved[:most]]
     return out + ([f"And {len(moved) - most} more standing noes changed their figures."] if len(moved) > most else [])
 
@@ -1268,7 +1401,7 @@ def _judged(folder, found, made: list, stop, book=None, steps: dict | None = Non
     steps = steps or {}
     notes_file = Path(folder) / N.NOTES_FILE
     numbered = notes_file.read_bytes() if notes_file.exists() else None
-    now = look(folder, book, ask=False, numbered=True, judge="kept")  # numbered here, as a look numbers them: the folder is ready for the next take or accept, and no check is run again for it
+    now = look(folder, book, ask=False, numbered=True, judge="kept", send_cures=False)  # numbered here, as a look numbers them: the folder is ready for the next take or accept, and no check is run again for it; the maker's cures are left to the pass apart
     worse = _counted_against(found["notes"], now["notes"], set().union(*(touched for _, _, touched in made)))  # a no that stands, its figures changed, is not new
     blamed = {}  # each new no laid at the last move that touched what it is about (a want no longer held, at the last move): the moves before it were made before it was
     for x in worse:
@@ -1583,7 +1716,7 @@ def _now() -> str:
 # --- the checks ---------------------------------------------------------------------------
 
 
-def look(folder, book: Book | None = None, ask: bool = True, registry: dict | None = None, timeout_s: float | None = None, wait_s: float | None = None, numbered: bool = True, tried: bool = True, fresh: bool = False, only=None, lines=None, cures: bool = True, judge: str | None = None, keep_from: dict | None = None) -> dict:
+def look(folder, book: Book | None = None, ask: bool = True, registry: dict | None = None, timeout_s: float | None = None, wait_s: float | None = None, numbered: bool = True, tried: bool = True, fresh: bool = False, only=None, lines=None, cures: bool = True, judge: str | None = None, keep_from: dict | None = None, send_cures: bool | None = None) -> dict:
     """Run every check on the working copy as it stands and write what they say beside it.
 
     The checks here are run in this process. Checks that live outside it (`voices`) are asked
@@ -1627,7 +1760,9 @@ def look(folder, book: Book | None = None, ask: bool = True, registry: dict | No
             still = unanswered()
     book = book or book_of_making()
     kept = _Kept(folder, fresh=fresh, line_ids=[m.id for m in s.lines])
-    runs = check_runs(s, folder, book, tried=tried, lines=lines, cures=cures)
+    if send_cures is None:  # the maker's send check makes its trials (a turn for each loose lap, a clear place for each blocked fixing) only in a whole look: a look that judges apart, and a move's own look, answer what is so at once and leave its cures to the pass apart
+        send_cures = cures and tried and judge != "apart"
+    runs = check_runs(s, folder, book, tried=tried, lines=lines, cures=cures, send_cures=send_cures)
     groups = None if only is None else _groups_for(only, kept)
 
     def asked(name):
@@ -1757,6 +1892,7 @@ def look(folder, book: Book | None = None, ask: bool = True, registry: dict | No
     accepted = _accepted_marks(accepted_of(folder), found)  # a cost the designer has said yes to is marked so, or said to have lapsed
     out = N.record(folder, checks, found, paint, time.perf_counter() - began, heard, of=now, record_of=record_now, phases=phases, paint_by_phase=by_phase, stems=stems, counts=counted if phases else None)
     out["accepted"] = accepted
+    out["not_finished"] = sorted(v for v, h in heard.items() if not h.get("answered"))  # the checks apart with no answer for this state: their old noes are left out, so a count that drops is not a cure
     out.update({"of": now, "record_of": record_now})  # about the state that was read, so a move that landed meanwhile leaves them stale
     out["meetings"] = met
     out["paint_by_check"] = by_check
@@ -1814,17 +1950,19 @@ class _Runs(dict):
         return self.extras.get(name)
 
 
-def check_runs(s: Structure, folder, book: Book | None, tried: bool = True, lines=None, cures: bool = True) -> _Runs:
+def check_runs(s: Structure, folder, book: Book | None, tried: bool = True, lines=None, cures: bool = True, send_cures: bool | None = None) -> _Runs:
     """Every in-process check a look asks of this structure, by name (the names of CHECK_READS). `lines`: the line ids one move changed, passed to a check that can answer for those alone (the meetings check's `only`).
-    `cures` False: the meetings, room and travel checks say what they say without looking for cures (their first pass), kept apart from their whole answers."""
+    `cures` False: the meetings, room and travel checks say what they say without looking for cures (their first pass), kept apart from their whole answers.
+    `send_cures`: the same for the maker's send check (making.send), where it differs from `cures`: False asks its first pass, which makes no trial (no turn, no clear place, no cables moved together)."""
     book_key = None if book is None else [book.name, sorted((k, repr(v)) for k, v in book.figures.items())]  # the book it was asked with: a test's own, or the checkout's
     lines = tuple(lines) if lines else None
-    runs = _Runs({"making": book_key if cures else [book_key, "no cures"], "making.send": book_key, "room": tried if cures else [tried, "no cures"], "counts": N.record_state(folder) if folder is not None and Path(folder).is_dir() else None,
+    send_cures = cures if send_cures is None else send_cures
+    runs = _Runs({"making": book_key if cures else [book_key, "no cures"], "making.send": book_key if send_cures else [book_key, "no cures"], "room": tried if cures else [tried, "no cures"], "counts": N.record_state(folder) if folder is not None and Path(folder).is_dir() else None,
                   "meetings": lines if cures else [lines, "no cures"], **({} if cures else {"travel": "no cures"})})
     if book is not None:
         runs["making"] = (lambda: making.check(s, book, folder=folder)) if cures or "cures" not in inspect.signature(making.check).parameters else (lambda: making.check(s, book, folder=folder, cures=False))
         for more in MORE_MAKING[:1]:  # making.send, the maker's verdict as a check at the table
-            runs["making.send"] = lambda: more(s, book, folder)
+            runs["making.send"] = (lambda: more(s, book, folder)) if send_cures else (lambda: more(s, book, folder, cures=False))
     runs["room"] = (lambda: room.check(s, folder, tried=tried)) if cures else (lambda: room.check(s, folder, tried=tried, cures=False))
     care = _book_path("care.json", CARE_BOOK_VARIABLE)
     runs["reach"] = lambda: reach.check(s, read_book(care) if care.exists() else None, folder)
@@ -1833,7 +1971,12 @@ def check_runs(s: Structure, folder, book: Book | None, tried: bool = True, line
     runs["meetings"] = (lambda: meetings.at_table(s, folder, only=lines, **no_cures)) if lines and takes_only else (lambda: meetings.at_table(s, folder, **no_cures))
     runs["travel"] = lambda: travel.check(s, travel.book(), runs.met, folder=folder, **no_cures)
     if places_check is not None and (s.places or s.containers):  # with containers and no places it still says how each container is tended (place.tend)
-        runs["places"] = lambda: places_check(s)
+        places_cures = cures and tried  # as room: a move's own look and a trial take its first pass (no nudge out of a place solved or tried), each such note marked cures not looked for yet
+        if not places_cures and "cures" in inspect.signature(places_check).parameters:
+            runs["places"] = lambda: places_check(s, cures=False)
+            runs.extras["places"] = "no cures"
+        else:
+            runs["places"] = lambda: places_check(s)
     if blocks_check is not None and s.blocks:
         runs["blocks"] = lambda: blocks_check(s, folder)
     runs["counts"] = lambda: C.check(s, folder)
@@ -2006,6 +2149,46 @@ STOPS_SHOWN = 5  # items said under a group before the rest are counted (--all l
 NOT_KNOWN = re.compile(r"\b((?:how|what|whether|who)\b[^.;:]*?) (?:is|are) not known")
 LIBRARY_FIGURE = re.compile(r"\b(?:mechanics|extension)\.[A-Za-z0-9_.\-]*[A-Za-z0-9_]")
 BOOK_FIGURE = re.compile(r"[Tt]he book has no figure for ([^.;:]+)")
+BOOK_NAMED = re.compile(r"\(((?:[a-z][a-z0-9_]*\.)+[a-z][a-z0-9_]*)\)")  # a book figure named in brackets, as the maker names one it lacks: "(drill.most_off_square_deg)"
+
+
+def _leaves(figures) -> dict:
+    """A note's figures that are plain numbers, to one level down ("drilled.off_square_deg"): what a folded row gives the range of."""
+    out = {}
+    for k, v in (figures.items() if isinstance(figures, dict) else ()):
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            out[str(k)] = v
+        elif isinstance(v, dict):
+            out.update({f"{k}.{k2}": v2 for k2, v2 in v.items() if isinstance(v2, (int, float)) and not isinstance(v2, bool)})
+    return out
+
+
+def _row_of(items: list, everything: bool = False) -> list:
+    """Open things as a person meets them: those of one check, kind and short name are one row (a list), each other one alone. With `everything`, every one alone."""
+    rows = []
+    for x in items:
+        same = None if everything or not x.get("short") else next((r for r in rows if isinstance(r, list) and r[0]["short"] == x["short"] and r[0]["check"] == x["check"] and r[0].get("kind") == x.get("kind")), None)
+        if same is not None:
+            same.append(x)
+        else:
+            rows.append([x] if x.get("short") and not everything else x)
+    return [r[0] if isinstance(r, list) and len(r) == 1 else r for r in rows]
+
+
+UNIT_WORDS = {"deg": "degrees", "mm": "mm", "m": "m", "kg": "kg"}
+
+
+def _range_words(r: list) -> str:
+    """The figures a folded row's notes all have and differ in, as ranges ("7 to 62 degrees off square"): at most two."""
+    keys = [k for k in r[0].get("figures") or {} if all(k in (x.get("figures") or {}) for x in r) and len({x["figures"][k] for x in r}) > 1]
+    said = []
+    for k in keys[:2]:
+        lo, hi = min(x["figures"][k] for x in r), max(x["figures"][k] for x in r)
+        name = k.rsplit(".", 1)[-1]
+        unit = UNIT_WORDS.get(name.rsplit("_", 1)[-1]) if "_" in name else None
+        words = (name.rsplit("_", 1)[0] if unit else name).replace("_", " ")
+        said.append(f"{lo:.3g} to {hi:.3g} {unit + ' ' if unit else ''}{words}")
+    return "; ".join(said)
 
 
 def _first_sentence(text: str) -> str:
@@ -2139,6 +2322,19 @@ def _accepted_again(folder) -> None:
     structure._put_in_place(part, Path(folder) / N.NOTES_FILE)
 
 
+def _natural(name) -> list:
+    """A name's sort key with its runs of digits as numbers: TY2 before TY10."""
+    return [(0, int(p), "") if p.isdigit() else (1, 0, p) for p in re.split(r"(\d+)", str(name)) if p]
+
+
+def _names_said(names: list, most: int = 2) -> str:
+    """Names in words: "A", "A and B", or the first `most` and "and N more"."""
+    names = list(names)
+    if len(names) <= most:
+        return " and ".join(names) if len(names) <= 2 else ", ".join(names[:-1]) + " and " + names[-1]
+    return ", ".join(names[:most]) + f" and {len(names) - most} more"
+
+
 def _accepted_marks(given: list, notes: list) -> list:
     """Mark each cost the structure says was accepted: `accepted` ({"k", "by", "why"}) where it still says costs with the figures it had, or `accepted_lapsed` (in words, asking again) where its
     figures or its word changed. Gives back the accepted list, each with its place (k, from 1) and whether it holds, lapsed, or is gone (its note no longer there: it lapses, and nothing is said)."""
@@ -2151,6 +2347,15 @@ def _accepted_marks(given: list, notes: list) -> list:
             continue
         n = by_key.get(_key_of(a["note"]))
         state = "gone" if n is None else "held"
+        if n is None:  # one cost about several things, now told as one note for each (its check's notes are one per thing): the yes is asked again, saying so, not as if the design had changed
+            was_key = _key_of(a["note"])
+            whole = {str(x) for x in a["note"].get("about") or []}
+            split = [m for m in notes if m.get("says") == "costs" and note_key(m)[0] == was_key[0] and note_key(m)[3] == was_key[3] and m.get("about") and {str(x) for x in m["about"]} < whole]
+            if split:
+                state = "split"
+                names = _names_said(sorted(whole, key=_natural))
+                for m in split:
+                    m["accepted_lapsed"] = f"Accepted as one cost for {names}; that cost is now told as one for each of them, so the yes is asked again: accept them again (their numbers are on this row)."
         if n is not None:
             now = _first_sentence(str(n.get("text", "")))
             if n.get("says") != "costs":
@@ -2308,7 +2513,8 @@ def stops(found: dict) -> dict:
         group = _waits_on(n, numbers.get(i, []), notes)
         if group in ("designer_no_move", "unsorted") and _cures_pending(n):  # its check has not looked for its cures yet: not a gap of the tool's
             group = "designer_cures_pending"
-        item = {"n": numbers.get(i, []), "about": list(n.get("about") or []), "check": n.get("check"), "says": n.get("says"), "text": n.get("text", ""), "short": n.get("short") if isinstance(n.get("short"), str) and n.get("short").strip() else None}
+        item = {"n": numbers.get(i, []), "about": list(n.get("about") or []), "check": n.get("check"), "says": n.get("says"), "text": n.get("text", ""), "short": n.get("short") if isinstance(n.get("short"), str) and n.get("short").strip() else None,
+                "kind": n.get("kind"), "figures": _leaves(n.get("figures"))}
         if group == "library":
             missing = n.get("missing")
             figures = [m if isinstance(m, str) else str(m.get("figure") or m.get("id") or m) for m in (missing if isinstance(missing, list) else [missing] if missing else [])]
@@ -2316,8 +2522,8 @@ def stops(found: dict) -> dict:
             taxon = (n.get("figures") or {}).get("taxon") if isinstance(n.get("figures"), dict) else None
             said = NOT_KNOWN.findall(item["text"])
             item["missing"] = figures or [re.sub(r"\b\d+(?:\.\d+)? mm ", "", f) + (f" ({taxon})" if taxon else "") for f in said[:1]] or [_first_sentence(item["text"]) + (f" ({taxon})" if taxon else "")]
-        if group == "maker":
-            item["missing"] = [m.strip() for m in BOOK_FIGURE.findall(item["text"])] or [_first_sentence(item["text"])]
+        if group == "maker":  # the figures the book lacks, by name: said once for every note that waits on them; none named, the notes fold by their kind (stops_words)
+            item["missing"] = list(dict.fromkeys([m.strip() for m in BOOK_FIGURE.findall(item["text"])] + BOOK_NAMED.findall(item["text"])))
         out[group].append(item)
     open_ns = {n for key, items in out.items() if isinstance(items, list) for x in items if isinstance(x, dict) for n in (x.get("n") or ())}
     out["also_offered"] = []  # offers on notes not open (a measure, a fine): never counted as open; each its number, what it acts on, what it does and one line of why
@@ -2418,7 +2624,8 @@ def headline(found: dict, seen: dict | None = None, groups: dict | None = None) 
     move, none, costs, accepted = count("designer"), count("designer_no_move"), count("costs"), count("accepted")
     pending = count("designer_cures_pending")  # its cures not looked for yet: counted as yours, never as having none
     order = [key for key, _ in STOPS]
-    others = {key: count(key) for key in sorted((k for k in OTHERS_SAID if count(k) and k != "unsorted"), key=lambda k: (-count(k), order.index(k) if k in order else 99))}
+    met = lambda key: len(_row_of(groups.get(key) or []))  # noqa: E731 - what waits on others, counted as it is met: one row (one question to one party, about N things) is one
+    others = {key: met(key) for key in sorted((k for k in OTHERS_SAID if count(k) and k != "unsorted"), key=lambda k: (-met(k), order.index(k) if k in order else 99))}
     yours = move + none + pending
     parts_ = [f"Yours: {yours} ({move} with a move, {none} with none" + (f", {pending} whose cures are not looked for yet" if pending else "") + ")." if yours else "Nothing here is yours to do."]
     if costs:
@@ -2521,8 +2728,8 @@ def stops_words(found: dict, folder=None, everything: bool = False, seen: dict |
         if not items:
             continue
         tail = _cures_pending_words(folder, found) if key == "designer_cures_pending" else ""
-        out.append(f"{words[:1].upper() + words[1:]} ({len(items)})" + (f": {tail}" if tail else ":"))
-        if key in ("library", "maker"):
+        out.append(f"{words[:1].upper() + words[1:]} ({len(_row_of(items)) if key in OTHERS_SAID else len(items)})" + (f": {tail}" if tail else ":"))  # what waits on others counted as it is met: a row a question
+        if key == "library":
             counted = {}
             for x in items:
                 for figure in x["missing"]:
@@ -2530,24 +2737,23 @@ def stops_words(found: dict, folder=None, everything: bool = False, seen: dict |
             out += [f"  {figure}: {k} note{'s' if k != 1 else ''} wait{'s' if k == 1 else ''} on it" for figure, k in counted.items()]
             if not everything:
                 continue
-        rows = []  # notes with one short name from one check are one row, unless every one is asked for
-        for x in items:
-            same = None if everything or not x.get("short") else next((r for r in rows if isinstance(r, list) and r[0]["short"] == x["short"] and r[0]["check"] == x["check"]), None)
-            if same is not None:
-                same.append(x)
-            else:
-                rows.append([x] if x.get("short") and not everything else x)
-        rows = [r[0] if isinstance(r, list) and len(r) == 1 else r for r in rows]
+        rows = _row_of(items, everything)  # notes of one check, kind and short name are one row, unless every one is asked for
         shown = rows if everything or key == "unsorted" else rows[:STOPS_SHOWN]
         for r in shown:
             if isinstance(r, list):
-                names = list(dict.fromkeys(next(iter(x["about"]), "?") for x in r))
-                named = ", ".join(names[:2]) + (f" and {len(names) - 2} more" if len(names) > 2 else "") if len(names) > 1 else names[0]
-                out.append(f"  {len(r)}: {r[0]['short']} ({named})  [{r[0]['check']}]" + (f"  accept: {', '.join(str(x['accept']) for x in r if x.get('accept'))}" if key == "costs" and any(x.get("accept") for x in r) else ""))
+                names = sorted(dict.fromkeys(next(iter(x["about"]), "?") for x in r), key=_natural)
+                figures = list(dict.fromkeys(f for x in r for f in x.get("missing") or [])) if key == "maker" else []
+                ranges = _range_words(r)
+                out.append(f"  {len(r)}: {r[0]['short']} ({_names_said(names)})" + (f"; the book lacks {', '.join(figures)}" if figures else "") + (f"; {ranges}" if ranges else "") + f"  [{r[0]['check']}]"
+                           + (f"  accept: {', '.join(str(x['accept']) for x in r if x.get('accept'))}" if key == "costs" and any(x.get("accept") for x in r) else ""))
                 for n in sorted({n for x in r for n in x["n"]}):
                     printed.add(n)
                     out.append(f"    could [{n}]{UNJUDGED_SAID if n in unjudged else _offer_mark(offers_by_n.get(n))}: {_offer_named(offers_by_n.get(n))}{_first_sentence(offer_words.get(n, ''))}")
-                out += [f"    {', '.join(x['about'][:1])}: {x['lapsed']}" for x in r if x.get("lapsed")]
+                lapsed = {}  # one cost split into one for each thing says so once, naming them
+                for x in r:
+                    if x.get("lapsed"):
+                        lapsed.setdefault(x["lapsed"], []).extend(x["about"][:1])
+                out += [f"    {_names_said(sorted(dict.fromkeys(who), key=_natural))}: {words}" for words, who in lapsed.items()]
                 continue
             x = r
             printed.update(x["n"] or ())
@@ -7046,21 +7252,14 @@ def _said_after(name: str, folder, result, entries: list, before: dict | None, e
             return now_fields(found, folder)
         return None
     did = [did_words(entry, everything) for entry in entries]  # said after what the design is for, which leads
-    fresh =N.read(folder) if name == "take" and Path(folder, N.NOTES_FILE).exists() else None
-    after = None
-    if fresh is not None and N.fresh(folder, fresh) and wait_s is not None:  # take's own guard has just looked at this very state, and numbered its notes: they are said again, not made again, unless a voice answers within the wait
-        s_now, registry, now = read(folder), voices.VOICES, N.state(folder)
-        due = {v: registry[v] for v in voices.due(s_now, registry) if (voices.answer_of(folder, v) or {}).get("of") != now or voices.changed_since(voices.answer_of(folder, v), registry[v], folder)}
-        voices.ask_apart(folder, due, now, voices.TIMEOUT_S)
-        deadline = time.perf_counter() + wait_s
-        while due and time.perf_counter() < deadline and not any((voices.answer_of(folder, v) or {}).get("of") == now for v in due):
-            time.sleep(0.05)
-        if not any((voices.answer_of(folder, v) or {}).get("of") == now for v in due):
-            after = fresh
-            if (after.get("unjudged") or any(_cures_pending(n) for n in after["notes"])) and not after.get("unnumbered"):  # cures looked for and offers judged apart, as a look at the command line or the page would ask
-                judge_apart(folder, now)
-    if after is None:  # the move's own look: numbered as a look numbers them, its offers judged apart, so the next move can be typed from this answer
-        after = look(folder, wait_s=wait_s, numbered=True, judge="apart", tried=False, timeout_s=_timeout_for(wait_s))
+    fresh = N.read(folder) if name == "take" and Path(folder, N.NOTES_FILE).exists() else None
+    fresh = fresh if fresh is not None and N.fresh(folder, fresh) and not fresh.get("unnumbered") else None  # take's own guard has just looked at this very state and numbered its notes: said again, not made again
+    first = (lambda: fresh) if fresh is not None else (lambda: look(folder, wait_s=0.0, numbered=True, judge="kept", tried=False, timeout_s=_timeout_for(wait_s)))  # the move's own look, made while the checks apart work
+    waited, after = wait_for_checks(folder, wait_s, then=first)
+    if any(took is not None for took in waited.values()):  # a check apart finished in the wait: its answer gathered, every number already printed kept, its offers judged apart
+        after = look(folder, ask=False, numbered=True, judge="apart", tried=False, keep_from=after)
+    elif (after.get("unjudged") or any(_cures_pending(n) for n in after["notes"])) and not after.get("unnumbered"):  # cures looked for and offers judged apart, as a look at the command line or the page would ask
+        judge_apart(folder, N.state(folder))
     try:
         facts = _with_want_facts(after, read(folder)) if before and before.get("_lengths") is not None else after
     except (StructureError, OSError, ValueError):
@@ -7072,6 +7271,8 @@ def _said_after(name: str, folder, result, entries: list, before: dict | None, e
             print(line)
     if name == "planted":
         print(C.in_words(read(folder), C.check(read(folder), folder)[2]))
+    for line in waited_words(waited, wait_s):  # which checks apart were waited for, and any that had not finished: what they said before is not counted as cured
+        print(line)
     print(in_words(after, folder=folder) if everything else changes_in_words(before, after, folder))
     print("\n".join(now_words(after, folder)))  # it says where cures are not looked for yet, and whether they are being looked for now
     return now_fields(after, folder)
@@ -7273,7 +7474,8 @@ if __name__ == "__main__":
         crash_before = None
     try:
         try:
-            wait_s = (0.0 if args and args[0] in MOVES + ("take",) else 2.0) if not waits else None if waits[-1] == "all" else max(0.0, float(waits[-1]))  # a move's answer never waits for a voice: what one has not said is "not yet", and follows  # how long the command line waits for the voices; all: for every one, as long as each takes
+            wait_s = None if not waits or waits[-1] in ("all", WAIT_EVERY) else max(0.0, float(waits[-1]))  # how long the command line waits for the checks that run apart: by default for every one, as long as each takes (nothing is counted or compared across a check that has not finished); --wait=<s> shortens it, --wait=0 waits for none
+            judge_now = bool(waits) and waits[-1] == "all"  # --wait=all, said: a look also judges every offer before it answers
         except ValueError:
             raise TableError("--wait= is a number of seconds, or all") from None
         if len(args) in (3, 4) and args[0] == "start" and args[3:] in ([], ["--again"]):
@@ -7290,8 +7492,10 @@ if __name__ == "__main__":
                 told = look(args[1], wait_s=wait_s, timeout_s=_timeout_for(wait_s), only=only, lines=[x for x in given.get("lines", "").split(",") if x] or None, fresh=bool(given.get("fresh")))
                 print(json.dumps(told, indent=1))
                 sys.exit(0)
-            if args[0] == "look":  # the offers judged apart (at once with --wait=all; never with --no-judging, for a script that reads no offer)
-                found, first = look(args[1], wait_s=wait_s, timeout_s=_timeout_for(wait_s), fresh=bool(given.get("fresh")), judge="now" if wait_s is None else "kept" if "--no-judging" in args else "apart"), []
+            if args[0] == "look":  # the checks apart waited for first (by default every one); the offers judged apart (at once with --wait=all; never with --no-judging, for a script that reads no offer)
+                waited = wait_for_checks(args[1], wait_s)[0] if not judge_now and not given.get("fresh") else {}
+                found = look(args[1], wait_s=wait_s if judge_now or given.get("fresh") else 0.0, timeout_s=_timeout_for(wait_s), fresh=bool(given.get("fresh")), judge="now" if judge_now else "kept" if "--no-judging" in args else "apart")
+                first = waited_words(waited, wait_s)
             else:  # said never runs a check: it prints the notes as they are, and says where they are of an earlier state
                 found = N.read(args[1])
                 if found is None:

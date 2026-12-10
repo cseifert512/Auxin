@@ -399,6 +399,28 @@ def test_a_span_through_a_timber_says_where_and_how_far_off_its_centre_line_and_
         assert [n["says"] for n in span_notes(moved)] == ["fine"], mv
 
 
+def test_a_span_through_several_timbers_has_one_note_for_each_and_one_more_timber_adds_one_note_leaving_the_others_as_they_were():
+    def with_ribs(ys):
+        s = three_ribs()
+        for n, y in enumerate(ys):
+            extra = three_ribs().lines[1]
+            third = 3.0 / 3.0
+            a = Anchor((0.0, y, 1.0), (-1.0, y, 1.0), (third, y, 1.0), (0.0, 0.0, 1.0))
+            b = Anchor((3.0, y, 1.0), (2.0, y, 1.0), (4.0, y, 1.0), (0.0, 0.0, 1.0))
+            s.lines.append(Member(f"R.X{n}", "primary", extra.width, extra.depth, BezierPath((a, b)), family="rib"))
+        return [n for n in room.check(s, "here", tried=False, cures=False)[1] if n["check"] == room.SPANS]
+
+    import json
+    own = lambda n: json.dumps({k: n.get(k) for k in ("about", "says", "text", "figures", "kind", "short", "at")}, sort_keys=True)  # noqa: E731 - all but the shared moves
+    before, after = with_ribs([0.1]), with_ribs([0.1, 0.3])
+    assert before and all(n["says"] == "no" for n in before), before  # the list is not empty
+    assert sorted(n["about"][1] for n in before) == ["R.B", "R.X0"] and all(len(n["about"]) == 2 for n in before)  # one note per timber run through
+    assert len(after) == len(before) + 1 and {own(n) for n in before} <= {own(n) for n in after}  # one more timber: one more note, the others byte for byte
+    (new,) = [n for n in after if own(n) not in {own(m) for m in before}]
+    assert new["about"] == ["S1", "R.X1"] and [r["what"] for r in new["figures"]["runs_through"]] == ["R.X1"]
+    assert all("also runs through" in n["more"][0] for n in after)  # each says the others a move of the cable clears with it
+
+
 def test_a_span_no_end_can_clear_says_so_and_a_clear_one_is_fine():
     (note,) = span_notes(three_ribs())  # the middle rib runs the whole way: no end along its own timber clears it, and it may be stated through
     assert note["says"] == "no" and not [mv for mv in note["moves"] if mv.get("do") == "restring" and "along it, from" in mv["words"]]
@@ -467,14 +489,17 @@ def test_a_thread_whose_hole_the_maker_cannot_size_says_so_with_the_makers_own_r
 
 
 def test_a_thread_whose_hole_the_book_sizes_says_the_size_and_trades_nothing(tmp_path):
-    thread, asked, holes, _ = _threaded_offer(tmp_path, {"thread_clearance_mm": 2})  # the cable's 6 mm and 2 mm clearance: an 8 mm hole
+    thread, asked, holes, s = _threaded_offer(tmp_path, {"thread_clearance_mm": 2})  # the cable's 6 mm and 2 mm clearance: an 8 mm hole
     words = thread["words"]
     (rec,) = thread["figures"]["holes"]
-    assert rec["diameter_mm"] == 8.0 and "the hole's size" not in words, words  # sized: the maker no longer asks for it
-    if thread["figures"]["maker_unknowns"]:  # the maker may still not say whether a drill reaches a hole this far off square (its own, not the size): then that is the trade, said
-        assert all("off square" in u and "thread_hole_mm" not in u for u in thread["maker_unknowns"]) and "It trades this no for" in words, words
-    else:
-        assert "trades" not in words and "the maker's, which sizes each hole and finds no fault with it. Drilled 8 mm across, " in words and f"through {rec['length_mm']:.0f} mm of R.B." in words, words
+    assert rec["diameter_mm"] == 8.0 and "the hole's size" not in words, words  # sized by the book: no size is asked
+    # the hole is drilled far off square (the span crosses R.B at a slant), so the maker's one unknown of kind "drilled", whether a drill can make it, is the one trade, and said
+    assert thread["figures"]["maker_unknowns"] == 1 and "It trades this no for 1 unknown of the maker's" in words and f"drilled {rec['from_square_deg']:.0f} degrees off square" in words, words
+    from bower import making, pieces
+    s.cables[0]["through"] = ["R.B"]
+    details = pieces.read_details(tmp_path / "details-0" / "details.json")
+    (drilled,) = [n for n in making.send_check(s, details=details, cures=False)[1] if n["says"] == "unknown" and "S1" in n["about"] and "R.B" in n["about"]]
+    assert drilled["kind"] == "drilled" and rec["from_square_deg"] > 5.0, drilled
     assert asked == 2 and holes == 1
 
 
@@ -723,6 +748,38 @@ def test_clear_face_gives_the_first_face_where_a_container_is_clear_by_the_conta
     face, words = room.clear_face(s, "P", 1.5)
     assert face is None and ("volume" in words or "size" in words), words
     assert room.clear_face(s, "nowhere", 1.0, volume_l=60) == (None, "There is no timber nowhere.")
+
+
+def test_asked_about_one_timber_the_thread_is_put_to_the_maker_in_the_whole_design_and_reads_the_same():
+    import json
+
+    from bower import making
+    s = three_ribs()
+    for lid, y in (("R.F", 5.0), ("R.G", 5.4)):
+        s.lines.append(Member(lid, "primary", 0.06, 0.14, BezierPath((Anchor((0.0, y, 1.0), (-1.0, y, 1.0), (1.0, y, 1.0), (0.0, 0.0, 1.0)),
+                                                                     Anchor((3.0, y, 1.0), (2.0, y, 1.0), (4.0, y, 1.0), (0.0, 0.0, 1.0)))), family="rib"))
+    s.cables.append({"id": "S9", "kind": "span", "ends": [{"line": "R.F", "at_m": 1.0}, {"line": "R.G", "at_m": 2.0}], "diameter_mm": 6.0,
+                     "standing": {"status": "guess", "source": "made up for a test"}})  # far from R.B: a part about R.B leaves it out
+    seen, was = [], making.send_check
+
+    def asked(x, *a, **k):
+        seen.append(sorted(c.get("id") for c in x.cables if isinstance(c, dict)))
+        return was(x, *a, **k)
+
+    making.send_check = asked
+    room._MAKER_LAST.clear()
+    room._MAKER_TRIAL.clear()
+    try:
+        (whole,) = [n for n in room.check(s, "here")[1] if n["check"] == room.SPANS and "S1" in n["about"]]
+        room._MAKER_LAST.clear()
+        room._MAKER_TRIAL.clear()
+        start = len(seen)
+        (part,) = [n for n in room.check(s, "here", only=["R.B"])[1] if n["check"] == room.SPANS and "S1" in n["about"]]
+    finally:
+        making.send_check = was
+    assert seen[start:], "the narrowed check never asked the maker"  # the list is not empty
+    assert all("S9" in cables for cables in seen[start:]), seen  # asked of the whole design, never of the part
+    assert any(mv.get("through") for mv in part["moves"]) and json.dumps(part, sort_keys=True) == json.dumps(whole, sort_keys=True), (part, whole)
 
 
 if __name__ == "__main__":

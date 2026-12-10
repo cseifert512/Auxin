@@ -218,6 +218,102 @@ def bench_of(answer: dict, pieces: list) -> list | None:
     return None
 
 
+SEEN, TRYING, LOOKING = 0, 1, 2  # who goes first where jobs wait for the work: what a person is looking at (the model, the ghost, a try begun, a move), then a try's checks, then a look
+
+
+class Work:
+    """One thread at a time inside the table's computing code, in this process.
+
+    The table's Python was written for one thread: much of what it keeps while it looks is kept at
+    the top of its modules (meetings._DISK, room._MAKER_LAST, assembly._BUILT and more), filled and
+    read mid-look, so two threads inside it at once can give a wrong answer with no error. Threads
+    buy no speed here (it is all Python under one interpreter lock), so every call from the server
+    into bower code that works something out goes through one of these: the model, a look, a move,
+    a try's checks, the ghost, the handles. Reading kept files and answering /state never do, so the
+    page always answers. Re-entrant: a job may call another. Where jobs wait, the one of the lowest
+    priority number goes first (SEEN, TRYING, LOOKING), then the one that came first. What runs as a
+    process of its own (the voices, the judging apart, the plant library's list) needs none of this.
+
+        with work("drawing the model", SEEN, of=state, kind="model"): ...
+        work.said(state)   what is being done and what waits behind it, for /state's "work"
+    """
+
+    def __init__(self):
+        self._cond = threading.Condition(threading.Lock())
+        self._owner = None  # the thread inside, or None
+        self._depth = 0
+        self._doing = None  # the job inside: {"what", "short", "kind", "of", "at", ...}
+        self._waiting: list = []
+        self._seq = 0
+        self.inside = 0  # threads inside the work now (never more than one)
+        self.most = 0  # the most there have been at once
+        self.done = 0  # jobs finished, raised or not
+        self.mark = 0  # moves on whenever what is said changes: part of /state's version
+
+    @contextlib.contextmanager
+    def __call__(self, what: str, priority: int = SEEN, of: str | None = None, kind: str = "", short: str | None = None, **more):
+        me = threading.get_ident()
+        with self._cond:
+            if self._owner == me:  # a job inside a job: already in
+                self._depth += 1
+                job = None
+            else:
+                self._seq += 1
+                job = {"what": what, "short": short or what, "kind": kind, "of": of, "at": time.time(), "priority": priority, "seq": self._seq, **more}
+                self._waiting.append(job)
+                self.mark += 1
+                while self._owner is not None or min(self._waiting, key=lambda j: (j["priority"], j["seq"])) is not job:
+                    self._cond.wait()
+                self._waiting.remove(job)
+                self._owner, self._depth = me, 1
+                self._doing = {**job, "at": time.time(), "waited_s": round(time.time() - job["at"], 1)}
+                self.inside += 1
+                self.most = max(self.most, self.inside)
+                self.mark += 1
+        try:
+            yield
+        finally:
+            with self._cond:
+                self._depth -= 1
+                if self._depth == 0:
+                    self.inside -= 1
+                    self.done += 1
+                    self._owner, self._doing = None, None
+                    self.mark += 1
+                    self._cond.notify_all()
+
+    def held(self) -> bool:
+        with self._cond:
+            return self._owner is not None
+
+    def said(self, now: str | None = None) -> dict | None:
+        """{"doing": the job inside, "waiting": the jobs behind it in the order they will go}, each {"what", "short", "kind", "at", "gone"?, "try"?}: "gone" where it works for a state
+        the folder has moved on from. None where nothing is being worked out. Never waits on the work itself."""
+        with self._cond:
+            doing, waiting = self._doing, sorted(self._waiting, key=lambda j: (j["priority"], j["seq"]))
+            if doing is None and not waiting:
+                return None
+
+            def one(j):
+                return {"what": j["what"], "short": j["short"], "kind": j["kind"], "at": round(j["at"], 1), **({"gone": True} if now and j.get("of") and j["of"] != now else {}),
+                        **({"try": j["try"]} if j.get("try") else {})}
+            return {"doing": one(doing) if doing else None, "waiting": [one(j) for j in waiting]}
+
+
+def post_words(path: str, body: dict) -> tuple[str, str, int]:
+    """(what a POST does, as the page says what waits behind what; the person's own short words for it; its priority)."""
+    after = " and looking at the design after it"
+    if path == "/take" and "trying" in body:
+        return "taking the tried move" + after, "your move", SEEN
+    if path == "/take":
+        return f"taking offer {body.get('n')}" + after, "your move", SEEN
+    if path == "/move":
+        return f"making \"{str(body.get('move') or '').strip()[:80]}\"" + after, "your move", SEEN
+    if path == "/look":
+        return "looking at the whole design", "the look you asked for", LOOKING
+    return {"/back": "taking the last change back", "/accept": "accepting the cost", "/unaccept": "opening the accepted cost again"}.get(path, f"answering {path}"), "your change", SEEN
+
+
 class Live:
     """One folder, served: what /state says, kept by version, and the POSTs, one at a time."""
 
@@ -236,7 +332,8 @@ class Live:
         self.models = {}  # state id -> the model (one kept: the last)
         self.model_making = {}  # state id -> the thread making it
         self.model_lock = threading.Lock()
-        self.tries = Y.Tries(self.folder)  # the one try in stages at a time: its mark is part of the version
+        self.work = Work()  # one thread at a time inside the table's computing code: every job below goes through it
+        self.tries = Y.Tries(self.folder, work=self.work)  # the one try in stages at a time: its mark is part of the version; its checks go through the work, a stage at a time
         self.since_said = {}  # {"of": the notes' state, "since": what changed since the notes before, as said for them}
 
     # --- what is said ------------------------------------------------------------------------
@@ -308,7 +405,7 @@ class Live:
         for name in (N.NOTES_FILE, "journal.jsonl"):
             p = self.folder / name
             marks.append(f"{p.stat().st_mtime_ns}:{p.stat().st_size}" if p.exists() else "-")
-        return hashlib.sha256(json.dumps([now, marks, busy, self.posted, self.model_ready(now), self.tries.mark]).encode()).hexdigest()[:20], now, busy
+        return hashlib.sha256(json.dumps([now, marks, busy, self.posted, self.model_ready(now), self.tries.mark, self.work.mark]).encode()).hexdigest()[:20], now, busy
 
     def _since(self, found: dict, groups: dict, head: dict) -> str | None:
         """What changed since the notes the page last showed, by whose it is (table.headline's "since"), kept apart from the command line's (key="page") where the table takes a key.
@@ -405,6 +502,7 @@ class Live:
             "now": self.now,  # the last answer's tail as things to press (table.now_fields), or null
             "trying": self.tries.record(),  # the try in stages, or null
             "order": self._order(s, now),  # the order of putting up, from the assembly voice's kept answer, or null
+            "work": self.work.said(now),  # what is being worked out and what waits behind it (one at a time), or null
         }
         record = json.loads(json.dumps(record).replace(json.dumps(self.resolved)[1:-1], json.dumps(str(self.folder))[1:-1]))  # no absolute path in anything said
         self.cache = {version: record}  # one kept: the last
@@ -420,27 +518,48 @@ class Live:
         with self.model_lock:
             if now in self.models:
                 return None
-            if now not in self.model_making:
+            if now not in self.model_making or not self.model_making[now].is_alive():  # a maker that left without one (its state went by while it waited) is begun again
                 self.model_making = {now: threading.Thread(target=self._make_model, args=(now,), daemon=True)}
                 self.model_making[now].start()
             return self.model_making[now]
 
     def _make_model(self, now: str) -> None:
-        try:
-            from . import model
-        except ImportError:
-            record = None
-        else:
+        """The model of the state `now`, with what the page draws beside it (the handles, the points along each timber, every bed's marker), made in the work, first among what waits."""
+        with self.work("drawing the model of the design as it now stands", SEEN, of=now, kind="model", short="drawing the model of your change"):
+            if N.state(self.folder) != now:  # gone by while it waited: the model of the state that stands is asked for by the next poll
+                return
+            extra: dict = {}
             try:
-                record = model.as_json(model.bodies(T.read(self.folder), folder=self.folder))  # the folder given, so the plants' cover is read from its voice and drawn by year
-            except Exception as error:  # noqa: BLE001 - a model that cannot be made is said, and the rest is served
-                record = {"schema": "bower.model/1", "bodies": [], "error": f"the model could not be made: {error}"}
+                s = T.read(self.folder)
+            except (T.TableError, structure.StructureError, OSError, ValueError) as error:
+                s, record = None, {"schema": "bower.model/1", "bodies": [], "error": f"the model could not be made: {self.shown(str(error))}"}
+            try:
+                from . import model
+            except ImportError:
+                record = None
+            else:
+                if s is not None:
+                    try:
+                        record = model.as_json(model.bodies(s, folder=self.folder))  # the folder given, so the plants' cover is read from its voice and drawn by year
+                    except Exception as error:  # noqa: BLE001 - a model that cannot be made is said, and the rest is served
+                        record = {"schema": "bower.model/1", "bodies": [], "error": f"the model could not be made: {error}"}
+            if s is not None:
+                extra["beds"] = [b for b in (Y.bed_body(bed) for bed in getattr(s, "beds", None) or [] if isinstance(bed, dict) and bed.get("id")) if b]  # every bed's marker, so one with no plant yet can be picked to plant in
+                try:
+                    from . import handles
+                except ImportError:
+                    handles = None
+                if handles is not None:  # where a person may drag a timber's anchor (bower/handles.py), for /try {"move": "nudge <line> <anchor> dx dy dz"}
+                    with contextlib.suppress(Exception):  # handles that cannot be found leave the model drawn without them
+                        extra["handles"] = handles.handles(s)
+                        if hasattr(handles, "along"):  # how far along each timber a click falls, for "hang soil here"
+                            extra["along"] = handles.along(s)
         with self.model_lock:
             if N.state(self.folder) == now:  # not a state already gone by
-                self.models = {now: record}
+                self.models = {now: (record, extra)}
 
-    def model(self) -> tuple[str, dict | None]:
-        """(the state id, the model as bower.model/1, None where bower/model.py is not there), waiting for it where it is being made."""
+    def model(self) -> tuple[str, dict | None, dict]:
+        """(the state id, the model as bower.model/1 (None where bower/model.py is not there), what is drawn beside it: handles, along, beds), waiting for it where it is being made."""
         while True:
             now = N.state(self.folder)
             making = self.start_model(now)
@@ -448,25 +567,30 @@ class Live:
                 making.join()
             with self.model_lock:
                 if now in self.models:
-                    return now, self.models[now]
+                    return (now, *self.models[now])
 
     # --- what is done ------------------------------------------------------------------------
 
     def post(self, path: str, body: dict) -> dict:
-        if path == "/ghost":  # changes nothing: never busy, never waits
+        if path == "/ghost":  # changes nothing: never busy; waits only for the work, first among what waits
+            of = N.state(self.folder)
             try:
-                what, _ = self.tries.what_of({"move": body.get("move")}, move_args)
-                return {"ok": True, "ghost": Y.ghost_of(self.folder, what), "state": N.state(self.folder)}  # the same ghost as /try's: every body that would change, of any kind
+                with self.work("drawing what the dragged move would change", SEEN, of=of, kind="ghost", short="drawing what it would change"):
+                    what, _ = self.tries.what_of({"move": body.get("move")}, move_args)
+                    return {"ok": True, "ghost": Y.ghost_of(self.folder, what), "state": N.state(self.folder)}  # the same ghost as /try's: every body that would change, of any kind
             except (Y.TryError, T.TableError, structure.StructureError) as error:
                 return {"ok": False, "answer": self.shown(str(error)), "state": N.state(self.folder)}
-        if path == "/try":  # changes nothing in the folder: begun in a thread, answered at once
+        if path == "/try":  # changes nothing in the folder: begun in a thread, answered once the move is made on a copy for the ghost
+            of = N.state(self.folder)
+            label = f"offer {body.get('n')}" if "n" in body else "the move with a way out after it" if "cure" in body else f"\"{str(body.get('move') or '').strip()[:80]}\""
             try:
-                if "cure" in body:  # the move on the card with one of the cures its try found, in order, on one copy: each cure's move guarded as a typed move is
-                    what, words = self.tries.with_cure(body.get("try"), body.get("cure"), move_args)
-                else:
-                    what, words = self.tries.what_of(body, move_args)
-                ghost = Y.ghost_of(self.folder, what)
-                current = self.tries.start(what, words)
+                with self.work(f"beginning the try of {label}: making it on a copy to draw what it would change", SEEN, of=of, kind="try", short="this try"):
+                    if "cure" in body:  # the move on the card with one of the cures its try found, in order, on one copy: each cure's move guarded as a typed move is
+                        what, words = self.tries.with_cure(body.get("try"), body.get("cure"), move_args)
+                    else:
+                        what, words = self.tries.what_of(body, move_args)
+                    ghost = Y.ghost_of(self.folder, what)
+                    current = self.tries.start(what, words)
             except (Y.TryError, T.TableError, structure.StructureError) as error:
                 return {"ok": False, "answer": self.shown(str(error)), "state": N.state(self.folder)}
             return {"ok": True, "trying": current.id, "what": self.shown(words), "ghost": ghost, "state": N.state(self.folder)}
@@ -477,7 +601,10 @@ class Live:
             raise Refused(409, "busy: a move is being made; ask again when it is done")
         notes_before = (N.read(self.folder) or {}).get("notes") or []
         said = None  # what the table's move gave back: {"now": the answer's tail as fields (table.now_fields)}
+        work = contextlib.ExitStack()  # the move, its look and what is said of it, in the work: let go in `finally`, whatever is raised
         try:
+            what_, short_, priority = post_words(path, body)
+            work.enter_context(self.work(what_, priority, of=N.state(self.folder) if path == "/look" else None, kind="look" if path == "/look" else "move", short=short_))
             folder = str(self.folder)
             keep = body.get("keep") is True  # "keep it anyway": a take the checks would take back, made all the same
             if path == "/take" and "trying" in body:
@@ -524,6 +651,7 @@ class Live:
             self.now = None
             out = {"ok": False, "answer": self.answer}
         finally:
+            work.close()
             self.posted += 1
             self.making.release()
         out["state"] = N.state(self.folder)
@@ -726,22 +854,17 @@ def handler_for(live: Live):
                     self._send(200, taxa_list())
                     return
                 if url.path == "/model":
-                    now, record = live.model()
+                    now, record, extra = live.model()  # made in the work with the handles, along and beds beside it: this request only waits for it, never works anything out
                     out = {"state": now, "model": record}
-                    try:
-                        from . import handles
-                    except ImportError:
-                        handles = None
                     s_now = T.read(live.folder)
                     out["plants"] = [{k: p[k] for k in ("id", "taxon", "bed", "climbs") if k in p}  # who each plant is, so a click on its cover can say so
                                      for p in getattr(s_now, "plants", None) or [] if isinstance(p, dict) and "id" in p]
                     out["taken"] = taken(s_now)  # every name in use, so a move begun at the page is given the next free one
-                    out["beds"] = [b for b in (Y.bed_body(bed) for bed in getattr(s_now, "beds", None) or [] if isinstance(bed, dict) and bed.get("id")) if b]  # every bed's marker, so one with no plant yet can be picked to plant in
+                    out["beds"] = extra.get("beds") or []
                     out["on"] = on_what(s_now)  # what each cable, box and run is fixed to, so a pick of one can reach the timber under it
-                    if handles is not None:  # where a person may drag a timber's anchor (bower/handles.py), for /try {"move": "nudge <line> <anchor> dx dy dz"}
-                        out["handles"] = handles.handles(s_now)
-                        if hasattr(handles, "along"):  # how far along each timber a click falls, for "hang soil here"
-                            out["along"] = handles.along(s_now)
+                    for key in ("handles", "along"):  # left out where bower/handles.py is not there
+                        if key in extra:
+                            out[key] = extra[key]
                     self._send(200, out)
                     return
                 since = (query.get("since") or [None])[0]

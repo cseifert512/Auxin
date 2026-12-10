@@ -996,6 +996,14 @@ export function busyLine(state) {
   const left = [...new Set(((state.stops && state.stops.unanswered) || []).map((u) => u.voice).filter(Boolean))];
   return left.length ? `Still working: ${left.join(", ")} ${left.length > 1 ? "have" : "has"} not answered yet.` : "Still working: a voice has not answered yet.";
 }
+export function workLine(work, mine, seconds) {  // what the server is working out and what waits behind it, one job at a time (/state's "work"): "Looking at the whole design first, then this try."; "" where nothing waits
+  if (!work || !work.doing) return "";
+  const name = (j) => String((mine && mine(j) ? j.short : j.what) || j.what || "");
+  const d = work.doing, w = work.waiting || [], head = name(d), so = seconds !== undefined ? ` (${Math.max(0, Math.floor(seconds))} s so far)` : "";
+  const then = w.map(name).join(", then ");
+  if (d.gone) return `Finishing ${head}, for the design as it was before your last change${so} (what it finds will not be used)` + (w.length ? `; then ${then}.` : ".");
+  return w.length ? `${head.slice(0, 1).toUpperCase()}${head.slice(1)} first${so}, then ${then}.` : "";
+}
 export function splitAnswer(text) {  // the answer's first lines, said large (wants that no longer hold come first in the table's words), and the rest
   const lines = String(text || "").split("\n"), k = lines.findIndex((l, i) => i > 0 && !l.trim());
   const cut = k > 0 ? Math.min(k, 3) : Math.min(lines.length, 2);
@@ -1316,7 +1324,15 @@ if (typeof document !== "undefined") {
   const buttons = (off) => document.querySelectorAll("#right button").forEach((b) => { b.disabled = off; });
   let doing = null, lastTried = null, keepAgain = null, toAnswer = false;
   q("answer").addEventListener("click", (e) => { if (e.target.closest("#keepit") && keepAgain) { const again = keepAgain; keepAgain = null; leave(); post("/take", again); } });
-  setInterval(() => { if (doing) q("busy").textContent = doingLine(doing.words, (Date.now() - doing.at) / 1000); }, 1000);
+  const isMine = (j) => j.kind === "model" || j.kind === "ghost" || ((j.kind === "move" || j.kind === "look") && !!doing) || (j.kind === "try" && !!tried && (!tried.id || j.try === tried.id));  // said in the person's own words: "your move", "this try"
+  const queued = () => { const w = state && state.work; return w && w.doing ? workLine(w, isMine, Date.now() / 1000 - w.doing.at) : ""; };  // what waits behind what, one job at a time on the server
+  const tryWaits = () => { const w = state && state.work; return !!(w && tried && !(tried.record && tried.record.done) && (w.waiting || []).some((j) => j.kind === "try" && (!tried.id || j.try === tried.id))); };
+  setInterval(() => {
+    const line = queued();
+    if (doing) q("busy").textContent = line || doingLine(doing.words, (Date.now() - doing.at) / 1000);
+    else if (line) q("busy").textContent = line;
+    if (tryWaits()) q("tryingline").textContent = line + (tried.record ? ` ${tryingLine(tried.record, (Date.now() - tried.at) / 1000)}` : "");
+  }, 1000);
   async function post(path, body) {
     buttons(true);
     doing = { words: doingWords(path, body), at: Date.now() };
@@ -1334,7 +1350,7 @@ if (typeof document !== "undefined") {
       if (path !== "/try") toAnswer = true;  // once the poll after it has drawn (the line in the bar at the top may grow), the answer's head under the buttons, its tail of offers under it in sight
       return j;
     } catch (error) {
-      showAnswer(`The server did not answer: ${error.message}. Is python -m bower.serve still running?`);
+      showAnswer(`The server did not answer: ${error.message}. Is the table's server still running on this machine?`);
       return { ok: false };
     } finally {
       doing = null;
@@ -1353,7 +1369,7 @@ if (typeof document !== "undefined") {
       const r = await fetch(withToken(path), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       return await r.json().catch(() => ({ ok: false, answer: `the server said ${r.status}` }));
     } catch (error) {
-      return { ok: false, answer: `The server did not answer: ${error.message}. Is python -m bower.serve still running?` };
+      return { ok: false, answer: `The server did not answer: ${error.message}. Is the table's server still running on this machine?` };
     }
   }
   async function tryIt(body) {  // the card at once with the ghost; its rows fill from /state as each check answers; a newer try replaces it
@@ -1409,7 +1425,7 @@ if (typeof document !== "undefined") {
     q("older").hidden = !t.older; q("olderwords").textContent = t.older || "";
     tried.record = t;
   }
-  setInterval(() => { if (tried && tried.record && !tried.record.done) q("tryingline").textContent = tryingLine(tried.record, (Date.now() - tried.at) / 1000) + (tried.record.answer ? ` ${tried.record.answer}` : ""); }, 1000);
+  setInterval(() => { if (tried && tried.record && !tried.record.done && !tryWaits()) q("tryingline").textContent = tryingLine(tried.record, (Date.now() - tried.at) / 1000) + (tried.record.answer ? ` ${tried.record.answer}` : ""); }, 1000);
   const leave = (cancel = true) => {
     const t = tried;
     tried = null; q("tried").hidden = true; if (view) { view.ghost(null); if (view.release) view.release(); }
@@ -1481,7 +1497,6 @@ if (typeof document !== "undefined") {
     const said = offerParts(o), mark = offerMark(o), [head, rest] = splitFirst(`${n}. ${said.words}`);
     const summary = el("summary", { text: head }), more = el("div", { class: "more", text: rest });
     if (mark && !said.words.startsWith("Cures this; makes a new no")) summary.append(el("span", { class: o.makes_noes ? "mark worse" : "mark", text: ` (${mark})` }));  // the poll that brings the verdict drops it
-    if (said.command) more.append(el("details", { class: "cmd" }, el("summary", { text: "as a command" }), el("code", { text: said.command })));
     const several = offerMoves(o);
     if (several.length) more.append(el("ol", { class: "moves", title: "made as one change: one try, one take, one back" }, ...several.map((m) => el("li", { text: m }))));
     const key = `${prefix}-${n}-${head}`, words = el("span", {}, el("details", { class: "offerfold", data: { fold: key }, ...(opened.has(key) ? { open: "" } : {}) }, summary, more));
@@ -1518,7 +1533,7 @@ if (typeof document !== "undefined") {
       q("since").textContent = since; q("since").hidden = !since;
       q("since").classList.remove("news"); void q("since").offsetWidth; if (since) q("since").classList.add("news");  // catches the eye for a moment when it changes
     }
-    if (!doing) q("busy").textContent = busyLine(s) || (s.model_ready === false ? "The model is being made." : "");
+    if (!doing) q("busy").textContent = queued() || busyLine(s) || (s.model_ready === false ? "Drawing the model of your change." : "");
     q("wants").replaceChildren(...wantsInOrder(s.wants).map((w) => el("li", { class: w.answer === "no" ? "no" : w.answer === "fine" ? "fine" : "unknown", title: String(w.why || ""), text: wantLine(w) })));
     const parts = [], typed = {};  // the whys being typed, kept through the redraw
     for (const i of q("groups").querySelectorAll("input[data-why]")) if (i.value) typed[i.dataset.why] = i.value;
@@ -1561,6 +1576,7 @@ if (typeof document !== "undefined") {
       }
     }
     showTrying(s.trying);
+    if (tryWaits()) q("tryingline").textContent = queued() + (tried.record ? ` ${tryingLine(tried.record, (Date.now() - tried.at) / 1000)}` : "");  // the try waits behind another job: said what it waits behind, never a still line
     if (s.now !== undefined) nowOf = s.now;
     if (s.answer !== undefined && s.answer !== last) { last = s.answer; showAnswer(s.answer); }
     showNow(s);
@@ -1589,6 +1605,14 @@ if (typeof document !== "undefined") {
     q("who").textContent = seen.back ? `Taken back, ${ago(s)}: ${whoLine(seen.back)}. The last change is now: ${whoLine(lastEntry)}` : lastEntry ? whoLine(lastEntry, s) : "";
     q("back").title = backTitle(lastEntry);
   };
+  let fetching = null;
+  function drawModel() {  // one fetch of the model at a time; a state that came meanwhile is drawn after it
+    if (fetching) { fetching.again = true; return; }
+    const job = { again: false };
+    fetching = job;
+    fetchModel(state).catch((error) => { q("busy").textContent = `The server does not answer (${error.message}): is the table's server still running on this machine?`; })
+      .finally(() => { fetching = null; if (job.again) drawModel(); });
+  }
   async function poll() {
     try {
       const r = await fetch(withToken("/state", version ? "&since=" + encodeURIComponent(version) : ""));
@@ -1600,9 +1624,9 @@ if (typeof document !== "undefined") {
       version = state.version || state.state || "";
       render(state);
       tick();
-      await fetchModel(state);
+      drawModel();  // not waited for: the page goes on asking for the state while the model is fetched
     } catch (error) {
-      q("busy").textContent = `The server does not answer (${error.message}): is python -m bower.serve still running?`;
+      q("busy").textContent = `The server does not answer (${error.message}): is the table's server still running on this machine?`;
     }
   }
   const again = async () => {  // every two seconds; every half second while a try is answering, so each row fills as it is said

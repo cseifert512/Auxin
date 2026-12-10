@@ -239,8 +239,7 @@ def _as_box(s: Structure, folder, place: dict) -> dict:
     command = f"python -m bower.table place {folder} {pid} --at={x:g},{y:g} --size={side:g}x{side:g}"
     box = {"id": pid, "at": [float(x), float(y)], "size": [float(side), float(side)], "turned": 0.0}  # as the table's place makes it
     trial = replace(s, places=[box if isinstance(p, dict) and p.get("id") == pid else p for p in s.places])
-    was = set(structure.faults(s))
-    refused = [f for f in structure.faults(trial) if f not in was]
+    refused = meetings.new_faults(s, trial)  # the table's own faults the box makes, by identity (kind, about), never by words
     hole = f" The box is the square about its widest ring, so it also takes in the {inner * 2:.2f} m across its middle, and what stands there will be said to come in." if inner else ""
     if refused:  # the table would refuse it: said, with the command, and not offered to take
         return {"place": pid, "in_the_way": refused,
@@ -275,15 +274,20 @@ def _there(s: Structure, line_id: str, pid) -> bool:
         return True
 
 
+NUDGE_ASK = []  # (place, timber) each time a nudge out of a place was solved and tried (`_nudged_out`): read by the tests, which count work, never time
+
+
 @meetings.kinded
-def check(s: Structure, folder=None) -> tuple[list, list, dict]:
-    """What comes into each place: the check run, its notes, and paint along each line where it comes into one. `folder` is the working folder as a move's command names it (the structure's name where none is given)."""
+def check(s: Structure, folder=None, cures: bool = True) -> tuple[list, list, dict]:
+    """What comes into each place: the check run, its notes, and paint along each line where it comes into one. `folder` is the working folder as a move's command names it (the structure's name where none is given).
+    With `cures` False it is a first pass: the same notes, but no nudge out of a place is solved or tried, and each note whose nudges would be looked for carries
+    meetings.CURES_KEY: meetings.CURES_NOT_YET and only its plain moves. The same call with `cures` True gives the whole answer."""
     places = [p for p in s.places if isinstance(p, dict)]
     if not places:
         return tend(s, folder) + ({},)
     folder = s.name if folder is None else folder
     counts = {word: 0 for word in N.SAYS}
-    notes, inside, cures = [], {}, {}
+    notes, inside, tried = [], {}, {}
     years = structure.phase_years(s)
     phases = _phases(s)
     for place in places:
@@ -315,19 +319,25 @@ def check(s: Structure, folder=None) -> tuple[list, list, dict]:
             says, text, more = _say(pid, headroom, enters, lowest, when)
             figures = {"headroom_m": round(headroom, 3), "enters": enters, "clear_m": lowest["height_m"] if lowest else None, "clear_under": lowest["what"] if lowest else None,
                        "tolerance_m": CLEAR_TOL_M, "tolerance_is": "into the box by no more than this is not said to come in: a choice of this tool"}
-            moves = []
+            moves, later = [], False
             if says != "fine":
                 for e in enters:
                     if e["kind"] == "timber":
-                        if (pid, e["what"]) not in cures:
-                            cures[(pid, e["what"])] = _nudged_out(s, folder, place, frame, e)
-                        moves.append(cures[(pid, e["what"])])
+                        if not cures:  # a first pass: the nudge out is not solved or tried
+                            later = True
+                            continue
+                        if (pid, e["what"]) not in tried:
+                            NUDGE_ASK.append((pid, e["what"]))
+                            tried[(pid, e["what"])] = _nudged_out(s, folder, place, frame, e)
+                        moves.append(tried[(pid, e["what"])])
                 if any(e["kind"] != "timber" for e in enters):
                     moves.append({"words": f"Move each cable or stem that comes in out of the box, or above {headroom:.2f} m: the place stays where it is."})
             note = N.note(CHECK, [pid] + [e["what"] for e in enters], says, text, figures, moves=moves, phase=pid_phase if len(told) > 1 else None)
             note["at"] = enters[0]["at"] if enters else [round(frame["centre"][0], 4) + 0.0, round(frame["centre"][1], 4) + 0.0, round(frame["floor"] + headroom, 4) + 0.0]
             if more:
                 note["more"] = more
+            if later:
+                note[meetings.CURES_KEY] = meetings.CURES_NOT_YET
             notes.append(note)
             worst = N.worst([worst, says])
             for e in enters:

@@ -305,7 +305,17 @@ console.log(JSON.stringify(out));
 """
 
 
-def _page_reads(answers: dict) -> dict:
+WORK_READS = r"""
+import { readFileSync } from "node:fs";
+const L = await import(process.argv[2]);
+const said = JSON.parse(readFileSync(process.argv[3], "utf8"));
+const w = said.state.work;
+console.log(JSON.stringify({ work: L.workLine(w), workMine: L.workLine(w, (j) => j.kind === "model"), nothing: L.workLine({ doing: w.doing, waiting: [] }),
+  gone: L.workLine({ doing: { ...w.doing, gone: true }, waiting: w.waiting }) }));
+"""
+
+
+def _page_reads(answers: dict, script: str | None = None) -> dict:
     """What the live page's own functions (bower/live.html's live block) make of these answers, under node."""
     import os
     import subprocess
@@ -316,7 +326,7 @@ def _page_reads(answers: dict) -> dict:
     with _t.TemporaryDirectory() as tmp:
         live, reads, said = Path(tmp) / "live.mjs", Path(tmp) / "reads.mjs", Path(tmp) / "said.json"
         live.write_text(block, encoding="utf-8")
-        reads.write_text(PAGE_READS, encoding="utf-8")
+        reads.write_text(script or PAGE_READS, encoding="utf-8")
         said.write_text(json.dumps(answers), encoding="utf-8")
         run = subprocess.run(["node", str(reads), live.resolve().as_uri(), str(said)], capture_output=True, text=True, encoding="utf-8")
         assert run.returncode == 0, run.stderr
@@ -544,6 +554,135 @@ def test_the_notes_whose_ways_out_are_still_looked_for_are_the_table_s_own_group
     marked = _now_reads({"line": "x", "offers": [{"n": 4, "words": "Run it on.", "about": ["B1"], "unjudged": False, "tried_before": True}, {"n": 5, "words": "Lap it.", "about": ["B1"], "unjudged": True, "tried_before": False}],
                          "more_offers": 0, "costs": None, "untried": None, "numbered": True}, {"offers": {}})
     assert [r["mark"] for r in marked["rows"]] == ["tried before the last change elsewhere: being tried again", "not yet tried against the other checks"], marked  # each mark the table gives, as the list says it
+
+
+def test_one_thread_at_a_time_is_inside_the_work_and_the_state_answers_while_it_is_held():
+    """A look holds the work (a stand-in that waits on an event the test holds), a model is asked for meanwhile: it waits, /state answers and says so, and the most inside at once is 1."""
+    from bower import model
+
+    count = {"in": 0, "most": 0, "entered": []}
+    guard = threading.Lock()
+
+    def inside(what):
+        with guard:
+            count["in"] += 1
+            count["most"] = max(count["most"], count["in"])
+            count["entered"].append(what)
+
+    def outside():
+        with guard:
+            count["in"] -= 1
+
+    looking, let_go = threading.Event(), threading.Event()
+    real_look, real_bodies = table.look, model.bodies
+
+    def look_stand_in(folder, *_, **__):
+        inside("look")
+        looking.set()
+        let_go.wait(120)
+        outside()
+        return N.read(folder) or {"notes": [], "offers": [], "checks": []}
+
+    def bodies_counted(*a, **k):
+        inside("model")
+        try:
+            return real_bodies(*a, **k)
+        finally:
+            outside()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        table.look(working, a_book(), registry={})
+        now = N.state(working)
+        table.look, model.bodies = look_stand_in, bodies_counted
+        try:
+            with Served(working) as s:
+                asked = []
+                looker = threading.Thread(target=lambda: asked.append(s.post("/look")), daemon=True)
+                looker.start()
+                assert looking.wait(120), "the look began"
+                making = s.live.start_model(now)
+                assert making is not None
+                for _ in range(2400):  # until the model is seen waiting behind the look: counted, never timed
+                    said = s.live.work.said(now)
+                    if said and [w["kind"] for w in said["waiting"]] == ["model"]:
+                        break
+                    let_go.wait(0.05)
+                assert [w["kind"] for w in s.live.work.said(now)["waiting"]] == ["model"]
+                code, raw = s.get("/state")
+                assert code == 200 and s.live.work.held(), "the state is answered while the work is held"
+                state = json.loads(raw)
+                assert state["work"]["doing"]["kind"] == "look" and [w["kind"] for w in state["work"]["waiting"]] == ["model"], state["work"]
+                assert count["entered"] == ["look"] and state["model_ready"] is False  # the model waits: nothing of it was made beside the look
+                reads = _page_reads({"state": state}, WORK_READS)  # the page's own words for it
+                assert reads["work"] == "Looking at the whole design first, then drawing the model of the design as it now stands.", reads["work"]
+                assert reads["workMine"] == "Looking at the whole design first, then drawing the model of your change.", reads["workMine"]
+                assert reads["nothing"] == "" and reads["gone"].startswith("Finishing looking at the whole design, for the design as it was before your last change (what it finds will not be used); then drawing"), reads
+                let_go.set()
+                looker.join(120)
+                making.join(300)
+                assert asked and asked[0][0] == 200 and s.live.model_ready(now)
+                assert count["entered"] == ["look", "model"] and count["most"] == 1 and s.live.work.most == 1 and s.live.work.inside == 0, count
+                assert json.loads(s.get("/state")[1])["work"] is None  # nothing being worked out: nothing said
+        finally:
+            table.look, model.bodies = real_look, real_bodies
+
+
+def test_a_job_that_raises_lets_the_work_go_and_what_a_person_looks_at_goes_first():
+    work = serve.Work()
+    try:
+        with work("a job that breaks"):
+            raise RuntimeError("broken on purpose")
+    except RuntimeError:
+        pass
+    assert not work.held() and work.inside == 0 and work.done == 1
+    with work("outer"):
+        with work("inner, the same thread"):  # re-entrant
+            assert work.inside == 1
+    order, holding, let_go = [], threading.Event(), threading.Event()
+
+    def hold():
+        with work("holding", serve.SEEN):
+            holding.set()
+            let_go.wait(120)
+
+    def job(name, priority):
+        with work(name, priority):
+            order.append(name)
+
+    holder = threading.Thread(target=hold, daemon=True)
+    holder.start()
+    assert holding.wait(120)
+    waiters = []
+    for name, priority in (("a look", serve.LOOKING), ("a try's stage", serve.TRYING), ("the model", serve.SEEN)):
+        waiters.append(threading.Thread(target=job, args=(name, priority), daemon=True))
+        waiters[-1].start()
+        for _ in range(2400):  # each queued before the next comes: counted, never timed
+            if len(work.said()["waiting"]) == len(waiters):
+                break
+            let_go.wait(0.05)
+    assert [w["what"] for w in work.said()["waiting"]] == ["the model", "a try's stage", "a look"]  # said in the order they will go
+    let_go.set()
+    for t in [holder] + waiters:
+        t.join(120)
+    assert order == ["the model", "a try's stage", "a look"] and work.most == 1 and not work.held(), order
+    with tempfile.TemporaryDirectory() as tmp:  # a look that raises, through the server: the work is let go and the next job goes
+        working = _started(tmp)
+        table.look(working, a_book(), registry={})
+        real = table.look
+
+        def broken(*_, **__):
+            raise table.TableError("the look broke on purpose")
+        table.look = broken
+        try:
+            with Served(working) as s:
+                code, said = s.post("/look")
+                assert code == 200 and said["ok"] is False and "broke on purpose" in said["answer"], said
+                assert not s.live.work.held() and s.live.work.inside == 0 and s.live.work.done == 1
+                code, raw = s.get("/model")
+                assert code == 200 and json.loads(raw)["model"]["bodies"] and s.live.work.done == 2  # the model went after it
+        finally:
+            table.look = real
 
 
 if __name__ == "__main__":

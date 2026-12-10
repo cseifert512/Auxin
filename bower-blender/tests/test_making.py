@@ -959,6 +959,7 @@ def test_each_cable_s_offer_is_one_restring_and_passes_the_clash_check_it_answer
         cat = a_hedgescreen_catalogue()
         notes = making.send_check(s, None, folder, details=cat)[1]
         firsts = [next((m for m in n["moves"] if "restring" in (m.get("command") or "")), None) for n in notes]  # a fixing in a notch's way is offered each way: the nearer first
+        firsts = list({tuple(m.get("commands") or [m["command"]]): m for m in firsts if m}.values())  # one move shared by several cables' notes (moved together) is one offer
         commands = [c for m in firsts if m for c in (m.get("commands") or [m["command"]]) if "restring" in c]
         cids = [c.split()[c.split().index("restring") + 2] for c in commands]
         assert len(cids) == len(set(cids)) and {"B3.c1", "S10", "S11"} <= set(cids)  # one restring a cable, with both its ends where both move
@@ -1056,8 +1057,8 @@ def test_a_tie_is_a_feature_of_its_piece_counted_in_the_schedule_and_the_site_s_
         assert sc["totals"]["ties"]["count"] == 5 and sc["totals"]["ties"]["to"] == ["wall"] and sc["unknown"]["tie whose fixing is not stated"] == [f"T{k}" for k in range(1, 6)]
         assert re.search(r"Ties: 5 to wall, \d\.\d\d m from the timber to the block all told\.", pieces.schedule_words(sc))
         notes = making.send_check(s, None, folder, details=cat)[1]
-        (site,) = [n for n in notes if n["waits_on"] == "site"]
-        assert site["about"] == [f"T{k}" for k in range(1, 6)] and site["text"] == "Whether T1..T5 may be fixed to wall, and whether it can take them, is the site's to say."
+        site = [n for n in notes if n["waits_on"] == "site"]  # one note a tie
+        assert [n["about"] for n in site] == [[f"T{k}"] for k in range(1, 6)] and site[0]["text"] == "Whether T1 may be fixed to wall, and whether it can take it, is the site's to say."
     with tempfile.TemporaryDirectory() as tmp:  # with its fixing stated, the hole has its size; a tie inside a notch is a no like any hole
         inside = {"id": "T6", "line": "P2", "at_m": 2.65, "to": "wall", "point": [-1.8, 0.8, 2.6], "holds": "pin", "fixing": "eye-bolt-10"}
         folder, s = _hedgescreen_copy(tmp, _five_ties("eye-bolt-10", [inside]))
@@ -1217,10 +1218,10 @@ def test_one_fact_one_note_a_cable_once_and_a_meeting_s_fact_marked_as_the_meeti
         _, notes = making._send(s, folder, a_hedgescreen_details())
         _, theirs, _ = meetings.check(s)
     cable_ids = {c["id"] for c in s.cables}
-    named = [c for n in notes for c in n["about"] if c in cable_ids]
-    assert named and len(named) == len(set(named))  # one note a cable
+    named = [c for n in notes for c in n["about"] if c in cable_ids and n.get("kind") != "drilled"]
+    assert named and len(named) == len(set(named))  # one note a cable for its fixings (a hole drilled skew in a timber is a fact of that hole, about the cable and the timber)
     (p3,) = [n for n in notes if "P3.c1" in n["about"]]
-    assert p3["kind"] == "cable_end" and p3["text"].endswith(": each has a fixing too near its timber's end, nearer than the catalogue allows")  # with every other cable whose only trouble that is
+    assert p3["kind"] == "cable_in_way" and p3["about"] == ["P3.c1"] and len(p3["figures"]["together"]) > 1  # its own note, the offer shared with every other cable whose only trouble that is
     (mine,) = [c for c in p3["moves"][0]["commands"] if " P3.c1 " in c]
     assert len(p3["moves"]) == 1 and mine.count("restring") == 1 and "--from=0.0440" in mine
     (p1,) = [n for n in notes if "P1.c1" in n["about"]]
@@ -1379,20 +1380,68 @@ def _tied_to_a_wall(fixing=None):
     return s
 
 
-def test_ties_with_no_fixing_are_one_note_the_maker_s_and_an_anchor_named_is_cut_and_counted():
+def test_ties_with_no_fixing_are_one_note_each_the_maker_s_and_an_anchor_named_is_cut_and_counted():
     s = _tied_to_a_wall()
     _, notes = making._send(s, None, a_catalogue())
     asked = [n for n in notes if set(n["about"]) & {"T1", "T2", "T3"} and n.get("short") == "a tie's fixing not stated"]
-    assert len(asked) == 1 and asked[0]["about"] == ["T1", "T2", "T3"] and asked[0]["waits_on"] == "maker" and "the catalogue holds none for fixing a timber to a wall" in asked[0]["text"]
+    assert [n["about"] for n in asked] == [["T1"], ["T2"], ["T3"]] and all(n["waits_on"] == "maker" and "the catalogue holds none for fixing a timber to a wall" in n["text"] for n in asked)
+    site = [n for n in notes if n.get("kind") == "site_ties"]
+    assert [n["about"] for n in site] == [["T1"], ["T2"], ["T3"]] and all(n["waits_on"] == "site" and "fixed to wall" in n["text"] for n in site)
     _, notes = making._send(s, None, _anchored_catalogue())
-    (asked,) = [n for n in notes if n.get("short") == "a tie's fixing not stated"]
-    assert "--with=<wall-plate-12>" in asked["moves"][0]["words"]
+    asked = [n for n in notes if n.get("short") == "a tie's fixing not stated"]
+    assert len(asked) == 3 and all("--with=<wall-plate-12>" in n["moves"][0]["words"] and f"tie tied {n['about'][0]} " in n["moves"][0]["words"] for n in asked)
     s = _tied_to_a_wall("wall-plate-12")
     cat = _anchored_catalogue()
     ties = [f for f in pieces.machine_features(s, s.lines[0], details=cat)["features"] if f["kind"] == "tie"]
     assert len(ties) == 3 and all(f["diameter_mm"] == 9 and f["holes"] == 2 and f["depth_mm"] == 80 and f["fixing"] == "wall-plate-12" for f in ties)
     assert pieces.hardware(s, cat)["count"] == {"wall-plate-12": 3}
     assert not [n for n in making._send(s, None, cat)[1] if n.get("short") == "a tie's fixing not stated"]
+
+
+def test_one_more_tie_container_or_bent_line_adds_its_own_notes_and_leaves_every_other_note_to_the_byte():
+    """A note is about one thing: adding one more tie, container or line that needs laminating adds one note of each kind it has, about it alone, and every other note stays the same to the byte."""
+    def by_identity(notes):
+        out = {(n["check"], n.get("kind"), tuple(sorted(map(str, n["about"])))): json.dumps(n, sort_keys=True) for n in notes}
+        assert len(out) == len(notes)  # identities unique
+        return out
+
+    def one_more(before, after, thing):
+        assert before and set(before) <= set(after), sorted(set(before) - set(after))
+        assert all(after[k] == before[k] for k in before), [k for k in before if after[k] != before[k]]
+        came = [k for k in after if k not in before]
+        assert came and all(k[2] == (thing,) for k in came), came
+        assert len({(k[0], k[1]) for k in came}) == len(came)  # one of each kind
+        return {k[1] for k in came}
+
+    s = _tied_to_a_wall()
+    three = list(s.ties)
+    for cat in (a_catalogue(), _anchored_catalogue()):
+        s.ties = three[:2]
+        before = by_identity(making._send(s, None, cat)[1])
+        s.ties = three
+        kinds = one_more(before, by_identity(making._send(s, None, cat)[1]), "T3")
+        assert {"tie_fixing", "site_ties"} <= kinds, kinds
+    s, _ = _hung_and_watered()
+    s.routes = []
+    s.containers = s.containers + [dict(s.containers[0], id="C2", on=dict(s.containers[0]["on"], at_m=0.4), volume_l=80)]
+    first, second = list(s.containers)
+    s.containers = [first]
+    before = by_identity(making._send(s, None, a_catalogue())[1])
+    s.containers = [first, second]
+    after = making._send(s, None, a_catalogue())[1]
+    assert "no_hanger" in one_more(before, by_identity(after), "C2")
+    (c2,) = [n for n in after if n.get("kind") == "no_hanger" and n["about"] == ["C2"]]
+    assert "C2: the catalogue holds no hanger made to carry it (128 kg" in c2["text"] and c2["figures"]["kg"] == 128.0  # its own weight, not the heaviest of them
+    book = a_book()
+    bent = [replace(_arc(radius=1.0, name=k), path=arc_path((0.0, 3.0 * y, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0), 1.0, 3.0)) for y, k in enumerate("abc")]
+    before = by_identity(making.check(_alone(*bent[:2]), book, cures=False)[1])
+    after = making.check(_alone(*bent), book, cures=False)[1]
+    lams = [n for n in after if n["check"] == making.LAMINATE]
+    assert len(lams) == 3 and len({n["text"] for n in lams}) == 1  # the same words, a note each
+    before.pop((making.COUNT, "measure", ()), None)  # the measure of the whole counts every rib: it changes, by right
+    got = by_identity(after)
+    got.pop((making.COUNT, "measure", ()), None)
+    assert making.LAMINATE in {k[0] for k in got if k[2] == ("c",)} and one_more(before, got, "c")
 
 
 def test_the_end_distance_a_cable_is_stopped_short_by_is_the_clash_check_s():
@@ -1717,22 +1766,29 @@ def test_a_reshape_that_would_push_a_timber_into_the_one_bound_beside_it_is_not_
     assert making._tried_on_the_rest(s, s.lines[1], a_book(), "It bends.", [none]) == ("It bends.", [none])  # one that changes nothing there is offered
 
 
-def test_cables_whose_only_trouble_is_an_end_are_one_note_with_one_offer_tried_together():
+def test_cables_whose_only_trouble_is_an_end_are_one_note_each_and_share_one_offer_tried_together():
     a = _straight_for_shop("A", (0.0, 0.0, 0.0), (2.0, 0.0, 0.0))
     b = _straight_for_shop("B", (0.0, 1.0, 0.0), (2.0, 1.0, 0.0))
     s = Structure("two", [a, b])
     s.cables = [{"id": f"{x}.c1", "kind": "along", "line": x, "from_m": 0.0, "to_m": None, "side": "width+", "fixing": "eye-10"} for x in ("A", "B")]
     notes = making.send_check(s, None, None, details=a_catalogue())[1]
-    (one,) = [n for n in notes if n.get("kind") in ("cable_end", "cable_in_way")]
-    assert one["kind"] == "cable_end" and one["about"] == ["A.c1", "B.c1"] and one["says"] == "no" and one["short"] == pieces.SHORT["end"]
-    (move,) = one["moves"]
+    ends = [n for n in notes if n.get("kind") in ("cable_end", "cable_in_way")]
+    assert len(ends) == 2 and [n["about"] for n in ends] == [["A.c1"], ["B.c1"]]  # a note is about one thing: one a cable
+    assert all(n["kind"] == "cable_in_way" and n["says"] == "no" and n["short"] == pieces.SHORT["end"] and n["figures"]["together"] == ["A.c1", "B.c1"] for n in ends)
+    moves = [m for n in ends for m in n["moves"]]
+    assert len(moves) == 2 and moves[0] == moves[1]  # the one offer hangs on each, the same commands: the table numbers it once
+    move = moves[0]
     assert [c.split()[5] for c in move["commands"]] == ["A.c1", "B.c1"] and move["command"] == move["commands"][0]
-    assert move["words"].startswith("This cures 2 of the 2 cables with a fixing too near a timber's end. ")
+    assert move["words"].startswith("This cures A.c1 and B.c1, 2 of the 2 cables with a fixing too near a timber's end. ")
     s3 = Structure("three", s.lines + [_straight_for_shop("C", (0.0, 2.0, 0.0), (2.0, 2.0, 0.0))])
     s3.cables = s.cables + [{"id": "C.c1", "kind": "along", "line": "C", "from_m": 0.0, "to_m": None, "side": "width+", "fixing": "eye-10"}]
     s3.wants = [{"id": "covB", "what": "cover", "of": "B.c1", "least": 1.99}]  # B's would cut it shorter than its cover wants: not in the offer, and said why
-    (three,) = [n for n in making.send_check(s3, None, None, details=a_catalogue())[1] if n.get("kind") == "cable_end"]
-    assert three["moves"][0]["words"].startswith("This cures 2 of the 3 cables with a fixing too near a timber's end; not B.c1, which would then be shorter than its cover wants (not offered). ")
+    three = [n for n in making.send_check(s3, None, None, details=a_catalogue())[1] if n.get("kind") == "cable_in_way"]
+    (a3,) = [n for n in three if n["about"] == ["A.c1"]]
+    (b3,) = [n for n in three if n["about"] == ["B.c1"]]
+    assert a3["moves"][0]["words"].startswith("This cures A.c1 and C.c1, 2 of the 3 cables with a fixing too near a timber's end; not B.c1, which would then be shorter than its cover wants (not offered). ")
+    assert "together" not in b3["figures"] and not any(m.get("command") for m in b3["moves"])  # B.c1 keeps its own note, its restring said and not offered
+    one = {"figures": {"moved_m": {n["about"][0]: n["figures"]["moved_m"] for n in ends}}}
     s2 = Structure("two", s.lines)
     s2.cables = [making._moved_cable(c, one["figures"]["moved_m"][c["id"]], 2.0) for c in s.cables]
     assert not [n for n in making.send_check(s2, None, None, details=a_catalogue())[1] if n["says"] == "no"]  # taken, both clear
@@ -2360,7 +2416,7 @@ def test_the_maker_s_first_pass_tries_no_cure_marks_what_waits_and_the_pass_with
     way = next(n for n in pend if n["kind"] == "cable_in_way")
     assert way["text"].startswith("C.2: its fixing at A@1.010 m: ") and "nearest clear places" not in way["text"] and "nearest clear places" in by[ident(way)]["text"]
     assert not any(making.CURES_KEY in n for n in whole[1])
-    # cables whose only trouble is an end: each its own note on a first pass (moving them together is a trial), one note with the cures
+    # cables whose only trouble is an end: each its own note in both passes (a note is about one thing); with the cures, the one move that moves them together hangs on each
     a = _straight_for_shop("A", (0.0, 0.0, 0.0), (2.0, 0.0, 0.0))
     b = _straight_for_shop("B", (0.0, 1.0, 0.0), (2.0, 1.0, 0.0))
     two = Structure("two", [a, b])
@@ -2368,7 +2424,38 @@ def test_the_maker_s_first_pass_tries_no_cure_marks_what_waits_and_the_pass_with
     firsts = [n for n in making.send_check(two, None, None, details=cat, cures=False)[1] if n["kind"].startswith("cable")]
     assert sorted(n["about"][0] for n in firsts) == ["A.c1", "B.c1"] and all(n["kind"] == "cable_in_way" and not n["moves"] and n[making.CURES_KEY] == making.CURES_NOT_YET for n in firsts)
     assert firsts[0]["text"] == "A.c1: both its fixings sit too near A's ends"
-    assert [n["kind"] for n in making.send_check(two, None, None, details=cat)[1] if n["kind"].startswith("cable")] == ["cable_end"]
+    wholes = [n for n in making.send_check(two, None, None, details=cat)[1] if n["kind"].startswith("cable")]
+    assert {ident(n) for n in wholes} == {ident(n) for n in firsts} and all(n["kind"] == "cable_in_way" for n in wholes)
+    assert len({tuple(m["commands"]) for n in wholes for m in n["moves"]}) == 1  # one move, the same on each
+
+
+def test_a_hole_drilled_far_off_square_or_longer_than_its_timber_is_deep_says_the_book_holds_no_figure_in_its_one_unknown():
+    unsized, sized = a_catalogue(), a_catalogue(fixings=[{"id": "eye-10", "what": "an eye bolt", "hole_mm": 11, "through": True, "thread_hole_mm": 8, "status": "guess", "source": MADE_UP}])
+    was = pieces.making_book
+    pieces.making_book = lambda: None  # no making book: neither drill figure is held, whatever this checkout has
+    try:
+        square = making._send(_threaded(), None, sized)[1]
+        assert square and not [n for n in square if "B" in n["about"] and "drill." in n["text"]]  # square through B, and no longer than B is deep: nothing said
+        skew = _threaded()
+        skew.cables[0]["ends"][1]["at_m"] = 1.8  # the span runs 0.8 m across in 2 m: through B about 22 degrees off square, and longer than B is wide
+        (hole,) = [f for f in pieces.machine_features(skew, skew.lines[1], details=sized)["features"] if f.get("for") == "S1"]
+        assert abs(hole["from_square_deg"] - math.degrees(math.atan(0.4))) < 0.5 and hole["depth_mm"] > 61.0 and hole["drilled"]["off_square_deg"] == hole["from_square_deg"]
+        on_b = [n for n in making._send(skew, None, sized)[1] if "B" in n["about"] and n["says"] in ("unknown", "no")]
+        (one,) = on_b  # its one unknown, waiting on the maker: the size is given, so the drilling is it
+        assert one["kind"] == "drilled" and one["waits_on"] == "maker" and one["short"] == pieces.SHORT["drilled"]
+        assert one["text"].startswith("B: the hole for S1 at 1.40 m is drilled 22 degrees off square to its width+ face and runs 65 mm through wood 60 mm deep") and "drill.most_off_square_deg" in one["text"] and "drill.longest_mm" in one["text"], one["text"]
+        assert "this tool's own figure" in one["text"] and one["about"] == ["S1", "B"] and one["figures"]["drilled"]["off_square_deg"] == hole["from_square_deg"]  # about one hole: its cable and its timber
+        ends = [n for n in making._send(skew, None, sized)[1] if n["kind"] == "drilled"]
+        assert sorted(tuple(n["about"]) for n in ends) == [("S1", "A"), ("S1", "B"), ("S1", "C")]  # the span's two end holes leave A and C skew: each hole its own note, never one note of them all
+        (thread,) = [n for n in making._send(skew, None, unsized)[1] if "B" in n["about"] and n["says"] in ("unknown", "no")]  # no size given: the size and the drilling are one unknown
+        assert thread["kind"] == "thread_hole" and "has no diameter" in thread["text"] and "It is drilled 22 degrees off square to its width+ face and runs 65 mm through wood 60 mm deep" in thread["text"] and "drill.longest_mm" in thread["text"], thread["text"]
+        pieces.making_book = lambda: a_book(**{"drill.most_off_square_deg": 30, "drill.longest_mm": 400})  # a book that allows it: nothing said
+        assert not [n for n in making._send(skew, None, sized)[1] if n["kind"] == "drilled"]
+        pieces.making_book = lambda: a_book(**{"drill.most_off_square_deg": 10, "drill.longest_mm": 400})  # one that does not: a no, past its figure
+        (no,) = [n for n in making._send(skew, None, sized)[1] if n["kind"] == "drilled" and "B" in n["about"]]
+        assert no["says"] == "no" and "more than the 10 degrees off square the making book allows a drill" in no["text"], no["text"]
+    finally:
+        pieces.making_book = was
 
 
 def _two_shop_pieces_and_a_span():

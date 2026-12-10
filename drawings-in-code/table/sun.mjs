@@ -724,7 +724,7 @@ export async function speak(folder, { light = null, library = null, every = READ
       const growth = growthOf(p.light);
       more.push(`${p.where[0].toUpperCase()}${p.where.slice(1)}: ${r1(p.light.hours[summer])} h of direct sun on a clear day in ${MONTHS[summer]}, of ${r1(g.possibleHours[summer])} h from sunrise to sunset; ${light.SUN_CLASS_WORDS[light.sunClassOf(p.light.hours[summer])]} by the RHS's classes.${season === null ? '' : ` Over its growing months (${MONTHS[growing[0]]} to ${MONTHS[growing.at(-1)]}) it has ${pct(season)} of an open site's light, and the library's engine would hold its growth to ${pct(growth)} of what its model gives.`}`);
     }
-    if (stopped) more.push(`Its route is stopped ${stopped.at_m.toFixed(2)} m along ${stopped.on}, ${stopped.short_m.toFixed(2)} m short of its end (plant --stop): the light along ${stopped.on} is read only as far as that.`);
+    if (stopped) more.push(`Its route is stopped ${stopped.at_m.toFixed(2)} m along ${stopped.on} from its start, ${stopped.short_m.toFixed(2)} m short of its end (plant --stop): the light along ${stopped.on} is read only as far as that.`);
     if (growing.length) {
       if (needed) more.push(said(`The light at which ${label}'s growth stops being held back, for a plant that accepts ${light.SUN_CLASS_WORDS[light.shadiestAccepted(reading)]} at its shadiest`, needed));
       more.push(`Its growing months are those of its growth model's budburst (day ${burst.value}, ${IN_WORDS[burst.status]}) to end of growth (day ${end.value}, ${IN_WORDS[end.status]}). None of this decides the word, which is the RHS's classes alone.`);

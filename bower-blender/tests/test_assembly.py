@@ -424,6 +424,68 @@ def test_the_same_structure_listed_in_another_order_is_cut_the_same():
     assert A.arrivals(s, {"steps": []})[1]["shop"][0]["bench"]["order"] == A.arrivals(turned, {"steps": []})[1]["shop"][0]["bench"]["order"]
 
 
+def two_shop_pieces() -> Structure:
+    """Two posts across two leaning beams each, 4 m apart and joined by nothing: two shop pieces, each with a timber making two laps at once."""
+    import numpy as np
+
+    s = a_post_across_two_leaning_beams(deg=3.0)
+    far = a_post_across_two_leaning_beams(deg=4.0)
+    moved = {"A1": "C1", "A2": "C2", "P": "Q"}
+    for m in far.lines:
+        s.lines.append(Member(moved[m.id], m.role, m.width, m.depth, straight(moved[m.id], *[tuple(np.asarray(a.co) + (0.0, 4.0, 0.0)) for a in (m.path.anchors[0], m.path.anchors[-1])],
+                                                                              m.path.anchors[0].depth_axis).path, family="rib"))
+    s.meetings += [dict(m, id=m["id"].replace("L.", "M."), joins=[dict(j, line=moved[j["line"]]) for j in m["joins"]]) for m in far.meetings]
+    return s
+
+
+def test_a_trial_that_restates_one_lap_works_out_that_shop_piece_alone_and_takes_up_the_other():
+    """The order's grouping is kept a shop piece at a time, by what it reads: a trial that restates one lap in one piece searches that piece's bench and motions again, never the other's;
+    and of that piece's bench steps, those that make none of the laps restated are taken up, whichever way up the piece now lies."""
+    import copy
+
+    import numpy as np
+
+    s = two_shop_pieces()
+    cut = P.cut_ways(s)
+    assert sorted(cut) == ["L.1", "L.2", "M.1", "M.2"] and {cut["L.1"]["piece"], cut["M.1"]["piece"]} == {"P", "Q"}  # two pieces, each making two laps in one motion
+    benched, moved = [], []
+    was_bench, was_motion = A.bench_order, P.one_motion
+
+    def bench_order(s_, group, shop, down):
+        benched.append(tuple(group))
+        return was_bench(s_, group, shop, down)
+
+    def one_motion(s_, piece, laps, records=True):
+        before = P.LAP_WORK["motion"]
+        out = was_motion(s_, piece, laps, records)
+        if P.LAP_WORK["motion"] > before:
+            moved.append(piece)
+        return out
+
+    trial = copy.deepcopy(s)
+    trial.meetings = [dict(m, fit="slot") if m["id"] == "L.1" else m for m in trial.meetings]  # L.1 restated: a straight slot, so the piece's laps and its lie change
+    steps, groupings = A.WORK["steps"], P.LAP_WORK["grouping"]
+    A.bench_order, P.one_motion = bench_order, one_motion
+    try:
+        got = P.cut_ways(trial)
+    finally:
+        A.bench_order, P.one_motion = was_bench, was_motion
+    assert P.LAP_WORK["grouping"] == groupings + 1  # the trial's grouping was asked
+    assert benched and set(benched) == {("A1", "A2", "P")}, benched  # its own piece searched again (both ways up), the other taken up
+    assert "Q" not in moved, moved  # the other piece's motion taken up: zero searched afresh
+    assert got["M.1"]["piece"] == "Q" and np.allclose(got["M.1"]["way"], cut["M.1"]["way"], atol=0.0)
+    fresh = A.WORK["steps"] - steps
+    for kept in (A._STEP_KEPT, A._BENCH_KEPT, P._MOTION_KEPT, P._CUT_KEPT):
+        kept.clear()
+    steps = A.WORK["steps"]
+    alone = copy.deepcopy(trial)  # the piece searched again, by itself, with nothing kept
+    alone.lines = [m for m in alone.lines if m.id in ("A1", "A2", "P")]
+    alone.meetings = [m for m in alone.meetings if m["id"].startswith("L.")]
+    assert sorted(P.cut_ways(alone)) == sorted(k for k in got if k.startswith("L."))
+    cold = A.WORK["steps"] - steps
+    assert 0 < fresh < cold, (fresh, cold)  # of the piece searched again, the steps that make no restated lap were taken up
+
+
 def test_each_lifted_piece_says_its_box_and_mass_and_the_crane_or_what_the_travel_book_lacks():
     s = a_beam_before_two_posts()  # one lift of three 0.1 x 0.1 m timbers: 3.6 + 2 + 2 m, 0.076 m3
     book = {"timber.density_kg_m3": 500, "crane.lorry_lift_kg": 30, "crane.lorry_reach_m": 8, "crane.site_lift_kg": 1000, "crane.site_reach_m": 20}

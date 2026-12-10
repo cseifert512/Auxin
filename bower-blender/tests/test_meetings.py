@@ -5,6 +5,7 @@ over where it is not on this machine.
 """
 import json
 import math
+import re
 import sys
 import time
 from pathlib import Path
@@ -492,6 +493,107 @@ def test_a_timber_run_on_at_its_start_names_what_the_table_would_leave_behind_an
     assert "command" not in move and move["shifts"]["things"] == ["MT.2"] and "MT.2" in move["words"], move
 
 
+def _faulty_structures():
+    """Structures that between them give every kind of fault structure.faults gives, as read off it: the name and no lines; a field of the wrong shape (it stops there);
+    things with no id (it stops there); and one structure with a fault in each kind of thing it looks at."""
+    up = (0.0, 0.0, 1.0)
+    line = lambda: straight("L", (0.0, 0.0, 0.0), (2.0, 0.0, 0.0), up)  # noqa: E731
+    yield Structure("bad name", [])
+    yield Structure("shapeless", [line()], places="not a list", site=[])
+    yield Structure("idless", [line(), line()], cables=[{"kind": "along"}, "not a thing"])
+    from dataclasses import replace
+    bad = replace(line(), id="LB", role="nothing", width=0.0)
+    yield Structure(
+        "all", [line(), bad, straight("L2", (0.0, 1.0, 0.0), (2.0, 1.0, 0.0), up)],
+        places=[{"id": "PL1"}, {"id": "PL2", "size": "big"}, {"id": "PL3", "word": "seat", "level_m": 0.0, "clear_above_m": -1, "solids": [{"x": 1}]}],
+        feet=[{"id": "F1", "line": "L2", "end": "start", "at_m": [0.0, 1.5, 0.0]}, {"id": "F2", "line": "nowhere"}, {"id": "F3", "line": "L2", "end": "end", "at_m": [2.0, 1.0, 0.0], "detail": {"holds": "?"}}],
+        beds=[{"id": "B1"}, {"id": "B2", "at_m": [0, 0, 0], "radius_m": 1.0, "depth_m": -1}],
+        cables=[{"id": "C1", "kind": "zigzag"}, {"id": "C2", "kind": "along", "line": "nowhere", "through": ["ghost"]}],
+        plants=[{"id": "PT1", "bed": "nowhere"}, {"id": "PT2", "taxon": "x", "bed": "B1", "climbs": ["ghost"]}],
+        modules=[{"id": "MO1"}, {"id": "MO2", "type": "t", "origin_m": [0, 0, 0], "members": ["ghost", "L2", "MO1"]}, {"id": "MO3", "type": "t", "origin_m": [0, 0, 0], "members": ["L2"], "turn_deg": "x"}],
+        views=[{"id": "V1"}, {"id": "V2", "projection": "persp", "location_m": [0, 0, 0], "target_m": [0, 0, 0], "year": -1, "season": 3}],
+        phases=[{"x": 1, "id": "PH1"}], living_members=[{"id": "LM1"}], bonds=[{"id": "BO1"}], meetings=[{"id": "MT1"}], sensors=[{"id": "SE1"}],
+        blocks=[{"id": "BL1"}], ties=[{"id": "TI1"}], containers=[{"id": "CO1"}], routes=[{"id": "RO1"}], line_phases={"ghost": {"from": "nowhere"}},
+        site={"ground": {"type": "hill"}, "latitude_deg": 100, "north_deg": 400, "standing": {"x": "y"}},
+        dressing={"colours": {"x": 9}}, standing={"status": "?"}, planted_on="soon", sample_spacing_m=0)
+
+
+def test_the_tables_faults_are_the_words_of_its_fault_notes_each_with_a_kind_and_about_and_no_figure_in_its_kind():
+    kinds = set()
+    for s in _faulty_structures():
+        notes = structure.fault_notes(s)
+        assert notes, s.name  # the list is not empty
+        assert structure.faults(s) == [n["words"] for n in notes]  # one source: the words never part from the notes
+        for n in notes:
+            assert set(n) == {"kind", "about", "words"} and n["about"] == sorted(n["about"]) and n["kind"], n
+            assert not re.search(r"(?<![\w.])-?\d+(?:\.\d+)?(?![\w.])", n["kind"]), n  # a figure in the words is "#" in the kind; digits only inside names
+            kinds.add(n["kind"])
+    assert len(kinds) >= 40, sorted(kinds)  # the many kinds read off structure.faults
+    print(f"    {len(kinds)} kinds of the table's own faults built (printed, not asserted beyond 40)")
+
+
+def _footed():
+    """A timber L with two feet: F1 at its start, already 0.5 m off it (a fault of the design as drawn); F2 at its end, where it should be."""
+    up = (0.0, 0.0, 1.0)
+    return Structure("footed", [straight("L", (0.0, 0.0, 0.0), (2.0, 0.0, 0.0), up)],
+                     feet=[{"id": "F1", "line": "L", "end": "start", "at_m": [0.0, 0.5, 0.0]}, {"id": "F2", "line": "L", "end": "end", "at_m": [2.0, 0.0, 0.0]}])
+
+
+def _anchors(start, end):
+    third = tuple((b - a) / 3.0 for a, b in zip(start, end))
+    return [[start, [p - t for p, t in zip(start, third)], [p + t for p, t in zip(start, third)], [0.0, 0.0, 1.0]],
+            [end, [p - t for p, t in zip(end, third)], [p + t for p, t in zip(end, third)], [0.0, 0.0, 1.0]]]
+
+
+def test_a_fault_whose_figures_only_change_in_a_trial_no_longer_refuses_it_but_a_new_fault_still_does():
+    from dataclasses import replace
+    s = _footed()
+    (was,) = structure.faults(s)
+    assert was.startswith("F1: is 0.500 m"), was
+    moved_start = _anchors((0.0, -0.2, 0.0), (2.0, 0.0, 0.0))  # F1 is then 0.700 m off: the same fault in other figures
+    assert M._in_the_way(s, "L", moved_start) == []  # by its words it would have been refused
+    moved_end = _anchors((0.0, 0.0, 0.0), (2.0, 0.3, 0.0))  # F2 is then off its end: a fault the design did not have
+    refused = M._in_the_way(s, "L", moved_end)
+    assert len(refused) == 1 and refused[0].startswith("F2: is 0.300 m"), refused
+    trial = replace(s, feet=[{**f, "at_m": [0.0, 0.9, 0.0]} if f["id"] == "F1" else f for f in s.feet])
+    assert M.new_faults(s, trial) == [] and M.new_faults(M._faults_of(s), trial) == []  # the same by identity, read or kept
+
+
+def _maker_no(meeting_id, words, kind="bolt_wood", nth=1):
+    """One no of a fake maker's check about a meeting, as `_maker_nos` gives it: its identity and its words."""
+    return {"identity": ["making.send", kind, [meeting_id], nth], "text": words}
+
+
+def test_the_makers_whole_words_are_matched_to_its_first_pass_by_identity_never_by_text_and_the_trial_is_judged_the_same():
+    from bower import table as T
+    s = butted(reverse=True)
+    s.lines.append(straight("Z", (0.0, -0.6, 1.0), (2.0, -0.6, 1.0), (0.0, 0.0, 1.0)))
+    s.meetings.append({"id": "MT.2", "joins": [{"line": "Y", "at_m": round(s.lines[1].path.length - 0.6 + SIDE / 2.0, 4)}, {"line": "Z", "at_m": 1.0}], "what": "lap"})
+    was = T.MOVES, M._maker_nos
+    T.MOVES = tuple(T.MOVES) + ("extend",)
+    answers = []
+    try:
+        for whole_words in ("MT.1: the bolt has too little wood", "MT.1: the bolt has too little wood; a wider section of 140 mm was tried and does not hold it either"):
+            def maker(s_, mid, cures=False, whole_words=whole_words):
+                first = [_maker_no(mid, "MT.1: the bolt has too little wood")]
+                if not cures:
+                    return first  # the first pass: what decides the trial
+                return [_maker_no(mid, "MT.1: a hole lands where the maker cured it", kind="hole_in_notch", nth=1), _maker_no(mid, whole_words)]  # the whole answer: other words, and one no more
+            M._FACES_SEEN.clear()  # a new fake maker: nothing it did not say is served
+            M._maker_nos = maker
+            (note,) = [n for n in M.check(s, folder="here")[1] if "MT.1" in n["about"]]
+            refused = [mv for mv in note["moves"] if "not the maker's with any bolt in the catalogue" in mv["words"]]
+            assert refused, note["moves"]  # the list is not empty
+            assert not [mv for mv in refused if "command" in mv]  # judged refused either way
+            assert whole_words in refused[0]["words"] and "a hole lands" not in refused[0]["words"], refused[0]["words"]  # the same no in the whole answer's words; no other
+            answers.append([sorted(k for k in mv if k != "words") for mv in note["moves"]])
+        assert answers[0] == answers[1], answers  # the trial judged the same whichever words the whole answer uses
+        assert M._said_as([_maker_no("MT.1", "first words")], []) == ["first words"]  # a no the whole answer cures keeps its first-pass words
+    finally:
+        T.MOVES, M._maker_nos = was
+        M._FACES_SEEN.clear()
+
+
 def test_once_the_table_can_run_a_timber_on_the_lap_offer_is_two_commands_tried_by_the_maker_too():
     from bower import table as T
     s = butted(reverse=True)
@@ -508,7 +610,7 @@ def test_once_the_table_can_run_a_timber_on_the_lap_offer_is_two_commands_tried_
         assert move["do"] == "extend" and move["command"].startswith("python -m bower.table extend here Y --start=") and move["and_then"].endswith("--what=lap --cut=half") and asked == ["MT.1"]
         assert f"stands {move['proud_mm']} mm proud" in move["words"] and "maker's check" in move["words"]
         M._FACES_SEEN.clear()  # a new fake maker: nothing it did not say is served
-        M._maker_nos = lambda s_, mid, cures=False: ["MT.1: no hole fits"]
+        M._maker_nos = lambda s_, mid, cures=False: [_maker_no(mid, "MT.1: no hole fits")]
         (note,) = [n for n in M.check(s, folder="here")[1] if "MT.1" in n["about"]]
         (ran,) = [mv for mv in note["moves"] if "not the maker's with any bolt in the catalogue" in mv["words"]]  # the run on refused by the maker; the end brought onto the face may be offered beside it
         assert "command" not in ran and "MT.1: no hole fits" in ran["words"]
@@ -517,7 +619,7 @@ def test_once_the_table_can_run_a_timber_on_the_lap_offer_is_two_commands_tried_
         pieces.details_book = lambda: {"bolts": {"M10": {}, "M12": {}}}  # a catalogue of two, so that the test needs no book of details
         s.meetings[0].update({"with": "M12", "count": 2})
         M._FACES_SEEN.clear()  # a new fake maker: nothing it did not say is served
-        M._maker_nos = lambda s_, mid, cures=False: [] if s_.meetings[0].get("with") == "M10" else ["MT.1: an M12 has too little wood"]  # the maker's check: M12 too big, M10 fits
+        M._maker_nos = lambda s_, mid, cures=False: [] if s_.meetings[0].get("with") == "M10" else [_maker_no(mid, "MT.1: an M12 has too little wood")]  # the maker's check: M12 too big, M10 fits
         (note,) = [n for n in M.check(s, folder="here")[1] if "MT.1" in n["about"]]
         (move,) = note["moves"]
         assert move["and_then"].endswith("--with=M10 --count=2") and "held with 2 M10, not the stated 2 M12" in move["words"]
@@ -925,6 +1027,48 @@ def test_an_offer_that_breaks_a_want_names_it_in_its_own_words_and_comes_after_t
         M._WANTS_MEMO.clear()
 
 
+def test_a_restring_made_in_memory_moves_the_cables_copies_with_it_as_the_table_does():
+    up = (0.0, 0.0, 1.0)
+    s = Structure("twins", [straight("A", (0.0, 0.0, 1.0), (2.0, 0.0, 1.0), up), straight("A2", (0.0, 3.0, 1.0), (2.0, 3.0, 1.0), up)])
+    s.modules = [{"id": "M1", "members": ["A"], "origin_m": [0.0, 0.0, 0.0], "turn_deg": 0.0}, {"id": "M2", "members": ["A2"], "origin_m": [0.0, 3.0, 0.0], "turn_deg": 0.0}]
+    held = {"side": "width+", "off_m": 0.05, "diameter_mm": 5, "standing": {"status": "guess", "source": "made up for a test"}}
+    s.cables = [{"id": "C1", "kind": "along", "line": "A", "from_m": 0.5, "to_m": 1.5, **held}, {"id": "C2", "kind": "along", "line": "A2", "from_m": 0.5, "to_m": 1.5, **held}]
+    s.made = {"table": {"copies": {"A": [["A2", 1]], "A2": [["A", 1]], "C1": [["C2", 1]], "C2": [["C1", 1]]}}}  # A2 is A's copy, C2 is C1's
+    after = M._apply(s, "python -m bower.table restring here C1 --from=0.7000")
+    assert after is not None
+    moved = {c["id"]: c for c in after.cables}
+    assert moved["C1"]["from_m"] == 0.7 and moved["C2"]["from_m"] == 0.7 and moved["C2"]["line"] == "A2", moved  # the copy moves with it, on its own line
+
+
+def test_a_two_move_offers_want_trial_reads_the_places_check_first_pass_and_solves_no_nudge():
+    from bower import places
+    up = (0.0, 0.0, 1.0)
+    s = Structure("posts", [Member("R", "primary", SIDE, SIDE, BezierPath((Anchor((-1.0, 0.0, 2.0), (-1.5, 0.0, 2.0), (-0.5, 0.0, 2.0), up),
+                                                                          Anchor((0.0, 0.0, 2.0), (-0.3, 0.0, 2.0), (0.3, 0.0, 2.0), up),
+                                                                          Anchor((1.0, 0.0, 2.0), (0.5, 0.0, 2.0), (1.5, 0.0, 2.0), up))), family="rib")])
+    s.places = [{"id": "PL.1", "at": [0.0, 0.0], "size": [0.6, 0.6], "turned": 0, "headroom_m": 2.2, "note": ""}]  # R comes into its headroom: a nudge out would be looked for
+    s.wants = [{"id": "head", "what": "clear-height", "of": "PL.1", "by": None, "least": 2.2, "most": None}]
+    read, was = [], M._want_readings
+
+    def counted(x, wants, folder):
+        read.append([w["id"] for w in wants])
+        return was(x, wants, folder)
+
+    M._want_readings = counted
+    M._WANTS_MEMO.clear()
+    asked = len(places.NUDGE_ASK)
+    try:
+        notes = [{"moves": [{"command": "python -m bower.table nudge here R 1 0 0 0.01", "and_then": "python -m bower.table nudge here R 1 0 0 0.005", "words": "Raise it a little, twice."}]}]
+        M._finish(s, "here", notes)
+    finally:
+        M._want_readings = was
+        M._WANTS_MEMO.clear()
+    assert read and all(r == ["head"] for r in read), read  # the want was tried, as drawn and after the offer: the list is not empty
+    assert len(places.NUDGE_ASK) == asked, places.NUDGE_ASK[asked:]  # and no nudge out of the place was solved inside that trial
+    (move,) = notes[0]["moves"]
+    assert move["commands"] and move["words"].startswith("Two moves, made as one change"), move
+
+
 def test_an_offer_that_would_cut_a_lap_where_a_cable_is_fixed_is_not_offered_to_take():
     s = crossed()
     s.cables = [{"id": "C1", "kind": "along", "line": "X", "from_m": 1.02, "to_m": 1.04, "side": "width+", "off_m": 0.05, "diameter_mm": 5}]  # both its fixings in the cut: its start cannot move clear without passing its end
@@ -957,14 +1101,25 @@ def test_a_run_on_and_lap_whose_notch_would_hold_a_fixing_is_offered_as_three_mo
     s.cables = [{"id": "C1", "kind": "along", "line": "Y", "from_m": 1.02, "to_m": 1.8, "side": "width+", "off_m": 0.05, "diameter_mm": 5}]  # fixed where Y's notch would be cut
     run_on, lap = "python -m bower.table extend here X --end=0.25", "python -m bower.table join here MT.1 X@1.0000 Y@1.0000 --what=lap --cut=half"
     notes = [{"moves": [{"command": run_on, "and_then": lap, "words": "Run X on 250 mm past Y and lap it."}]}]
-    tried = M.THREE_WORK["tried"]
+    tried, asked = M.THREE_WORK["tried"], len(M.MOVED_FIXING_ASK)
     M._finish(s, "here", notes)
     (move,) = notes[0]["moves"]
     assert M.THREE_WORK["tried"] == tried + 1 and "and_then" not in move and move["moved_fixings"] == ["C1"]
+    assert M.MOVED_FIXING_ASK[asked:] == [(("C1",), "room"), (("C1",), "reach")]  # the moved fixing put to the room and reach checks before it is offered
     first = move["commands"][0]
     assert move["commands"][1:] == [run_on, lap] and move["command"] == first and first.startswith("python -m bower.table restring here C1 --from="), move["commands"]
     assert move["words"].startswith("Three moves, made as one change and judged once at the end: restring C1, then extend X, then join MT.1. First move C1's fixing on Y from 1.02 m to "), move["words"]
-    assert "(the maker's notch, worked out with the lap made), so the lap is not cut where a cable is fixed; tried whole, every move made. Run X on 250 mm past Y and lap it." in move["words"]
+    assert ("(the maker's notch, worked out with the lap made), so the lap is not cut where a cable is fixed; tried whole, every move made, and the room and reach checks say nothing new "
+            "against the moved fixing. Run X on 250 mm past Y and lap it.") in move["words"], move["words"]
+    was = M._moved_fixing_harm
+    M._moved_fixing_harm = lambda *a: ["the reach check would then say: C1 is fixed 3.10 m up, beyond reach"]  # a made-up harm: the offer is then not made
+    try:
+        refused = [{"moves": [{"command": run_on, "and_then": lap, "words": "Run X on 250 mm past Y and lap it."}]}]
+        M._finish(s, "here", refused)
+    finally:
+        M._moved_fixing_harm = was
+    (no,) = refused[0]["moves"]
+    assert "command" not in no and "commands" not in no and "The fixing moved clear of the notch was tried, but the reach check would then say: C1 is fixed 3.10 m up, beyond reach." in no["words"], no["words"]
     taken = s
     for c in move["commands"]:  # taken by hand, as offered: the lap stated, no fixing in its notch
         taken = M._apply(taken, c)
@@ -1107,6 +1262,32 @@ def test_a_run_on_trial_asks_the_maker_a_first_pass_with_no_cure_of_the_makers_o
     assert all(not cures for _, cures in asks), asks  # whether it says no is asked of its first pass
     assert tried == [], tried  # and none of the maker's own cures ran inside this check's trial
     assert any(mv.get("do") == "extend" for mv in note["moves"]) or any("Running Y on" in mv["words"] for mv in note["moves"]), note["moves"]
+
+
+def _leaning(line_id, start, end, deg):
+    """A straight 0.1 x 0.14 m timber, its section turned `deg` about its run (its side faces lean that much)."""
+    a = math.radians(deg)
+    return Member(line_id, "primary", 0.1, 0.14, straight(line_id, start, end, (0.0, math.sin(a), math.cos(a))).path, family="rib")
+
+
+def test_a_notch_is_read_off_the_whole_design_so_a_check_of_one_timber_gives_the_whole_answers_note_and_searches_no_order_of_its_own():
+    from bower import assembly as A
+    from bower import pieces as P
+    s = Structure("pair", [_leaning("A1", (0.0, -0.6, 0.0), (2.0, -0.6, 0.0), 10.0), _leaning("A2", (0.0, 0.6, 0.0), (2.0, 0.6, 0.0), 5.0), _leaning("P", (1.0, -1.0, 0.07), (1.0, 1.0, 0.07), 0.0)])
+    s.meetings = [{"id": "L.1", "what": "lap", "joins": [{"line": "A1", "at_m": 1.0}, {"line": "P", "at_m": 0.4}], "cut_share": 0.5},
+                  {"id": "L.2", "what": "lap", "joins": [{"line": "A2", "at_m": 1.0}, {"line": "P", "at_m": 1.6}], "cut_share": 0.5}]
+    s.cables = [{"id": "S1", "kind": "along", "line": "P", "from_m": 0.4, "to_m": 0.9, "side": "width+"}]  # fixed in L.1's notch on P
+    whole_cut = P.lap_notch(s, s.meetings[0], "P", samples=False)  # the whole design's cut, as the maker reads it: from here on, any order worked out is of some other design than this one
+    alone = P.lap_notch(s, s.meetings[0], "P", samples=False, way=P.ALONE)
+    assert whole_cut.get("motion") and whole_cut["motion"]["laps"] == ["L.1", "L.2"] and whole_cut["way_in_off_square_deg"] > alone.get("way_in_off_square_deg", 0.0) + 1.0, (whole_cut, alone)  # P makes both laps in one motion
+    benches, grouped = A.WORK["benches"], P.LAP_WORK["grouping"]
+    M._NOTCH_KEPT.clear()
+    (whole,) = [n for n in M.check(s, folder="here")[1] if "L.1" in n["about"]]
+    assert "S1" in whole["text"] and whole["figures"]["fixings_in_notch"], whole["text"]
+    M._NOTCH_KEPT.clear()  # nothing of this check's own kept: only the maker's cut, kept by the whole design's state
+    (part,) = [n for n in M.check(s, folder="here", only=["P"])[1] if "L.1" in n["about"]]
+    assert json.dumps(part, sort_keys=True) == json.dumps(whole, sort_keys=True), (part, whole)
+    assert (A.WORK["benches"], P.LAP_WORK["grouping"]) == (benches, grouped), (A.WORK, P.LAP_WORK)  # neither check worked out an order of its own (no grouping, no bench): each read the whole design's cut
 
 
 if __name__ == "__main__":

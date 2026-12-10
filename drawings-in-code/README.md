@@ -449,6 +449,18 @@ the day it was grown, the simulator's commit) and says which figure is the floor
 on provisional assumptions, a scenario and never a promise. Where the folder has not been grown, or has changed
 since, the answer is unknown, says so first and gives the command that grows it; a stale figure is never given.
 
+**How much of each support the grown stems cover** (`grown.cover`). `plants.cover` gives the most the library's
+pace allows along a route; a grown run says what the stems did. For each cable or line a plant is given to climb
+(`climbs`), the growth step measures, at the end of each phase's year and in each plain run (as modelled and each end
+of the growth models' extension), the length of it the grown stems are held on, for each plant and for all together
+(`pipeline/cover.mjs`; `bonds.json` under `cover`). A stretch counts where a stem is held on the support in the
+simulator's own record (its runs), set square onto the support's centre line and measured from its first point, a
+stretch two stems share counted once: the same measure as `plants.cover`, so the two are set side by side. No
+distance is chosen within which a stem counts as on a support. `grown.cover` gives, per support, the band by phase
+(`figures.by_phase.<phase>` `{low_m, as_modelled_m, high_m, plants, estimate}`), one sentence where the band and the
+library's estimate part, any fall with what the simulator did then, and what the simulator was not given. It is said
+only for a run of this very state; a run from before the measure says so and offers the grow.
+
 **Containers: plants added at height** (`plants.water`, `plants.pot`, `plants.off`; `table/containers.mjs`). A
 structure's `containers` are soil hung on a line or a block, put there by the table's `container` move. A plant whose
 bed names a container starts its route there. On a line, the container is taken at its station along the line's

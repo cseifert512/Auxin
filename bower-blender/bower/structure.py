@@ -366,6 +366,29 @@ def things(s: Structure) -> dict:
 
 
 def faults(s: Structure) -> list[str]:
+    """Everything that does not hold together, in words: the words of `fault_notes`, one source, so that the two never part. An empty list is a sound structure."""
+    return [n["words"] for n in fault_notes(s)]
+
+
+def fault_notes(s: Structure) -> list[dict]:
+    """Everything that does not hold together, each fault as {"kind", "about" (sorted), "words"}, in the order `faults` gives them. `about` is the thing a fault is said of (the
+    words before its first ": "), `kind` the rest of its words with every figure and quoted value put as "#" and "<value>": the same fault whose figures change in a trial
+    keeps its kind and about, so a trial is weighed against the design by (kind, about), never by words. The words are those the checks below have always given."""
+    import re
+
+    def plain(text: str) -> str:
+        text = re.sub(r"(?<!\w)'(?:[^'\\]|\\.)*?'(?!\w)|(?<!\w)\"(?:[^\"\\]|\\.)*?\"(?!\w)", "<value>", text)  # a quoted value as given; never the ' of "a structure's"
+        return re.sub(r"(?<![\w.])-?\d+(?:\.\d+)?(?:e-?\d+)?(?![\w.])", "#", text)  # a figure; never a digit inside a name (MT.1, A2)
+
+    out = []
+    for words in _fault_words(s):
+        head, sep, rest = words.partition(": ")
+        about, kind = ([plain(head)], plain(rest)) if sep else ([], plain(words))
+        out.append({"kind": kind, "about": sorted(about), "words": words})
+    return out
+
+
+def _fault_words(s: Structure) -> list[str]:
     """Everything that does not hold together, in words. An empty list is a sound structure.
 
     This is whether the file makes sense, not whether the building does: that every thing named

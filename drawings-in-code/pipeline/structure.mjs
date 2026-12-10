@@ -366,6 +366,7 @@ export function climberRoute(structure, centrelines, p, entry, notes) {
     return null;
   }
   const along = climbs.map((id) => (cables.has(id) ? `cable.${id}` : id));
+  if (typeof p.stop_m === 'number') notes.push(`${p.id}'s route is stopped ${p.stop_m} m along ${climbs.at(-1)} (plant --stop): the simulator takes no stop, and leads the stem on to the far end of ${climbs.at(-1)}, so its grown cover of ${climbs.at(-1)} may run past the stop`);
   if (entry === null || entry.has(climbs[0])) return { along };
   const first = cables.get(climbs[0])?.points_m ?? lines.get(climbs[0]).points_m;
   const bed = (structure.beds ?? []).find((b) => b.id === p.bed)?.at_m;
@@ -373,8 +374,11 @@ export function climberRoute(structure, centrelines, p, entry, notes) {
   let len = 0;
   for (let i = 1; i < first.length; i++) len += d(first[i - 1], first[i]);
   const fromEnd = bed && d(bed, first.at(-1)) < d(bed, first[0]);
-  if (fromEnd) notes.push(`${p.id} meets ${climbs[0]} at its last point: the simulator leads a stem from the place it is tied to the far end of the line, so it is led along none of it`);
-  notes.push(`${p.id}'s bed ${p.bed} does not lead on to ${climbs[0]}: its stem is grown free from the bed to ${fromEnd ? 'the end' : 'the start'} of ${climbs[0]}, then led along ${climbs.join(', ')}`);
+  // where the stem meets its first support at its last point, the simulator leads it from there back along it: it
+  // leads a tied stem towards the end of its chain farthest from the place it is tied (engine.ts leadWay), so it is
+  // handed the place and nothing else. (Until 10 Dec 2026 a note here said it was led along none of it; a growth
+  // measured its cover and it is led along all of it.)
+  notes.push(`${p.id}'s bed ${p.bed} does not lead on to ${climbs[0]}: its stem is grown free from the bed to ${fromEnd ? `the end of ${climbs[0]} (its last point), tied there and led back along ${climbs.join(', ')}` : `the start of ${climbs[0]}, then led along ${climbs.join(', ')}`}`);
   return { leads: [{ along, fromM: fromEnd ? down(len) : 0 }] }; // the far end, never past it (see down)
 }
 

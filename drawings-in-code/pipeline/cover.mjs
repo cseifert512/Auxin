@@ -1,0 +1,196 @@
+// How much of each support a grown planting covers: for each cable or line a plant is given to climb
+// (structure.json plants[].climbs), at each phase year, the length of it the grown stems are held on, for each plant on
+// it and for all of them together.
+//
+// "Covered" means here what the plants' voice means by it (table/plants.mjs, the cover note and containers.mjs
+// coveredOn): a stretch of the support, measured along its own centre line from its first point, that a stem lies on,
+// a stretch two stems or two plants share counted once. The plants' voice takes the stem to lie on its route as far as
+// the library's pace allows; here the simulator says it. A stem is on a support where the simulator holds it there:
+// each stem keeps its own record of the stretches of support it is held on (engine `axis.runs`, each on one edge of the
+// support graph, whose host is the member or cable), and a piece of stem between two of its points counts where both
+// points are held on the same support. That piece is measured along the support by setting each point square onto the
+// support's centre line. No distance is chosen here within which a stem counts as on a support: the simulator's own
+// record decides it, so this tool adds no figure of its own.
+//
+// A run the simulator has let go (status detached, failed or prohibited) holds nothing. A stem cut away or dead, and a
+// plant that is dead, cover nothing from then on, so a figure falls only where the simulator cut or killed something;
+// `fallsOf` says which.
+
+/** The simulator's states of a run that hold nothing (Horti-code-ture vocab.ts ATTACHMENT_STATUS). */
+const LET_GO = new Set(['detached', 'failed', 'prohibited', 'searching']);
+
+const r3 = (x) => Math.round(x * 1000) / 1000;
+
+/** The cumulative length of a polyline at each of its points. */
+function cumulative(points) {
+  const out = [0];
+  for (let i = 1; i < points.length; i++) out.push(out[i - 1] + Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1], points[i][2] - points[i - 1][2]));
+  return out;
+}
+
+/** How far along a polyline (from its first point) the place on it nearest a point is. */
+export function alongOf(points, cum, p) {
+  let best = Infinity;
+  let at = 0;
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1];
+    const u = [points[i][0] - a[0], points[i][1] - a[1], points[i][2] - a[2]];
+    const L2 = u[0] * u[0] + u[1] * u[1] + u[2] * u[2];
+    const t = L2 > 0 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * u[0] + (p[1] - a[1]) * u[1] + (p[2] - a[2]) * u[2]) / L2)) : 0;
+    const d = Math.hypot(a[0] + t * u[0] - p[0], a[1] + t * u[1] - p[1], a[2] + t * u[2] - p[2]);
+    if (d < best - 1e-12) {
+      best = d;
+      at = cum[i - 1] + t * (cum[i] - cum[i - 1]);
+    }
+  }
+  return at;
+}
+
+/** The length of a set of stretches [a, b] along one support, a stretch two share counted once. */
+export function unionOf(spans) {
+  const s = [...spans].sort((x, y) => x[0] - y[0]);
+  let total = 0;
+  let to = -Infinity;
+  for (const [a, b] of s) {
+    if (b > to) total += b - Math.max(a, to);
+    to = Math.max(to, b);
+  }
+  return total;
+}
+
+/**
+ * The supports plants are given to climb: each cable or line named in a plant's `climbs`, once, with its centre line
+ * (the structure's own points: a cable's points_m, a line's centreline points_m), its length and the plants given it,
+ * in the order the structure names them. A name the structure has no cable or line for is left out (the conversion
+ * says so).
+ */
+export function supportsOf(structure, centrelines) {
+  const cables = new Map((structure.cables ?? []).map((c) => [c.id, c]));
+  const lines = new Map((centrelines.members ?? []).map((m) => [m.id, m]));
+  const out = new Map();
+  for (const p of structure.plants ?? []) {
+    for (const id of Array.isArray(p.climbs) ? p.climbs : []) {
+      const c = cables.get(id);
+      const l = c ? null : lines.get(id);
+      const points = c?.points_m ?? l?.points_m;
+      if (!Array.isArray(points) || points.length < 2) continue;
+      if (!out.has(id)) {
+        const cum = cumulative(points);
+        out.set(id, { id, kind: c ? 'cable' : 'line', host: c ? `cable.${id}` : id, points, cum, length_m: cum.at(-1), plants: [] });
+      }
+      if (!out.get(id).plants.includes(p.id)) out.get(id).plants.push(p.id);
+    }
+  }
+  return out;
+}
+
+/**
+ * What a simulation covers of each support on the day it stands at: support id -> { plants: { plant id -> m },
+ * together_m }. Only the plants each support is given are counted on it (a stem of another plant that took hold of it
+ * by itself is counted in `others_m`, said apart).
+ */
+export function coverNow(sim, supports) {
+  const edges = sim.scenario.bower.graph.edges;
+  const byHost = new Map([...supports.values()].map((s) => [s.host, s]));
+  const spans = new Map([...supports.keys()].map((id) => [id, new Map()]));
+  for (const plant of sim.plants.values()) {
+    if (plant.status !== 'alive') continue;
+    for (const id of plant.axisIds) {
+      const a = sim.axes.get(id);
+      if (!a || a.removedDay !== null || a.alive < 2) continue;
+      // each standing point's supports, as the stem's own runs hold it
+      const on = new Map();
+      for (const run of a.runs) {
+        if (LET_GO.has(run.status)) continue;
+        const s = byHost.get(edges.get(run.edgeId)?.host.id);
+        if (!s) continue;
+        for (let i = run.firstPoint; i <= Math.min(run.lastPoint, a.alive - 1); i++) (on.get(i) ?? on.set(i, new Set()).get(i)).add(s.id);
+      }
+      for (let i = 1; i < a.alive; i++) {
+        const here = on.get(i);
+        const before = on.get(i - 1);
+        if (!here || !before || a.removedDayAt[i] !== null || a.removedDayAt[i - 1] !== null) continue;
+        for (const sid of here) {
+          if (!before.has(sid)) continue;
+          const s = supports.get(sid);
+          const p0 = a.contact[i - 1];
+          const p1 = a.contact[i];
+          const s0 = alongOf(s.points, s.cum, [p0.x, p0.y, p0.z]);
+          const s1 = alongOf(s.points, s.cum, [p1.x, p1.y, p1.z]);
+          const m = spans.get(sid);
+          (m.get(plant.id) ?? m.set(plant.id, []).get(plant.id)).push([Math.min(s0, s1), Math.max(s0, s1)]);
+        }
+      }
+    }
+  }
+  const out = {};
+  for (const [sid, m] of spans) {
+    const s = supports.get(sid);
+    const given = [...m].filter(([pid]) => s.plants.includes(pid));
+    const others = [...m].filter(([pid]) => !s.plants.includes(pid));
+    out[sid] = {
+      plants: Object.fromEntries(s.plants.map((pid) => [pid, r3(Math.min(s.length_m, unionOf(m.get(pid) ?? [])))])),
+      together_m: r3(Math.min(s.length_m, unionOf(given.flatMap(([, x]) => x)))),
+      ...(others.length ? { others_m: Object.fromEntries(others.map(([pid, x]) => [pid, r3(unionOf(x))])) } : {}),
+    };
+  }
+  return out;
+}
+
+/** What the simulator did to a plant between two days that takes stem away: its events of that kind, and its death. */
+export function whatTookIt(sim, plantId, fromDay, toDay) {
+  const kinds = [...new Set((sim.events ?? []).filter((e) => e.plantId === plantId && e.day > fromDay && e.day <= toDay).map((e) => e.type))];
+  const plant = sim.plants.get(plantId);
+  return [...(plant && plant.status !== 'alive' ? [`the plant is ${plant.status}`] : []), ...kinds];
+}
+
+/**
+ * The cover report's key, from the cover measured in each run at each phase year (`measured[run][phaseId] =
+ * { day, cover }`, runs low / as_modelled / high, any of them null). Each figure a band; a run the step did not make is
+ * null. `falls` lists every place a plant's cover, or a support's together, is less in one phase than in the one
+ * before, in any run, with what the simulator did to that plant then (`why`).
+ */
+export function coverKey({ supports, phases, measured, from, notGiven, falls }) {
+  const runs = ['low', 'as_modelled', 'high'];
+  // low and high name the runs, not the ends of the band: a stem's way onto a support turns on how fast it grew, so the
+  // run at the slow end of the extension can cover more of one than the run at the fast end. The band is least to most
+  const band = (get) => {
+    const b = Object.fromEntries(runs.map((r) => [r, measured[r] ? (get(measured[r]) ?? null) : null]));
+    const xs = runs.map((r) => b[r]).filter((x) => typeof x === 'number');
+    return { ...b, least: xs.length ? Math.min(...xs) : null, most: xs.length ? Math.max(...xs) : null };
+  };
+  return {
+    what: "how much of each support a plant is given to climb (plants[].climbs) the grown stems cover, m, at the end of each phase's year: a stretch of the support, measured along its own centre line from its first point, that a stem of the plant is held on (the simulator's own record of the stretch of support each stem is held on, engine axis.runs, not let go), a stretch two stems or two plants share counted once; each piece of stem set square onto the support's centre line. The same measure of covered as the plants' voice's cover note (its route's stretch along the support, from its first point), so the two can be set side by side. No distance is chosen within which a stem counts as on a support: the simulator's record decides it.",
+    from,
+    runs: 'low and high: the runs with every plant at that end of the extension its growth models give; as_modelled: as modelled. least and most: the band, the least and the most of the three (the slow run can cover more of a support than the fast one, its stems finding another way onto it)',
+    supports: Object.fromEntries([...supports.values()].map((s) => [s.id, {
+      kind: s.kind,
+      length_m: r3(s.length_m),
+      plants: s.plants,
+      by_phase: phases.map((p) => ({
+        phase: p.id,
+        year: p.year,
+        together_m: band((m) => m[p.id]?.cover[s.id]?.together_m),
+        plants: Object.fromEntries(s.plants.map((pid) => [pid, band((m) => m[p.id]?.cover[s.id]?.plants[pid])])),
+        ...(runs.some((r) => measured[r]?.[p.id]?.cover[s.id]?.others_m) ? { others_m: Object.fromEntries(runs.map((r) => [r, measured[r]?.[p.id]?.cover[s.id]?.others_m ?? null])) } : {}),
+      })),
+    }])),
+    falls,
+    not_given: notGiven,
+  };
+}
+
+/** Every fall from one phase to the next, in one run: [{ run, support, plant (null for together), from_phase, phase, from_m, to_m }]. */
+export function fallsIn(run, phases, byPhase) {
+  const out = [];
+  for (let k = 1; k < phases.length; k++) {
+    const a = byPhase[phases[k - 1].id]?.cover;
+    const b = byPhase[phases[k].id]?.cover;
+    if (!a || !b) continue;
+    for (const sid of Object.keys(b)) {
+      for (const [pid, m] of Object.entries(b[sid].plants)) if (m < a[sid].plants[pid] - 0.0005) out.push({ run, support: sid, plant: pid, from_phase: phases[k - 1].id, phase: phases[k].id, from_m: a[sid].plants[pid], to_m: m });
+      if (b[sid].together_m < a[sid].together_m - 0.0005) out.push({ run, support: sid, plant: null, from_phase: phases[k - 1].id, phase: phases[k].id, from_m: a[sid].together_m, to_m: b[sid].together_m });
+    }
+  }
+  return out;
+}

@@ -184,6 +184,30 @@ def test_stages_fill_in_order_and_take_waits_for_the_quick_ones():
         assert "meetings" in kept  # the try's answers were laid in for the look after the take
 
 
+def test_every_stage_of_a_try_goes_through_the_work_given_one_at_a_time():
+    class Counted:  # the server's work, each job it is asked for written down
+        def __init__(self):
+            self.work, self.asked = S.Work(), []
+
+        def __call__(self, what, *a, **k):
+            self.asked.append((what, k.get("kind"), k.get("try")))
+            return self.work(what, *a, **k)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = _copy(tmp)
+        counted = Counted()
+        tries = Y.Tries(folder, registry={}, work=counted)
+        one = tries.start([_move(folder)], "the nudge")
+        one.thread.join(600)
+        rec = tries.record()
+        said = [st for st in rec["stages"] if st["state"] == "said" and not st.get("failed")]
+        assert said and counted.asked, "stages said and jobs asked: an empty list would pass the next lines on nothing"
+        assert counted.asked[0][0] == "trying the nudge: making the move on a copy" and all(kind == "try" and of == one.id for _, kind, of in counted.asked), counted.asked
+        words = [w for w, _, _ in counted.asked]
+        assert all(f"trying the nudge: {st['title'][:1].lower() + st['title'][1:]}" in words for st in said), (words, [st["title"] for st in said])
+        assert counted.work.most == 1 and counted.work.inside == 0 and not counted.work.held() and counted.work.done == len(counted.asked)
+
+
 def test_take_is_refused_before_the_quick_stages():
     with tempfile.TemporaryDirectory() as tmp:
         folder = _copy(tmp)

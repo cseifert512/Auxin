@@ -154,10 +154,12 @@ def test_a_line_longer_than_the_bed_is_made_in_pieces():
     assert checks[2]["lines"]["no"] == 1 and len(told) == 1 and told[0]["moves"][0]["pieces"] == 2 and "25.0 m long" in told[0]["text"]
 
 
-def test_lines_of_one_shape_share_a_note():
+def test_lines_of_one_shape_have_a_note_each_and_one_offer_number():
     _, found, paint = making.check(small(), a_book())
     about = sorted(sorted(n["about"]) for n in found if n["check"] == making.LAMINATE)
-    assert about == [["P.1", "Q.1"], ["P.2", "Q.2"]] and set(paint) == {"P.1", "P.2", "Q.1", "Q.2"}
+    assert about == [["P.1"], ["P.2"], ["Q.1"], ["Q.2"]] and set(paint) == {"P.1", "P.2", "Q.1", "Q.2"}  # a note is about one thing, even where lines share words
+    offers = table._numbered(found, table._pairs(small()))
+    assert offers and all(not set(o["about"]) & {"Q.1", "Q.2"} for o in offers), [o["about"] for o in offers]  # the copies' offers are made with their originals: no number of their own
 
 
 def test_a_moved_line_keeps_its_facing_as_nearly_as_it_can():
@@ -878,6 +880,207 @@ def test_a_look_that_waits_for_every_voice_does_not_ask_again_one_that_answered_
             assert asked == [["py"], ["py"]], asked
         finally:
             voices.ask = real
+
+
+DETAILS = {"bolts": [{"id": "M12", "hole_mm": 13, "washer_mm": 36, "edge_mm": 30, "status": "guess", "source": "made up for a test"}],
+           "fixings": [{"id": "eye-10", "what": "an eye bolt", "hole_mm": 11, "through": True, "status": "guess", "source": "made up for a test"}],
+           "shoes": []}
+
+
+class _MakersOwn:
+    """The maker's details and making book of a test's own (pointed at by their variables, and lent to pieces.making_book), and making.send_check counted by its cures switch."""
+
+    def __init__(self, tmp):
+        from bower import pieces
+
+        self.dir = Path(tmp) / "details"
+        self.dir.mkdir()
+        (self.dir / "details.json").write_text(json.dumps({"schema": pieces.DETAILS_SCHEMA, "name": "a test's details", **DETAILS}), encoding="utf-8")
+        self.asked = {True: 0, False: 0}
+
+    def __enter__(self):
+        from bower import pieces
+
+        self.was = (os.environ.get(pieces.DETAILS_BOOK_VARIABLE), pieces.making_book, making.send_check)
+        os.environ[pieces.DETAILS_BOOK_VARIABLE] = str(self.dir)
+        pieces.making_book = a_book  # a turn is tried by laminate: the test's own book
+        real = self.was[2]
+
+        def counted(*a, **k):
+            self.asked[bool(k.get("cures", True))] += 1
+            return real(*a, **k)
+        making.send_check = counted
+        return self
+
+    def __exit__(self, *_):
+        from bower import pieces
+
+        if self.was[0] is None:
+            os.environ.pop(pieces.DETAILS_BOOK_VARIABLE, None)
+        else:
+            os.environ[pieces.DETAILS_BOOK_VARIABLE] = self.was[0]
+        pieces.making_book, making.send_check = self.was[1], self.was[2]
+
+
+def _shop_crossing(tmp) -> Path:
+    """A straight A, 240 wide, and B lapped across it at its middle, B's section leaning 10 degrees across A's run (A's straight slot loose: a turn to try);
+    C.2 along A with its fixing in A's notch (a clear place to search); C.3 along A clear of everything."""
+    a = replace(_shop_straight("A", (0.0, 0.0, 0.0), (2.0, 0.0, 0.0)), width=0.24)
+    tilt = math.radians(10.0)
+    ax = (math.sin(tilt), 0.0, math.cos(tilt))
+    p0, p1, mid = (1.0, -1.0, 0.07), (1.0, 1.0, 0.07), (1.0, 0.0, 0.07)
+    b = Member("B", "primary", 0.06, 0.14, BezierPath((Anchor(p0, p0, mid, ax), Anchor(p1, mid, p1, ax))), family="rib")
+    s = Structure("crossing", [a, b])
+    s.meetings = [{"id": "L.1", "what": "lap", "cut_share": 0.5, "joins": [{"line": "A", "at_m": 1.0}, {"line": "B", "at_m": b.path.length / 2.0}]}]
+    frozen, working = Path(tmp) / "frozen" / "crossing", Path(tmp) / "working" / "crossing"
+    structure.write(s, frozen)
+    table.start(frozen, working)
+    table.string(working, "A", cable_id="C.2", from_m=0.2, to_m=1.01, side="width+", fixing="eye-10")
+    table.string(working, "A", cable_id="C.3", from_m=1.3, to_m=1.7, side="width+", fixing="eye-10")
+    return working
+
+
+def _shop_straight(name, start, end) -> Member:
+    third = tuple((y - x) / 3.0 for x, y in zip(start, end))
+    ends = [Anchor(p, tuple(q - t for q, t in zip(p, third)), tuple(q + t for q, t in zip(p, third)), (0.0, 0.0, 1.0)) for p in (start, end)]
+    return Member(name, "primary", 0.06, 0.14, BezierPath(ends), family="rib")
+
+
+def _shop_two_cables(tmp) -> Path:
+    """Two timbers apart, each with a cable along all of it whose two fixings sit too near its ends: the maker's whole answer folds them into one no of kind cable_end, its first pass keeps one cable_in_way each."""
+    s = Structure("two", [_shop_straight("A", (0.0, 0.0, 0.0), (2.0, 0.0, 0.0)), _shop_straight("B", (0.0, 1.0, 0.0), (2.0, 1.0, 0.0))])
+    frozen, working = Path(tmp) / "frozen2" / "two", Path(tmp) / "working2" / "two"
+    structure.write(s, frozen)
+    table.start(frozen, working)
+    for x in ("A", "B"):
+        table.string(working, x, cable_id=f"{x}.c1", from_m=0.0, side="width+", fixing="eye-10")
+    return working
+
+
+def _offered(notes, test) -> list:
+    return [m for n in notes for m in n.get("moves") or [] if isinstance(m, dict) and (m.get("command") or m.get("refused_command")) and test(n, m)]
+
+
+def test_judging_an_offer_asks_the_maker_with_its_cures_off_and_still_tells_a_new_no_from_a_cure():
+    import copy
+
+    with tempfile.TemporaryDirectory() as tmp, _MakersOwn(tmp) as maker:
+        working = _shop_crossing(tmp)
+        found = table.look(working, a_book(), registry={}, numbered=False)  # the whole answer: the base the offers are judged against
+        whole = found["notes"]
+        loose = [n for n in whole if n.get("check") == making.SEND and n.get("kind") == "loose"]
+        assert loose and _offered(loose, lambda n, m: m.get("do") == "reshape"), [(n["kind"], [m.get("do") for m in n["moves"]]) for n in loose]
+        way = [n for n in whole if n.get("check") == making.SEND and n.get("kind") == "cable_in_way" and n["about"][0] == "C.2"]
+        assert way and _offered(way, lambda n, m: m.get("do") == "restring")
+        assert not [n for n in whole if n.get("says") == "no" and "C.3" in (n.get("about") or [])]  # C.3 is clear
+        # an offer that puts C.3's fixing into A's notch: a new no of what it touched
+        notes = copy.deepcopy(whole) + [{"check": "standing.test", "about": ["C.3"], "says": "no", "text": "C.3 is a test's.",
+                                         "moves": [{"command": f"python -m bower.table restring {working} C.3 --from=1.0", "words": "Move C.3's end into the notch."}]}]
+        maker.asked = {True: 0, False: 0}
+        judged = table.JUDGED["offers"]
+        table._refused_offers(working, notes, a_book(), judge=True)
+        n_judged = table.JUDGED["offers"] - judged
+        assert n_judged >= 3, n_judged
+        assert maker.asked[True] == 0, maker.asked  # a trial asks only what it reads: never a cure of the maker's
+        assert n_judged <= maker.asked[False] <= n_judged + 1, (maker.asked, n_judged)  # once an offer, and once for the state it is judged against where that is not kept
+        (bad,) = _offered(notes, lambda n, m: "C.3 --from=1.0" in (m.get("command") or m.get("refused_command") or ""))
+        assert "refused_command" not in bad, bad
+        assert bad.get("makes_noes") and any("C.3" in x["about"] for x in bad["makes_noes"]), bad
+        for m in _offered([n for n in notes if n.get("check") == making.SEND and n.get("kind") in ("loose", "cable_in_way")], lambda n, m: m.get("do") in ("reshape", "restring")):
+            assert not m.get("makes_noes") and not m["words"].startswith(("Cures this; makes", "This stays a no")), m  # a cure is still clean
+
+    with tempfile.TemporaryDirectory() as tmp, _MakersOwn(tmp) as maker:
+        working = _shop_two_cables(tmp)
+        whole = table.look(working, a_book(), registry={}, numbered=False)["notes"]
+        ends = [n for n in whole if n.get("check") == making.SEND and n.get("kind") in table.SEND_TWO_WAYS]
+        assert ends and sorted(a for n in ends for a in n["about"]) == ["A.c1", "B.c1"], [(n["kind"], n["about"]) for n in ends]
+        # an offer that leaves A.c1's fixings where they are: its trial's first pass still says A.c1's fixings sit too near its ends, the same no as before, not a new one
+        notes = copy.deepcopy(whole) + [{"check": "standing.test", "about": ["A.c1"], "says": "no", "text": "A.c1 is a test's.",
+                                         "moves": [{"command": f"python -m bower.table restring {working} A.c1 --diameter=5", "words": "Thicken A.c1."}]}]
+        table._refused_offers(working, notes, a_book(), judge=True)
+        assert maker.asked[True] == 1, maker.asked  # the whole look's own, and none in the judging
+        (same,) = _offered(notes, lambda n, m: "--diameter=5" in (m.get("command") or m.get("refused_command") or ""))
+        assert "refused_command" not in same and not same.get("makes_noes"), same
+        both = _offered([n for n in notes if n in ends or n.get("check") == making.SEND], lambda n, m: m.get("do") == "restring")
+        assert both and not any(m.get("makes_noes") for m in both), both  # moving both in cures them both
+    # where the maker tells one trouble by another kind in each pass (with cures, the cables whose only trouble is an end as one cable_end no about all of them; on a first pass one
+    # cable_in_way no each), the two are one no, never a new one, either way round; a cable_in_way of a cable that was in no no is new
+    end = {"check": making.SEND, "kind": "cable_end", "about": ["A.c1", "B.c1"], "says": "no", "text": "A.c1 and B.c1: each has a fixing too near its timber's end"}
+    ways = [{"check": making.SEND, "kind": "cable_in_way", "about": [c], "says": "no", "text": f"{c}: both its fixings sit too near its ends"} for c in ("A.c1", "B.c1")]
+    assert table.noes_set_against([end], ways)[0] == [] and table.noes_set_against(ways, [end])[0] == [] and table.noes_set_against(ways[:1], [end])[0] == [end]
+    stray = {**ways[0], "about": ["C.c1"]}
+    assert table.noes_set_against([end], [stray])[0] == [stray]
+    assert table.staying_words(table.noes_set_against([end], ways)[1]) == []  # told the other way, not changed figures
+
+
+def test_a_first_look_asks_the_maker_with_no_trial_and_the_pass_apart_gives_what_one_whole_look_gives():
+    import shutil
+
+    from bower import pieces
+
+    def bare(found):  # the notes, each number taken off and the folder word made one; the voices left out (the pass apart gathers them; this test asks none)
+        said = json.dumps([table._bare_note(n) for n in found["notes"] if not str(n.get("check")).startswith("voice.")], sort_keys=True)
+        return said.replace(json.dumps(str(twin))[1:-1], "<folder>").replace(json.dumps(str(working))[1:-1], "<folder>")
+
+    with tempfile.TemporaryDirectory() as tmp, _MakersOwn(tmp) as maker:
+        working = _shop_crossing(tmp)
+        twin = Path(tmp) / "twin" / "crossing"
+        shutil.copytree(working, twin)
+        turns, real = [], making.turn_to_square
+        making.turn_to_square = lambda *a, **k: (turns.append(1), real(*a, **k))[1]
+        try:
+            walls = pieces.LAP_WORK["walls"]
+            first = table.look(working, a_book(), registry={}, judge="apart")  # as the command line's look: what is so at once, the ways out apart
+            assert maker.asked == {True: 0, False: 1} and not turns and pieces.LAP_WORK["walls"] == walls, (maker.asked, len(turns))  # no trial made: no turn, no cut to the curve
+            pending = [n for n in first["notes"] if n.get("check") == making.SEND and table._cures_pending(n)]
+            assert pending and {"loose", "cable_in_way"} <= {n["kind"] for n in pending}, [(n["kind"], n.get("cures")) for n in first["notes"] if n.get("check") == making.SEND]
+            assert "yours, cures not looked for yet" in table.stops_words(first, folder=working).lower()
+            printed = {o["n"]: o["command"] for o in first["offers"]}
+            table.judge_offers(working, a_book())  # the pass apart, in this process
+            after = N.read(working)
+            assert turns and maker.asked[True] >= 1
+            loose = [n for n in after["notes"] if n.get("check") == making.SEND and n.get("kind") == "loose"]
+            assert loose and all(not table._cures_pending(n) and _offered([n], lambda n, m: m.get("do") == "reshape") for n in loose)
+            assert all(printed[o["n"]] == o["command"] for o in after["offers"] if o["n"] in printed) and set(printed) <= {o["n"] for o in after["offers"]}, "every number printed keeps its move"
+            assert min(o["n"] for o in after["offers"] if o["n"] not in printed) > max(printed, default=0), "the cures found are numbered after"
+            whole = table.look(twin, a_book(), registry={}, judge="now")  # one whole look, judged in one go
+            a_, w_ = json.loads(bare(after)), json.loads(bare(whole))
+            assert a_ and a_ == w_, [(x.get("check"), x.get("kind"), sorted(k for k in set(x) | set(y) if x.get(k) != y.get(k))) for x, y in zip(a_, w_) if x != y] + [len(a_), len(w_)]
+        finally:
+            making.turn_to_square = real
+
+
+def test_notes_of_one_kind_print_as_one_row_counted_once_with_what_they_wait_for_and_their_range():
+    drilled = [{"check": making.SEND, "kind": "drilled", "short": "a hole far off square or long", "waits_on": "maker", "says": "unknown", "about": [f"S{i}", "P1"], "moves": [],
+                "figures": {"drilled": {"off_square_deg": deg, "length_mm": 120.0 + i, "book": {}}},
+                "text": f"P1: the hole for S{i} is drilled {deg:g} degrees off square: the making book holds no figure for how far off square a hole may be drilled (drill.most_off_square_deg), nor how long (drill.longest_mm)"}
+               for i, deg in zip(range(1, 22), [7.0] + [30.0] * 19 + [62.0])]
+    ties = [{"check": making.SEND, "kind": "tie_fixing", "short": "a tie's fixing not stated", "waits_on": "maker", "says": "unknown", "about": [f"TY{i}"], "moves": [], "figures": {},
+             "text": f"TY{i}: no fixing is stated, and the catalogue holds none for fixing a timber to a wall"} for i in range(1, 21)]
+    laps = [{"check": "making.send", "kind": "lap_bolts", "short": "bolts in a lap the book says nothing of", "waits_on": "engineer", "says": "unknown", "about": [f"MT.{i}"], "moves": [], "figures": {},
+             "text": f"MT.{i}: the catalogue says nothing of how many bolts"} for i in range(1, 6)]
+    found = {"notes": drilled + ties + laps, "offers": []}
+    assert drilled and ties and laps
+    said = table.stops_words(found)
+    maker = [line for line in said.splitlines() if "[making.send]" in line and ("hole far off square" in line or "tie's fixing" in line)]
+    assert len(maker) == 2, said  # 21 holes and 20 ties: two rows, not 41 lines
+    assert maker[0].startswith("  21: a hole far off square or long (S1, S2 and 19 more); the book lacks drill.most_off_square_deg, drill.longest_mm; 7 to 62 degrees off square"), maker[0]
+    assert maker[1].startswith("  20: a tie's fixing not stated (TY1, TY2 and 18 more)"), maker[1]  # by number, not as text: TY2 follows TY1
+    assert said.count("waits on it") == 0 and "The fabricator (the book of making figures) (2):" in said, said
+    told = table.headline(found)
+    assert told["others"] == {"maker": 2, "engineer": 1} and "Waiting on others: 3 (2 the fabricator, 1 an engineer)." in told["line"], told
+    every = table.stops_words(found, everything=True)
+    assert all(f"S{i}" in every for i in range(1, 22)) and all(f"TY{i}:" in every for i in range(1, 21))  # --all still prints every note
+    # an offer on several notes acts on all they are about
+    shared = {"command": "python -m bower.table restring f A.c1 --from=0.0440", "commands": ["python -m bower.table restring f A.c1 --from=0.0440", "python -m bower.table restring f B.c1 --from=0.0440"], "words": "This cures A.c1 and B.c1."}
+    notes = [{"check": making.SEND, "kind": "cable_in_way", "about": [c], "says": "no", "text": f"{c}: too near", "moves": [dict(shared)]} for c in ("A.c1", "B.c1")]
+    (offer,) = table._numbered(notes)
+    assert offer["about"] == ["A.c1", "B.c1"] and offer["notes"] == [0, 1]
+    # a cost accepted as one note about several things, now one note each: asked again in plain words
+    one = {"note": {"check": "making.laminate", "kind": "bend", "about": ["P.1", "Q.1"]}, "figures": [], "by": "hand"}
+    split = [{"check": "making.laminate", "kind": "bend", "about": [x], "says": "costs", "text": f"{x}: thin lamellae"} for x in ("P.1", "Q.1")]
+    (mark,) = table._accepted_marks([one], split)
+    assert mark["state"] == "split" and all("Accepted as one cost for P.1 and Q.1; that cost is now told as one for each of them" in n["accepted_lapsed"] for n in split)
 
 
 if __name__ == "__main__":

@@ -837,7 +837,7 @@ def _no_new_no_when_it_was_there_before(s):
         assert [sorted(n["about"]) for n in noes] == [["Q.2", "X"]], noes
         nudge = f"python -m bower.table restring {working} X --to=T.2@1.5"  # a little: still through Q.2 alone, a little deeper
         said = table.try_moves(working, [nudge], wait_s=0.0, book=a_book())
-        assert "`take` would keep it. The no on X, Q.2 stays (room.spans): " in said and " where it was " in said and "It cures no no. No new no." in said, said
+        assert "`take` would keep it. The no on X, Q.2 stays (room.spans): " in said and " where it was " in said and "No new no." in said and "It cures no no" not in said, said
         assert "would take" not in said, said
         table.take_offer(working, nudge, book=a_book())
         assert _cables(working)["X"]["ends"][1]["at_m"] == 1.5  # kept
@@ -881,7 +881,7 @@ def test_a_note_whose_cures_are_not_looked_for_yet_is_never_said_to_have_no_move
             here = str(Path(working).resolve())
             asked = {name: k - asked_before.get((f, name), 0) for (f, name), k in table.CHECKS_ASKED.items() if f == here and k - asked_before.get((f, name), 0)}
             assert table.CURES_LOOKED["passes"] == passes + 1, table.CURES_LOOKED
-            assert "room" in asked and set(asked) <= {"room", "meetings", "travel", "making"} and set(asked.values()) == {1}, asked
+            assert "room" in asked and set(asked) <= {"room", "meetings", "travel", "making", "making.send", "places"} and set(asked.values()) == {1}, asked  # the checks whose first pass the move's own look took (the maker's send and places too), each once
             now = N.read(working)
             assert N.fresh(working, now) and not now.get("unnumbered")
             (cured,) = [n for n in now["notes"] if n["check"] == room.SPANS and n["says"] == "no"]

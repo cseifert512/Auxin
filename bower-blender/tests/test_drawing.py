@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -849,12 +850,12 @@ def test_an_offer_take_would_take_back_says_so_and_comes_after_the_clean_ones():
         working = _posts(tmp)
         found = table.look(working, a_book(), registry={})
         tight = f"python -m bower.table nudge {working} P.1 1 0 0 -1"  # a bend the laminate check says no of
-        clean = f"python -m bower.table sense {working} SN.9 P.1 --reads=movement"
+        clean = f"python -m bower.table sense {working} SN.9 P.1 --reads=movement --at=1.0"
         notes = found["notes"] + [N.note("c.one", ["P.1"], "costs", "a cost", moves=[{"do": "nudge", "command": tight, "words": "Bend it."}, {"do": "sense", "command": clean, "words": "Watch it."}])]
         table._refused_offers(working, notes, a_book(), judge=True)
         table._sorted_offers(notes)
         moves = notes[-1]["moves"]
-        assert [m["words"] for m in moves][0] == "Watch it." and moves[1]["words"].startswith("This stays a no, and it makes a new no: ") or moves[1]["words"].startswith("Cures this; makes a new no: "), moves
+        assert [m["words"] for m in moves][0] == "Watch it." and re.match(r"(This stays a no, and it|Cures this;) makes (a new no|\d+ new noes): ", moves[1]["words"]), moves  # P.1 and its copy Q.1: a no each
         assert moves[1]["makes_noes"] and not moves[0].get("makes_noes") and any("P.1" in x["about"] for x in moves[1]["makes_noes"])
         offers = table._numbered(notes)
         assert next(o for o in offers if o["command"] == tight).get("makes_noes")

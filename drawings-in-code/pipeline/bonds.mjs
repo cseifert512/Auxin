@@ -28,6 +28,7 @@ import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { PLANTING_YEAR_ASSUMED, entryLinesOf, phaseYears, simulatorInputs, stemsOf } from './structure.mjs';
 import { eyesOf, hidesOf } from './hides.mjs';
+import { coverKey, coverNow, fallsIn, supportsOf, whatTookIt } from './cover.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
@@ -199,11 +200,36 @@ export async function bondsReport(folder, { plantingYear = PLANTING_YEAR_ASSUMED
   const trainedPlan = inputs.plan.plants.some((p) => p.train);
   const plain = !joins.runs.length && trainedPlan ? {} : null;
   let geometrySim = null; // the run as modelled, kept for what it hides
+  let asModelledFeet = null; // its feet by year, where it is run for that alone
+  // how much of each support a plant is given to climb the grown stems cover, at the end of each phase's year, in each
+  // run that grows the planting plainly (pipeline/cover.mjs)
+  const supports = supportsOf(structure, inputs.read.centrelines);
+  const coverPhases = (structure.phases ?? []).filter((p) => p.year > 0 && p.year <= lastPhase);
+  const coverRuns = { low: null, as_modelled: null, high: null };
+  const coverFalls = [];
+  const measureCover = (end) => {
+    if (!supports.size || !coverPhases.length) return undefined;
+    const byPhase = {};
+    coverRuns[end] = byPhase;
+    return (sim, year) => {
+      for (const p of coverPhases.filter((x) => plantingYear + x.year - 1 === year)) byPhase[p.id] = { day: sim.day, cover: coverNow(sim, supports) };
+    };
+  };
+  /** Each fall in a run's cover from one phase to the next, with what the simulator did then to the plants it is of. */
+  const fallsOf = (end, sim) => {
+    for (const f of fallsIn(end, coverPhases, coverRuns[end] ?? {})) {
+      const [a, b] = [coverRuns[end][f.from_phase].day, coverRuns[end][f.phase].day];
+      const who = f.plant ? [f.plant] : supports.get(f.support).plants;
+      const why = [...new Set(who.flatMap((pid) => whatTookIt(sim, pid, a, b).map((w) => (f.plant ? w : `${pid}: ${w}`))))];
+      coverFalls.push({ ...f, why: why.length ? why : ['the simulator records nothing that took stem away'] });
+    }
+  };
   if (plain) {
     for (const end of ['as_modelled', 'low', 'high']) {
       const one = new S.engine.Simulation(make(end === 'as_modelled' ? library : S.growthSens.taxaAtBandEnd(library, end)));
       if (end === 'as_modelled') geometrySim = one;
-      plain[end] = feetByYear(one, plantingYear, until);
+      plain[end] = feetByYear(one, plantingYear, until, measureCover(end));
+      if (coverRuns[end]) fallsOf(end, one);
       onRun(`plain run (no stems are bound, so no join is asked): ${end === 'as_modelled' ? 'as modelled' : `every plant at the ${end} end of its extension`}`);
     }
   }
@@ -341,10 +367,20 @@ export async function bondsReport(folder, { plantingYear = PLANTING_YEAR_ASSUMED
   };
   // what the grown planting hides of each neighbour, and how much of a midsummer afternoon each place is shaded with
   // its leaves: from the run as modelled, sampled at midsummer and midwinter of each phase (pipeline/hides.mjs)
-  if (eyesOf(structure).length && phaseYears(structure).size && S.render?.toRenderData) {
+  const wantHides = eyesOf(structure).length && phaseYears(structure).size && S.render?.toRenderData;
+  // with stems bound, the join runs keep no geometry: the cover is measured in the one run as modelled, the one kept
+  // for what the planting hides, made for the cover alone where nothing is hidden
+  if (!plain && !geometrySim && !nothingGrown && supports.size && coverPhases.length) {
+    geometrySim = new S.engine.Simulation(make(library));
+    const feet = feetByYear(geometrySim, plantingYear, until, measureCover('as_modelled'));
+    if (wantHides) asModelledFeet = feet;
+    fallsOf('as_modelled', geometrySim);
+    onRun(wantHides ? 'a run as modelled, kept for what it hides and what it covers' : 'a run as modelled, for what it covers');
+  }
+  if (wantHides) {
     if (!geometrySim) {
       geometrySim = new S.engine.Simulation(make(library));
-      geometrySim.runUntil(until);
+      asModelledFeet = feetByYear(geometrySim, plantingYear, until); // run to the same end, a year at a time, keeping each plant's foot
       onRun('a run as modelled, kept for what it hides');
     }
     const growth = S.render.toRenderData(geometrySim);
@@ -360,6 +396,36 @@ export async function bondsReport(folder, { plantingYear = PLANTING_YEAR_ASSUMED
       leafProjection: S.lightModel.LIGHT_MODEL.leafProjection,
       latitude_deg: typeof lat === 'number' ? lat : null,
     };
+  }
+  // each plant's foot at the end of each phase's year, trained or not, for what its stems hold (table/gives.mjs carbon)
+  const plantFoot = (run, id, year) => run?.get(year)?.get(id)?.plant ?? null;
+  const footRuns = plain
+    ? { ...plain, from: 'the plain runs: as modelled and at each end of the extension its growth models give' }
+    : asModelledFeet ? { low: null, as_modelled: asModelledFeet, high: null, from: 'one run as modelled, the one kept for what the planting hides' } : null;
+  if (footRuns) {
+    report.feet = {
+      from: footRuns.from,
+      what: "each plant's thickest main stem on its own roots, at its foot, mm, at the end of the phase's year (join-sensitivity.ts footOf); null where it is dead or cut away",
+      plants: Object.fromEntries([...plants.keys()].map((id) => [id, (structure.phases ?? []).filter((p) => p.year > 0).map((p) => {
+        const year = plantingYear + p.year - 1;
+        return { phase: p.id, year: p.year, low: plantFoot(footRuns.low, id, year), as_modelled: plantFoot(footRuns.as_modelled, id, year), high: plantFoot(footRuns.high, id, year) };
+      })])),
+    };
+  }
+  // how much of each support a plant is given to climb the grown stems cover, by phase (pipeline/cover.mjs)
+  if (Object.values(coverRuns).some(Boolean)) {
+    const climbers = (structure.plants ?? []).filter((p) => Array.isArray(p.climbs) && p.climbs.length);
+    const bedsOf = new Set(climbers.map((p) => p.bed));
+    // what the simulator was not given that bears on it: the conversion's notes of the plants that climb and their beds
+    const notGiven = inputs.notes.filter((n) => climbers.some((p) => n.startsWith(`${p.id} `) || n.startsWith(`${p.id}'s `) || n.startsWith(`${p.id}: `)) || [...bedsOf].some((b) => n.startsWith(`${b} is `)));
+    report.cover = coverKey({
+      supports,
+      phases: coverPhases,
+      measured: coverRuns,
+      from: plain ? 'the plain runs: as modelled and at each end of the extension its growth models give' : 'one run as modelled (stems are bound, and the join runs keep no geometry), so low and high are not measured',
+      notGiven,
+      falls: coverFalls,
+    });
   }
   report.parting = partings(report);
   return { report, text: formatBonds(report), inputs };
@@ -440,11 +506,12 @@ export function whyNothingGrown(runs, bonds, trained = false) {
 }
 
 /** Each year's end, for each plant: its foot (the thickest main stem, as join-sensitivity.ts footOf reads it) and each lead's own (the stems the engine marks led from the stool, axis.led), mm. */
-export function feetByYear(sim, plantingYear, until) {
+export function feetByYear(sim, plantingYear, until, atYearEnd = null) {
   const out = new Map();
   for (let year = plantingYear; year <= Number(until.slice(0, 4)); year++) {
     const end = `${year}-12-31`;
     sim.runUntil(end < until ? end : until);
+    if (atYearEnd) atYearEnd(sim, year); // anything else read at the year's end (the cover, pipeline/cover.mjs)
     const at = new Map();
     for (const plant of sim.plants.values()) {
       if (plant.status !== 'alive') {
@@ -476,6 +543,17 @@ const mmBand = (b, grown = true) => {
   const lo = r0(Math.min(...g));
   const hi = r0(Math.max(...g));
   return lo === hi ? `${lo} mm` : `${lo} to ${hi} mm (${r0(b.as_modelled)} as modelled)`;
+};
+
+/** A cover band in words, m: one figure where nothing moves it, else low to high with as modelled; "all" at the support's length. */
+const mBand = (b, length) => {
+  const w = (x) => (x >= length - 0.0005 ? `all ${length.toFixed(2)} m` : `${x.toFixed(2)} m`);
+  if (!b || b.as_modelled === null) return 'not measured';
+  const g = [b.low, b.as_modelled, b.high].filter((x) => x !== null);
+  const lo = Math.min(...g);
+  const hi = Math.max(...g);
+  if (Math.abs(hi - lo) < 0.0005) return w(lo);
+  return `${w(lo)} to ${w(hi)} (${w(b.as_modelled)} as modelled)`;
 };
 
 /** The library's evidence statuses in words (Horti-code-ture vocab.ts EVIDENCE_STATUS). */
@@ -547,6 +625,19 @@ export function formatBonds(r) {
   if (r.grown === false) o.push('  Not asked: nothing was grown, so nothing is predicted to part from the plan or to meet it.');
   else if (!r.parting.length) o.push('  Nowhere: every step is on time in every case where the joins take, and every count is met.');
   for (const p of r.parting) o.push(`  ${p.words}`);
+  if (r.cover) {
+    o.push('');
+    o.push('COVER OF THE SUPPORTS: how much of each support a plant is given to climb the grown stems cover');
+    o.push(`  From ${r.cover.from}. A stretch counts where a stem is held on the support in the simulator's own record, measured along the support's centre line, a stretch two stems share counted once; the plants' voice's cover note measures its estimate the same way. Each figure is at the end of the phase's year.`);
+    for (const [sid, s] of Object.entries(r.cover.supports)) {
+      const rows = s.by_phase.map((p) => {
+        const each = s.plants.length > 1 ? ` (${s.plants.map((pid) => `${pid} ${mBand(p.plants[pid], s.length_m)}`).join(', ')})` : '';
+        return `year ${p.year}: ${mBand(p.together_m, s.length_m)}${each}`;
+      });
+      o.push(`  ${sid}, a ${s.kind} ${s.length_m.toFixed(2)} m long, climbed by ${s.plants.join(', ')}: ${rows.join('; ')}.`);
+    }
+    for (const f of r.cover.falls) o.push(`  ${f.plant ? `${f.plant}'s cover of ${f.support}` : `${f.support}'s cover`} falls from ${f.from_m} m by ${f.from_phase} to ${f.to_m} m by ${f.phase} (${f.run === 'as_modelled' ? 'as modelled' : `${f.run} end`}): ${f.why.join('; ')}.`);
+  }
   if (r.conversionNotes.length) {
     o.push('');
     o.push('WHAT THE SIMULATOR WAS NOT GIVEN');

@@ -389,7 +389,7 @@ def _lower_fixing(s: Structure, folder: str, cable: dict, figs: dict, book: Book
     except StructureError:
         return None
     lines = {m.id: m for m in s.lines}
-    was_faults = set(structure.faults(s))
+    was_faults = set(meetings.fault_keys(s))  # the table's own faults by identity (kind, about), never by words
     out = []
     for k in (0, 1):
         if heights[k] <= limit + 1e-9:
@@ -441,7 +441,7 @@ def _lower_fixing(s: Structure, folder: str, cable: dict, figs: dict, book: Book
             continue
         new = at(best)
         trial = _with_cable(s, new)
-        harm = [f for f in structure.faults(trial) if f not in was_faults]
+        harm = meetings.new_faults(was_faults, trial)
         _TRYING.append(True)  # the trial's own look offers nothing again
         try:
             after = [n for n in check(trial, book, folder)[1] if n["about"] == [cable["id"]]]
@@ -455,7 +455,9 @@ def _lower_fixing(s: Structure, folder: str, cable: dict, figs: dict, book: Book
             from . import room
 
             def span_nos(x):
-                return {tuple(n["about"]) for n in room.check(x, folder, tried=False, cures=False)[1] if n["check"] == room.SPANS and n["says"] == "no" and cable["id"] in n["about"]}
+                kind_word = meetings.kind_word  # by identity (check, kind, about sorted): a span that runs into something else than before is a new no
+                return {(n["check"], n.get("kind") or kind_word(n), tuple(sorted(map(str, n["about"])))) for n in room.check(x, folder, tried=False, cures=False)[1]
+                        if n["check"] == room.SPANS and n["says"] == "no" and cable["id"] in n["about"]}
             if span_nos(trial) - span_nos(s):
                 harm.append(f"{cable['id']} would then run through a timber or a stem")
         if harm or (any(n["says"] == "no" for n in after) and not still):

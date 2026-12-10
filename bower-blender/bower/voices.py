@@ -103,6 +103,22 @@ VOICES = {
         "when": lambda s: bool(s.plants),
     },
 }
+NAMES = {  # each check that runs apart, as a designer is told of it: by its question as a plain clause ("the check of <long>" in a sentence, bare in a list), never as a "voice"; short for a row
+    "standing": {"long": "whether it stands up (its weight and a steady wind)", "short": "stands up"},
+    "standing.would": {"long": "what would help it stand", "short": "help to stand"},
+    "assembly": {"long": "whether it can be put together, and in what order", "short": "put together"},
+    "plants": {"long": "what the plants can climb and how far they get", "short": "plants"},
+    "sun": {"long": "sun and shade", "short": "sun and shade"},
+    "gives": {"long": "what the planting gives through the year", "short": "what it gives"},
+}
+
+
+def named(voice_id: str, short: bool = False) -> str:
+    """A check that runs apart, by its question as a plain clause (the long form; `short` for a row). A check not in NAMES is named by the question it asks, else its id."""
+    if voice_id in NAMES:
+        return NAMES[voice_id]["short" if short else "long"]
+    asks = (VOICES.get(voice_id) or {}).get("asks")
+    return asks.rstrip("?").lower() if asks else voice_id
 
 
 MADE_BY_CHARS = 12  # how much of the sha256 of a voice's entry file its answer carries as `made_by`
@@ -464,7 +480,8 @@ def _heard(folder) -> None:
         before = N.read(folder)
         if before is None or not N.fresh(folder, before):
             return
-        after = table.look(folder, ask=False, numbered=not before.get("unnumbered"))
+        first = any(n.get("check") == table.SEND_CHECK and table._cures_pending(n) for n in before.get("notes") or [])  # the maker's cures were left to the pass apart: still left
+        after = table.look(folder, ask=False, numbered=not before.get("unnumbered"), send_cures=False if first else None)
         if not before.get("unnumbered") and [o["command"] for o in after.get("offers", [])] != [o["command"] for o in before.get("offers", [])]:
             table.keep_numbers(before, after)  # a number already printed keeps its move; a new offer is numbered after the rest
             (Path(folder) / N.NOTES_FILE).write_bytes((json.dumps(after, indent=1) + "\n").encode("utf-8"))
