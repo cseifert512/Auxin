@@ -863,6 +863,19 @@ What it holds a design to:
 - A span's hole has its axis, the face it enters by and its angle from square, from the
   span's own direction.
 
+**The model as solids, to turn in 3D.** `python -m bower.pieces <folder>
+--model=<out.glb>` writes the design as bodies from the same source as the pieces
+output: each timber's section swept along its centre line with its true faces and turn,
+ends closed; each notch as its slot volume, each hole as a cylinder through, a tie as a
+rod to its point, a shoe as a marker; cables and spans as thin tubes; blocks and places
+as boxes. GLB is binary glTF 2.0 written by hand, a node a body, named by its id, so any
+viewer, Blender or a robot's simulator opens it; `--model=<out.json>` gives the same
+bodies as plain JSON (`bower.model/1`: units, frame, and for each body its id, kind,
+what it is of, colour, positions and indices). Cuts are bodies of their own, shown as
+volumes and not cut from the timber, and the file says so. Tested: every timber body is
+closed, its volume is the schedule's within 1%, and both files written twice are the
+same to the byte. A ten-piece screen is 77 bodies and 6,052 triangles (564 KB as GLB).
+
 **A form laid flat, for each way a piece bends.** Any press for a curved laminated
 piece is set from points along the form. `making.plan.set_out` gives, for each bending
 direction, the piece's centre line and the stack's inner and outer faces as points on a

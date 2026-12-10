@@ -2,6 +2,7 @@
 
     python -m bower.pieces <folder> [--piece=<line id>] [--json]
     python -m bower.pieces <folder> --schedule [--json]     the whole set, one row a piece, and totals (`schedule`)
+    python -m bower.pieces <folder> --model=<out.glb|out.json>   the model as solids, to be seen in 3D (bower/model.py)
 
 Worked out every time from the structure, never stored (`of`). For each line of each module
 type (a line and its copies in the other modules of its type are one piece, made as many
@@ -692,6 +693,39 @@ def _keeps(f: dict, details: dict | None) -> dict | None:
     return {"edge": e, "end": e, "spacing": e, "why": f"{FIXING_EDGE_D:g} diameters, this tool's own figure"}
 
 
+SHORT = {  # the kind of each trouble the maker's check finds, in plain words: the same for every note of that kind
+    "end": "a hole too near a timber's end",
+    "inside": "a hole inside a notch",
+    "near_notch": "a hole too near a notch",
+    "holes": "two holes too near each other",
+    "notches": "two notches overlapping",
+    "loose": "a curve leaves its slot loose",
+    "no_face": "bolted with nothing to bolt through",
+    "short_face": "too short an overlap for its bolts",
+    "edge": "bolts too near an edge or each other",
+}
+BOLT_FACE_ECHO_M = 0.02  # under this the meetings check says a bolted meeting has nothing to bolt through (its BOLT_FACE_LEAST_M): the fact is its own
+PARALLEL_COS = 0.1  # a hole whose axis is within this cosine of square to a notch's floor runs beside the floor, not into it
+
+
+def _beside_floor(h: dict, f: dict, edge: float) -> bool:
+    """Whether a hole runs beside a notch's floor, below it by its edge distance at least, so the two do not meet wherever they are along the piece:
+    a hole whose axis lies along the floor (entering by another pair of faces), its centre line far enough into the wood beneath."""
+    if h.get("axis") is None or h.get("centre_mm") is None or f.get("normal") is None or f.get("bottom_centre_mm") is None:
+        return False
+    n = np.asarray(f["normal"], dtype=float)
+    if abs(float(np.dot(_unit_v(h["axis"]), _unit_v(n)))) > PARALLEL_COS:
+        return False
+    below = -float(np.dot(np.asarray(h["centre_mm"], dtype=float) - np.asarray(f["bottom_centre_mm"], dtype=float), _unit_v(n))) / 1000.0
+    radius = (h.get("diameter_mm") or 0.0) / 2000.0
+    return below - radius >= edge - 1e-6
+
+
+def _unit_v(v) -> np.ndarray:
+    v = np.asarray(v, dtype=float)
+    return v / max(1e-12, float(np.linalg.norm(v)))
+
+
 def clashes(lid: str, length: float, feats: list, details: dict | None) -> list:
     """Features of one piece that are in each other's way, or too near its ends: a hole inside or within its edge distance of a notch,
     within its spacing of another hole or its end distance of an end; two notches overlapping. Each a no, naming both and how far to move one."""
@@ -700,10 +734,11 @@ def clashes(lid: str, length: float, feats: list, details: dict | None) -> list:
     def name(f):
         return f"the {f['kind']} for {f['for']} at {f['at_m']:.3f} m"
 
-    def say(a, b_words, gap, need, b_for=None, end=False, b_at=None):
+    def say(a, b_words, gap, need, b_for=None, end=False, b_at=None, short=None):
         move = need - gap
         away = (1.0 if a["at_m"] < length / 2.0 else -1.0) if end else (1.0 if b_at is None or a["at_m"] >= b_at else -1.0)
         out.append({"for": a["for"], "with": b_for, "says": "no", "clash": True, "move_mm": round(move * 1000.0, 0), "piece": lid, "at_m": a["at_m"], "away": away,
+                    "short": short or (SHORT["end"] if end else SHORT["inside"] if gap < 0 else SHORT["near_notch"]),
                     "text": f"{lid}: {name(a)} " + (f"is inside {b_words}" if gap < 0 else f"is {gap * 1000.0:.0f} mm from {b_words}") + f", where {need * 1000.0:.0f} mm is asked ({keeps[id(a)]['why']}): "
                     + (f"move it {move * 1000.0:.0f} mm in from the end" if end else f"move one {move * 1000.0:.0f} mm along {lid}")})
 
@@ -716,7 +751,7 @@ def clashes(lid: str, length: float, feats: list, details: dict | None) -> list:
             if f["for"] == h["for"]:
                 continue
             gap = (a - h["at_m"]) if h["at_m"] < a else (h["at_m"] - b) if h["at_m"] > b else -min(h["at_m"] - a, b - h["at_m"])
-            if gap < k["edge"] - 1e-6:
+            if gap < k["edge"] - 1e-6 and not _beside_floor(h, f, k["edge"]):
                 say(h, f"{name(f)} ({a:.3f} to {b:.3f} m)", gap, k["edge"], f["for"], b_at=f["at_m"])
         for h2 in holes[i + 1:]:
             if h2["for"] == h["for"]:
@@ -724,7 +759,7 @@ def clashes(lid: str, length: float, feats: list, details: dict | None) -> list:
             need = max(k["spacing"], keeps[id(h2)]["spacing"])
             gap = abs(h2["at_m"] - h["at_m"])
             if gap < need - 1e-6:
-                say(h, name(h2), gap, need, h2["for"], b_at=h2["at_m"])
+                say(h, name(h2), gap, need, h2["for"], b_at=h2["at_m"], short=SHORT["holes"])
         to_end = max(0.0, min(h["at_m"], length - h["at_m"]))  # at_m is rounded to 0.1 mm
         if to_end < k["end"] - 1e-6:
             say(h, "its start" if h["at_m"] < length / 2.0 else "its end", to_end, k["end"], end=True)
@@ -732,7 +767,7 @@ def clashes(lid: str, length: float, feats: list, details: dict | None) -> list:
         for g, a2, b2 in notches[i + 1:]:
             over = min(b, b2) - max(a, a2)
             if over > 1e-6:
-                out.append({"for": f["for"], "with": g["for"], "says": "no", "clash": True, "move_mm": round(over * 1000.0, 0), "piece": lid, "at_m": f["at_m"], "away": -1.0,
+                out.append({"for": f["for"], "with": g["for"], "says": "no", "clash": True, "move_mm": round(over * 1000.0, 0), "piece": lid, "at_m": f["at_m"], "away": -1.0, "short": SHORT["notches"],
                             "text": f"{lid}: {name(f)} ({a:.3f} to {b:.3f} m) and {name(g)} ({a2:.3f} to {b2:.3f} m) overlap by {over * 1000.0:.0f} mm: move one {over * 1000.0:.0f} mm along {lid}"})
     return out
 
@@ -939,7 +974,7 @@ def machine_features(s: Structure, line, origin=None, rot=None, details: dict | 
                           "skew_deg": round(notch["skew_deg"], 2), "bottom_tilt_deg": round(notch["bottom_tilt_deg"], 2), "pass_mm": round(notch["pass_m"] * 1000.0, 1), "other_below_face_mm": round(notch["other_below_face_m"] * 1000.0, 1),
                           "bottom_centre_mm": _in_frame(origin, rot, p=notch["centre"]), "normal": _in_frame(origin, rot, v=notch["normal"]), "along": _in_frame(origin, rot, v=notch["along"]), "across": _in_frame(origin, rot, v=notch["across"])})
             if notch["play_m"] * 1000.0 > PLAY_POOR_MM:
-                faults.append({"for": st["id"], "says": "costs", "text": f"{st['id']} on {lid}: {other[0]} curves {notch['play_m'] * 1000.0:.1f} mm through it, so a straight slot cut to hold it leaves up to that beside it: a poor fit (more than {PLAY_POOR_MM:g} mm, this tool's own figure)"})
+                faults.append({"for": st["id"], "says": "costs", "short": SHORT["loose"], "text": f"{st['id']} on {lid}: {other[0]} curves {notch['play_m'] * 1000.0:.1f} mm through it, so a straight slot cut to hold it leaves up to that beside it: a poor fit (more than {PLAY_POOR_MM:g} mm, this tool's own figure)"})
             if notch["depth_m"] is None:
                 not_here.append(f"{st['id']}: how the {notch['pass_m'] * 1000.0:.0f} mm pass with {other[0]} is shared between the two is not stated (cut_share), so the notch's depth is not given")
         if st["what"] == "bolted" or st.get("with") is not None:
@@ -962,11 +997,12 @@ def machine_features(s: Structure, line, origin=None, rot=None, details: dict | 
                 face_mm = holes["face_m"] * 1000.0
                 where = (f"the two face each other over {face_mm:.0f} mm" + (f" of {holes['end_line']} from its end" if holes["end_line"] else "")) if face_mm > 0 else "the two do not face each other at all, seen along the bolt"
                 cures = ([f"{would['count']} {bolt['id']}"] if would["count"] else []) + [f"a facing stretch of {would['face_mm']:.0f} mm (a longer overlap)"] + ([f"{st['count']} {would['bolt']}"] if would["bolt"] else [])
-                faults.append({"for": st["id"], "says": "no", "text": f"{st['id']}: {where}: room for {holes['room']} {bolt['id']} at the catalogue's distances, not {st['count']}; would fit: " + ", or ".join(cures), "would": would})
+                faults.append({"for": st["id"], "says": "no", "short": SHORT["no_face" if holes["face_m"] < BOLT_FACE_ECHO_M else "short_face"], "face_m": round(holes["face_m"], 4),
+                               "lines": [e["line"] for e in st["joins"]], "text": f"{st['id']}: {where}: room for {holes['room']} {bolt['id']} at the catalogue's distances, not {st['count']}; would fit: " + ", or ".join(cures), "would": would})
             elif holes["fits"] is False:
                 would = holes["would"]
                 cure = " or ".join(x for x in ([f"{would['count']} bolt{'s' if would['count'] != 1 else ''}"] if would and would["count"] else []) + ([f"bolt {would['bolt']}"] if would and would["bolt"] else [])) or "a wider meeting"
-                faults.append({"for": st["id"], "says": "no", "text": f"{st['id']}: {st['count']} bolt{'s' if st['count'] != 1 else ''} {bolt['id']} keep{'' if st['count'] != 1 else 's'} only {holes['edge_mm']:.0f} mm from an edge, end or each other, where the catalogue asks {bolt['edge_mm']:g} mm: {cure} would fit", "would": would})
+                faults.append({"for": st["id"], "says": "no", "short": SHORT["edge"], "text": f"{st['id']}: {st['count']} bolt{'s' if st['count'] != 1 else ''} {bolt['id']} keep{'' if st['count'] != 1 else 's'} only {holes['edge_mm']:.0f} mm from an edge, end or each other, where the catalogue asks {bolt['edge_mm']:g} mm: {cure} would fit", "would": would})
             elif holes["fits"] is None:
                 not_here.append(f"{st['id']}: the catalogue's bolt {bolt['id']} gives no least edge distance, so whether {st['count']} fit is not said")
         elif st["what"] not in ("lap",):
@@ -1463,10 +1499,21 @@ def schedule_words(sc: dict) -> str:
 def main(argv) -> int:
     args = [a for a in argv if not a.startswith("--")]
     opts = dict((a[2:].split("=", 1) + [""])[:2] for a in argv if a.startswith("--"))
-    wrong = sorted(set(opts) - {"piece", "json", "schedule", "features"})
+    wrong = sorted(set(opts) - {"piece", "json", "schedule", "features", "model"})
     if len(args) != 1 or wrong:
         print(f"bower.pieces does not know {', '.join('--' + w for w in wrong)}." if wrong else __doc__.split("\n\n")[1])
         return 2
+    if opts.get("model"):  # the model as solids, to be seen in 3D: .glb or .json
+        from . import model
+
+        try:
+            s = structure.read(args[0], sound=False)
+            told = model.write(s, opts["model"], details_book())
+        except (StructureError, BookError) as error:
+            print(error)
+            return 1
+        print(f"{opts['model']}: {told['bodies']} bodies (" + ", ".join(f"{k} {v}" for k, v in told["by_kind"].items()) + f"), {told['triangles']} triangles, {told['bytes']} bytes")
+        return 0
     try:
         s = structure.read(args[0], sound=False)
         pieces = of(s, book=travel_book(), making=making_book(), details=details_book())

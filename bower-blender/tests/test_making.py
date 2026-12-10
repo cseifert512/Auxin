@@ -152,7 +152,7 @@ def test_the_whole_structure_is_measured_in_glue_lines():
     assert (measure["figures"]["glue_lines"], measure["figures"]["glue_lines_straight"]) == (glue, straight)
     assert measure["figures"]["bend_two_ways"] == ["o"]
     assert measure["text"].startswith(f"The 4 ribs take {glue} glue lines where straight ribs of the same sections would take {straight}; 1 of them bends two ways; the thinnest ")
-    assert not re.search(r"faults?", " ".join([n["text"] for n in found] + [m["words"] for n in found for m in n["moves"]]), re.I)
+    assert not re.search(r"\bfaults?\b", " ".join([n["text"] for n in found] + [m["words"] for n in found for m in n["moves"]]), re.I)
     assert "making.count" not in paint
     # each rib's own note carries its measure
     note = _laminate_note(found, "a")
@@ -233,7 +233,7 @@ def test_no_offer_is_given_that_the_check_would_not_then_be_better_for():
         before = making.laminate(line, book)
         for note in making.check(_alone(line), book)[1]:
             for move in note["moves"]:
-                assert not re.search(r"faults?", move["words"], re.I)
+                assert not re.search(r"\bfaults?\b", move["words"], re.I)
                 if move["do"] != "reshape":
                     continue
                 offered += 1
@@ -904,7 +904,7 @@ def test_the_maker_s_verdict_is_a_check_at_the_table_with_a_no_for_what_does_not
         checks, notes, paint = making.send_check(s, None, folder, details=cat)
         assert making.send_check.asked and checks[0]["id"] == making.SEND and checks[0]["asks"] == "Could a maker make each piece from what is stated?" and paint == {}
         assert checks[0]["things"]["no"] >= 5 and checks[0]["things"]["fine"] == 0
-        by = {tuple(n["about"]): n for n in notes}
+        by = {(n["about"][0],): n for n in notes if n["about"]} | {tuple(n["about"]): n for n in notes}  # a meeting's echoed fact names its lines after it
         bolt = by["MT.3",]
         assert bolt["says"] == "no" and "room for 0 M12" in bolt["text"] and any("longer overlap" in m["words"] for m in bolt["moves"])
         clash = by["S10", "MT.8"]  # the span's hole 2 mm from a notch on P4: a commanded move of the span's end
@@ -923,6 +923,8 @@ def _restrung(record, command):
     cid = words[words.index("restring") + 2]
     cable = next(c for c in record["cables"] if c["id"] == cid)
     for w in words:
+        if w.startswith("--side="):
+            cable["side"] = w[len("--side="):]
         for key, field in (("--from=", 0), ("--to=", 1)):
             if w.startswith(key):
                 value = w[len(key):]
@@ -998,7 +1000,7 @@ def test_the_facing_stretch_is_a_plain_measure_the_meetings_check_can_call():
         with tempfile.TemporaryDirectory() as tmp:
             folder, hs = _hedgescreen_copy(tmp)
             assert pieces.facing_stretch(hs, next(m for m in hs.meetings if m["id"] == "MT.3"))[0] == 0.0
-            note = next(n for n in making.send_check(hs, None, folder, details=a_hedgescreen_catalogue())[1] if n["about"] == ["MT.3"])
+            note = next(n for n in making.send_check(hs, None, folder, details=a_hedgescreen_catalogue())[1] if n["about"][:1] == ["MT.3"])
             assert note["moves"][-1]["words"].endswith("The meetings check offers the move: run B2's end on past P3 and lap it, flush on one layer.")
 
 
@@ -1099,6 +1101,169 @@ def test_a_set_of_several_lamella_thicknesses_says_why():
 
     _, said = _verdict(small(), None, a_book())
     assert "2 different lamella thicknesses: the book names no stock sizes, so each depth is divided evenly; a line that stocks a few sizes would re-cut these." in said
+
+def _read_glb(data: bytes) -> dict:
+    """A reader of our own: the header, both chunks' lengths, and each mesh's triangles from its index accessor's count."""
+    import struct
+
+    magic, version, length = struct.unpack_from("<4sII", data, 0)
+    assert magic == b"glTF" and version == 2 and length == len(data)
+    jlen, jtype = struct.unpack_from("<I4s", data, 12)
+    assert jtype == b"JSON" and jlen % 4 == 0
+    doc = json.loads(data[20:20 + jlen].decode("utf-8"))
+    at = 20 + jlen
+    blen, btype = struct.unpack_from("<I4s", data, at)
+    assert btype == b"BIN" + bytes(1) and at + 8 + blen == len(data) and blen == doc["buffers"][0]["byteLength"]
+    for v in doc["bufferViews"]:
+        assert v["byteOffset"] % 4 == 0 and v["byteOffset"] + v["byteLength"] <= blen
+    out = {}
+    for node in doc["nodes"]:
+        prim = doc["meshes"][node["mesh"]]["primitives"][0]
+        pos, idx = doc["accessors"][prim["attributes"]["POSITION"]], doc["accessors"][prim["indices"]]
+        assert doc["bufferViews"][pos["bufferView"]]["byteLength"] == pos["count"] * 12
+        assert doc["bufferViews"][idx["bufferView"]]["byteLength"] == idx["count"] * 4 and idx["count"] % 3 == 0
+        out[node["name"]] = idx["count"] // 3
+    assert "not cut from the timber" in doc["extras"]["cuts"]
+    return out
+
+
+def _model_of(s, details):
+    from bower import model
+
+    return model.bodies(s, details)
+
+
+def test_the_model_s_timbers_are_closed_solids_of_the_schedule_s_volume_holding_their_centre_lines():
+    from bower import model, structure
+
+    tries = [_curved_through_a_skew()]
+    if HEDGESCREEN.exists():
+        tries.append(structure.read(HEDGESCREEN, sound=False))
+    for s in tries:
+        cat = a_hedgescreen_catalogue()
+        record = model.as_json(_model_of(s, cat))
+        rows = {line: (p["section_mm"], p["length_m"]) for p in pieces.of(s, details=cat) for line in p["copies"]}
+        lines = {m.id: m for m in s.lines}
+        timbers = [b for b in record["bodies"] if b["kind"] == "timber"]
+        assert sorted(b["id"] for b in timbers) == sorted(lines)
+        for b in timbers:
+            pts = np.asarray(b["positions"]).reshape(-1, 3)
+            tris = np.asarray(b["indices"]).reshape(-1, 3)
+            edges = {}
+            for a, c, d in tris:
+                for e in ((a, c), (c, d), (d, a)):
+                    k = tuple(sorted(int(x) for x in e))
+                    edges[k] = edges.get(k, 0) + 1
+            assert set(edges.values()) == {2}, f"{b['id']} is not closed"
+            (w, d), length = rows[b["id"]]
+            want = w * d / 1e6 * length
+            got = model._volume(pts, tris)
+            assert abs(got - want) <= 0.01 * want, f"{b['id']}: {got:.5f} m3 against {want:.5f}"
+            lo, hi = pts.min(axis=0) - 1e-4, pts.max(axis=0) + 1e-4
+            path = lines[b["id"]].path
+            for k in range(21):
+                q = np.asarray(path.station_at(path.length * k / 20).point)
+                assert np.all(q >= lo) and np.all(q <= hi)
+        kinds = {b["kind"] for b in record["bodies"]}
+        assert "notch" in kinds and all(b["color"] == model.COLOURS[b["kind"]] for b in record["bodies"])
+        notches = [b for b in record["bodies"] if b["kind"] == "notch"]
+        assert len({b["of"] for b in notches}) >= 2  # both halves of a lap are seen
+
+
+def test_the_model_s_glb_reads_back_to_the_json_s_triangles_and_both_are_the_same_each_time():
+    from bower import model, structure
+
+    s = structure.read(HEDGESCREEN, sound=False) if HEDGESCREEN.exists() else _curved_through_a_skew()
+    cat = a_hedgescreen_catalogue()
+    with tempfile.TemporaryDirectory() as tmp:
+        written = []
+        for k in range(2):
+            model.write(s, Path(tmp) / f"m{k}.glb", cat)
+            model.write(s, Path(tmp) / f"m{k}.json", cat)
+            written.append(((Path(tmp) / f"m{k}.glb").read_bytes(), (Path(tmp) / f"m{k}.json").read_bytes()))
+    assert written[0] == written[1]
+    glb, text = written[0]
+    record = json.loads(text)
+    assert record["schema"] == "bower.model/1" and record["units"] == "m" and record["frame"] == "site"
+    from_json = {b["id"]: len(b["indices"]) // 3 for b in record["bodies"]}
+    assert len(from_json) == len(record["bodies"])  # ids are unique
+    assert _read_glb(glb) == from_json
+    for b in record["bodies"]:
+        assert all(round(x, 4) == x for x in b["positions"])
+
+
+def test_one_fact_one_note_a_cable_once_and_a_meeting_s_fact_marked_as_the_meetings_check_s():
+    if not HEDGESCREEN.exists():
+        print("    passed over: no finish-1/hedgescreen on this machine")
+        return
+    from bower import meetings
+
+    with tempfile.TemporaryDirectory() as tmp:
+        folder, s = _hedgescreen_copy(tmp)
+        _, notes = making._send(s, folder, pieces.details_book())
+        _, theirs, _ = meetings.check(s)
+    cable_ids = {c["id"] for c in s.cables}
+    firsts = [n["about"][0] for n in notes if n["about"] and n["about"][0] in cable_ids]
+    assert firsts and len(firsts) == len(set(firsts))  # one note a cable
+    (p1,) = [n for n in notes if n["about"][:1] == ["P1.c1"]]
+    assert p1["text"] == "P1.c1: both its fixings sit too near P1's ends"
+    assert len(p1["moves"]) == 1 and p1["moves"][0]["command"].count("restring") == 1 and "--from=0.0440" in p1["moves"][0]["command"]
+    assert all(m.get("command") for n in notes if n["about"][:1] and n["about"][0] in cable_ids for m in n["moves"] if m["do"] == "restring")
+    echoes = [n for n in notes if n.get("echo_of")]
+    assert {n["about"][0] for n in echoes} == {"MT.2", "MT.3", "MT.4", "MT.5"}
+    owned = {tuple(n["about"]) for n in theirs if n["says"] == "no"}
+    for n in echoes:
+        assert n["echo_of"] == meetings.CHECK and tuple(n["about"]) in owned
+
+
+def test_every_open_note_names_its_kind_of_trouble_in_a_few_plain_words():
+    from bower import assembly
+    from test_assembly import a_book as a_standing_book
+
+    tries = []
+    with tempfile.TemporaryDirectory() as tmp:
+        if HEDGESCREEN.exists():
+            folder, s = _hedgescreen_copy(tmp)
+            tries += making._send(s, folder, pieces.details_book())[1]
+            tries += making._send(s, folder, None)[1]
+            tries += assembly.check(s, a_standing_book(), folder, most_mm=None)[1] + assembly.check(s, None, folder, most_mm=None)[1]
+        tries += making.check(Structure("out-of-plane", [_out_of_plane()]), a_book())[1]
+    open_ = [n for n in tries if n["says"] in ("no", "costs", "unknown") and not n.get("measure")]
+    assert open_
+    kinds = {}
+    for n in open_:
+        short = n.get("short")
+        assert short, n["text"]
+        assert len(short.split()) <= 8 and not re.search(r"\d", short) and not re.search(r"\b[A-Z]+\d|\bMT\.", short), short
+        kinds.setdefault((n["check"], short), []).append(n)
+    assert any(len(v) > 1 for v in kinds.values())  # the same words for each note of a kind
+
+
+def test_a_hole_that_runs_beside_a_notch_s_floor_deep_enough_is_clear_of_it():
+    notch = {"kind": "notch", "for": "L.1", "at_m": 1.0, "length_mm": 100.0, "normal": [0.0, 0.0, 1.0], "bottom_centre_mm": [1000.0, 0.0, 60.0]}
+    beside = {"kind": "hole", "for": "c1", "at_m": 1.0, "centre_mm": [1000.0, 0.0, 0.0], "axis": [0.0, 1.0, 0.0], "diameter_mm": 11, "fixing": "eye-10"}
+    into = dict(beside, axis=[0.0, 0.0, 1.0])
+    shallow = dict(notch, bottom_centre_mm=[1000.0, 0.0, 30.0])
+    cat = a_hedgescreen_catalogue()
+    assert not pieces.clashes("A", 3.0, [notch, beside], cat)
+    assert pieces.clashes("A", 3.0, [notch, into], cat)[0]["short"] == "a hole inside a notch"
+    assert pieces.clashes("A", 3.0, [shallow, beside], cat)  # 30 mm under the floor, less a 5.5 mm radius, is short of 44
+
+
+def test_a_cable_end_moved_far_for_a_hole_is_said_to_be_a_design_change_and_how_much_shorter():
+    if not HEDGESCREEN.exists():
+        print("    passed over: no finish-1/hedgescreen on this machine")
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        folder, s = _hedgescreen_copy(tmp)
+        _, notes = making._send(s, folder, pieces.details_book())
+    (p2,) = [n for n in notes if n["about"][:1] == ["P2.c1"]]
+    words = p2["moves"][0]["words"]
+    assert "P2.c1 would run 2.41 m, 0.39 m shorter" in words
+    assert "more than 100 mm (this tool's own figure)" in words and "no other face of the timber clears nearer" in words
+    (p1,) = [n for n in notes if n["about"][:1] == ["P1.c1"]]
+    assert "P1.c1 would run 3.01 m, 0.09 m shorter." in p1["moves"][0]["words"] and "100 mm" not in p1["moves"][0]["words"]
+
 
 def _tangent(line: Member, k: int):
     path = line.path
