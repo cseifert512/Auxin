@@ -8,7 +8,7 @@ import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { COVER, LEAD, LEADERS, LEAF, OFF, POT, REACH, WATER, lengthAfter, limbsOf, speak as plantsSpeak } from './plants.mjs';
+import { COVER, LEAD, LEADERS, LEAF, OFF, POT, REACH, WATER, lengthAfter, limbsOf, plantedModel, speak as plantsSpeak } from './plants.mjs';
 import { PLACE, SITTING_M, speak as sunSpeak } from './sun.mjs';
 import { LIBRARY, heldTaxa, nearestTaxa, taxaLines, voiceLine } from './taxa.mjs';
 
@@ -118,6 +118,40 @@ test('cover and reach rest on one sum: the first phase whose fast end gets to th
   assert.equal(first('slow_m'), reach.seasons.slow_end);
   const model = json(join(LIBRARY, 'species', 'lonicera-periclymenum-graham-thomas', 'model.json'));
   assert.equal(cover.by_phase.y0.slow_m, Math.round(lengthAfter(model, 0) * 1000) / 1000, 'year 0 is the nursery cane');
+});
+
+test('a climber\'s stated stock is where year 0 starts: further along by the difference, never past the library\'s pace from there, and said so', async () => {
+  const model = json(join(LIBRARY, 'species', 'lonicera-periclymenum-graham-thomas', 'model.json'));
+  const cane = lengthAfter(model, 0);
+  assert.ok(cane > 0, 'the library gives Graham Thomas a nursery cane');
+  const stock = Math.round(cane * 2 * 1000) / 1000; // a design figure made in this test: twice the library's cane
+  assert.equal(lengthAfter(plantedModel(model, { stock: { length_m: stock } }), 0), stock);
+  assert.equal(plantedModel(model, { stock: { diameter_mm: 8 } }), model, 'no length stated: the library\'s model, untouched');
+  const phased = () => ({ ...climbing(), phases: Array.from({ length: 6 }, (_, y) => ({ id: `y${y}`, year: y })) });
+  const without = await plantsSpeak(folderOf(phased()));
+  const s = phased();
+  s.plants[0].stock = { length_m: stock };
+  const withStock = await plantsSpeak(folderOf(s));
+  const coverOf = (out) => out.notes.find((x) => x.check === COVER && x.about[0] === 'P');
+  const [a, b] = [coverOf(without), coverOf(withStock)];
+  const R = a.figures.route_m;
+  const rows = Object.keys(a.figures.by_phase);
+  assert.ok(rows.length > 0);
+  for (const id of rows) {
+    for (const end of ['slow_m', 'fast_m']) {
+      const [x, y] = [a.figures.by_phase[id][end], b.figures.by_phase[id][end]];
+      assert.ok(y - x >= -1e-9 && y - x <= stock - cane + 1e-3, `${id} ${end}: ${y} against ${x}: never past the pace from the stock`);
+      if (y < R) assert.ok(Math.abs(y - x - (stock - cane)) < 2e-3, `${id} ${end}: further along by the difference, ${y - x}`);
+    }
+  }
+  assert.ok(b.figures.by_phase.y1.slow_m < R, 'year 1 is short of the end, so the difference shows there');
+  assert.match(b.text, new RegExp(`Year 0 starts from the ${stock} m plant stated \\(plants\\[P\\]\\.stock\\.length_m\\), not the library's nursery cane of ${cane} m`));
+  assert.deepEqual(b.figures.start, { from: 'stock', m: stock });
+  assert.ok(b.rests_on.some((r) => r.id === 'P.stock.length_m') && !b.rests_on.some((r) => /nurseryCaneM/.test(r.id)), 'it rests on the stock stated, not the cane');
+  assert.ok(!/plant stated/.test(a.text) && a.figures.start === undefined && a.rests_on.some((r) => /nurseryCaneM/.test(r.id)), 'with none stated, the cane, as before');
+  const seasons = (out) => out.notes.find((x) => x.check === REACH).figures.notes.find((x) => x.about[0] === 'P').figures.seasons;
+  const [sa, sb] = [seasons(without), seasons(withStock)];
+  assert.ok(sb.slow_end <= sa.slow_end && sb.fast_end <= sa.fast_end, 'the reach note reads the same start');
 });
 
 test('cover is asked only of a climber: a plant that does not climb has no route to cover; the Clematis is measured, its name whole', async () => {

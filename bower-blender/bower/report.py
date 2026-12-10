@@ -43,9 +43,10 @@ GROUP_LINES = 3  # lines a group of what stops it shows before the rest is folde
 LINE_CHARS = 90  # a line shown is cut to this many characters at a word
 PIECE_THREADS = 3  # pieces drawn at once: light work, so a few side by side. A choice of this tool
 SECTIONS = ("What it is for", "What stops it", "Through the years", "Does it stand", "Can it be made", "Can it be put up", "What this page is not")
-GROUPS = (("designer", "Yours, with a move"), ("designer_no_move", "Yours, with no move the table can make"), ("growth", "A growth run"), ("library", "The plant library"),
+GROUPS = (("designer", "Yours, with a move"), ("designer_cures_pending", "Yours, ways out being worked out"), ("designer_no_move", "Yours, with no move the table can make"), ("growth", "A growth run"), ("library", "The plant library"),
           ("maker", "The fabricator"), ("engineer", "An engineer"), ("site", "The site"), ("unsorted", "Not sorted"), ("unanswered", "Not answered"),
           ("costs", "Costs for you to accept"))  # as the table's headline counts them: costs after the open groups
+TABLE_HEADS = {"designer_cures_pending": "Yours, cures not looked for yet"}  # where a label is not how the table's own heading begins (its words name the table's machinery), the table's, to find its place
 SAYS_WORD = {"fine": "fine", "no": "no", "unknown": "not known", "costs": "costs", "measure": "measured"}
 CHECK_NAME = re.compile(r"\s*\[[a-z]+\.[a-z.]+\]|\s*\((?:[a-z]+\.)+[a-z]+\)")
 LIBRARY_KEY = re.compile(r"\b[a-z][a-z-]*\.(?:model\.)?[a-z]+\.?[a-z]*[A-Z]\w*")
@@ -232,13 +233,13 @@ def _groups(run: Run, stops_words: str, stops_json: str) -> tuple[str, list]:
         got = json.loads(stops_json)
     except json.JSONDecodeError:
         return first, []
-    heads = [x for x in stops_words.splitlines() if x and not x.startswith(" ") and x.rstrip().endswith(":")]
+    heads = [x for x in stops_words.splitlines() if x and not x.startswith(" ")]  # a heading may end in words after its colon (the ways out being looked for)
     order = []
     for key, label in GROUPS:
         items = [run_clean_note(run, n) for n in got.get(key) or [] if isinstance(n, dict)]
         if not items:
             continue
-        place = next((k for k, h in enumerate(heads) if h.startswith(label)), len(heads))
+        place = next((k for k, h in enumerate(heads) if h.startswith(TABLE_HEADS.get(key, label))), len(heads))
         order.append((place, label, items))
     return first, [(label, items) for _, label, items in sorted(order, key=lambda x: x[0])]
 

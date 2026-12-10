@@ -209,6 +209,20 @@ export function pickNear(bodies, ray, slackRays = [], shown = () => true) {  // 
   }
   return hit;
 }
+export const CUT_NEAR_M = 0.03;  // a timber pointed at within this of one of its own holes or notches (a 6 mm hole is a pixel across): the cut is what is meant
+export function cutInside(bodies, ray, hit, shown = () => true) {  // a timber hit where one of its own cuts lies under or beside the point (a hole drilled through it): the cut, so pointing at a hole names the hole
+  const b = hit && bodies[hit.index];
+  if (!b || b.kind !== "timber") return hit;
+  const p = ray.origin.map((o, k) => o + hit.t * ray.dir[k]);
+  let best = null;
+  bodies.forEach((c, i) => {
+    if (!INSIDE.has(c.kind) || !(c.of === b.id || String(c.id).startsWith(`${b.id}:`)) || !shown(c)) return;
+    c.box = c.box || bounds([c]);
+    const d = Math.hypot(...p.map((x, k) => Math.max(c.box.lo[k] - x, 0, x - c.box.hi[k])));  // from the point to the cut's box
+    if (d <= CUT_NEAR_M && (!best || d < best.d)) best = { d, i };
+  });
+  return best ? { ...hit, index: best.i, id: bodies[best.i].id } : hit;
+}
 function segDist(p, a, b) {  // on the screen: how far p is from the piece a-b
   const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy, t = L ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L)) : 0;
   return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
@@ -374,6 +388,7 @@ export function placed(matrix, at, r) {  // the view's matrix times moving the u
 
 // --- what is too thin to see: a cable of 4 mm is under a pixel at most distances, so where it is tried or picked it is drawn grown by a few pixels ---
 export const THIN = new Set(["cable", "tie", "route", "channel", "stem"]);
+export const INSIDE = new Set(["hole", "notch", "end_cut"]);  // a cut lies inside its timber: tried, it is drawn through the timber
 export const FAT_PX = 2.5;  // a thin thing tried or picked is drawn this many pixels further out all round, however near or far
 export function pxToM(view, height) { return view.distance * Math.tan(FOV / 2) * 2 / Math.max(height, 1); }  // how many metres a pixel is, at the depth of the middle of the picture
 export function inflate(positions, indices, d) {  // each point moved out by d along its own normal (the faces round it, weighed by their size): a tube of radius r becomes one of r + d
@@ -412,7 +427,7 @@ export function start(canvas, model, info, ui) {
     ui.line.textContent = "This browser gives no WebGL, so the model cannot be turned here" + (ui.flat ? ": the flat picture is under it." : ".");
     if (ui.flat) ui.flat.open = true;
     canvas.style.display = "none";
-    return { load() {}, ghost() {}, release() {}, arm() {}, disarm() {}, pickBody() { return false; } };
+    return { load() {}, ghost() {}, release() {}, arm() {}, disarm() {}, pickBody() { return false; }, light() {} };
   }
   const vs = "attribute vec3 p; attribute vec3 n; uniform mat4 m; varying vec3 v; void main(){ v = n; gl_Position = m * vec4(p, 1.0); }";
   const fs = "precision mediump float; varying vec3 v; uniform vec3 c; uniform float a; void main(){ vec3 l = normalize(vec3(0.35, -0.5, 0.8)); float s = 0.58 + 0.42 * abs(dot(normalize(v), l)); gl_FragColor = vec4(c * s, a); }";
@@ -425,7 +440,7 @@ export function start(canvas, model, info, ui) {
   const solids = (list) => list.map((b) => { const f = flat(b.positions, b.indices); return upload(f.pos, f.nrm); });
   const aspect = () => canvas.clientWidth / Math.max(canvas.clientHeight, 1);
   let own = [], years = [], bodies = [], drawn = [], ground = null, view = null, pinned = null, matrix = null, queued = false, year = 0, playing = null;
-  let ghostBodies = [], ghostDrawn = [];
+  let ghostBodies = [], ghostDrawn = [], lit = new Set();
   const fatBufs = new Map();  // thin things drawn grown, made once for each size step
   let armed = null, armTo = null, armBuf = null, groundZ = 0;  // a move that takes two places, waiting for its second click: {from, onHover, onClick, onCancel}
   // taking hold: the picked timber's handles, the one held (by pointer or keys) and how far it has moved
@@ -466,7 +481,7 @@ export function start(canvas, model, info, ui) {
     gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
     const needs = ui.boxes.needs && ui.boxes.needs.checked;
     legend();
-    const tint = (b) => (pinned && pinned.id === b.id && !ghostBodies.length ? PICKED : colourOf(b, (info[b.id] || {}).worst, needs));  // while a try is drawn, the pick goes plain so the ghost on it reads
+    const tint = (b) => ((pinned && pinned.id === b.id || lit.has(b.id)) && !ghostBodies.length ? PICKED : colourOf(b, (info[b.id] || {}).worst, needs));  // while a try is drawn, the pick goes plain so the ghost on it reads
     bodies.forEach((b, i) => { if (inYear(b) && ticked(group(b.kind)) && !seeThrough(b)) one(drawn[i], tint(b), 1.0); });
     gl.depthMask(false);
     bodies.forEach((b, i) => { if (inYear(b) && ticked(group(b.kind)) && seeThrough(b)) one(drawn[i], tint(b), FAST_ALPHA); });  // the fast cover see-through round the slow
@@ -479,8 +494,13 @@ export function start(canvas, model, info, ui) {
     };
     if (pinned && pinned.body && THIN.has(pinned.body.kind) && !ghostBodies.length && inYear(pinned.body)) one(fat(pinned.body, "m"), PICKED, 0.6);  // a thin thing picked, grown so it can be seen
     gl.depthFunc(gl.LEQUAL);  // a ghost on the very faces of what is drawn (a plant's bed and what it climbs) shows over them, not under
-    ghostBodies.forEach((b, i) => { if (inYear(b)) one((THIN.has(b.kind) || b.context) && !b.gone ? fat(b, "g") : ghostDrawn[i], b.gone ? GONE : GHOST, b.gone ? 0.22 : 0.55); });  // what it would make or change in violet, a thin thing (and what a plant goes in and climbs) grown to be seen; what it would take away faint red
+    ghostBodies.forEach((b, i) => { if (inYear(b) && !INSIDE.has(b.kind)) one((THIN.has(b.kind) || b.context) && !b.gone ? fat(b, "g") : ghostDrawn[i], b.gone ? GONE : GHOST, b.gone ? 0.22 : 0.55); });  // what it would make or change in violet, a thin thing (and what a plant goes in and climbs) grown to be seen; what it would take away faint red
     gl.depthFunc(gl.LESS);
+    if (ghostBodies.some((b) => INSIDE.has(b.kind) && inYear(b))) {  // a hole or a notch lies inside its timber: drawn through it, grown a few pixels, or a hole drilled would not be seen at all
+      gl.disable(gl.DEPTH_TEST);
+      ghostBodies.forEach((b, i) => { if (inYear(b) && INSIDE.has(b.kind)) one(b.gone ? ghostDrawn[i] : fat(b, "g"), b.gone ? GONE : GHOST, b.gone ? 0.3 : 0.75); });
+      gl.enable(gl.DEPTH_TEST);
+    }
     gl.depthMask(true);
     if (canHold() && chosen) {  // the handles, seen through the timber; the held one where it has been moved to, and the sketch of the change
       gl.disable(gl.DEPTH_TEST);
@@ -533,6 +553,7 @@ export function start(canvas, model, info, ui) {
       const near = nearOnScreen(bodies, matrix, inv, x, y, w, h, NEAR_PX, shown);
       if (near && (!hit || near.t < hit.t)) hit = near;
     }
+    if (hit && !hit.ray && far) hit = cutInside(bodies, ray, hit, shown);  // a hole inside the timber under the pointer is what is pointed at (not for a move's second place, which wants the timber)
     if (hit) { const r = hit.ray || ray; hit.point = r.origin.map((o, k) => o + hit.t * r.dir[k]); }  // where on it the pointer fell
     return hit;
   };
@@ -742,5 +763,6 @@ export function start(canvas, model, info, ui) {
     if (ui.onPickAt) ui.onPickAt(body.kind === "timber" && alongs[body.id] ? { line: body.id, m: alongAt(alongs[body.id], p), face: faceAt(alongs[body.id], p), point: p } : null, body, p);
     return true;
   };
-  return { load, ghost, release, arm, disarm, pickBody };
+  const light = (ids) => { lit = new Set(ids || []); redraw(); };  // timbers named from the page (a lift of the order of putting up) drawn in the pick's blue; none to clear
+  return { load, ghost, release, arm, disarm, pickBody, light };
 }

@@ -521,6 +521,7 @@ python -m bower.table reshape work/grove A.E.1 --section=60x120   # a new sectio
 python -m bower.table reshape work/seat R3 --flat           # lay a line's curve in one plane by the making check's rule, its ends kept
 python -m bower.table branch work/screen BX P2@1.4 --to=1.05,-0.35,2.6 --section=60x80   # a fork: beside its parent up to 1.4 m, then away with no kink (--over= --side= --via=)
 python -m bower.table grow work/screen                      # grow its planting in the simulator (minutes, a heavy job); nothing in the design changes
+python -m bower.table grow work/screen --check              # ask the simulator whether it accepts the planting, in a second, with nothing grown: do this before waiting for the laptop
 python -m bower.table reshape work/grove A.E.1 --turn=77    # turn a line's section about its centre line, the same at every anchor (or --anchors= for a new curve, --depth-towards= for a facing)
 python -m bower.table remove work/grove A.X.1 --with        # a line, and with --with everything that hangs on it
 python -m bower.table join work/grove MT.1 A.E.1@4.86 A.E.2@4.86 --what=bound --over=1   # say what holds two timbers (lap, bolted, bound, splice; --made=shop|site)
@@ -643,7 +644,34 @@ on what is now the designer's: "Now: Yours: 14 (9 with a move, 5 with none). ...
 offers with their numbers, the `take` line, and "Costs to accept are numbered 1 to 31". So
 the next command is typed from the answer before it, with no look between; an accept keeps
 the other costs' numbers; and a number already printed keeps its move when a voice answers
-late. A try opens no lock, since it works on scratch copies of its own.
+late, or when the pass apart numbers what it finds: a printed number is matched to its
+move and never to the folder's name as it was typed, new offers are numbered after the
+highest number ever printed for the state, and a number whose offer has gone is not given
+to another. A try opens no lock, since it works on scratch copies of its own.
+
+Some checks answer what is so at once and look for ways out afterwards. A note whose ways
+out have not been looked for yet is never listed as having none: it has a heading of its
+own in `look --stops` ("yours, cures not looked for yet", group `designer_cures_pending`)
+and the top line counts it apart ("Yours: 21 (10 with a move, 9 with none, 2 whose cures
+are not looked for yet)", `yours_cures_pending`). They are looked for in the pass apart,
+at once, and numbered after the numbers already printed.
+
+That pass keeps its work. Each note's cures are kept in the folder (`cures.kept.json`)
+against what they turn on, and each offer's verdict against the records of what its notes
+are about, so after a move elsewhere they are taken up and only the rest is worked out.
+What is taken up from an earlier state is not the same claim as what was tried in this
+one, because the no an offer brings is often with something it is not about (a cable some
+other move has since fixed where the offer would drill). So it is shown at once under a
+mark of its own, "tried before the last change elsewhere: being tried again"
+(`tried_before` on the offer, `offers_tried_before` in the stops), and the pass tries it
+again in this state, after the offers never tried.
+
+Called from code, as the page calls it, a move's answer holds no command line: the text
+ends at "Now: ..." and the rest comes as fields under `now` (`line`, the first six
+`offers` each with `n`, `words`, `about`, `unjudged` and `tried_before`, `more_offers`,
+`costs` as the first and last number or nothing, `untried`, `numbered`).
+`table.now_fields` gives the same from any notes, so the page draws things to press and
+never a line to type.
 
 **Saying yes to a cost.** A note that says "costs" is the designer's to accept or to
 design away, and until one or the other the list of what is open cannot empty. `look
@@ -701,9 +729,11 @@ swept along that way, and the model draws the notch from them (each body says wh
 is "notch (cut to the curve)" or "notch (straight slot)"), so what the 3D view shows is
 what would be cut. Known gaps: the play that remains is measured section by section and
 does not count the timber drifting along its own run as it slides, which matters most
-where the way in is far off square; and the order of laying a shop piece's timbers on the
-bench, where a timber's two laps have two ways in, is not yet searched (see "In what order
-it can be put up" for what the assembly check reads). A lap's notch is worked out once for
+where the way in is far off square. Where the bench order brings a timber onto two laps
+in one motion, both are cut for that motion (see "In what order it can be put up"). One
+notch that cannot be worked out never blanks the model: the timbers, holes and plants are
+drawn, that notch is drawn cut for its own lap, the model says what it left out and why,
+and the send check gives that lap an unknown naming the tool's own fault. A lap's notch is worked out once for
 the two timbers that make it: a move elsewhere on the structure works out none again.
 
 After the cut to the curve, a loose lap may be offered a turn of the held timber's section
@@ -1103,9 +1133,19 @@ an answer changes and its key does not.
 **A named few checks, and nothing else.** `look <folder> --only=<check>[,<check>...]
 [--lines=<line>,...]` asks those checks alone, starts no voice that was not named, and
 writes nothing. The live page uses it to answer a tried move check by check. The meetings
-and room checks can also answer without looking for cures (`cures=False`): the same notes,
-saying no and why at once, each marked that a cure has not been looked for yet; the cures
-follow as their own pass and give exactly what one whole look gives.
+and room checks, and the maker's send check, can also answer without looking for cures
+(`cures=False`): the same notes, saying no and why at once, each marked that a cure has
+not been looked for yet; the cures follow as their own pass and give exactly what one
+whole look gives. With cures off a check makes no trial at all (the maker's tries no turn,
+no cut to the curve, no clear place for a fixing, no restring, no other face, no wider
+section). A trial asks only what it reads. A trial that the meetings or the room check
+makes of its own cure reads whether a no of the maker's would come that is not there
+now, so it asks the maker with cures off and compares noes by what they are about, never
+by their words. Known gap: the table's own judging of an offer still asks every check
+with cures on. On 10 December 2026, eleven of the twelve times the maker was asked in
+one look of a finished screen were the table trying an offer with every one of the
+maker's cure trials switched on inside it, which is most of what a first look takes;
+it is being changed to the same rule, and the look to ask the maker in two stages.
 
 **The years on one sheet.** `python -m bower.sketch <folder> --years --sheet` draws one
 picture per phase from one camera and one framing, with the year under each and what the
@@ -1676,9 +1716,19 @@ motion and within the fit, and says it among the order note's lines ("In this or
 lap drops in: P2, B1, P1, B5. B1's notches for MT.1 and MT.7 face opposite ways (it lies
 against P1 on one face and P2 on the opposite face), so it cannot be laid after both.").
 The orders tried are counted and capped; where none works the note is a no that names the
-best order found and the play each lap would need there. Known gap: a notch is still cut
-for its own lap's least-play way in, where the bench order may bring a timber onto two
-laps in one motion; the cut and the order are being made to agree.
+best order found and the play each lap would need there.
+
+The cut and the order agree. Where the order brings a timber onto two or more laps in one
+motion, those notches are cut for that one way in, and the record, the walls drawn, the
+play and the note all read it from one function (`pieces.lap_notch`, whose default is the
+cut as the order makes it; `pieces.cut_ways` holds the answer for a state). The lap's line
+says so with what it costs: "P comes onto A1 and A2 in one motion (on the bench), so L.1
+and L.2 are cut for that one way in: 1.0 and 1.0 mm of play, where each cut for itself
+would leave 0.0 and 0.0." A straight slot made in one motion stays square-walled and is
+cut wide enough for it. Where the order gives no answer (no order found, the search
+capped, or a no on site) no lap is cut for a shared motion: each is cut for its own way in
+and the note says that. The order's own search reads plays along given motions and never
+the cut it decides; a guard raises if it asks.
 
 **The model an engineer is handed.** `python -m bower.engineer <folder> [--phase=<id>]
 [--bound=timber|hoped] [--out=<file.json>]` writes the very model the sieve solves, for one

@@ -88,9 +88,10 @@ def test_state_is_said_from_the_notes_and_follows_a_move_made_from_the_shell():
             assert state["stops"]["line"].startswith(("Of ", "Nothing", "Yours")) and isinstance(state["offers"], dict) and isinstance(state["journal"], list)
             assert state["stops"]["groups"] and state["offers"], "rows and offers to hold to their shape: none would pass the next lines on nothing"
             assert all(set(r) >= {"short", "count", "about", "check", "word", "text", "offers"} for g in state["stops"]["groups"] for r in g["rows"])
-            assert all({"words", "commands", "check"} <= set(o) <= {"words", "commands", "check", "unjudged", "makes_noes"} for o in state["offers"].values())
+            assert all({"words", "commands", "check"} <= set(o) <= {"words", "commands", "check", "unjudged", "tried_before", "makes_noes"} for o in state["offers"].values())
             kept = {str(o["n"]): o for o in (N.read(working) or {}).get("offers") or [] if o.get("n")}
-            assert all(bool(o.get("unjudged")) == bool(kept[n].get("unjudged")) and o.get("makes_noes") == kept[n].get("makes_noes") for n, o in state["offers"].items())  # the mark as the look kept it
+            assert all(bool(o.get("unjudged")) == bool(kept[n].get("unjudged")) and o.get("makes_noes") == kept[n].get("makes_noes")
+                       and bool(o.get("tried_before")) == bool(kept[n].get("tried_before") and not kept[n].get("unjudged")) for n, o in state["offers"].items())  # the mark as the look kept it
             assert state["model"] is None and state["model_state"] == state["state"] and isinstance(state["model_ready"], bool)
             code, raw = s.get("/model")
             model = json.loads(raw)
@@ -166,11 +167,21 @@ def test_take_try_back_and_look_go_through_the_table():
                 assert s.post("/ghost", {"move": "nudge P.1 1 0 0 0.05"})[0] == 200
             finally:
                 s.live.making.release()
-            code, out = s.post("/take", {"n": n})
+            shown = json.loads(s.get("/state")[1])["offers"][str(n)]["commands"]  # what the page shows under the number, and sends back with the take
+            code, out = s.post("/take", {"n": n, "expect": ["python -m bower.table nudge x P.1 1 0 0 0.05"]})
+            assert code == 409 and "numbered again" in out["answer"] and _files(working) == before, out  # another move under that number now: nothing taken
+            code, out = s.post("/take", {"n": n, "expect": shown})
             assert code == 200 and out["ok"] and _files(working) != before and out["state"] == N.state(working), out
             assert set(out["changes"]) == {"came", "went", "changed", "waiting"}, out  # said as the try card says it, the table's words in "answer"
             assert table.journal(working)[-1]["by"] == "hand"  # taken at the page: by a person, never "agent"
-            assert json.loads(s.get("/state")[1])["answer"] == out["answer"]
+            state = json.loads(s.get("/state")[1])
+            assert state["answer"] == out["answer"] and state["now"] == out["now"]
+            now = out["now"]
+            assert now and now["offers"], ("a take's answer ends on offers to press: none would pass the next lines on nothing", now)
+            assert "python -m" not in out["answer"] and not any("python -m" in g["title"] for g in state["stops"]["groups"]), out["answer"]  # no shell words in what a move's answer shows, nor in a heading
+            read = _now_reads(now, state)
+            assert [r["n"] for r in read["rows"]] == [o["n"] for o in now["offers"]] and all(str(r["n"]) in state["offers"] for r in read["rows"]), (read, sorted(state["offers"]))  # each offer in the tail is one the list holds, read as the list reads it
+            assert all(r["words"] and "python -m" not in r["words"] for r in read["rows"]) and read["line"] == now["line"] and "undefined" not in json.dumps(read), read
             code, out = s.post("/back")
             assert code == 200 and out["ok"] and out["answer"].startswith("Took back the last change") and _files(working) == before, out
             code, out = s.post("/move", {"move": "sense SN.2 P.1 --at=1.0 --reads=movement"})
@@ -386,6 +397,105 @@ def test_the_plain_page_puts_text_from_the_design_in_as_text_only():
     assert done.returncode == 0 and "text nodes" in done.stdout, done.stderr
 
 
+ORDER_READS = r"""
+const L = await import(process.argv[2]);
+const said = JSON.parse((await import("node:fs")).readFileSync(process.argv[3], "utf8"));
+console.log(JSON.stringify(L.orderLines(said.order)));
+"""
+
+
+def test_the_order_of_putting_up_is_the_assembly_voice_s_kept_answer_read_by_the_page():
+    """The assembly voice's real answer, kept beside the folder as the voices keep it, through the server's /state, read by the page's own orderLines: one line a lift, in the check's words, with its timbers."""
+    import subprocess
+
+    from bower import assembly, voices
+
+    from bower import book as books
+    from test_assembly import FIGURES
+
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        with Served(working) as s:  # no answer kept yet: no order said
+            assert json.loads(s.get("/state")[1])["order"] is None
+        standing = Path(tmp) / "standing.json"  # the test's own book of standing figures, so the voice gives an order on a clean copy too
+        standing.write_text(json.dumps({"schema": books.SCHEMA, "name": "a test's standing", "figures": {k: {"value": v, "unit": "a test's", "status": "guess", "source": "made up for a test", "read": False} for k, v in FIGURES.items()}}), encoding="utf-8")
+        was, assembly.S.BOOK_PATH = assembly.S.BOOK_PATH, standing
+        try:
+            answer = assembly.answer(working)
+        finally:
+            assembly.S.BOOK_PATH = was
+        voices.file_of(working, "assembly").write_text(json.dumps(answer), encoding="utf-8")
+        steps = next((n["figures"]["steps"] for n in answer["notes"] if n.get("check") == assembly.CHECK and isinstance((n.get("figures") or {}).get("steps"), list)), None)
+        assert steps, answer["notes"]
+        with Served(working) as s:
+            state = json.loads(s.get("/state")[1])
+        page = (REPO / "bower" / "live.html").read_text(encoding="utf-8")
+        block = page[page.index("/* live: begins */"):page.index("/* live: ends */")]
+        live, reads, said = Path(tmp) / "live.mjs", Path(tmp) / "reads.mjs", Path(tmp) / "said.json"
+        live.write_text(block, encoding="utf-8")
+        reads.write_text(ORDER_READS, encoding="utf-8")
+        said.write_text(json.dumps(state), encoding="utf-8")
+        run = subprocess.run(["node", str(reads), live.resolve().as_uri(), str(said)], capture_output=True, text=True, encoding="utf-8")
+        assert run.returncode == 0, run.stderr
+        read = json.loads(run.stdout)
+        assert state["order"]["fresh"] and len(read["lines"]) == len(steps) > 0, read
+        assert [x["pieces"] for x in read["lines"]] == [list(st["pieces"]) for st in steps]  # the timbers a lift lights are the check's own
+        for k, x in enumerate(read["lines"]):
+            assert x["words"] and not x["words"][0].isdigit() and all(p in x["words"] for p in steps[k]["pieces"]), x  # its own sentence, its number taken off (the list numbers it)
+        assert str(Path(working).resolve()) not in run.stdout
+
+
+BENCH_READS = r"""
+const L = await import(process.argv[2]);
+const said = JSON.parse((await import("node:fs")).readFileSync(process.argv[3], "utf8"));
+console.log(JSON.stringify(L.orderLines(said.order).lines.map((x) => x.bench)));
+"""
+
+
+def test_a_lift_made_in_the_shop_says_the_order_its_timbers_are_laid_on_the_bench_read_by_the_page():
+    """The assembly voice's real answer for a shop piece of three lapped timbers (a beam between two posts that stand on opposite faces of it), through /state, read by the page's own orderLines:
+    one line a timber in the bench order, each lighting the timbers down by then, and the check's sentence about the beam's notches facing opposite ways beside the beam."""
+    import subprocess
+
+    from bower import assembly, structure, voices
+    from bower import book as books
+    from test_assembly import FIGURES, a_beam_before_two_posts
+
+    s = a_beam_before_two_posts(y2=-0.08)
+    for f, at in zip(s.feet, ([0.0, 0.08, 0.0], [3.0, -0.08, 0.0])):
+        f["at_m"] = at
+    with tempfile.TemporaryDirectory() as tmp:
+        frozen = Path(tmp) / "frozen" / s.name
+        structure.write(s, frozen)
+        working = Path(tmp) / "working" / "between"
+        table.start(frozen, working)
+        standing = Path(tmp) / "standing.json"
+        standing.write_text(json.dumps({"schema": books.SCHEMA, "name": "a test's standing", "figures": {k: {"value": v, "unit": "a test's", "status": "guess", "source": "made up for a test", "read": False} for k, v in FIGURES.items()}}), encoding="utf-8")
+        was, assembly.S.BOOK_PATH = assembly.S.BOOK_PATH, standing
+        try:
+            answer = assembly.answer(working)
+        finally:
+            assembly.S.BOOK_PATH = was
+        voices.file_of(working, "assembly").write_text(json.dumps(answer), encoding="utf-8")
+        benches = [x["bench"] for n in answer["notes"] for x in ((((n.get("figures") or {}).get("laps") or {}).get("shop")) or []) if isinstance(x.get("bench"), dict)]  # kept on the order's note
+        assert benches and benches[0]["order"], [n["text"] for n in answer["notes"]]  # a bench order to read: none would pass the rest on nothing
+        with Served(working) as srv:
+            state = json.loads(srv.get("/state")[1])
+        page = (REPO / "bower" / "live.html").read_text(encoding="utf-8")
+        live, reads, said = Path(tmp) / "live.mjs", Path(tmp) / "reads.mjs", Path(tmp) / "said.json"
+        live.write_text(page[page.index("/* live: begins */"):page.index("/* live: ends */")], encoding="utf-8")
+        reads.write_text(BENCH_READS, encoding="utf-8")
+        said.write_text(json.dumps(state), encoding="utf-8")
+        run = subprocess.run(["node", str(reads), live.resolve().as_uri(), str(said)], capture_output=True, text=True, encoding="utf-8")
+        assert run.returncode == 0, run.stderr
+        lines = [b for b in json.loads(run.stdout) if b]
+        assert len(lines) == 1 and [b["piece"] for b in lines[0]] == benches[0]["order"] and benches[0]["order"] in (["P1", "B", "P2"], ["P2", "B", "P1"]), (lines, benches[0]["order"])  # B can never be laid after both posts
+        assert [b["down"] for b in lines[0]] == [benches[0]["order"][:k + 1] for k in range(3)]  # each step lights itself and the timbers already down
+        beam = next(b for b in lines[0] if b["piece"] == "B")
+        assert beam["said"].startswith("B's notches for MT.1 and MT.2 face opposite ways") and "In this order it goes onto" in beam["said"], beam
+        assert beam["words"].startswith("B onto ") and all(not b["said"] for b in lines[0] if b["piece"] != "B")
+
+
 def test_an_offer_s_words_lose_its_command_whatever_stands_before_it():
     cmd = "python -m bower.table join work\\pw\\a MT.P.1+Q.1.1 P.1@2.635 Q.1@2.635 --what=lap"
     assert serve.offer_words(f"State what this meeting is: a lap. The choice is the designer's to change. {cmd}", [cmd]) == "State what this meeting is: a lap. The choice is the designer's to change."
@@ -394,18 +504,46 @@ def test_an_offer_s_words_lose_its_command_whatever_stands_before_it():
     assert serve.offer_words("Grow it (a heavy job of some minutes)", []) == "Grow it (a heavy job of some minutes)"
 
 
-def test_a_note_whose_ways_out_wait_for_a_look_is_counted_and_named_for_the_line():
-    from bower import room
+NOW_READS = r"""
+const L = await import(process.argv[2]);
+const said = JSON.parse((await import("node:fs")).readFileSync(process.argv[3], "utf8"));
+const p = L.nowParts(said.now, said.state);
+console.log(JSON.stringify({ ...p, rows: p.rows.map((r) => ({ n: r.n, words: L.offerParts(r.offer).words, mark: L.offerMark(r.offer) })) }));
+"""
 
-    found = {"notes": [
-        {"check": "room.spans", "says": "no", "about": ["S8", "B5"], "moves": [{"words": room.LOOK_TRIES}]},
-        {"check": "room.spans", "says": "no", "about": ["S11", "B1"], "moves": [{"words": "Keep S11 where it is", "command": "python -m bower.table restring f S11 --through=B1"}]},  # its cure is there
-        {"check": "room.spans", "says": "no", "about": ["S9"], "accepted": True, "moves": [{"words": room.LOOK_TRIES}]},  # accepted: not open
-        {"check": "making", "says": "fine", "about": ["P1"], "moves": [{"words": room.LOOK_TRIES}]},
-    ]}
-    assert serve._cures_for_a_look(found) == 1
-    assert serve._cures_about(found) == "S8"
-    assert serve._cures_for_a_look({"notes": []}) == 0
+
+def _now_reads(now: dict, state: dict) -> dict:
+    """What the live page's own nowParts makes of a move's answer's tail and the state beside it, under node."""
+    import subprocess
+
+    page = (REPO / "bower" / "live.html").read_text(encoding="utf-8")
+    block = page[page.index("/* live: begins */"):page.index("/* live: ends */")]
+    with tempfile.TemporaryDirectory() as tmp:
+        live, reads, said = Path(tmp) / "live.mjs", Path(tmp) / "reads.mjs", Path(tmp) / "said.json"
+        live.write_text(block, encoding="utf-8")
+        reads.write_text(NOW_READS, encoding="utf-8")
+        said.write_text(json.dumps({"now": now, "state": state}), encoding="utf-8")
+        run = subprocess.run(["node", str(reads), live.resolve().as_uri(), str(said)], capture_output=True, text=True, encoding="utf-8")
+        assert run.returncode == 0, run.stderr
+        return json.loads(run.stdout)
+
+
+def test_the_notes_whose_ways_out_are_still_looked_for_are_the_table_s_own_group_under_plain_words():
+    from bower import meetings
+
+    found = {"of": "s1", "notes": [
+        {"check": "room.spans", "says": "no", "about": ["S8", "B5"], "text": "S8 runs through B5.", "moves": [], meetings.CURES_KEY: meetings.CURES_NOT_YET},
+        {"check": "making.send", "says": "costs", "about": ["P1"], "text": "A cost.", "accept_n": 1}], "offers": []}
+    groups = table.stops(found)
+    assert groups["designer_cures_pending"] and not groups["designer_no_move"], groups  # the table's group, one source: the page has no count of its own
+    titles = {key: serve.group_title(key, words) for key, words in table.STOPS}
+    assert titles["designer_cures_pending"] == "Yours: ways out being worked out" and not any("python -m" in t for t in titles.values()), titles
+    assert not hasattr(serve, "_cures_for_a_look") and not hasattr(serve, "_later_notes")  # the stand-in is gone where the table's group says it
+    read = _now_reads(table.now_fields(found, None), {"offers": {}, "stops": {"groups": [{"who": "costs", "rows": [{"accept": [1], "count": 1}]}]}})
+    assert read["untried"].startswith("1 of yours has its ways out still being worked out (S8, B5)") and read["costs"] == "1 cost to accept or change" and read["rows"] == [], read
+    marked = _now_reads({"line": "x", "offers": [{"n": 4, "words": "Run it on.", "about": ["B1"], "unjudged": False, "tried_before": True}, {"n": 5, "words": "Lap it.", "about": ["B1"], "unjudged": True, "tried_before": False}],
+                         "more_offers": 0, "costs": None, "untried": None, "numbered": True}, {"offers": {}})
+    assert [r["mark"] for r in marked["rows"]] == ["tried before the last change elsewhere: being tried again", "not yet tried against the other checks"], marked  # each mark the table gives, as the list says it
 
 
 if __name__ == "__main__":

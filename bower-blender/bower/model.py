@@ -635,7 +635,17 @@ def bodies(s: Structure, details: dict | None = None, folder=None, found: dict |
 
     for m in s.lines:
         add(m.id, "timber", None, timber_body(m), **_life(s, m.id))
-    for p in pieces.of(s, details=details):
+    try:
+        made = pieces.of(s, details=details)
+    except Exception as error:  # noqa: BLE001 - the pieces' features cannot be worked out: every other body is still drawn, and what is left out said
+        if pieces.CUT_RAISES:
+            raise
+        made = []
+        out.extras["features"] = f"no piece's notches, holes or fixings are drawn: this tool could not work them out ({type(error).__name__}: {str(error)[:200]}), its own fault"
+    unworked = [x["text"] for p in made for x in ((p.get("making") or {}).get("features") or {}).get("faults") or [] if x.get("short") == pieces.SHORT["cut_unknown"]]
+    if unworked:  # one lap the tool could not work out: drawn as cut for itself, or not at all, and said
+        out.extras["notches"] = "drawn as this tool could, not as the order cuts them: " + "; ".join(unworked)
+    for p in made:
         feats = ((p.get("making") or {}).get("features") or {}).get("features") or []
         for place in p["places"]:
             at, way = _site(place)

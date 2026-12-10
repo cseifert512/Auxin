@@ -673,6 +673,7 @@ class Tries:
         self.count = 0
         self.mark = 0  # moves on as anything said changes: part of /state's version
         self.lock = threading.Lock()
+        self.taken_now = None  # the last take's "now" (table.now_fields), as its answer ends on it
 
     def _changed(self) -> None:
         self.mark += 1
@@ -762,6 +763,7 @@ class Tries:
             structure._put_in_place(part, path)
         folder = str(self.folder)
         printed = io.StringIO()
+        self.taken_now = None
         made: list = []  # the moves made so far, in order: where a later one is refused, the words say which were made
 
         def every():  # each tried move made in order, as one move of the table's: one report after the last
@@ -776,7 +778,8 @@ class Tries:
             return last
         try:
             with contextlib.redirect_stdout(printed):
-                T._made(folder, every, False, 0.0)
+                said = T._made(folder, every, False, 0.0)
+            self.taken_now = said.get("now") if isinstance(said, dict) else None  # what the answer ends on, as fields (table.now_fields): the page shows its offers to press
         except (T.TableError, structure.StructureError) as error:
             for name, data in kept.items():
                 path = self.folder / name

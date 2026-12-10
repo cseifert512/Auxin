@@ -502,13 +502,13 @@ def test_once_the_table_can_run_a_timber_on_the_lap_offer_is_two_commands_tried_
     asked = []
     try:
         M._FACES_SEEN.clear()  # a new fake maker: nothing it did not say is served
-        M._maker_nos = lambda s_, mid: asked.append(mid) or []
+        M._maker_nos = lambda s_, mid, cures=False: asked.append(mid) or []
         (note,) = [n for n in M.check(s, folder="here")[1] if "MT.1" in n["about"]]
         (move,) = note["moves"]
         assert move["do"] == "extend" and move["command"].startswith("python -m bower.table extend here Y --start=") and move["and_then"].endswith("--what=lap --cut=half") and asked == ["MT.1"]
         assert f"stands {move['proud_mm']} mm proud" in move["words"] and "maker's check" in move["words"]
         M._FACES_SEEN.clear()  # a new fake maker: nothing it did not say is served
-        M._maker_nos = lambda s_, mid: ["MT.1: no hole fits"]
+        M._maker_nos = lambda s_, mid, cures=False: ["MT.1: no hole fits"]
         (note,) = [n for n in M.check(s, folder="here")[1] if "MT.1" in n["about"]]
         (ran,) = [mv for mv in note["moves"] if "not the maker's with any bolt in the catalogue" in mv["words"]]  # the run on refused by the maker; the end brought onto the face may be offered beside it
         assert "command" not in ran and "MT.1: no hole fits" in ran["words"]
@@ -517,7 +517,7 @@ def test_once_the_table_can_run_a_timber_on_the_lap_offer_is_two_commands_tried_
         pieces.details_book = lambda: {"bolts": {"M10": {}, "M12": {}}}  # a catalogue of two, so that the test needs no book of details
         s.meetings[0].update({"with": "M12", "count": 2})
         M._FACES_SEEN.clear()  # a new fake maker: nothing it did not say is served
-        M._maker_nos = lambda s_, mid: [] if s_.meetings[0].get("with") == "M10" else ["MT.1: an M12 has too little wood"]  # the maker's check: M12 too big, M10 fits
+        M._maker_nos = lambda s_, mid, cures=False: [] if s_.meetings[0].get("with") == "M10" else ["MT.1: an M12 has too little wood"]  # the maker's check: M12 too big, M10 fits
         (note,) = [n for n in M.check(s, folder="here")[1] if "MT.1" in n["about"]]
         (move,) = note["moves"]
         assert move["and_then"].endswith("--with=M10 --count=2") and "held with 2 M10, not the stated 2 M12" in move["words"]
@@ -1015,7 +1015,7 @@ def _run_on_lap(s, folder="here"):
     """The run-on-and-lap offer for MT.1, with a maker's check that says no to nothing (so that the test needs no book of details)."""
     was = M._maker_nos
     M._FACES_SEEN.clear()
-    M._maker_nos = lambda s_, mid: []
+    M._maker_nos = lambda s_, mid, cures=False: []
     try:
         (note,) = [n for n in M.check(s, folder=folder)[1] if "MT.1" in n["about"]]
     finally:
@@ -1072,6 +1072,41 @@ def test_a_third_timber_in_the_way_of_the_run_on_is_named_and_nothing_is_offered
     assert not [mv for mv in note["moves"] if mv.get("do") == "extend"], note["moves"]
     (said,) = [mv for mv in note["moves"] if "Running Y on past X to lap them" in mv["words"]]
     assert "passes at no length" in said["words"] and "Y and Z would then pass into each other" in said["words"], said["words"]
+
+
+def test_a_run_on_trial_asks_the_maker_a_first_pass_with_no_cure_of_the_makers_own_tried_inside_it():
+    from bower import making, pieces
+    s = butted()
+    tried, asked = [], len(M.MAKER_ASKED)
+    kept = {(making, n): getattr(making, n) for n in ("turn_to_square", "_cable_note", "_either_way", "_ends_together")}
+    kept.update({(pieces, n): getattr(pieces, n) for n in ("_across", "lap_notch", "clear_place")})
+
+    def counted(mod, n, f):
+        def g(*a, **k):
+            if n == "_across" and (a[8] if len(a) > 8 else k.get("trying")):  # a wider section asked inside a try: not a cure
+                return f(*a, **k)
+            if n == "lap_notch" and not (isinstance(a[1], dict) and a[1].get("fit") == pieces.FIT_CURVE):  # the notch as stated: not a cure
+                return f(*a, **k)
+            if n == "_ends_together" and len([x for x in a[1] if x.get("kind") == "cable_in_way"]) < 2:  # nothing to move together: no trial made
+                return f(*a, **k)
+            tried.append(n)
+            return f(*a, **k)
+        return g
+
+    try:
+        for (mod, n), f in kept.items():
+            setattr(mod, n, counted(mod, n, f))
+        M._FACES_SEEN.clear()  # nothing served from an earlier ask: every ask counted
+        (note,) = [n for n in M.check(s, folder="here")[1] if "MT.1" in n["about"]]
+    finally:
+        for (mod, n), f in kept.items():
+            setattr(mod, n, f)
+        M._FACES_SEEN.clear()
+    asks = M.MAKER_ASKED[asked:]
+    assert asks, "the run on was never put to the maker"  # the list is not empty
+    assert all(not cures for _, cures in asks), asks  # whether it says no is asked of its first pass
+    assert tried == [], tried  # and none of the maker's own cures ran inside this check's trial
+    assert any(mv.get("do") == "extend" for mv in note["moves"]) or any("Running Y on" in mv["words"] for mv in note["moves"]), note["moves"]
 
 
 if __name__ == "__main__":

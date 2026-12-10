@@ -4,3 +4,4 @@ import './plants.test.mjs';
 import './sun.test.mjs';
 import './gives.test.mjs';
 import './round.test.mjs';
+import './grow.test.mjs';

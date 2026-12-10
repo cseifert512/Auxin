@@ -411,7 +411,7 @@ def test_a_span_no_end_can_clear_says_so_and_a_clear_one_is_fine():
 
 def test_a_thread_through_a_timber_the_maker_refuses_is_said_and_not_offered():
     was = room._maker_cable_nos
-    room._maker_cable_nos = lambda s, cid, keep=False: set() if not any(c.get("through") for c in s.cables if isinstance(c, dict)) else {"S1: a hole inside a notch"}
+    room._maker_cable_nos = lambda s, cid, keep=False: {} if not any(c.get("through") for c in s.cables if isinstance(c, dict)) else {("making.send", "thread_clash", ("S1",), 1): "S1: a hole inside a notch"}
     try:
         (note,) = span_notes(three_ribs())
     finally:
@@ -470,8 +470,11 @@ def test_a_thread_whose_hole_the_book_sizes_says_the_size_and_trades_nothing(tmp
     thread, asked, holes, _ = _threaded_offer(tmp_path, {"thread_clearance_mm": 2})  # the cable's 6 mm and 2 mm clearance: an 8 mm hole
     words = thread["words"]
     (rec,) = thread["figures"]["holes"]
-    assert rec["diameter_mm"] == 8.0 and thread["figures"]["maker_unknowns"] == 0 and "trades" not in words and "cannot yet say" not in words, words
-    assert "the maker's, which sizes each hole and finds no fault with it. Drilled 8 mm across, " in words and f"through {rec['length_mm']:.0f} mm of R.B." in words, words
+    assert rec["diameter_mm"] == 8.0 and "the hole's size" not in words, words  # sized: the maker no longer asks for it
+    if thread["figures"]["maker_unknowns"]:  # the maker may still not say whether a drill reaches a hole this far off square (its own, not the size): then that is the trade, said
+        assert all("off square" in u and "thread_hole_mm" not in u for u in thread["maker_unknowns"]) and "It trades this no for" in words, words
+    else:
+        assert "trades" not in words and "the maker's, which sizes each hole and finds no fault with it. Drilled 8 mm across, " in words and f"through {rec['length_mm']:.0f} mm of R.B." in words, words
     assert asked == 2 and holes == 1
 
 

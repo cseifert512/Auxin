@@ -395,35 +395,57 @@ def _extent(st, size: tuple, u) -> float:
 
 
 _LAP_KEPT: dict = {}
-LAP_WORK = {"notch": 0, "walls": 0, "way": 0}  # notches worked out (not served from what is kept), curve walls swept, ways in searched: counted, so a test can hold a promise of no work
+LAP_WORK = {"notch": 0, "walls": 0, "way": 0, "motion": 0, "along": 0, "grouping": 0}  # notches worked out (not served from what is kept), curve walls swept, ways in searched, one-motion searches, lap_play_along calls, the order's grouping asked afresh: counted, so a test can hold a promise of no work
 
 
-def lap_notch(s: Structure, meeting: dict, line_id: str, samples: bool = True) -> dict | None:
-    """The notch a stated lap cuts in one of its two timbers (see _lap_notch), kept by all it reads: both timbers' own geometry, the stated joins and cut share, and which timber;
-    a changed timber is a new key, never a stale answer. Nothing else on the structure is read, so a move elsewhere (a cable, another timber) is served from what is kept.
-    With `samples` false a notch cut to the curve gives its figures (play, the way in) without the wall samples a machine follows: a trial of the cure, not a record."""
+CUT, ALONE = "as the order cuts it", "the lap alone"  # the way a notch is asked to be cut for: as the order makes its lap (the default: cut_ways), or as if the lap were made by itself
+
+
+def lap_notch(s: Structure, meeting: dict, line_id: str, samples: bool = True, way=CUT) -> dict | None:
+    """The notch a stated lap cuts in one of its two timbers (see _lap_notch), kept by all it reads: both timbers' own geometry, the stated joins and cut share, which timber,
+    and the way in it is cut for; a changed timber is a new key, never a stale answer.
+    `way`: CUT (the default) is the way its timber really comes in, as the order makes the lap (cut_ways: alone, or one motion with the timber's other laps); ALONE, the lap's own
+    least-play way; or a site direction out of the first named timber's notch. Only the order's grouping reads the rest of the structure, so a move elsewhere that leaves the order as
+    it was is served from what is kept. With `samples` false a notch cut to the curve gives its figures (play, the way in) without the wall samples a machine follows."""
     joins = meeting.get("joins") or []
     named = {e.get("line") for e in joins if isinstance(e, dict)}
     filed = {m.id: structure.as_filed(m) for m in s.lines if m.id in named}
+    shared = None
+    if isinstance(way, str) and way == CUT:
+        shared = cut_ways(s).get(meeting.get("id"))
+        way = None if shared is None else shared["way"]
+    elif isinstance(way, str):
+        way = None
     samples = samples or meeting.get("fit") != FIT_CURVE  # a straight slot has no samples either way: one key
     try:
-        key = (tuple((e["line"], round(float(e["at_m"]), 9)) for e in joins), meeting.get("cut_share"), meeting.get("fit"), line_id, samples, tuple(_line_key(filed[k]) for k in sorted(filed)))
+        key = (tuple((e["line"], round(float(e["at_m"]), 9)) for e in joins), meeting.get("cut_share"), meeting.get("fit"), line_id, samples, tuple(_line_key(filed[k]) for k in sorted(filed)),
+               None if way is None else tuple(float(x) for x in way))
     except (KeyError, TypeError, ValueError):
-        return _lap_notch(s, meeting, line_id, samples)
+        return _with_motion(_lap_notch(s, meeting, line_id, samples, way), shared)
+    found = None
     if not samples:  # the figures only: served from the whole notch where that is already kept
-        whole = (key[0], key[1], key[2], key[3], True, key[5])
+        whole = (key[0], key[1], key[2], key[3], True, key[5], key[6])
         if whole in _LAP_KEPT:
             found = _LAP_KEPT[whole]
-            return None if found is None else dict(found)
+            return _with_motion(found, shared)
     if key not in _LAP_KEPT:
         if len(_LAP_KEPT) >= FACE_KEPT_MOST:
             _LAP_KEPT.pop(next(iter(_LAP_KEPT)))
-        _LAP_KEPT[key] = _lap_notch(s, meeting, line_id, samples)
-    found = _LAP_KEPT[key]
-    return None if found is None else dict(found)
+        _LAP_KEPT[key] = _lap_notch(s, meeting, line_id, samples, way)
+    return _with_motion(_LAP_KEPT[key], shared)
 
 
-def _lap_notch(s: Structure, meeting: dict, line_id: str, samples: bool = True) -> dict | None:
+def _with_motion(found: dict | None, shared: dict | None) -> dict | None:
+    """A kept notch, copied, with the one motion it is cut for where its lap is made in one motion with others (`motion`: the timber that moves, the laps, the way)."""
+    if found is None:
+        return None
+    out = dict(found)
+    if shared is not None:
+        out["motion"] = {k: v for k, v in shared.items() if k != "way"} | {"way": shared["way"]}
+    return out
+
+
+def _lap_notch(s: Structure, meeting: dict, line_id: str, samples: bool = True, way=None) -> dict | None:
     """The notch a stated lap cuts in one of its two timbers, in site coordinates, or None where the two run together (no crossing to cut) or do not pass into each other.
 
     Both timbers are taken as straight through the meeting (their stations at the stated
@@ -440,17 +462,23 @@ def _lap_notch(s: Structure, meeting: dict, line_id: str, samples: bool = True) 
     stated: never guessed).
     """
     if meeting.get("fit") == FIT_CURVE:  # cut to the curve: the straight slot's notch (kept), with walls brought in the way that leaves least play, chosen once for the lap so both notches are cut for the same motion
-        base = lap_notch(s, {k: v for k, v in meeting.items() if k != "fit"}, line_id)
+        base = lap_notch(s, {k: v for k, v in meeting.items() if k != "fit"}, line_id, way=ALONE)
         if base is None:
             return None
         lines = {m.id: structure.as_filed(m) for m in s.lines}
         n = np.asarray(base["normal"])
-        way = _way_in(s, meeting)
-        up = None
-        if way is not None and way["off_square_deg"] > 0.0:
-            up = way["way"] if float(np.dot(way["way"], n)) > 0.0 else -way["way"]
+        up, off, along = None, 0.0, []
+        if way is not None:  # one motion with the timber's other laps, as the order makes them: the walls are swept along it
+            up = _unit(way) if float(np.dot(way, n)) > 0.0 else -_unit(way)
+            off = math.degrees(math.acos(min(1.0, float(np.dot(up, n)))))
+            off = off if off >= 0.05 else 0.0
+        else:
+            found = _way_in(s, meeting)
+            if found is not None and found["off_square_deg"] > 0.0:
+                up = found["way"] if float(np.dot(found["way"], n)) > 0.0 else -found["way"]
+                off, along = found["off_square_deg"], found["along_faces_of"]
         walls = dict(_walls(lines[line_id], lines[base["other"]], base["to_start_m"], base["crossing_at_m"], base["reach_m"], np.asarray(base["crossing_centre"]), n, base["wall_depth_m"], up, samples=samples),
-                     square_play_m=base["square_play_m"], off_square_deg=0.0 if up is None else way["off_square_deg"], along_faces_of=[] if up is None else way["along_faces_of"])
+                     square_play_m=base["square_play_m"], off_square_deg=off, along_faces_of=along, one_motion=way is not None)
         return dict(base, walls=walls, fit=FIT_CURVE)
     LAP_WORK["notch"] += 1
     ends = [(e["line"], float(e["at_m"])) for e in meeting["joins"]]
@@ -561,7 +589,10 @@ def _lap_notch(s: Structure, meeting: dict, line_id: str, samples: bool = True) 
                     narrowest = (max(up) - min(up)) if narrowest is None else min(narrowest, max(up) - min(up))
     if lo is None:
         lo, hi = -wide_b / 2.0, wide_b / 2.0
-    shadow = _walls(a_line, b_line, to_start, ends[mine][1] + u, reach_m, floor, n, ha - bottom_at, samples=False, bound=(centre0, e2, lo, hi))
+    up = None
+    if way is not None:  # one motion with the timber's other laps: the straight slot keeps its square walls, but is cut wide enough for the timber's shadow along that motion
+        up = _unit(way) if float(np.dot(way, n)) > 0.0 else -_unit(way)
+    shadow = _walls(a_line, b_line, to_start, ends[mine][1] + u, reach_m, floor, n, ha - bottom_at, up, samples=False, bound=(centre0, e2, lo, hi))
     ys = [float(np.dot(np.asarray(x) - centre0, e2)) for x in shadow["plus"] + shadow["minus"]]
     if ys:  # a straight slot the other can drop into square to the floor holds its shadow along that way, which a timber leaning across the notch makes wider
         lo, hi = min(lo, min(ys)), max(hi, max(ys))
@@ -571,7 +602,7 @@ def _lap_notch(s: Structure, meeting: dict, line_id: str, samples: bool = True) 
         narrowest = shadow["narrowest_m"] if narrowest is None else min(narrowest, shadow["narrowest_m"])
     play = max(0.0, slot - (narrowest if narrowest is not None else slot))
     centre = centre0 + mid * e2
-    return {"walls": None, "fit": FIT_SLOT, "to_start_m": to_start, "wall_depth_m": ha - bottom_at, "reach_m": reach_m, "square_play_m": shadow["play_m"],
+    return {"walls": None, "fit": FIT_SLOT, "way_in": None if up is None else -up, "way_in_off_square_deg": 0.0 if up is None else math.degrees(math.acos(min(1.0, float(np.dot(up, n))))), "to_start_m": to_start, "wall_depth_m": ha - bottom_at, "reach_m": reach_m, "square_play_m": shadow["play_m"],
             "at_m":ends[mine][1] + u + mid * float(np.dot(e2, along)), "crossing_at_m": ends[mine][1] + u, "centre": centre + bottom_at * n, "crossing_centre": floor, "normal": n, "along": along, "across": across, "skew_deg": skew, "run": other,
             "through": stops is None, "stops_m": stops, "end_at_m": end_at, "half_run_m": half_run,
             "length_m": slot / max(1e-9, math.cos(math.radians(skew))), "width_m": slot, "width_at_crossing_m": wide_b, "play_m": play, "across_m": wide_a, "pass_m": pass_m, "depth_m": depth, "share": mine_share,
@@ -587,6 +618,8 @@ def way_words(walls: dict) -> str:
     if off <= 0.0:
         return "drops in square to the floor"
     whose = walls.get("along_faces_of") or []
+    if walls.get("one_motion"):
+        return f"is slid in {off:.1f} degrees off square, the one motion that makes its laps together"
     along = (f", along {whose[0]}'s faces" if len(whose) == 1 else ", along the faces of both" if whose else ", the way that leaves least play")
     return f"is slid in {off:.1f} degrees off square{along}"
 
@@ -663,8 +696,9 @@ def _walls(a_line, b_line, s_mid: float, s_in: float, reach_m: float, floor, n, 
                 at.append(float(np.dot(face + r * along_face - floor, across)))
             if len(at) == 2:
                 widths.append(abs(at[0] - at[1]))
+        tops = (0,) if up is None else (0, -1)  # swept off square, the shadow's edge leans: its top stands across from its foot, and a straight slot must hold both
         if not samples:  # only the figures are wanted: a station that cannot change one is not asked whether it is in a_line
-            ys = [float(np.dot(got[word][0] - bound[0], bound[1])) for word in ("plus", "minus")] if bound is not None else []
+            ys = [float(np.dot(got[word][i] - bound[0], bound[1])) for word in ("plus", "minus") for i in tops] if bound is not None else []
             if not (any(y < bound[2] or y > bound[3] for y in ys) or (widths and ((max(cs) - min(cs)) - min(widths) > play or narrowest is None or min(widths) < narrowest))):
                 continue
         if not any(_inside_line(a_line, x, s_in) for xs in got.values() for x in xs):
@@ -675,7 +709,7 @@ def _walls(a_line, b_line, s_mid: float, s_in: float, reach_m: float, floor, n, 
             rows.append(float(s_))
         else:
             for word in ("plus", "minus"):
-                out[word].append(got[word][0])
+                out[word].extend(got[word][i] for i in tops)
             if bound is not None:
                 bound = (bound[0], bound[1], min(bound[2], min(ys)), max(bound[3], max(ys)))
         if widths:
@@ -789,7 +823,7 @@ def _way_in(s: Structure, meeting: dict) -> dict | None:
     found = None
     sides = []
     for k, lid in enumerate(names):
-        notch = lap_notch(s, plain, lid)
+        notch = lap_notch(s, plain, lid, way=ALONE)  # its geometry only: the slot cut square
         if notch is None:
             break
         sides.append(_slabs(filed[lid], filed[notch["other"]], notch["to_start_m"], notch["crossing_at_m"], notch["reach_m"], notch["crossing_centre"], notch["normal"], notch["wall_depth_m"]))
@@ -925,6 +959,23 @@ def lap_way(s: Structure, meeting: dict) -> dict | None:
 def lap_play_along(s: Structure, meeting: dict, way) -> float | None:
     """The most play a lap's two notches would leave if both were cut for the timbers to come together along `way` (site, out of the first named timber's notch):
     the measure a notch cut to the curve is chosen by. Infinite where `way` does not come out of the first's notch at all; None where the lap cuts no notch."""
+    LAP_WORK["along"] += 1
+    sides = _lap_sides(s, meeting)
+    if sides is None:
+        return None
+    return _along_sides(sides, way)
+
+
+def _along_sides(sides: list, way) -> float:
+    """lap_play_along from a lap's two slabs already at hand."""
+    way = _unit(way)
+    if float(np.dot(way, sides[0]["n"])) <= 1e-6:
+        return math.inf
+    return max(_play_along(sides[0], way), _play_along(sides[1], -way))
+
+
+def _lap_sides(s: Structure, meeting: dict) -> list | None:
+    """A lap's two notches' slabs (_slabs), each cut square in its timber, first named first: kept by the lap's own key. None where the lap cuts no notch."""
     joins = meeting.get("joins") or []
     names = [e.get("line") for e in joins if isinstance(e, dict)]
     filed = {m.id: structure.as_filed(m) for m in s.lines if m.id in names}
@@ -936,19 +987,230 @@ def lap_play_along(s: Structure, meeting: dict, way) -> float | None:
         plain = {k: v for k, v in meeting.items() if k != "fit"}
         sides = []
         for lid in names:
-            notch = lap_notch(s, plain, lid)
+            notch = lap_notch(s, plain, lid, way=ALONE)  # its geometry only: the slot cut square
             sides.append(None if notch is None else _slabs(filed[lid], filed[notch["other"]], notch["to_start_m"], notch["crossing_at_m"], notch["reach_m"], notch["crossing_centre"],
                                                            notch["normal"], notch["wall_depth_m"]))
         if len(_SIDES_KEPT) >= FACE_KEPT_MOST:
             _SIDES_KEPT.pop(next(iter(_SIDES_KEPT)))
         _SIDES_KEPT[key] = sides if len(sides) == 2 and all(x is not None for x in sides) else None
-    sides = _SIDES_KEPT[key]
-    if sides is None:
+    return _SIDES_KEPT[key]
+
+
+def _record_play(notch: dict | None) -> float | None:
+    """The play a notch's record carries: its walls' where it is cut to the curve, else the straight slot's."""
+    if notch is None:
         return None
-    way = _unit(way)
-    if float(np.dot(way, sides[0]["n"])) <= 1e-6:
-        return math.inf
-    return max(_play_along(sides[0], way), _play_along(sides[1], -way))
+    return notch["walls"]["play_m"] if notch.get("walls") is not None else notch["play_m"]
+
+
+def lap_play(s: Structure, meeting: dict, way=ALONE) -> float | None:
+    """The most play a lap's two notches leave as their records would carry it, both cut for `way` (ALONE: the lap's own way; or a site direction out of the first named timber's
+    notch): what "loose" is judged on and what the order says. None where the lap cuts no notch, or the way cannot enter it."""
+    names = [e.get("line") for e in meeting.get("joins") or [] if isinstance(e, dict)]
+    if way is not ALONE and not (isinstance(way, str) and way == ALONE):
+        n0 = _lap_normal(s, meeting, names[0]) if names else None
+        if n0 is None or float(np.dot(_unit(way), n0)) <= 1e-6:
+            return None
+    got = [_record_play(lap_notch(s, meeting, lid, samples=False, way=way)) for lid in names]
+    return None if len(got) != 2 or any(g is None for g in got) else max(got)
+
+
+def lap_fit_m(s: Structure, meeting: dict) -> float:
+    """A lap's fit, for one motion that makes it with others: PLAY_POOR_MM (this tool's own figure), or a tenth of a millimetre over what its own way leaves where that is more."""
+    own = lap_play(s, meeting, ALONE)
+    return PLAY_POOR_MM / 1000.0 if own is None else max(PLAY_POOR_MM / 1000.0, own + 1e-4)
+
+
+_MOTION_KEPT: dict = {}
+
+
+def _laps_key(s: Structure, laps: list) -> tuple | None:
+    """What a set of laps' notches turn on: each lap's stated joins, cut share and fit, and both its timbers' own geometry."""
+    names = sorted({e.get("line") for _, m in laps for e in m.get("joins") or [] if isinstance(e, dict)})
+    filed = {m.id: structure.as_filed(m) for m in s.lines if m.id in names}
+    try:
+        return (tuple((mid, tuple((e["line"], round(float(e["at_m"]), 9)) for e in m["joins"]), m.get("cut_share"), m.get("fit")) for mid, m in sorted(laps, key=lambda x: x[0])),
+                tuple(_line_key(filed[k]) for k in names))
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def one_motion(s: Structure, piece: str, laps: list, records: bool = True) -> dict:
+    """The one motion in which `piece` makes several laps at once, the timbers it laps standing still: `laps` = [(meeting id, meeting)]. Chosen for the least worst play over
+    each lap's fit (lap_fit_m): tried along each lap's own way and their mean, then a pattern search, measured by lap_play_along (both notches cut for that motion); then each lap's
+    play as its records would carry it, cut for that motion (lap_play). Gives {motion (site), ways: {lap: the way out of its first named timber's notch}, play_m, alone_m, fit_m,
+    over_m (the most any lap's play passes its fit: 0 where all are within)}. One search a set of laps and its timbers' geometry: kept, and counted in LAP_WORK["motion"].
+    With `records` false (the order's search, many candidates) no notch is worked out: plays and fits are the shadow's (lap_play_along, along the motion and along each lap's
+    own way), which a straight slot can only make wider; the order then asks again with records for the motions it chose."""
+    laps = sorted(laps, key=lambda x: x[0])
+    key = _laps_key(s, laps)
+    key = None if key is None else (piece, records, key)
+    if key is not None and key in _MOTION_KEPT:
+        return _MOTION_KEPT[key]
+    LAP_WORK["motion"] += 1
+    own = {mid: lap_way(s, m) for mid, m in laps}
+    if records:
+        fit = {mid: lap_fit_m(s, m) for mid, m in laps}
+        alone = {mid: lap_play(s, m, ALONE) for mid, m in laps}
+    else:
+        alone = {}
+        for mid, m in laps:
+            v = None if own[mid] is None else lap_play_along(s, m, own[mid]["way"])
+            alone[mid] = None if v is None or math.isinf(v) else v
+        fit = {mid: PLAY_POOR_MM / 1000.0 if v is None else max(PLAY_POOR_MM / 1000.0, v + 1e-4) for mid, v in alone.items()}
+
+    def motion(w):
+        return np.asarray(w["way"]) if piece == w["first"] else -np.asarray(w["way"])
+
+    def way_of(mid, d):
+        return d if piece == own[mid]["first"] else -d
+
+    sides = {mid: _lap_sides(s, m) for mid, m in laps}  # the slabs once: the search asks along many motions
+
+    def worst(d):
+        got = []
+        for mid, m in laps:
+            LAP_WORK["along"] += 1
+            v = None if sides[mid] is None else _along_sides(sides[mid], way_of(mid, d))
+            got.append(math.inf if v is None else v - fit[mid])
+        return max(got)
+
+    ways = [motion(own[mid]) for mid, _ in laps if own[mid] is not None]
+    best = None
+    if len(ways) == len(laps) and ways:
+        tries = ways + ([_unit(sum(ways))] if np.linalg.norm(sum(ways)) > 1e-6 else [])
+        best = min(tries, key=worst)  # ties to the first: the laps in the order of their names
+        north = np.asarray([0.0, 1.0, 0.0])
+        e1 = _unit(np.cross(best, north if abs(float(np.dot(best, north))) < 0.9 else np.asarray([0.0, 0.0, 1.0])))
+        e2 = np.cross(best, e1)
+        stride = 0.05
+        while stride > 1e-3 and math.isfinite(worst(best)):
+            moved = False
+            for dv in (e1, -e1, e2, -e2):
+                c = _unit(best + stride * dv)
+                if worst(c) < worst(best) - 1e-6:
+                    best, moved = c, True
+                    break
+            if not moved:
+                stride /= 2.0
+    if records and best is not None and worst(best) <= 0.0:  # within every fit by the shadow: the plays as the records would carry them, cut for this motion
+        play, measured = {mid: lap_play(s, m, way_of(mid, best)) for mid, m in laps}, "records"
+    else:  # past a fit already by the shadow along it, which a notch cut for it can only leave wider: no record is worked out for a motion that will not be cut
+        play = {mid: (None if best is None else lap_play_along(s, m, way_of(mid, best))) for mid, m in laps}
+        play = {mid: (None if v is None or math.isinf(v) else v) for mid, v in play.items()}
+        measured = "shadow"
+    over = max((math.inf if v is None else max(0.0, v - fit[mid])) for mid, v in play.items()) if laps else 0.0
+    out = {"motion": best, "ways": {mid: (None if best is None else way_of(mid, best)) for mid, _ in laps}, "play_m": play, "alone_m": alone, "fit_m": fit, "over_m": over, "measured": measured}
+    if key is not None:
+        if len(_MOTION_KEPT) >= FACE_KEPT_MOST:
+            _MOTION_KEPT.pop(next(iter(_MOTION_KEPT)))
+        _MOTION_KEPT[key] = out
+    return out
+
+
+def ways_in(s: Structure, together: list) -> dict:
+    """The way in of every lap the order makes in one motion with others, by lap: `together` = [{piece, laps: [ids], where, motion (site, or None to be searched)}], as
+    assembly.together gives it. A lap not named, or in a motion whose search leaves any lap past its fit, is cut for its own way (absent here): a record never carries a motion
+    nobody chose. Each {way (out of the first named timber's notch), piece, laps, with, where, play_m, alone_m}."""
+    meetings = {m.get("id"): m for m in s.meetings if isinstance(m, dict)}
+    out = {}
+    for g in together:
+        laps = [(mid, meetings[mid]) for mid in sorted(g["laps"]) if mid in meetings]
+        if len(laps) < 2:
+            continue
+        found = one_motion(s, g["piece"], laps)
+        d = g.get("motion")
+        d = found["motion"] if d is None else np.asarray(d, dtype=float)
+        if d is None or found["over_m"] > 1e-9:
+            continue
+        with_ = sorted(e["line"] for _, m in laps for e in m["joins"] if e["line"] != g["piece"])
+        for mid, m in laps:
+            first = m["joins"][0]["line"]
+            out[mid] = {"way": d if g["piece"] == first else -d, "piece": g["piece"], "laps": [x for x, _ in laps], "with": with_, "where": g.get("where"),
+                        "play_m": found["play_m"], "alone_m": found["alone_m"]}
+    return out
+
+
+_CUT_KEPT: dict = {}
+class _Asking(__import__("threading").local):
+    """Who is asking for the order's grouping right now, in THIS thread: the page makes the model in a thread of its own while a look works out the order in another,
+    and one thread's search must never refuse another's cut. A list per thread (append, pop, [-1], truth)."""
+
+    def __init__(self):
+        self.who = []
+
+    def append(self, x):
+        self.who.append(x)
+
+    def pop(self):
+        return self.who.pop()
+
+    def __getitem__(self, k):
+        return self.who[k]
+
+    def __len__(self):
+        return len(self.who)
+
+
+_GROUPING = _Asking()  # the guard against asking for the cut while the order's grouping is worked out, one thread at a time
+CUT_RAISES = False  # where the cut of a lap cannot be worked out (the guard, or a fault in one lap's notch): False, that lap is cut for its own way and said so, the rest made;
+# True (the tests), it raises, so a circle is found where it is
+
+
+class CutAsked(RuntimeError):
+    """The cut of a lap asked for while the order that decides it is being worked out (a circle in the code, the tool's own fault)."""
+
+
+def _state_key(s: Structure) -> tuple:
+    """What the order's grouping turns on: every timber's own geometry, the meetings as stated, the stated travel and feet, and which books are read."""
+    import json
+    import os
+
+    return (tuple((m.id, _line_key(structure.as_filed(m))) for m in s.lines), json.dumps(s.meetings, sort_keys=True, default=str),
+            json.dumps([getattr(s, "units", None), getattr(s, "made", None), s.feet, getattr(s, "axes", None)], sort_keys=True, default=str),
+            tuple(os.environ.get(v) for v in ("BOWER_TRAVEL_BOOK_DIR", "BOWER_STANDING_BOOK_DIR")))
+
+
+def cut_ways(s: Structure) -> dict:
+    """The way in of every lap as the order makes it (ways_in of assembly.together): the one answer the records, the send check, the model and the order read. Laps made alone are
+    absent (each cut for its own way). Kept by the state it turns on; asked for while the order is itself being worked out, it refuses with a plain error naming the caller,
+    as the order's search must read only plays along given motions (lap_play_along, lap_play), never the cut."""
+    import sys
+
+    if _GROUPING:
+        caller = sys._getframe(1).f_code.co_name
+        caller = sys._getframe(2).f_code.co_name if caller == "lap_notch" else caller
+        raise CutAsked(f"The cut of a lap (pieces.cut_ways) was asked for by {caller} while the order's grouping is being worked out by {_GROUPING[-1]}: "
+                           "the order's search must read plays along given motions only, never the cut it decides")
+    try:
+        key = _state_key(s)
+    except (KeyError, TypeError, ValueError):
+        key = None
+    if key is not None and key in _CUT_KEPT:
+        return _CUT_KEPT[key]
+    from . import assembly as A
+
+    LAP_WORK["grouping"] += 1
+    _GROUPING.append("assembly.together")
+    try:
+        found = ways_in(s, A.together(s))
+    finally:
+        _GROUPING.pop()
+    if key is not None:
+        if len(_CUT_KEPT) >= FACE_KEPT_MOST:
+            _CUT_KEPT.pop(next(iter(_CUT_KEPT)))
+        _CUT_KEPT[key] = found
+    return found
+
+
+def together_words(mid: str, motion: dict) -> str:
+    """The sentence a lap made in one motion with others carries: which timber comes onto which, that its laps are cut for that one way in, and what each is left with
+    against what each cut for itself would leave."""
+    laps = motion["laps"]
+    mm = lambda v: "no way in" if v is None else f"{v * 1000.0:.1f}"  # noqa: E731
+    names = lambda xs: xs[0] if len(xs) == 1 else ", ".join(xs[:-1]) + " and " + xs[-1]  # noqa: E731
+    return (f"{motion['piece']} comes onto {names(motion['with'])} in one motion ({'on the bench' if motion.get('where') == 'shop' else 'on site'}), so {names(laps)} are cut for that one way in: "
+            f"{' and '.join(mm(motion['play_m'][k]) for k in laps)} mm of play, where each cut for itself would leave {' and '.join(mm(motion['alone_m'][k]) for k in laps)}. ")
 
 
 ENVELOPE_STEP_M = 0.004  # both timbers' solids are looked at this often along them, through a crossing, to size the slot that holds the other
@@ -1341,9 +1603,10 @@ def _route_in_way(f: dict, feats: list, filed, rot, face) -> list:
     return out
 
 
-def route_faults(lid: str, filed, size, origin, rot, feats: list) -> list:
+def route_faults(lid: str, filed, size, origin, rot, feats: list, cures: bool = True) -> list:
     """A channel or bore against every notch, hole and bolt on its piece: each a no, with the nearest face that clears, tried; a channel across a lap's face is a no;
-    how much of the section a channel takes, a cost the engineer is to judge above CHANNEL_SHARE_GUESS; a bore that is not a drill's work, the maker's to say how."""
+    how much of the section a channel takes, a cost the engineer is to judge above CHANNEL_SHARE_GUESS; a bore that is not a drill's work, the maker's to say how.
+    With `cures` false no other face is tried: the no says what it runs into and nothing of a face that clears ("clear" None, "cures_tried" False)."""
     out = []
     for f in feats:
         if f["kind"] not in ("channel", "bore"):
@@ -1353,14 +1616,14 @@ def route_faults(lid: str, filed, size, origin, rot, feats: list) -> list:
             continue
         hits = _route_in_way(f, feats, filed, rot, face)
         if hits:
-            clear = next((x for x in (FACES_NEAR.get(face) or ("width+", "width-", "depth+", "depth-")) if not _route_in_way(dict(f, kind="channel", face=x, width_mm=f.get("width_mm") or f.get("hole_mm")), feats, filed, rot, x)), None)
+            clear = None if not cures else next((x for x in (FACES_NEAR.get(face) or ("width+", "width-", "depth+", "depth-")) if not _route_in_way(dict(f, kind="channel", face=x, width_mm=f.get("width_mm") or f.get("hole_mm")), feats, filed, rot, x)), None)
             names = ", ".join(dict.fromkeys(f"the {g['kind']} for {g['for']} at {g['at_m']:.3f} m" for g, _ in hits))
             lap = any(why == "notch" for _, why in hits)
             out.append({"for": f["for"], "with": hits[0][0]["for"], "says": "no", "route": f["for"], "stretch": f["stretch"], "piece": lid, "clear": clear,
                         "short": SHORT["lap_face"] if f["kind"] == "channel" and lap else SHORT["route_hole"],
                         "text": f"{f['for']} on {lid} ({f['from_m']:.2f} to {f['to_m']:.2f} m, a {f['kind']}" + (f" down its {face} face" if f["kind"] == "channel" else " along its middle") + f") runs into {names}"
                         + (": a channel across a lap's face leaves the lap no face to bear on" if f["kind"] == "channel" and lap else "")
-                        + (f"; down its {clear} face it clears them, tried" if clear else "; no face of it clears them")})
+                        + (f"; down its {clear} face it clears them, tried" if clear else "; no face of it clears them" if cures else "")} | ({} if cures else {"cures_tried": False}))
         if f["kind"] == "channel" and f.get("share") is not None and f["share"] > CHANNEL_SHARE_GUESS:
             out.append({"for": f["for"], "says": "costs", "route": f["for"], "stretch": f["stretch"], "piece": lid, "waits_on": "engineer", "short": SHORT["channel_share"],
                         "text": f"{f['for']}'s channel down {lid} takes {f['share'] * 100.0:.0f}% of its section ({f['width_mm']:g} mm square in {size[0] * 1000.0:.0f} x {size[1] * 1000.0:.0f} mm), more than {CHANNEL_SHARE_GUESS * 100.0:.0f}% (this tool's own guess): whether the timber still carries what it must is the engineer's to judge"})
@@ -1409,6 +1672,7 @@ SHORT = {  # the kind of each trouble the maker's check finds, in plain words: t
     "route_hole": "a route running into a hole or notch",
     "channel_share": "a channel taking much of the section",
     "bore": "a long bore that is not a drill's work",
+    "cut_unknown": "a notch this tool could not work out",
 }
 BOLT_FACE_ECHO_M = 0.02  # under this the meetings check says a bolted meeting has nothing to bolt through (its BOLT_FACE_LEAST_M): the fact is its own
 PARALLEL_COS = 0.1  # a hole whose axis is within this cosine of square to a notch's floor runs beside the floor, not into it
@@ -1868,8 +2132,31 @@ def threaded_hole(s: Structure, cable: dict, line, origin, rot, details: dict | 
     return f, faults
 
 
-def machine_features(s: Structure, line, origin=None, rot=None, details: dict | None = None) -> dict:
-    """Everything to cut in or fix to one piece, each in the piece's own frame (bower.features/2): laps' notches, holes (with their diameter, depth and direction where the catalogue of hardware gives them), end cuts, its feet. What is not stated is said in `not_here`, never guessed; a fixing that does not fit is said in `faults`."""
+def _notch_or_alone(s: Structure, st: dict, lid: str) -> tuple[dict | None, dict | None]:
+    """A lap's notch in one timber as the order cuts it, or, where that cannot be worked out (the order's guard, or a fault inside the notch), the notch cut for the lap
+    alone and a fault that says so: (notch, None) or (notch or None, fault). With CUT_RAISES (the tests) the fault is raised, so a circle is found where it is."""
+    try:
+        return lap_notch(s, st, lid), None
+    except Exception as error:  # noqa: BLE001 - one lap the tool cannot work out is said, never the whole piece or model lost
+        if CUT_RAISES:
+            raise
+        why = f"{type(error).__name__}: {str(error)[:300]}"
+    try:
+        alone = lap_notch(s, st, lid, way=ALONE)
+    except Exception as error:  # noqa: BLE001
+        if CUT_RAISES:
+            raise
+        alone, why = None, why + f"; cut for the lap alone, {type(error).__name__}: {str(error)[:200]}"
+    said = ("its notch is given as cut for the lap alone, which may not be the way its timber comes in as the pieces are put together" if alone is not None
+            else "no notch is given for it")
+    return alone, {"for": st.get("id"), "says": "unknown", "waits_on": "maker", "short": SHORT["cut_unknown"], "piece": lid, "cut_fault": why,
+                   "text": f"{st.get('id')} on {lid}: this tool could not work out how the order brings its timbers together ({why}): {said}. That is this tool's own fault, not the design's: "
+                           "what the maker is sent for this lap waits on it being mended"}
+
+
+def machine_features(s: Structure, line, origin=None, rot=None, details: dict | None = None, cures: bool = True) -> dict:
+    """Everything to cut in or fix to one piece, each in the piece's own frame (bower.features/2): laps' notches, holes (with their diameter, depth and direction where the catalogue of hardware gives them), end cuts, its feet. What is not stated is said in `not_here`, never guessed; a fixing that does not fit is said in `faults`.
+    With `cures` false nothing is tried for a fault's cure (a loose slot cut to the curve, wider sections for a bolt, another face for a route): the features are the same, and so is each fault but for what a trial would have added to it."""
     if origin is None:
         origin, rot = frame(line)
     filed = structure.as_filed(line)
@@ -1888,7 +2175,12 @@ def machine_features(s: Structure, line, origin=None, rot=None, details: dict | 
         other = ends[1] if ends[0][0] == lid else ends[0]
         here_at = ends[0][1] if ends[0][0] == lid else ends[1][1]
         if st["what"] == "lap":
-            notch = lap_notch(s, st, lid)
+            notch, fault = _notch_or_alone(s, st, lid)
+            if fault is not None:  # the tool's own fault in this one lap: said, and the lap cut for its own way where that can be had
+                faults.append(fault | {"other": other[0]})
+                if notch is None:
+                    not_here.append(f"{st['id']}: this tool could not work out its notch, so nothing is cut for it here")
+                    continue
             if notch is None:
                 not_here.append(f"{st['id']}: a lap with {other[0]} where the two run together or do not pass into each other: no notch is given")
                 continue
@@ -1900,6 +2192,12 @@ def machine_features(s: Structure, line, origin=None, rot=None, details: dict | 
                           "depth_mm": None if notch["depth_m"] is None else round(notch["depth_m"] * 1000.0, 1),
                           "skew_deg": round(notch["skew_deg"], 2), "bottom_tilt_deg": round(notch["bottom_tilt_deg"], 2), "pass_mm": round(notch["pass_m"] * 1000.0, 1), "other_below_face_mm": round(notch["other_below_face_m"] * 1000.0, 1),
                           "bottom_centre_mm": _in_frame(origin, rot, p=notch["centre"]), "normal": _in_frame(origin, rot, v=notch["normal"]), "along": _in_frame(origin, rot, v=notch["along"]), "across": _in_frame(origin, rot, v=notch["across"])})
+            shared = notch.get("motion")
+            together = "" if shared is None else together_words(st["id"], shared)
+            if shared is not None:  # made in one motion with the timber's other laps: cut for that one way in (each piece's record in its own frame: how the OTHER arrives)
+                up = np.asarray(shared["way"]) if float(np.dot(shared["way"], notch["normal"])) > 0.0 else -np.asarray(shared["way"])
+                feats[-1].update({"way_in": _in_frame(origin, rot, v=-_unit(up)), "way_in_off_square_deg": round(math.degrees(math.acos(min(1.0, float(np.dot(_unit(up), notch["normal"]))))), 1),
+                                  "one_motion": {"piece": shared["piece"], "laps": shared["laps"], "with": shared["with"], "where": shared.get("where")}})
             walls = notch.get("walls")
             if walls is not None:  # cut to the curve: its walls, the other's shadow along the way in, for a machine to follow
                 feats[-1].update({"fit": FIT_CURVE, "way_in": _in_frame(origin, rot, v=walls["way_in"]), "way_in_off_square_deg": round(walls["off_square_deg"], 1),
@@ -1917,16 +2215,16 @@ def machine_features(s: Structure, line, origin=None, rot=None, details: dict | 
                     lean = f"; {other[0]} leans up to {walls['lean_deg']:.0f} degrees across the notch, so at most {rest:.1f} mm of play remains beside it"
                 faults.append({"for": st["id"], "says": "unknown", "waits_on": "maker", "short": SHORT["curve_fit"], "piece": lid, "other": other[0],
                                "text": f"{st['id']} on {lid}: its notch is cut to {other[0]}'s curve, not straight sides, its walls following {other[0]} as it {way}{lean}. "
-                                       + (BOTH_WAYS_WORDS if walls["off_square_deg"] > 0.0 else "") +
+                                       + (BOTH_WAYS_WORDS if walls["off_square_deg"] > 0.0 else "") + together +
                                        "That is five-axis work: the book holds no figure for it, so the fabricator must confirm they can cut it, and to what fit"})
             elif notch["play_m"] * 1000.0 > PLAY_POOR_MM:
-                tried = lap_notch(s, dict(st, fit=FIT_CURVE), lid, samples=False)  # the cure, tried before it is offered: what a notch cut to the curve would leave, and the way in it would be cut for
+                tried = lap_notch(s, dict(st, fit=FIT_CURVE), lid, samples=False) if cures else None  # the cure, tried before it is offered: what a notch cut to the curve would leave, and the way in it would be cut for
                 curve = {} if tried is None or tried.get("walls") is None else {"curve_play_mm": round(tried["walls"]["play_m"] * 1000.0, 1), "curve_way": way_words(tried["walls"])}
-                faults.append({"for": st["id"], "says": "costs", "short": SHORT["loose"], "piece": lid, "other": other[0], **curve, "text": f"{st['id']} on {lid}: {other[0]} curves {notch['play_m'] * 1000.0:.1f} mm through it, so a straight slot cut to hold it leaves up to that beside it: a poor fit (more than {PLAY_POOR_MM:g} mm, this tool's own figure)"})
+                faults.append({"for": st["id"], "says": "costs", "short": SHORT["loose"], "piece": lid, "other": other[0], **curve, "text": f"{st['id']} on {lid}: {other[0]} curves {notch['play_m'] * 1000.0:.1f} mm through it, so a straight slot cut to hold it leaves up to that beside it: a poor fit (more than {PLAY_POOR_MM:g} mm, this tool's own figure)" + ("" if not together else ". " + together.strip().rstrip("."))})
             if notch["depth_m"] is None:
                 not_here.append(f"{st['id']}: how the {notch['pass_m'] * 1000.0:.0f} mm pass with {other[0]} is shared between the two is not stated (cut_share), so the notch's depth is not given")
         if st["what"] == "bolted" or st.get("with") is not None:
-            holes = bolt_holes(s, st, details)
+            holes = bolt_holes(s, st, details, trying=not cures)  # without cures, no wider section is tried for a bolt short of wood
             if holes["why"]:
                 not_here.append(f"{st['id']}: {holes['why']}, so its holes are not given")
                 continue
@@ -1942,18 +2240,18 @@ def machine_features(s: Structure, line, origin=None, rot=None, details: dict | 
                               "stated": [f"bolt {bolt['id']}, {len(holes['points'])} of them"], "not_stated": [] if bolt.get("edge_mm") is not None else ["the least edge distance (the catalogue's bolt gives none)"]})
             if holes["fits"] is False and "room" in holes and holes["would"].get("across"):
                 would, x = holes["would"], holes["would"]["across"]
-                cures = ([f"{st['count']} {would['bolt']}"] if would["bolt"] else []) + ([" with ".join(f"{w_['line']} at {w_['section_mm'][0]:g} x {w_['section_mm'][1]:g} mm" for w_ in x["widen"])] if x["widen"] else [])
+                fits_ = ([f"{st['count']} {would['bolt']}"] if would["bolt"] else []) + ([" with ".join(f"{w_['line']} at {w_['section_mm'][0]:g} x {w_['section_mm'][1]:g} mm" for w_ in x["widen"])] if x["widen"] else [])
                 widths = " and ".join(f"{n_['line']} {n_['band_mm']:.0f} mm" for n_ in x["narrow"][1:])
                 faults.append({"for": st["id"], "says": "no", "short": SHORT["narrow"], "lines": [e["line"] for e in st["joins"]], "would": would,
                                "text": f"{st['id']}: {x['line']} is {x['band_mm']:.0f} mm across" + (f" (and {widths})" if widths else "") + ", seen along the bolt:" + f" {'an' if bolt['id'][:1].upper() in 'AEFHILMNORSX' else 'a'} {bolt['id']} wants {x['wants_mm']:g} mm of wood from its middle to each side "
-                               f"(the catalogue's) and has {x['has_mm']:.0f}, however long the two face each other" + (f"; would fit, tried: {' or '.join(cures)}" if cures else "; no smaller bolt in the catalogue fits")})
+                               f"(the catalogue's) and has {x['has_mm']:.0f}, however long the two face each other" + (f"; would fit, tried: {' or '.join(fits_)}" if fits_ else "; no smaller bolt in the catalogue fits")})
             elif holes["fits"] is False and "room" in holes:
                 would = holes["would"]
                 face_mm = holes["face_m"] * 1000.0
                 where = (f"the two face each other over {face_mm:.0f} mm" + (f" of {holes['end_line']} from its end" if holes["end_line"] else "")) if face_mm > 0 else "the two do not face each other at all, seen along the bolt"
-                cures = ([f"{would['count']} {bolt['id']}"] if would["count"] else []) + [f"a facing stretch of {would['face_mm']:.0f} mm (a longer overlap)"] + ([f"{st['count']} {would['bolt']}"] if would["bolt"] else [])
+                fits_ = ([f"{would['count']} {bolt['id']}"] if would["count"] else []) + [f"a facing stretch of {would['face_mm']:.0f} mm (a longer overlap)"] + ([f"{st['count']} {would['bolt']}"] if would["bolt"] else [])
                 faults.append({"for": st["id"], "says": "no", "short": SHORT["no_face" if holes["face_m"] < BOLT_FACE_ECHO_M else "short_face"], "face_m": round(holes["face_m"], 4),
-                               "lines": [e["line"] for e in st["joins"]], "text": f"{st['id']}: {where}: room for {holes['room']} {bolt['id']} at the catalogue's distances, not {st['count']}; would fit: " + ", or ".join(cures), "would": would})
+                               "lines": [e["line"] for e in st["joins"]], "text": f"{st['id']}: {where}: room for {holes['room']} {bolt['id']} at the catalogue's distances, not {st['count']}; would fit: " + ", or ".join(fits_), "would": would})
             elif holes["fits"] is False:
                 would = holes["would"]
                 cure = " or ".join(x for x in ([f"{would['count']} bolt{'s' if would['count'] != 1 else ''}"] if would and would["count"] else []) + ([f"bolt {would['bolt']}"] if would and would["bolt"] else [])) or "a wider meeting"
@@ -2055,7 +2353,7 @@ def machine_features(s: Structure, line, origin=None, rot=None, details: dict | 
         for k, leg in enumerate(r.get("along") or []):
             if isinstance(leg, dict) and leg.get("line") == lid:
                 feats.extend(_stretch(r, k, leg, filed, size, origin, rot, details))
-    faults += route_faults(lid, filed, size, origin, rot, feats)
+    faults += route_faults(lid, filed, size, origin, rot, feats, cures)
     for f in feats:
         if f["kind"] in ("hanger", "channel", "bore", "clip") and f.get("not_stated"):
             not_here.append(f"{f['for']} at {f['at_m']:.2f} m: " + ", ".join(f["not_stated"]) + " not stated")
@@ -2129,8 +2427,9 @@ def features_words(piece: dict) -> str:
 # --- the pieces ---------------------------------------------------------------------------
 
 
-def of(s: Structure, found: list | None = None, book: Book | None = None, making: Book | None = None, details: dict | None = None) -> list:
-    """Every piece of a structure: one for each line of each module type, with its copies. `found` is meetings.find's answer where it has been worked out; `book` the travel book (for a density), `making` the making book."""
+def of(s: Structure, found: list | None = None, book: Book | None = None, making: Book | None = None, details: dict | None = None, cures: bool = True) -> list:
+    """Every piece of a structure: one for each line of each module type, with its copies. `found` is meetings.find's answer where it has been worked out; `book` the travel book (for a density), `making` the making book.
+    `cures` false: no fault's cure is tried (machine_features), for the maker's first pass."""
     found = M.find(s) if found is None else found
     copies = structure.copies(s)
     lines = {m.id: m for m in s.lines}
@@ -2159,7 +2458,7 @@ def of(s: Structure, found: list | None = None, book: Book | None = None, making
             "out_of_plane_mm": round(out_mm, 2),
             "one_flat_bed": out_mm <= FLAT_BED_MM,
             "twist_deg": _twist(line, rot),
-            "making": {**(_making(line, making) or {}), "features": machine_features(s, line, origin, rot, details)},
+            "making": {**(_making(line, making) or {}), "features": machine_features(s, line, origin, rot, details, cures)},
             "features": feats,
             "open": opened,
             "not_held": missing,

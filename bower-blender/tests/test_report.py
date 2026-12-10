@@ -101,13 +101,33 @@ def test_the_sentence_at_the_top_is_the_table_s_own_headline_read_from_its_real_
         assert first == head["line"] and "things open" not in first, (first, head["line"])
         stops = table.stops(found)
         labels = [label for label, _ in groups]
-        heads = [x for x in words.splitlines() if x and not x.startswith(" ") and x.endswith(":")]
+        heads = [x for x in words.splitlines() if x and not x.startswith(" ")]
         assert sorted(labels) == sorted(label for key, label in report.GROUPS if stops.get(key)), labels
-        place = [next((k for k, h in enumerate(heads) if h.startswith(label)), len(heads)) for label in labels]
+        keys = {label: key for key, label in report.GROUPS}
+        place = [next((k for k, h in enumerate(heads) if h.startswith(report.TABLE_HEADS.get(keys[label], label))), len(heads)) for label in labels]
         assert place == sorted(place), (labels, heads)  # in the order the table says them
         assert all(len(items) == len(stops[key]) for key, label in report.GROUPS for la, items in groups if la == label)
         stale = report._groups(run, "These notes are of an earlier state of the folder: it has changed.\n" + head["line"] + "\nSince the last look: nothing open has changed.\n", as_json)[0]
         assert stale.startswith("These notes are of an earlier state") and head["line"] in stale and stale.endswith("nothing open has changed.")  # each line the table leads with, in its order
+
+
+def test_the_notes_whose_ways_out_are_still_looked_for_are_a_group_of_their_own_in_the_table_s_place():
+    """The table's own group for a note whose check has not looked for its cures yet (table.stops "designer_cures_pending"), read from the table's real words: its own row, in the table's order, never under "no move"."""
+    import json
+
+    from bower import meetings, table
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        found = {"of": "s1", "notes": [
+            {"check": "room.spans", "says": "no", "about": ["S8", "B5"], "text": "S8 runs through B5.", "moves": [], meetings.CURES_KEY: meetings.CURES_NOT_YET},
+            {"check": "timber.meet", "says": "no", "about": ["P1"], "text": "P1 and P2 do not meet.", "moves": []},
+            {"check": "making.send", "says": "costs", "about": ["P1"], "text": "A cost.", "accept_n": 1}], "offers": []}
+        stops = table.stops(found)
+        assert stops["designer_cures_pending"] and stops["unsorted"] and stops["costs"], {k: len(v) for k, v in stops.items() if isinstance(v, list)}
+        first, groups = report._groups(report.Run(folder), table.stops_words(found, folder), json.dumps(stops))
+        labels = [label for label, _ in groups]
+        assert labels == ["Yours, ways out being worked out", "Not sorted", "Costs for you to accept"], labels
+        assert [n["about"] for n in groups[0][1]] == [["S8", "B5"]] and first == table.headline(found)["line"]
 
 
 def test_a_page_is_short_with_the_rest_folded_its_pictures_beside_it_nothing_outside_and_one_file_on_asking():
@@ -181,7 +201,9 @@ STATE = {"schema": "bower.live/1", "name": "stub", "state": "s1", "version": "v1
                    "unanswered": [{"voice": "plants", "how": "", "left_out": []}]},
          "offers": {"1": {"words": "move the hole 44 mm in from the end", "commands": ["nudge P1 ..."], "check": "making.send"}, "2": {"words": HOSTILE, "commands": [], "check": "timber.meet"}},
          "wants": [{"id": "glue", "words": "at most 500 glue lines", "answer": "fine", "why": "held"}, {"id": "covP1", "words": "cover of P1.c1", "answer": "no", "why": HOSTILE}],
-         "journal": [{"did": "restring", "words": "restring S8", "by": "agent"}], "answer": "covP1 no longer holds.\nglue holds.\n\nThe rest of the table's words."}
+         "journal": [{"did": "restring", "words": "restring S8", "by": "agent"}], "answer": "covP1 no longer holds.\nglue holds.\n\nThe rest of the table's words.",
+         "now": {"line": STUB_LINE, "offers": [{"n": 1, "words": "move the hole 44 mm in from the end", "about": ["P1.c1"], "unjudged": False}], "more_offers": 1, "costs": None, "untried": None, "numbered": True},
+         "order": {"head": "2 steps; on the feet as stated none needs a prop.", "fresh": True, "steps": [{"n": 1, "words": f"1. P1 on its foot: stands. {HOSTILE}", "pieces": ["P1"]}, {"n": 2, "words": "2. P2 on its foot: stands.", "pieces": ["P2"]}]}}
 
 
 def _box(bid, kind, lo, hi, **more):
@@ -268,6 +290,8 @@ def stub(port: int = 0):
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
             posted.append((url.path, body))
             out = {"ok": True, "answer": f"{url.path[1:]} {json.dumps(body)}: done (a stub)", "state": "s1"}
+            if url.path in ("/take", "/move", "/back", "/accept", "/unaccept"):
+                out["now"] = STATE["now"]  # the answer's tail as the server gives it (table.now_fields)
             if url.path == "/try":
                 out["ghost"] = {"schema": "bower.model/1", "bodies": [_box("B1", "timber", [0, -0.05, 2.3], [2, 0.05, 2.4])], "lines": ["B1"]}
                 tried.update({"n": tried.get("n", 0) + 1, "at": time.time(), "what": body.get("move") or f"offer {body.get('n')}", "cancelled": False})

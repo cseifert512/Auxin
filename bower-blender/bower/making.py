@@ -863,12 +863,19 @@ def _slots_looser(s: Structure, line: Member, member: Member) -> list:
     s2 = copy.copy(s)
     s2.lines = _with_copies(s, line.id, member)
 
+    from .structure import as_filed, meeting_faults
+
     def plays(x: Structure) -> dict:
+        """Each notch's play in those pieces as its record carries it (machine_features' play_mm), read from the notch alone: a piece's holes and fixings are not worked out."""
         out = {}
+        filed = {m.id: as_filed(m) for m in x.lines}
         for piece in (m for m in x.lines if m.id in names):
-            for f in P.machine_features(x, piece).get("features") or []:
-                if f.get("kind") == "notch" and isinstance(f.get("play_mm"), (int, float)):
-                    out[(f.get("for"), piece.id)] = float(f["play_mm"])
+            for st in x.meetings:
+                if not isinstance(st, dict) or st.get("what") != "lap" or not any(isinstance(j, dict) and j.get("line") == piece.id for j in st.get("joins") or []) or meeting_faults(st, filed):
+                    continue
+                notch, _ = P._notch_or_alone(x, st, piece.id)
+                if notch is not None:
+                    out[(st["id"], piece.id)] = round((notch["walls"]["play_m"] if notch.get("walls") is not None else notch["play_m"]) * 1000.0, 2)
         return out
 
     try:
@@ -1631,11 +1638,16 @@ SEND = "making.send"
 ASKS_SEND = "Could a maker make each piece from what is stated?"
 
 
-def send_check(s: Structure, book: Book | None = None, folder=None, details: dict | None = None) -> tuple[list, list, dict]:
+def send_check(s: Structure, book: Book | None = None, folder=None, details: dict | None = None, cures: bool = True) -> tuple[list, list, dict]:
     """The maker's verdict as a check at the table (making.send): a no for each thing that does not fit (bolts with no room, features in each
     other's way), a cost where a fit is poor, an unknown for each thing a maker needs and is not stated, each about the meeting, cable or foot
     it is of, with what could change it: a command where the move is a conventional one, words naming the catalogue's ids where the designer
-    must choose. The same contract as `check`: (checks, notes, paint)."""
+    must choose. The same contract as `check`: (checks, notes, paint).
+
+    With `cures` False it is a first pass, as the meetings and room checks give one: every note says what it says with no trial made (no turn
+    tried, no cut to the curve tried, no clear place searched for a hole, no restring, no cables moved together, no other face for a route, no
+    wider section for a bolt), and each note whose cures would be looked for carries CURES_KEY: CURES_NOT_YET and only its plain moves. Where the
+    whole answer for this very state is already kept, that is given instead (nothing in it waits). The same call with `cures` True gives the whole answer."""
     from . import pieces as P
     from .structure import as_filed
 
@@ -1645,16 +1657,19 @@ def send_check(s: Structure, book: Book | None = None, folder=None, details: dic
     import hashlib
 
     key = hashlib.sha256(json.dumps([_code_hash(), str(folder), [repr(as_filed(m)) for m in s.lines], s.meetings, s.cables, s.feet, P.ties_of(s), details], sort_keys=True, default=repr).encode()).hexdigest()
-    if path is not None and path.exists():
-        try:
-            kept = json.loads(path.read_text(encoding="utf-8"))
-            if kept.get("schema") == SEND_KEPT_SCHEMA and kept.get("key") == key:
-                send_check.asked = False
-                return kept["checks"], kept["notes"], {}
-        except (OSError, ValueError):
-            pass
+    paths = [path] if path is None or cures else [path, path.with_name(SEND_FIRST_FILE)]  # a first pass takes the whole answer where it is kept, else its own
+    for p_ in paths:
+        if p_ is not None and p_.exists():
+            try:
+                kept = json.loads(p_.read_text(encoding="utf-8"))
+                if kept.get("schema") == SEND_KEPT_SCHEMA and kept.get("key") == key:
+                    send_check.asked = False
+                    return kept["checks"], kept["notes"], {}
+            except (OSError, ValueError):
+                pass
     send_check.asked = True  # whether the last call was worked out afresh (not served from what was kept): for the tests
-    checks, notes = _send(s, folder, details)
+    checks, notes = _send(s, folder, details, cures)
+    path = path if path is None or cures else path.with_name(SEND_FIRST_FILE)
     if path is not None:
         import os
 
@@ -1680,6 +1695,7 @@ def _runs(ids: list) -> str:
 
 
 SEND_KEPT_FILE = "making.send.kept.json"  # the maker's verdict, kept beside the making answers, keyed by everything it reads
+SEND_FIRST_FILE = "making.send.first.kept.json"  # its first pass (cures=False), kept apart so it is never taken for the whole answer
 SEND_KEPT_SCHEMA = "bower.making-send-kept/1"
 
 
@@ -1812,6 +1828,29 @@ def _cable_note(s: Structure, cable: dict, ends: dict, feats_of: dict, filed_len
         if best_face:
             figures["side"] = best_face
     add([cid] + sorted({x["with"] for x in xs if x.get("with")}), "no", text, figures, moves, waits_on="designer", short=short, kind="cable_in_way")
+
+
+def _cable_first(cable: dict, ends: dict, filed_len: dict, add, pending: dict) -> None:
+    """A first pass's note of a cable whose fixings are in another's way: what is in the way, as _cable_note says it, with no clear place searched,
+    no other face tried and no restring offered; its identity is the whole answer's (cable_in_way, the cable and what it is in the way of)."""
+    from . import pieces as P
+
+    cid = cable["id"]
+    xs = [x for fs in ends.values() for x in fs]
+    shorts = [x.get("short") for x in xs]
+    short = max(dict.fromkeys(shorts), key=shorts.count)
+    starts = sorted({lid for lid, _ in ends})
+    piece = starts[0] if len(starts) == 1 else None
+    all_ends = all(x.get("short") == P.SHORT["end"] for x in xs)
+    if len(ends) == 2 and all_ends and piece:
+        text = f"{cid}: both its fixings sit too near {piece}'s ends"
+    elif all_ends and len(ends) == 1:
+        (lid, at), = ends
+        text = f"{cid}: its fixing at {lid}@{at:.3f} m sits too near {lid}'s {'start' if at < filed_len[lid] / 2.0 else 'end'}"
+    else:
+        text = f"{cid}: " + "; ".join(f"its fixing at {lid}@{at:.3f} m: " + ", ".join(dict.fromkeys(x.get("short") or "in the way" for x in fs)) for (lid, at), fs in ends.items())
+    figures = {"faults": [x["text"] for x in xs], "move_mm": max(x["move_mm"] for x in xs), "has_end": any(x.get("short") == P.SHORT["end"] for x in xs)}
+    add([cid] + sorted({x["with"] for x in xs if x.get("with")}), "no", text, figures, (), waits_on="designer", short=short, kind="cable_in_way", **pending)
 
 
 def _either_way(s: Structure, cable: dict, ends: dict, xs: list, short, feats_of: dict, filed_len: dict, details, add, restrung, run_of) -> None:
@@ -2005,7 +2044,7 @@ def _echoed(s: Structure, meeting_id: str, about: list, kind: str) -> dict:
     return {"check": MEETINGS_CHECK, "kind": kind, "about": sorted(about)}
 
 
-def _send(s: Structure, folder, details) -> tuple[list, list]:
+def _send(s: Structure, folder, details, cures: bool = True) -> tuple[list, list]:
     from . import pieces as P
     from .structure import SIDES, meeting_faults, as_filed
 
@@ -2061,8 +2100,9 @@ def _send(s: Structure, folder, details) -> tuple[list, list]:
 
     # what does not fit, and what fits poorly: from each piece's features
     filed_len = {m.id: as_filed(m).path.length for m in s.lines}
-    made = P.of(s, details=details)
-    faults = [(piece, x) for piece in made for x in ((piece.get("making") or {}).get("features") or {}).get("faults") or []]
+    made = P.of(s, details=details, cures=cures)
+    pending = {} if cures else {CURES_KEY: CURES_NOT_YET}  # a first pass: what marks a note whose cures were not looked for
+    faults =[(piece, x) for piece in made for x in ((piece.get("making") or {}).get("features") or {}).get("faults") or []]
     feats_of = {piece["id"]: ((piece.get("making") or {}).get("features") or {}).get("features") or [] for piece in made}
     by_cable = {}  # each cable's faults, its ends in the order met: {cable: {(line, at): [fault, ...]}}
     for piece, x in faults:
@@ -2080,16 +2120,19 @@ def _send(s: Structure, folder, details) -> tuple[list, list]:
             cid = x["for"]
             if cid not in told:
                 told.add(cid)
-                _cable_note(s, cables[cid], by_cable[cid], feats_of, filed_len, details, add, restrung, run_of)
+                if cures:
+                    _cable_note(s, cables[cid], by_cable[cid], feats_of, filed_len, details, add, restrung, run_of)
+                else:  # a first pass: what is in the way, no clear place searched and no restring
+                    _cable_first(cables[cid], by_cable[cid], filed_len, add, pending)
             continue
-        about = [a for a in (x.get("for"), x.get("with")) if a] + ([x["piece"]] if kind_of(x) in ("loose", "curve_fit") and x.get("piece") else [])  # a slot left loose is in one of the lap's two pieces
+        about = [a for a in (x.get("for"), x.get("with")) if a] + ([x["piece"]] if kind_of(x) in ("loose", "curve_fit", "cut_unknown") and x.get("piece") else [])  # a slot left loose is in one of the lap's two pieces
         moves, extra = [], {}
         if x.get("route") and x["route"] in routes:
             r = routes[x["route"]]
             if x["says"] == "no" and x.get("clear"):
                 moves.append({"do": "route", "words": f"Run it down {x['piece']}'s {x['clear']} face there instead: tried, it clears.",
                               "command": _route_command(table, folder_word, r, x["stretch"], face=x["clear"], as_="channel", lengths=filed_len)})
-            add(about, x["says"], x["text"], {}, moves, waits_on=x.get("waits_on", "designer"), short=x.get("short"), kind=kind_of(x))
+            add(about, x["says"], x["text"], {}, moves, waits_on=x.get("waits_on", "designer"), short=x.get("short"), kind=kind_of(x), **(pending if x["says"] == "no" else {}))
             continue
         if x.get("threaded") and x["for"] in cables:  # a hole for a cable threaded through a timber: it is where the cable passes
             c = cables[x["for"]]
@@ -2129,7 +2172,9 @@ def _send(s: Structure, folder, details) -> tuple[list, list]:
                 other = [e["line"] for e in m["joins"] if e not in end]
                 moves.append({"do": "draw", "words": f"Give the two a longer overlap: {w['face_mm']:.0f} mm where they face each other, seen along the bolt"
                               + (f". The meetings check offers the move: run {end[0]['line']}'s end on past {other[0]} and lap it, flush on one layer." if end and other else ".")})
-        if kind_of(x) == "loose" and x["for"] in meetings:
+        if not cures and (kind_of(x) == "loose" and x["for"] in meetings or x.get("short") == P.SHORT["narrow"] and x.get("would") is not None):
+            extra.update(pending)  # a first pass: the cut to the curve and the turn, or a wider section for the bolt, are not tried
+        elif kind_of(x) == "loose" and x["for"] in meetings:
             m = meetings[x["for"]]
             lean = f" (at most {x['curve_play_mm']:.1f} mm of play would remain beside {x.get('other')})" if x.get("curve_play_mm", 0.0) >= 0.05 else ""
             way = x.get("curve_way") or "drops in square to the floor"
@@ -2139,13 +2184,19 @@ def _send(s: Structure, folder, details) -> tuple[list, list]:
                           + ("" if join_takes_fit() else " The table's join does not take --fit yet, so this is said, not offered as a move."),
                           **({"command": joined(m, fit=P.FIT_CURVE)} if join_takes_fit() else {})})
             if x.get("piece"):  # then: turn the timber in the notch so it stands square in it, where one turn does it and is tried
-                turn, why = turn_to_square(s, x["for"], x["piece"], making_book, table, folder_word, turns_tried)
+                try:
+                    turn, why = turn_to_square(s, x["for"], x["piece"], making_book, table, folder_word, turns_tried)
+                except Exception as error:  # noqa: BLE001 - the tool's own fault in trying one turn: said in the note, the rest answered
+                    if P.CUT_RAISES:
+                        raise
+                    turn, why = None, f"No turn is offered: this tool could not try one ({type(error).__name__}), its own fault"
                 if turn is not None:
                     moves.append(turn)
                 elif why:
                     x = dict(x, text=f"{x['text']}. {why.rstrip('.')}")
         add(about, x["says"], x["text"], {k: x[k] for k in ("move_mm", "would") if k in x}, moves, waits_on=x.get("waits_on", "designer"), short=x.get("short"), kind=kind_of(x), **extra)
-    _ends_together(s, notes, cables, details, restrung)
+    if cures:  # the cables moved together are a trial: a first pass leaves each its own note
+        _ends_together(s, notes, cables, details, restrung)
     # what is not stated, of each meeting, cable and foot
     filed = {m.id: as_filed(m) for m in s.lines}
     for m in s.meetings:

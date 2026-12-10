@@ -185,6 +185,26 @@ test("the live page's rows, lines and the order of the wants", async () => {
   assert.equal(info.S8.label, "S8, a cable spanned between P2 and P3: nothing open");  // named as a person would, never "a cable for S8"
   assert.equal(info["P3.c1"].label, "P3.c1, a cable along P3: nothing open");
   assert.equal(L.onWords({ id: "S9", kind: "cable" }, {}), "S9, a cable");
+  // a notch and a hole say what they are from the body's own fields (model.notch_said, the threaded hole's), nothing made up by the page
+  assert.equal(L.onWords({ id: "P3:notch:MT.3", kind: "notch", of: "P3", fit: "curve", name: "notch (cut to the curve)" }, {}), "MT.3 on P3: notch (cut to the curve)");
+  assert.equal(L.onWords({ id: "P3:notch:MT.3", kind: "notch", of: "P3" }, {}), "MT.3 on P3: a notch");  // a body that names no fit is not given one
+  assert.equal(L.onWords({ id: "B1:hole:S11", kind: "hole", of: "B1", threaded: true, diameter_stated: false }, {}), "hole for S11, threaded through B1: its size waits on the maker (the book gives none)");
+  assert.equal(L.onWords({ id: "B1:hole:S11", kind: "hole", of: "B1", threaded: true, diameter_stated: true }, {}), "hole for S11, threaded through B1");
+  assert.equal(L.onWords({ id: "B1:hole:S11", kind: "hole", of: "B1" }, {}), "a hole in B1 for S11");  // not said threaded where the body does not say so
+  assert.ok(V.INSIDE.has("hole") && V.INSIDE.has("notch") && !V.INSIDE.has("timber"));  // tried, a cut is drawn through its timber
+  // the order of putting up: one line a lift in the check's words, its number left to the list; an earlier state's said so; none, nothing shown
+  { const o = L.orderLines({ head: "2 steps; none needs a prop.", fresh: false, steps: [{ n: 1, words: "1. The piece of P3 and P4, put together in the shop: stands.", pieces: ["P3", "P4"] }, { n: 2, words: "2. P1 on its foot: stands.", pieces: ["P1"] }] });
+    assert.deepEqual(o.lines.map((x) => [x.n, x.pieces, x.words]), [[1, ["P3", "P4"], "The piece of P3 and P4, put together in the shop: stands."], [2, ["P1"], "P1 on its foot: stands."]]);
+    assert.ok(o.head.startsWith("2 steps; none needs a prop. (said of an earlier state") && o.head.endsWith("Click a lift to light its timbers in the view."));
+    assert.equal(L.orderLines(null), null); assert.equal(L.orderLines({ head: "x", steps: [] }), null); }
+  { // pointing at a timber where its own hole lies under the face names the hole; another timber's hole, or one far behind, does not
+    const timber = box("B1", "timber", [-0.05, -0.05, 0], [0.05, 0.05, 2]), hole = { ...box("B1:hole:S11", "hole", [-0.01, -0.06, 0.99], [0.01, 0.06, 1.01]), of: "B1" };
+    const other = { ...box("B2:hole:S1", "hole", [-0.01, -0.06, 0.49], [0.01, 0.06, 0.51]), of: "B2" };
+    const bodies = [timber, hole, other], at = (z) => ({ origin: [0, -5, z], dir: [0, 1, 0] });
+    assert.equal(V.cutInside(bodies, at(1.0), V.pick(bodies, at(1.0), (b) => b.kind === "timber")).id, "B1:hole:S11");
+    assert.equal(V.cutInside(bodies, at(0.5), V.pick([timber], at(0.5))).id, "B1");
+    assert.equal(V.cutInside(bodies, at(1.5), V.pick(bodies, at(1.5))).id, "B1");
+  }
 });
 
 test("a pick reaches what it runs along or climbs in one press: the timber under a cable, the cable and bed under the leaves", async () => {
@@ -208,6 +228,9 @@ test("every bed is drawn: one with no plant yet gets the marker /model sends for
   assert.deepEqual(model.bodies.map((b) => b.id), ["bed1:plant:y1", "bed2:bed"]);  // the planted bed keeps the model's own marker
   assert.equal(L.infoFrom({ stops: { groups: [] }, model })["bed2:bed"].label, "bed2, a bed with nothing planted in it yet: nothing open");
   assert.equal(L.plantedWords([{ id: "p6", taxon: "akebia-quinata", bed: "bed2", climbs: ["P2.c1", "S4"] }]), "p6 (akebia-quinata) would grow from bed2 and climb P2.c1 and S4");
+  const failed = L.modelFrom({ ...j, model: { bodies: [], error: "the model could not be made: a test's reason" } });
+  assert.equal(failed.bodies.length, 0);  // no beds drawn alone over a model that could not be made: the view says why
+  assert.equal(failed.error, "the model could not be made: a test's reason");
 });
 
 test("a row that came with a no carries the cures the try found for it, each to try with the move; one whose cures are still sought says so", async () => {

@@ -295,6 +295,14 @@ A climber, or any plant with nothing trained, is asked two things (counted under
   slow and the fast end of what is given for them. Shade and the turns a stem makes round its support are not
   taken off, so it is a lower bound and not a date.
 
+What is planted is the design's fact and outranks the library's default. Where a plant states its stock's length
+(`plants[].stock.length_m`), year 0 starts from it; where none is stated it starts from the library's nursery cane,
+as the simulator's engine does. One function holds this (`plantedModel` in `table/plants.mjs`) and every sum of how
+far a climber has got goes through it: cover, reach, how far up by a year, and the offer to end a route. A note that
+rests on a stated stock says so ("Year 0 starts from the 1.2 m plant stated (plants[P].stock.length_m), not the
+library's nursery cane of 0.6 m: what is planted is the design's fact.") and cites it in what it rests on; where the
+structure gives no standing for the stock it is listed among the guesses.
+
 A plant that does not climb, is given nothing and has nothing trained has nothing asked of it: both say unknown,
 never fine.
 
@@ -382,6 +390,20 @@ table reads only `bonds.json`; other options (`--planting-year=`, `--seed=`, `--
 `scenes/<the structure's name>/bonds/`, which is where the voice looks, stamped with the folder's state. Then it
 asks the voice and says in two or three sentences what the table now shows. Two stems over ten years took five
 seconds on 9 December 2026; a structure with many stems takes longer, so run one heavy job at a time.
+
+Before anything heavy starts, the plan is handed to the simulator's own check with nothing grown (the folder is
+converted, read, and given to `plantingOn`, which is where a plan is refused). `node table/grow.mjs <working
+folder> --check` does only that, in about a second, and needs no turn at the laptop: "The simulator accepts the plan
+of hedgescreen: its 17 plants can be grown as planted, from 2027 for 10 years. Nothing was grown (a dry run)." A
+refusal is said in the designer's terms (which plant, which support, what is wrong, what to do), and where the tool
+put the plant there itself it says the fault is the tool's. It exits 0 where the plan is accepted, 1 where it is
+refused and 3 where it could not be checked because the plant library is not installed. A real grow runs the same
+check first and stops there on a refusal. Run `--check` before waiting for the laptop: on 10 December 2026 a grow
+waited a day for its turn and stopped in one second on a plan the simulator refused.
+
+A place along a line is written to the simulator rounded down to the millimetre and never past the line's end
+(`pipeline/structure.mjs`). Rounded to the nearest, the far end of a cable 0.68705 m long was written as 0.6871 m,
+which is off the cable, and that was the refusal above.
 
 Every figure an answer rests on is named with its standing, and a guess is called a guess in the words. Where the
 library has no rule or no figure, the answer is unknown and says what is missing. It takes about a third of a

@@ -208,6 +208,20 @@ test('a climber is handed its route: along it where its bed leads on to the firs
   assert.ok(not.notes.some((n) => n.startsWith('R is given nowhere to climb, which the structure has no cable or line called')));
 });
 
+test('a climber led to the far end of its first line is tied at the end and never past it, whatever the line\'s length rounds to', async () => {
+  // a line 0.68706 m long: rounded to the nearest tenth of a millimetre its end is 0.6871 m, which is off the line, and
+  // the simulator refused the whole plan for it after a day's wait for the laptop (10 December 2026)
+  const read = screenRead();
+  read.structure.beds = [{ id: 'E', at_m: [0, 0.5, 0.7] }]; // nearer the line's last point than its first
+  read.structure.cables = [{ id: 'c1', diameter_mm: 8, points_m: [[0, 0.5, 0], [0, 0.5, 0.68706]] }];
+  read.structure.plants = [{ id: 'P', taxon: 'lonicera-periclymenum-graham-thomas', bed: 'E', climbs: ['c1'] }];
+  const made = await plantingOf(read, { entryLines: new Map([['E', new Set(['L1'])]]) });
+  const lead = made.plan.plants.find((p) => p.plantId === 'P').train.leads[0];
+  assert.deepEqual(lead.along, ['cable.c1']);
+  assert.ok(lead.fromM <= 0.68706, `tied ${lead.fromM} m along a line 0.68706 m long`);
+  assert.ok(lead.fromM > 0.68706 - 0.0011, 'and within a millimetre of its end');
+});
+
 test('timber that is taken out is said: the simulator grows with it there to the end', async () => {
   const { notes } = await plantingOf(screenRead(), { entryLines: null });
   assert.ok(notes.includes("L1 is taken out after y10: the simulator's structure stands whole for the whole run, so L1 is there from planting to the end, and nothing is grown as if it had gone"));

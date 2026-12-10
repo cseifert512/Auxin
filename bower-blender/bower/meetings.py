@@ -2336,18 +2336,21 @@ def _run_on_searched(s: Structure, folder, st: dict, m: dict, end_id: str, other
                 **{k: st[k] for k in ("holds",) if st.get(k) is not None}}  # as the join restates it
         lapped_of = lambda lap_now: replace(trial, lines=[x for x in trial.lines if x.id in pair], meetings=[lap_now], cables=[], living_members=[], bonds=[], sensors=[], ties=[],  # noqa: E731
                                             feet=[f for f in trial.feet if isinstance(f, dict) and f.get("line") in pair], modules=[])  # the two alone: the maker's check of this one meeting
-        maker, fits, count = [], None, None
+        maker, fits, count = None, None, None
         tries = [(bolt, n) for bolt in bolts for n in ([stated_count] + list(range(stated_count - 1, 0, -1)) if stated_count and bolt else [stated_count])]
         for bolt, n in tries:  # the stated bolts first, then fewer of them, then each other bolt in the catalogue: the first the maker's check says no to nothing of
             lap_now = {**base, **({"with": bolt} if bolt else {}), **({"count": n} if n else {})}
             lapped = lapped_of(lap_now)
-            nos = _kept_or("faces", _disk_key("maker", lap_now, [_stable(x) for x in lapped.lines], lapped.feet), lambda: {"nos": _maker_nos(lapped, st["id"])})["nos"]
+            maker_key = (lap_now, [_stable(x) for x in lapped.lines], lapped.feet)
+            nos = _kept_or("faces", _disk_key("maker-first", *maker_key), lambda: {"nos": _maker_nos(lapped, st["id"])})["nos"]  # whether it says no: its first pass
             if not nos:
                 fits, count = bolt, n
                 break
-            maker = maker or nos
+            maker = maker or (lapped, maker_key)
         if fits is None and maker:
-            failed.append((added, f"the lap passes this check, but not the maker's with any bolt in the catalogue ({', '.join(b for b in bolts if b) or 'none listed'}): " + "; ".join(maker)))
+            lapped, maker_key = maker  # the words of the first refused, as the maker's whole answer says them: asked only for the words shown
+            said = _kept_or("faces", _disk_key("maker", *maker_key), lambda: {"nos": _maker_nos(lapped, st["id"], cures=True)})["nos"]
+            failed.append((added, f"the lap passes this check, but not the maker's with any bolt in the catalogue ({', '.join(b for b in bolts if b) or 'none listed'}): " + "; ".join(said)))
             continue
         restate = f"python -m bower.table join {folder} {st['id']} {la}@{ats[la]:.4f} {lb}@{ats[lb]:.4f} --what=lap --cut=half"
         if fits is not None and (fits != stated_with or count != stated_count):
@@ -2404,11 +2407,17 @@ def _table_has(move: str) -> bool:
     return move in getattr(T, "MOVES", ())
 
 
-def _maker_nos(s: Structure, meeting_id: str) -> list:
-    """What the maker's check (making.send) says no to about one meeting, in words: empty where it says none, or where it cannot be read."""
+MAKER_ASKED = []  # (meeting id, cures) each time `_maker_nos` asked the maker's check afresh: read by the tests, which count work, never time
+
+
+def _maker_nos(s: Structure, meeting_id: str, cures: bool = False) -> list:
+    """What the maker's check (making.send) says no to about one meeting, in words: empty where it says none, or where it cannot be read.
+    Asked as a first pass (cures False: none of the maker's own cures is tried inside this trial), which says no to the same things as the whole answer; only the
+    words of a bolt short of wood differ (the whole answer adds the wider sections it tried), so the words a designer reads are asked with `cures` True, once."""
     try:
         from . import making
-        _, notes, _ = making.send_check(s)
+        MAKER_ASKED.append((meeting_id, cures))
+        _, notes, _ = making.send_check(s, cures=cures)
     except Exception as error:  # the maker's check could not be run here: said, not taken as a pass
         return [f"the maker's check could not be run ({type(error).__name__})"]
     return [n["text"] for n in notes if n.get("says") == "no" and meeting_id in (n.get("about") or [])]

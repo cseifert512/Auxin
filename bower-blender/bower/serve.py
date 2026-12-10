@@ -61,6 +61,7 @@ import contextlib
 import hashlib
 import io
 import json
+import re
 import secrets
 import shlex
 import sys
@@ -165,24 +166,56 @@ def _rows(items: list) -> list:
     return rows
 
 
-def _later_notes(found: dict) -> list:
-    """The open notes whose only way out is a look's: a check that, asked without its cures (a move's own look), says a look tries them (room's words)."""
-    try:
-        from . import room
-        later = {getattr(room, "LOOK_TRIES", None), getattr(room, "PAIR_LOOK_TRIES", None)} - {None}
-    except ImportError:
-        return []
-    return [n for n in found.get("notes") or [] if n.get("says") in ("no", "unknown") and not n.get("accepted")
-            and any(isinstance(m, dict) and m.get("words") in later and not m.get("command") for m in n.get("moves") or [])]
+PAGE_TITLES = {  # a group's heading as the page says it, where the table's own (table.STOPS) names a command to type or says it in the table's shorthand
+    "designer_cures_pending": "Yours: ways out being worked out",
+    "growth": "A growth run",
+    "maker": "The fabricator (the book of making figures)",
+    "unsorted": "Not sorted (no rule says who answers it)",
+    "costs": "Costs for you to accept, or to change the design for",
+}
+PENDING_TAILS = {True: "they will show here with nothing to press", False: "Look again works them out"}  # after the heading of the notes whose ways out are not looked for yet: being looked for apart, or not
 
 
-def _cures_for_a_look(found: dict) -> int:
-    return len(_later_notes(found))
+def group_title(key: str, words: str) -> str:
+    """A group's heading for the page: its own words where PAGE_TITLES has them, else the table's, any bracket that names a command taken out."""
+    if key in PAGE_TITLES:
+        return PAGE_TITLES[key]
+    words = " ".join(part for part in str(words).split(" (") if "python -m" not in part) if "python -m" in str(words) else str(words)
+    return words[:1].upper() + words[1:]
 
 
-def _cures_about(found: dict) -> str:
-    names = list(dict.fromkeys(a for n in _later_notes(found) for a in (n.get("about") or [])[:1]))
-    return ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+def _sentences(text: str) -> list:
+    return [x.strip() for x in re.split(r"(?<=[.?!])\s+(?=[A-Z(])", str(text or "")) if x.strip()]
+
+
+def bench_of(answer: dict, pieces: list) -> list | None:
+    """The order a lift's timbers are laid on the bench, from the assembly check's note of that shop piece (figures "bench", as assembly.bench_order gives it): one row a timber, in order,
+    with what it is laid onto, its laps, whether it comes up from below, and the check's own sentences about it (its notches facing opposite ways); None where the answer has none."""
+    group = set(pieces)
+    for n in (answer or {}).get("notes") or []:
+        fig = n.get("figures") if isinstance(n.get("figures"), dict) else {}
+        shops = [fig] + [x for x in ((fig.get("laps") or {}).get("shop") or []) if isinstance(x, dict)]  # the shop pieces, kept on the order's note (figures "laps" "shop") or on a note of their own
+        fig = next((x for x in shops if isinstance(x.get("bench"), dict) and x["bench"].get("order") and set(x.get("pieces") or []) == group), None)
+        if fig is None:
+            continue
+        bench = fig["bench"]
+        said = [x for line in [n.get("text")] + [m for m in n.get("more") or [] if isinstance(m, str)] for x in _sentences(line)]
+        steps = {st.get("piece"): st for st in bench.get("steps") or [] if isinstance(st, dict)}
+        out = []
+        for k, piece in enumerate(bench["order"]):
+            st = steps.get(piece) or {}
+            about = []
+            for i, x in enumerate(said):  # the check's own words about this timber: its notches facing opposite ways, and what that means in the order found
+                if x.startswith(f"{piece}'s notches for "):
+                    about.append(x)
+                    if i + 1 < len(said) and said[i + 1].startswith(("In this order it", "In the order found it")):
+                        about.append(said[i + 1])
+                elif x.startswith(f"{piece} comes up into "):
+                    about.append(x)
+            out.append({"n": k + 1, "piece": str(piece), "onto": [str(x) for x in st.get("with") or []], "laps": [str(x) for x in st.get("laps") or []],
+                        "from_below": bool(st.get("from_below")), "down": [str(x) for x in bench["order"][:k + 1]], "said": " ".join(about)})
+        return out
+    return None
 
 
 class Live:
@@ -196,6 +229,8 @@ class Live:
         self.token = token or secrets.token_urlsafe(18)
         self.making = threading.Lock()
         self.answer = ""
+        self.now = None  # the last move's answer's tail, as fields (table.now_fields), or None
+        self.now_of = None  # the state that move left: while it stands, the tail is said again from the notes as they come (ways out found apart turn into offers)
         self.posted = 0  # how many POSTs have been answered: part of the version
         self.cache = {}  # version -> the /state record
         self.models = {}  # state id -> the model (one kept: the last)
@@ -238,6 +273,32 @@ class Live:
         except (AttributeError, OSError, ValueError, T.TableError, structure.StructureError):
             pass
         return list(dict.fromkeys(older))
+
+    def _order(self, s, now: str) -> dict | None:
+        """The order of putting up, from the assembly voice's kept answer: each lift (a step) in the check's own words (assembly.step_words) with the timbers it puts up.
+        Nothing is worked out here: where the answer is of an earlier state, it says so; where there is none, None."""
+        try:
+            from . import assembly
+            answer = voices.answer_of(self.folder, "assembly") or {}
+        except (ImportError, OSError, ValueError):
+            return None
+        note = next((n for n in answer.get("notes") or [] if n.get("check") == assembly.CHECK and isinstance((n.get("figures") or {}).get("steps"), list)), None)
+        if note is None:
+            return None
+        fig = note["figures"]
+        stated = None
+        with contextlib.suppress(AttributeError, KeyError, TypeError, ValueError, structure.StructureError):
+            if fig.get("feet") and fig.get("feet_stated") == fig.get("feet"):
+                stated = {line: holds for (line, _), holds in assembly.stated_feet(s).items()}  # as the check says a stated foot (its step_words' `stated`)
+        steps = []
+        for k, st in enumerate(fig["steps"]):
+            try:
+                words = assembly.step_words(k + 1, st, fig.get("most_movement_mm"), len(fig["steps"]), stated)
+            except (KeyError, TypeError, ValueError):
+                words = f"{k + 1}. {', '.join(st.get('pieces') or [])}"
+            pieces = [str(p) for p in st.get("pieces") or []]
+            steps.append({"n": k + 1, "words": self.shown(words), "pieces": pieces, **({"bench": b} if (b := bench_of(answer, pieces)) else {})})
+        return {"head": self.shown(note.get("text") or ""), "steps": steps, "fresh": answer.get("of") == now}
 
     def version(self) -> tuple[str, str, bool]:
         """(the version of what /state would say, the state id, busy): the state, the notes as written, the journal and the last answer."""
@@ -298,22 +359,25 @@ class Live:
             k = sum(1 for n in found.get("notes") or [] for m in n.get("moves") or [] if isinstance(m, dict) and m.get("command"))
             line = (f"{k} move{'s are' if k != 1 else ' is'} offered but not yet numbered, so none shows below: Look again numbers them, to try or take. " if k else
                     "These notes are from the move's own look, which numbers no move: Look again to see the moves offered. ") + line
-        if fresh and (later := _cures_for_a_look(found)):  # a move's own look leaves some checks' cures untried (room's "a look tries the cures"): said, or the row reads as having no way out
-            judging = False
-            with contextlib.suppress(AttributeError, OSError, ValueError, TypeError):
-                judging = bool(T._judging(self.folder, now))  # the table judging this state's offers apart, which ends on a look that works the ways out too
-            one = later == 1
-            line = (f"{later} open thing{' has' if one else 's have'} ways out not yet worked out ({_cures_about(found)}): "
-                    + (f"{'it is' if one else 'they are'} being worked out, and show{'s' if one else ''} here when done, with nothing to press. " if judging
-                       else f"Look again works {'it' if one else 'them'} out and offers {'it' if one else 'them'}. ")) + line
         if fresh and not found.get("unnumbered") and not busy and (older := self._older_checks(s)):  # a voice still answering is not older; a check changed since the notes is, and may offer more
             line = (f"These notes were made by older checks ({', '.join(older)}): Look again runs the checks as they are now, "
                     "and may offer moves not shown below. ") + line
-        out_groups = [{"who": key, "title": words[:1].upper() + words[1:], "count": len(groups[key]), "rows": _rows(groups[key])} for key, words in T.STOPS if groups.get(key)]
+        out_groups = [{"who": key, "title": group_title(key, words), "count": len(groups[key]), "rows": _rows(groups[key])} for key, words in T.STOPS if groups.get(key)]
+        for g in out_groups:
+            if g["who"] == "designer_cures_pending":  # the table's own group: the ways out of these are being looked for apart (they come by themselves), or a look looks for them
+                judging = False
+                with contextlib.suppress(AttributeError, OSError, ValueError, TypeError):
+                    judging = bool(fresh and T._judging(self.folder, now))
+                g["tail"] = PENDING_TAILS[judging]
         if groups.get("also_offered"):  # offers on things not open (a measure, a fine): said last, never counted as open
             out_groups.append({"who": "also_offered", "title": ALSO_OFFERED, "count": len(groups["also_offered"]), "rows": _rows(groups["also_offered"])})
         offers = {str(o["n"]): {"words": offer_words(o.get("words", ""), o.get("commands") or [o.get("command")]),"commands": o.get("commands") or [o.get("command")], "check": o.get("check"),
-                       **({"unjudged": True} if o.get("unjudged") else {}), **({"makes_noes": o["makes_noes"]} if o.get("makes_noes") else {})} for o in found.get("offers") or [] if o.get("n")}
+                       **({"unjudged": True} if o.get("unjudged") else {}), **({"tried_before": True} if o.get("tried_before") and not o.get("unjudged") else {}), **({"makes_noes": o["makes_noes"]} if o.get("makes_noes") else {})} for o in found.get("offers") or [] if o.get("n")}
+        if self.now is not None and self.now_of == now and fresh and hasattr(T, "now_fields"):  # the state the move left still stands: its tail from the notes as they are now, so offers found apart since show in it
+            with contextlib.suppress(T.TableError, structure.StructureError, OSError, ValueError, TypeError, KeyError):
+                self.now = json.loads(self.shown(json.dumps(T.now_fields(found, self.folder))))
+        elif self.now is not None and self.now_of != now:  # a change made since (from the shell, or Back): that answer's offers are not this state's
+            self.now = None
         said = {next(iter(n.get("about") or []), ""): n for n in found.get("notes") or [] if n.get("check") == T.WANTS_CHECK}
         wants = []
         for w in s.wants:
@@ -338,7 +402,9 @@ class Live:
             "model_ready": self.model_ready(now),
             "journal": [{"did": e.get("did"), "words": self.shown(T.did_words(e)), "by": e.get("by"), **({"at": e["at"]} if e.get("at") else {})} for e in T.journal(self.folder)[-JOURNAL_SHOWN:]],  # "at" left out where the journal does not hold it
             "answer": self.answer,
+            "now": self.now,  # the last answer's tail as things to press (table.now_fields), or null
             "trying": self.tries.record(),  # the try in stages, or null
+            "order": self._order(s, now),  # the order of putting up, from the assembly voice's kept answer, or null
         }
         record = json.loads(json.dumps(record).replace(json.dumps(self.resolved)[1:-1], json.dumps(str(self.folder))[1:-1]))  # no absolute path in anything said
         self.cache = {version: record}  # one kept: the last
@@ -410,14 +476,17 @@ class Live:
         if not self.making.acquire(blocking=False):
             raise Refused(409, "busy: a move is being made; ask again when it is done")
         notes_before = (N.read(self.folder) or {}).get("notes") or []
+        said = None  # what the table's move gave back: {"now": the answer's tail as fields (table.now_fields)}
         try:
             folder = str(self.folder)
             keep = body.get("keep") is True  # "keep it anyway": a take the checks would take back, made all the same
             if path == "/take" and "trying" in body:
                 words = self.tries.take(body.get("trying"), keep=keep)
+                said = {"now": self.tries.taken_now}
             elif path == "/take":
                 n = self._number(body)
-                _, words = _quiet(lambda: T._made(folder, lambda: ("take", T.take_offers(folder, [n], by="hand", keep=keep)), False, 0.0))
+                self._still_offered(n, body.get("expect"))
+                said, words = _quiet(lambda: T._made(folder, lambda: ("take", T.take_offers(folder, [n], by="hand", keep=keep)), False, 0.0))
             elif path == "/accept":  # a yes to costs, by their numbers in the last look (several as one change), with why if given
                 numbers = body.get("n") if isinstance(body.get("n"), list) else [body.get("n")]
                 if not numbers or len(numbers) > 200 or not all(isinstance(x, int) and not isinstance(x, bool) and x > 0 for x in numbers):
@@ -425,28 +494,34 @@ class Live:
                 why = body.get("why")
                 if why is not None and (not isinstance(why, str) or len(why) > 500 or any(c in why for c in "\r\n\0")):
                     raise Refused(400, "why is a line of words, at most 500 letters")
-                _, words = _quiet(lambda: T._made(folder, lambda: ("accept", T.accept(folder, numbers if len(numbers) > 1 else numbers[0], why=(why or "").strip() or None, by="hand")), False, 0.0))
+                said, words = _quiet(lambda: T._made(folder, lambda: ("accept", T.accept(folder, numbers if len(numbers) > 1 else numbers[0], why=(why or "").strip() or None, by="hand")), False, 0.0))
             elif path == "/unaccept":
                 k = body.get("k")
                 if not isinstance(k, int) or isinstance(k, bool) or k < 1:
                     raise Refused(400, "unaccept takes the number of a cost accepted")
-                _, words = _quiet(lambda: T._made(folder, lambda: ("unaccept", T.unaccept(folder, k, by="hand")), False, 0.0))
+                said, words = _quiet(lambda: T._made(folder, lambda: ("unaccept", T.unaccept(folder, k, by="hand")), False, 0.0))
             elif path == "/back":
-                _, words = _quiet(lambda: T._made(folder, lambda: ("back", T.back(folder, by="hand")), False, 0.0))
+                said, words = _quiet(lambda: T._made(folder, lambda: ("back", T.back(folder, by="hand")), False, 0.0))
             elif path == "/look":
                 found = T.look(folder, wait_s=0.0, timeout_s=T._timeout_for(0.0), judge="apart")  # the offers judged in a process of their own; a later poll carries the verdicts
-                words = T.stops_words(found, folder)
+                words = T.for_the_page(T.stops_words(found, folder)) if hasattr(T, "for_the_page") else T.stops_words(found, folder)  # no command line for a person at the page
+                said = {"now": T.now_fields(found, folder)} if hasattr(T, "now_fields") else None
             elif path == "/move":
                 args = move_args(folder, body.get("move"))
-                _, words = _quiet(lambda: T._made(folder, lambda: (args[0], T._move(args, by="hand")), False, 0.0))
+                said, words = _quiet(lambda: T._made(folder, lambda: (args[0], T._move(args, by="hand")), False, 0.0))
             else:
                 raise Refused(404, f"there is no {path}: the POSTs are /take, /try, /try/cancel, /ghost, /back, /look, /move, /accept and /unaccept")
             self.answer = self.shown(words)
             out = {"ok": True, "answer": self.answer}
+            now = said.get("now") if isinstance(said, dict) else None
+            if isinstance(now, dict):  # the answer's tail as things to press: the headline, the first offers, how many more, the costs and the ways out still being looked for
+                out["now"] = json.loads(self.shown(json.dumps(now)))
+            self.now, self.now_of = out.get("now"), N.state(self.folder)
             if path in ("/take", "/move", "/back"):  # what the move changed (a yes to a cost changes no note: its words say it), said as the try's card says it; the table's words stay in "answer"
                 out["changes"] = json.loads(self.shown(json.dumps(Y.changes(notes_before, (N.read(self.folder) or {}).get("notes") or []))))
         except (Y.TryError, T.TableError, structure.StructureError, T.R.RecordError, T.BookError) as error:
             self.answer = self.shown(str(error))
+            self.now = None
             out = {"ok": False, "answer": self.answer}
         finally:
             self.posted += 1
@@ -460,6 +535,18 @@ class Live:
     def shown(self, text: str) -> str:
         """Words as a person sees them: the folder named as it was given, never by its absolute path."""
         return str(text).replace(self.resolved, str(self.folder))
+
+    def _still_offered(self, n: int, expect) -> None:
+        """Refuse a take of offer n where the page saw another move under that number (`expect`: the commands it showed): the offers may have been numbered again since (a pass apart that found more)."""
+        if expect is None:
+            return
+        if not isinstance(expect, list) or not all(isinstance(c, str) for c in expect) or len(expect) > 50:
+            raise Refused(400, "expect is the list of the offer's commands, as /state gave them")
+        offer = next((o for o in (N.read(self.folder) or {}).get("offers") or [] if o.get("n") == n), None)
+        now = [c for c in ((offer.get("commands") or [offer.get("command")]) if offer else []) if c]
+        if self.shown("\n".join(now)) != self.shown("\n".join(c for c in expect if c)):
+            raise Refused(409, f"offer {n} is not the move you saw: the offers have been numbered again since. Nothing was taken; the list now shows each offer under its new number."
+                          if offer else f"there is no offer {n} now: the offers have been numbered again since. Nothing was taken; the list now shows each offer under its new number.")
 
     @staticmethod
     def _number(body: dict) -> int:

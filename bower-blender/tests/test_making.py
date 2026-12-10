@@ -21,7 +21,10 @@ sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from bower import book as books  # noqa: E402
+from bower import assembly as A  # noqa: E402
 from bower import making, pieces  # noqa: E402
+
+pieces.CUT_RAISES = True  # in the tests a lap's cut that cannot be worked out raises, so a circle is found where it is
 from bower.centreline import Anchor, BezierPath, arc_path, cross, dot, unit  # noqa: E402
 from bower.member import Member  # noqa: E402
 from bower.structure import Structure, path_of  # noqa: E402
@@ -2203,11 +2206,12 @@ def test_a_move_elsewhere_on_the_structure_works_out_no_lap_notch_again():
     s = _crossing("curve", bow=0.0, tilt_deg=10.0)
     s.lines.append(_straight_for_shop("C", (0.0, 3.0, 0.0), (2.0, 3.0, 0.0)))  # a timber that meets neither
     making.send_check(s, None, None, details=cat)
-    before = dict(pieces.LAP_WORK)
+    before, benches = {k: v for k, v in pieces.LAP_WORK.items() if k != "grouping"}, A.WORK.get("benches", 0)
     moved = Structure("crossing", s.lines[:2] + [_straight_for_shop("C", (0.0, 3.2, 0.0), (2.5, 3.4, 0.1))])  # C moved and lengthened
     moved.meetings = s.meetings
     making.send_check(moved, None, None, details=cat)
-    assert pieces.LAP_WORK == before, (before, pieces.LAP_WORK)  # no notch, no wall, no way in worked out again
+    assert {k: v for k, v in pieces.LAP_WORK.items() if k != "grouping"} == before, (before, pieces.LAP_WORK)  # no notch, no wall, no way in, no one motion worked out again
+    assert A.WORK.get("benches", 0) == benches  # and no bench order searched again: the order's grouping is put together from what is kept
     b = s.lines[1]
     nudged = Structure("crossing", [s.lines[0], replace(b, width=b.width + 0.002), s.lines[2]])  # the lap's own timber changed: its notches are worked out again
     nudged.meetings = s.meetings
@@ -2296,6 +2300,177 @@ def test_a_threaded_hole_is_weighed_as_any_hole_and_a_timber_the_cable_misses_is
     assert not [f for f in pieces.machine_features(missed, missed.lines[3], details=sized)["features"] if f.get("for") == "S1"]
     (note,) = [n for n in making._send(missed, None, sized)[1] if n.get("kind") == "thread_miss"]
     assert note["about"] == ["S1", "D"] and note["moves"][0]["command"].endswith("restring threaded S1 --through=B")
+
+
+def _loose_and_in_the_way():
+    """A's straight slot loose round B leaning 10 degrees (a turn and a cut to the curve to try), C.2's fixing in A's notch (clear places to search), C.1 along B."""
+    s = _crossing(None, bow=0.0, tilt_deg=10.0)
+    s.cables = [{"id": "C1", "kind": "along", "line": "B", "side": "width+"},
+                {"id": "C.2", "kind": "along", "line": "A", "from_m": 0.2, "to_m": 1.01, "side": "width+", "fixing": "eye-10"}]
+    return s
+
+
+def test_the_maker_s_first_pass_tries_no_cure_marks_what_waits_and_the_pass_with_cures_is_the_whole_answer():
+    from bower import structure
+
+    cat = a_catalogue()
+    tried = {"turn": 0, "clear": 0, "together": 0}
+    was = (pieces.making_book, making.turn_to_square, pieces.clear_place, making._ends_together)
+
+    def counted(name, f):
+        def g(*a, **k):
+            tried[name] += 1
+            return f(*a, **k)
+        return g
+    pieces.making_book = a_book  # the turn is tried by laminate: the test's own book
+    making.turn_to_square, pieces.clear_place, making._ends_together = counted("turn", was[1]), counted("clear", was[2]), counted("together", was[3])
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            s = _loose_and_in_the_way()
+            folder = Path(tmp) / s.name
+            cables, s.cables = s.cables, []
+            structure.write(s, folder)  # a working folder to keep in (the cables, short of what a file asks, are the structure's in hand)
+            s.cables = cables
+            walls = pieces.LAP_WORK["walls"]
+            quick = making.send_check(s, None, folder, details=cat, cures=False)
+            assert making.send_check.asked and tried == {"turn": 0, "clear": 0, "together": 0} and pieces.LAP_WORK["walls"] == walls  # no trial made: no turn, no clear place, no cut to the curve
+            assert not (folder / making.SEND_KEPT_FILE).exists() and (folder / making.SEND_FIRST_FILE).exists()  # a first pass is never kept as the whole answer
+            whole = making.send_check(s, None, folder, details=cat)
+            assert making.send_check.asked and tried["turn"] >= 1 and tried["clear"] >= 1
+            served = making.send_check(s, None, folder, details=cat, cures=False)
+            assert not making.send_check.asked and json.dumps(served) == json.dumps(whole)  # the whole answer kept for this state: a first pass takes it
+            fresh = making._send(s, folder, cat)  # one whole call, nothing kept
+    finally:
+        pieces.making_book, making.turn_to_square, pieces.clear_place, making._ends_together = was
+    assert json.dumps([whole[0], whole[1]]) == json.dumps(list(fresh))  # with cures: what one whole call gives, to the byte
+    ident = lambda n: (n["check"], n.get("kind"), tuple(sorted(n["about"])))  # noqa: E731
+    pend = [n for n in quick[1] if n.get(making.CURES_KEY) == making.CURES_NOT_YET]
+    assert quick[1] and pend and sorted(n["kind"] for n in pend) == ["cable_in_way", "loose"], [n["kind"] for n in pend]
+    assert {ident(n) for n in quick[1]} == {ident(n) for n in whole[1]} and quick[0] == whole[0]  # the same notes, by identity
+    by = {ident(n): n for n in whole[1]}
+    for n in quick[1]:
+        w = by[ident(n)]
+        assert n["says"] == w["says"] and n.get("short") == w.get("short") and n["waits_on"] == w["waits_on"]
+        if n in pend:
+            assert not n["moves"] and w["moves"], (n["kind"], n["moves"])  # only its plain moves (here none); the whole answer has its cures
+        else:
+            assert n == w
+    loose = next(n for n in pend if n["kind"] == "loose")
+    assert "would square it" not in loose["text"] and "curve_play_mm" not in json.dumps(loose)
+    way = next(n for n in pend if n["kind"] == "cable_in_way")
+    assert way["text"].startswith("C.2: its fixing at A@1.010 m: ") and "nearest clear places" not in way["text"] and "nearest clear places" in by[ident(way)]["text"]
+    assert not any(making.CURES_KEY in n for n in whole[1])
+    # cables whose only trouble is an end: each its own note on a first pass (moving them together is a trial), one note with the cures
+    a = _straight_for_shop("A", (0.0, 0.0, 0.0), (2.0, 0.0, 0.0))
+    b = _straight_for_shop("B", (0.0, 1.0, 0.0), (2.0, 1.0, 0.0))
+    two = Structure("two", [a, b])
+    two.cables = [{"id": f"{x}.c1", "kind": "along", "line": x, "from_m": 0.0, "to_m": None, "side": "width+", "fixing": "eye-10"} for x in ("A", "B")]
+    firsts = [n for n in making.send_check(two, None, None, details=cat, cures=False)[1] if n["kind"].startswith("cable")]
+    assert sorted(n["about"][0] for n in firsts) == ["A.c1", "B.c1"] and all(n["kind"] == "cable_in_way" and not n["moves"] and n[making.CURES_KEY] == making.CURES_NOT_YET for n in firsts)
+    assert firsts[0]["text"] == "A.c1: both its fixings sit too near A's ends"
+    assert [n["kind"] for n in making.send_check(two, None, None, details=cat)[1] if n["kind"].startswith("cable")] == ["cable_end"]
+
+
+def _two_shop_pieces_and_a_span():
+    """Two shop pieces, each a post P (Q) lapped across two leaning beams, 5 m apart, and a span from P to Q: as on the walk's screen after `span S21 P2@1.5 P4@1.5`."""
+    import test_assembly as TA
+
+    one, two = TA.a_post_across_two_leaning_beams(), TA.a_post_across_two_leaning_beams()
+    shift = lambda p: (p[0] + 5.0, p[1], p[2])  # noqa: E731
+    names = {"A1": "B1", "A2": "B2", "P": "Q"}
+    moved = [replace(m, id=names[m.id], path=BezierPath(tuple(Anchor(shift(a.co), shift(a.handle_left), shift(a.handle_right), a.depth_axis) for a in m.path.anchors))) for m in two.lines]
+    s = Structure("two-pieces", one.lines + moved)
+    s.meetings = one.meetings + [dict(m, id=m["id"].replace("L.", "M."), joins=[dict(j, line=names[j["line"]]) for j in m["joins"]]) for m in two.meetings]
+    s.cables = [{"id": "S1", "kind": "span", "ends": [{"line": "P", "at_m": 1.0}, {"line": "Q", "at_m": 1.0}]}]
+    return s
+
+
+def test_two_shop_pieces_joined_by_a_span_are_drawn_and_sent_and_one_thread_s_order_never_refuses_another_s_cut():
+    import threading
+
+    from bower import model
+
+    s = _two_shop_pieces_and_a_span()
+    assert pieces.CUT_RAISES  # the guard raises here: were it reached, this would fail
+    bs = model.bodies(s, a_catalogue())
+    assert bs and sum(1 for b in bs if b["kind"] == "notch") == 8 and "notches" not in bs.extras  # every lap's two notches, as the order cuts them
+    notes = making._send(s, None, a_catalogue())[1]
+    assert notes and not [n for n in notes if n.get("kind") == "cut_unknown"]
+    # the page makes the model in a thread of its own while a look works out the order in another: the one's guard is not the other's
+    held, done = threading.Event(), threading.Event()
+
+    def ordering():
+        pieces._GROUPING.append("assembly.together, in another thread")
+        held.set()
+        done.wait(60)
+        pieces._GROUPING.pop()
+
+    other = threading.Thread(target=ordering)
+    other.start()
+    try:
+        held.wait(60)
+        pieces._CUT_KEPT.clear()
+        assert sum(1 for b in model.bodies(s, a_catalogue()) if b["kind"] == "notch") == 8
+    finally:
+        done.set()
+        other.join()
+    assert not pieces._GROUPING
+
+
+def test_a_lap_whose_cut_cannot_be_worked_out_is_cut_for_itself_and_said_and_the_rest_is_drawn_and_sent():
+    from bower import model
+
+    s = _two_shop_pieces_and_a_span()
+    was = pieces.cut_ways
+
+    def refuses(s_):
+        raise pieces.CutAsked("The cut of a lap (pieces.cut_ways) was asked for by a test while the order's grouping is being worked out")
+
+    pieces.cut_ways = refuses
+    try:
+        try:
+            model.bodies(s, a_catalogue())
+            raise AssertionError("inside the tests the guard must raise")
+        except pieces.CutAsked:
+            pass
+        pieces.CUT_RAISES = False  # as at the page
+        bs = model.bodies(s, a_catalogue())
+        notes = making._send(s, None, a_catalogue())[1]
+    finally:
+        pieces.cut_ways, pieces.CUT_RAISES = was, True
+    kinds = {b["kind"] for b in bs}
+    assert {"timber", "notch", "cable"} <= kinds and sum(1 for b in bs if b["kind"] == "timber") == 6  # every timber drawn, and each notch as cut for its lap alone
+    assert bs.extras["notches"].startswith("drawn as this tool could, not as the order cuts them: L.1 on A1: this tool could not work out how the order brings its timbers together (CutAsked: ")
+    unknown = [n for n in notes if n.get("kind") == "cut_unknown"]
+    assert len(unknown) == 8 and all(n["says"] == "unknown" and n["short"] == pieces.SHORT["cut_unknown"] and len(n["about"]) == 2 for n in unknown)
+    assert len({(n["check"], n["kind"], tuple(sorted(n["about"]))) for n in unknown}) == 8  # one note a notch, each its own
+    assert "its notch is given as cut for the lap alone" in unknown[0]["text"] and "this tool's own fault, not the design's" in unknown[0]["text"]
+
+
+def test_a_turn_tried_on_one_timber_searches_only_its_own_piece_s_bench_and_works_out_again_only_the_steps_that_lay_it():
+    import test_assembly as TA
+
+    one = TA.a_post_across_two_leaning_beams(deg=10.0, fit="slot")
+    s = _two_shop_pieces_and_a_span()
+    s.lines = one.lines + s.lines[3:]
+    s.meetings = [dict(m, fit="slot") for m in s.meetings]
+    pieces.cut_ways(s)  # the design's own state worked out first, as the first pass does
+    before, searched, was = set(A._STEP_KEPT), [], A.bench_order
+
+    def counted(s_, group, shop, down):
+        searched.append((tuple(group), tuple(sorted(m.id for m in s_.lines)) + tuple(sorted(str(m.get("id")) for m in s_.meetings))))
+        return was(s_, group, shop, down)
+    A.bench_order = counted
+    try:
+        move, why = making.turn_to_square(s, "L.1", "P", a_book())  # A1 turned: it laps P alone
+    finally:
+        A.bench_order = was
+    assert move is not None or why.startswith("Turning A1"), why  # the trial was made
+    whole = tuple(sorted(m.id for m in s.lines)) + tuple(sorted(m["id"] for m in s.meetings))
+    assert searched and all("B1" not in g for g, _ in searched)  # the other piece's bench is taken up as it was
+    assert len({g for g, lines in searched if lines == whole}) == 1  # on the structure tried, one bench order searched: A1's piece (both ways up); the meetings check's own part of the structure (its meetings of A1 only) is its own
+    fresh = [k for k in A._STEP_KEPT if k not in before]
+    assert fresh and all(k[0] == "A1" or any(mid == "L.1" for mid, _ in k[1]) for k in fresh), fresh  # only the steps that lay A1 or lay a timber onto it
 
 
 def main() -> None:

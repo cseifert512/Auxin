@@ -1051,8 +1051,44 @@ def test_a_take_at_the_command_line_ends_on_what_is_now_yours_by_number():
         assert any(line.startswith("Now: Yours:") or line.startswith("Now: Nothing here is yours") for line in tail[-12:]), said
         numbers = [int(x) for x in re.findall(r"take \S+ (\d+)\b", "\n".join(tail[-12:]))] or [int(x) for x in re.findall(r"\[(\d+)\]", "\n".join(tail[-12:]))]
         assert numbers, said
+        assert "python -m bower.table take" in said, said  # the command line's own answer names the command to type next
         code, again = run("take", str(working), str(numbers[0]))
         assert "look again" not in again, again  # the number the answer printed is taken, kept or taken back, with no look between
+
+
+def test_a_take_from_code_says_no_command_line_and_gives_its_tail_as_fields():
+    import contextlib
+    import io
+
+    from bower import voices
+
+    real_voices = dict(voices.VOICES)
+    voices.VOICES.clear()
+    try:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            working = _posts(tmp)
+            table.look(working, a_book(), registry={})
+            offers = N.read(working)["offers"]
+            for o in offers:
+                printed = io.StringIO()
+                try:
+                    with contextlib.redirect_stdout(printed):
+                        said = table._made(working, lambda o=o: ("take", table.take_offers(working, [o["n"]], book=a_book())), False, 0.0)  # as the page calls it
+                except TableError:
+                    table.look(working, a_book(), registry={})
+                    continue
+                break
+            text = printed.getvalue()
+            assert text and "python -m bower.table" not in text, text
+            assert text.rstrip().splitlines()[-1].startswith("Now: "), text  # it ends at the headline
+            now = said["now"]
+            assert now["line"] == table.headline(N.read(working))["line"] and now["numbered"], now
+            assert set(now) == {"line", "offers", "more_offers", "costs", "untried", "numbered"}, now
+            listed = {o["n"] for o in N.read(working)["offers"]}
+            assert all(set(o) == {"n", "words", "about", "unjudged", "tried_before"} and o["n"] in listed and "python -m" not in o["words"] for o in now["offers"]), now
+            assert now["costs"] is None or now["costs"][0] <= now["costs"][1], now
+    finally:
+        voices.VOICES.update(real_voices)
 
 
 def test_a_span_is_strung_across_a_gap_restrung_and_its_diameter_is_millimetres():
@@ -1684,6 +1720,34 @@ def test_grow_is_refused_in_words_without_node_and_changes_nothing():
         finally:
             _shutil.which = real
         assert _bytes(working) == before and len(table.journal(working, everything=True)) == entries and "grow" not in table.MOVES
+
+
+def test_grow_check_asks_the_simulator_and_grows_nothing_and_asks_no_voice():
+    import io
+    import shutil as _shutil
+
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        stand_in = Path(tmp) / "grow_stand_in.py"  # in place of node drawings-in-code/table/grow.mjs: says its words and exits as the test asks
+        stand_in.write_text("import os, sys\nprint('stand-in: ' + ' '.join(sys.argv[2:]))\nsys.exit(int(os.environ['STAND_IN_EXIT']))\n", encoding="utf-8")
+        real = (_shutil.which, table.GROW_SCRIPT, table.PLANT_LIBRARY, table.voices.ask)
+        asked = []
+        _shutil.which, table.GROW_SCRIPT, table.PLANT_LIBRARY = (lambda name: sys.executable), stand_in, Path(tmp)
+        table.voices.ask = lambda *a, **k: asked.append(a)
+        try:
+            for code, said in ((0, "would accept"), (1, None), (3, "Not checked")):
+                os.environ["STAND_IN_EXIT"] = str(code)
+                out = io.StringIO()
+                assert table.grow(working, ["--check"], out=out) == code
+                words = out.getvalue()
+                assert words.startswith(f"Checking {working.name}'s planting with the simulator: nothing is grown.") and "stand-in: --check" in words, words
+                assert "Growing" not in words and "The grow stopped" not in words and "heavy job" not in words, words
+                assert said is None and words.strip().endswith("stand-in: --check") or said in words, words  # a refusal's own words are the last said
+            assert asked == [], "no voice is asked after a check"
+        finally:
+            _shutil.which, table.GROW_SCRIPT, table.PLANT_LIBRARY, table.voices.ask = real
+            os.environ.pop("STAND_IN_EXIT", None)
+    assert "--check" in table.__doc__ and "--check says in a second" in dict(table.STOPS)["growth"]
 
 
 def test_the_making_check_kept_answers_go_with_a_try_and_are_cleared_by_start():

@@ -32,6 +32,14 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const round = (v, places = 4) => Number(v.toFixed(places));
+/**
+ * A place along a line that is never past the line's end: rounded DOWN to the millimetre. Rounded to the nearest, the
+ * far end of a line 0.68705 m long was written as 0.6871 m, and the simulator rightly refused the plan as tied off the
+ * member (planting.ts checkLeads allows a thousandth of a millimetre). A millimetre short of the end is nothing to a plant.
+ */
+const down = (v, places = 3) => Math.floor(v * 10 ** places + 1e-9) / 10 ** places;
+/** A polyline's length, m, as the sum of its pieces: how the simulator measures a line it is handed as points. */
+const lengthOf = (points) => points.slice(1).reduce((sum, q, i) => sum + Math.hypot(q[0] - points[i][0], q[1] - points[i][1], q[2] - points[i][2]), 0);
 const mid = (a, b) => a.map((c, i) => round((c + b[i]) / 2));
 
 /** The calendar year the plants go in, where nobody gives one: a stated assumption, not the structure's. */
@@ -139,8 +147,8 @@ export function leadsOf(structure, centrelines, plantId) {
     const chain = [m];
     for (let next = living.find((x) => x.after === m.id); next && !chain.includes(next); next = living.find((x) => x.after === chain.at(-1).id)) chain.push(next);
     const along = chain.map((x) => x.along);
-    const fromM = round(m.from_m ?? 0);
     const line = lines.get(m.along);
+    const fromM = line?.points_m ? Math.min(round(m.from_m ?? 0), down(lengthOf(line.points_m))) : round(m.from_m ?? 0); // never past the line's end
     const freeM = bed?.at_m && line?.points_m ? leadFreeM(bed.at_m, line.points_m, fromM) : null;
     const same = leads.find((l) => l.along.join() === along.join() && l.fromM === fromM);
     if (same) {
@@ -367,7 +375,7 @@ export function climberRoute(structure, centrelines, p, entry, notes) {
   const fromEnd = bed && d(bed, first.at(-1)) < d(bed, first[0]);
   if (fromEnd) notes.push(`${p.id} meets ${climbs[0]} at its last point: the simulator leads a stem from the place it is tied to the far end of the line, so it is led along none of it`);
   notes.push(`${p.id}'s bed ${p.bed} does not lead on to ${climbs[0]}: its stem is grown free from the bed to ${fromEnd ? 'the end' : 'the start'} of ${climbs[0]}, then led along ${climbs.join(', ')}`);
-  return { leads: [{ along, fromM: fromEnd ? round(len) : 0 }] };
+  return { leads: [{ along, fromM: fromEnd ? down(len) : 0 }] }; // the far end, never past it (see down)
 }
 
 /**

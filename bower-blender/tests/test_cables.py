@@ -7,6 +7,7 @@ the real ones. The figures in them are made up for these tests.
 """
 from __future__ import annotations
 
+import copy
 import json
 import math
 import sys
@@ -381,7 +382,8 @@ def test_a_span_meant_to_pass_through_a_timber_says_so_and_is_refused_where_it_d
         cables = _cables(working)
         assert cables["X"]["through"] == ["Q.2"], cables["X"]
         assert all("through" not in c or c["through"] for c in cables.values())  # a copy keeps only the timbers it has a copy of
-        assert "through Q.2 (a hole drilled in each)" in table.stated_words("cables", cables["X"])
+        assert "through Q.2 (a hole drilled in it)" in table.stated_words("cables", cables["X"])
+        assert "through Q.2, P.2 and T.2 (a hole drilled in each)" in table.stated_words("cables", {**cables["X"], "through": ["Q.2", "P.2", "T.2"]})
         s = table.read(working)
         lines = {m.id: structure.as_filed(m) for m in s.lines}
         assert not [h for h in room._span_hits(s, cables["X"], lines, {}) if h[0] == "Q.2"]  # the room check reads it: a hole, not a fault
@@ -514,7 +516,7 @@ def test_a_voice_that_does_not_answer_is_unknown_and_never_fine():
             if mode == "stale":  # what it said before is counted, not sorted: --stops says the voice has not answered, and how many notes are left out
                 assert (note["voice"], note["unanswered"], note["left_out"], note["left_out_checks"]) == ("plants", "waiting", 1, ["plants.reach"]), note
                 assert "The plants voice has not answered since the last change: 1 note from before is left out" in table.stops_words(found, working)
-                assert not [x for g, items in table.stops(found).items() if g != "unanswered" for x in items if x["check"] == "voice.plants"]
+                assert not [x for g, items in table.stops(found).items() if g != "unanswered" for x in items if isinstance(x, dict) and x["check"] == "voice.plants"]  # offers_unjudged and offers_tried_before are numbers
 
 
 def test_a_voice_that_hangs_is_stopped_at_its_time():
@@ -851,6 +853,149 @@ def _no_new_no_when_it_was_there_before(s):
         assert _files(working) == files and _cables(working)["X"]["ends"][1]["at_m"] == 1.5
 
 
+def test_a_note_whose_cures_are_not_looked_for_yet_is_never_said_to_have_no_move_and_the_pass_apart_numbers_its_offers():
+    real_voices = dict(voices.VOICES)
+    voices.VOICES.clear()  # no voice asked: only the in-process checks are counted
+    real_stamp, table._sources_stamp = table._sources_stamp, lambda: ("sources pinned for this test",)  # another builder saving bower/*.py mid-test would change every key
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            working = _started(tmp, three())
+            table.span(working, "P.1", 2.0, "T.2", 1.45, cable_id="X")  # through Q.2: room.spans says no of it
+            after = table.look(working, a_book(), wait_s=0.0, numbered=True, judge="apart", tried=False)  # a move's own look: room's cures left to come (and nothing started: BOWER_JUDGE_APART=0)
+            (note,) = [n for n in after["notes"] if n["check"] == room.SPANS and n["says"] == "no"]
+            assert note.get(table.meetings.CURES_KEY) == table.meetings.CURES_NOT_YET and not [m for m in note["moves"] if m.get("n")], note
+            groups = table.stops(after)
+            assert [x["about"] for x in groups["designer_cures_pending"]] == [note["about"]], groups["designer_cures_pending"]
+            assert not [x for x in groups["designer_no_move"] if x["check"] == room.SPANS], groups["designer_no_move"]
+            told = table.headline(after)
+            assert told["yours_cures_pending"] == 1 and told["yours"] == told["yours_with_move"] + told["yours_no_move"] + 1, told
+            assert "1 whose cures are not looked for yet)" in told["line"], told["line"]
+            said = table.stops_words(after, working)
+            assert f"Yours, cures not looked for yet (1): python -m bower.table look {working} looks for them" in said, said
+            assert "Yours, with no move the table can make" not in said or room.SPANS not in said.split("Yours, with no move the table can make", 1)[1].split("\n\n", 1)[0], said
+            assert any("cures not looked for yet" in line for line in table.now_words(after, working)), table.now_words(after, working)
+            printed = {tuple(o.get("commands") or [o["command"]]): o["n"] for o in after["offers"]}
+            # the pass apart, called here in this process: the cures first, then the judging; no check is asked twice, and only those whose cures were left to come are asked at all
+            asked_before, passes = dict(table.CHECKS_ASKED), table.CURES_LOOKED["passes"]
+            table.judge_offers(working, a_book())
+            here = str(Path(working).resolve())
+            asked = {name: k - asked_before.get((f, name), 0) for (f, name), k in table.CHECKS_ASKED.items() if f == here and k - asked_before.get((f, name), 0)}
+            assert table.CURES_LOOKED["passes"] == passes + 1, table.CURES_LOOKED
+            assert "room" in asked and set(asked) <= {"room", "meetings", "travel", "making"} and set(asked.values()) == {1}, asked
+            now = N.read(working)
+            assert N.fresh(working, now) and not now.get("unnumbered")
+            (cured,) = [n for n in now["notes"] if n["check"] == room.SPANS and n["says"] == "no"]
+            assert table.meetings.CURES_KEY not in cured and [m["n"] for m in cured["moves"] if m.get("n")], cured
+            assert [x["about"] for x in table.stops(now)["designer"] if x["check"] == room.SPANS] == [cured["about"]] and not table.stops(now)["designer_cures_pending"]
+            for o in now["offers"]:  # a number printed before keeps its move; the new offers are numbered after them
+                key = tuple(o.get("commands") or [o["command"]])
+                assert o["n"] == printed[key] if key in printed else o["n"] > max(printed.values(), default=0), (o, printed)
+            assert table.headline(now)["yours_cures_pending"] == 0
+            offered = sorted(tuple(o.get("commands") or [o["command"]]) for o in now["offers"] if room.SPANS == o["check"])
+            # a move elsewhere, then its own look: X's cures are left to come again, and the pass started again takes up those it found, asking no check for them
+            table.block(working, "wall", (0.0, -1.0), "4x0.3", 3.0)
+            again = table.look(working, a_book(), wait_s=0.0, numbered=True, judge="apart", tried=False)
+            assert [n["about"] for n in again["notes"] if table._cures_pending(n)] == [note["about"]], [n["about"] for n in again["notes"] if table._cures_pending(n)]
+            asked_before, passes, taken = dict(table.CHECKS_ASKED), table.CURES_LOOKED["passes"], table.CURES_LOOKED["taken_up"]
+            judged = table.JUDGED["offers"]
+            table.judge_offers(working, a_book())
+            asked = {name: k - asked_before.get((f, name), 0) for (f, name), k in table.CHECKS_ASKED.items() if f == here and k - asked_before.get((f, name), 0)}
+            assert table.CURES_LOOKED["taken_up"] == taken + 1 and table.CURES_LOOKED["passes"] == passes + 1 and asked.get("room") == 1, (table.CURES_LOOKED, asked)  # taken up at once, and the check asked once, last, in this state
+            later = N.read(working)
+            assert N.fresh(working, later) and not table.stops(later)["designer_cures_pending"], "taken up: the note has its offers again"
+            assert sorted(tuple(o.get("commands") or [o["command"]]) for o in later["offers"] if room.SPANS == o["check"]) == offered
+            spans = [o for o in later["offers"] if o["check"] == room.SPANS]
+            assert spans and not [o for o in spans if o.get("unjudged")], "their judging was kept too: a move elsewhere left what it turns on as it was"
+            assert not [o for o in later["offers"] if o.get("tried_before")], "every verdict from before the change was tried again in this state"
+    finally:
+        voices.VOICES.update(real_voices)
+        table._sources_stamp = real_stamp
+
+
+def test_after_a_typed_move_the_pass_apart_keeps_every_number_printed_though_it_names_the_folder_another_way():
+    import os as _os
+
+    def bare(o):
+        return tuple(" ".join(c.split()[3:4] + c.split()[5:]) for c in (o.get("commands") or [o["command"]]))
+    real_voices = dict(voices.VOICES)
+    voices.VOICES.clear()
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            working = _started(tmp, three())
+            typed = Path(_os.path.relpath(working))  # as a person types it at the command line; the pass apart is started with its full path
+            table.span(typed, "P.1", 2.0, "T.2", 1.45, cable_id="X")  # through Q.2: the room's cures left to come, and offers to judge
+            printed = table.look(typed, a_book(), wait_s=0.0, numbered=True, judge="apart", tried=False)
+            assert any(table._cures_pending(n) for n in printed["notes"]) and printed["offers"], "both the cures pass and the judging have work"
+            was = {bare(o): o["n"] for o in printed["offers"]}
+            table.judge_offers(Path(working).resolve(), a_book())  # the pass apart, cures first, then the judging, then the verdicts put in place
+            now = N.read(working)
+            mine = {bare(o): o["n"] for o in now["offers"]}
+            for key, n in was.items():  # every number printed means the same move, or no move at all
+                assert mine.get(key, n) == n, (key, n, mine.get(key))
+                assert not [o for o in now["offers"] if o["n"] == n and bare(o) != key], ("given to another move", n)
+            new = [n for key, n in mine.items() if key not in was]
+            assert new and min(new) > max(was.values()), (new, was)  # the cures found are numbered after the highest printed
+            assert now["highest_n"] >= max(mine.values())
+    finally:
+        voices.VOICES.update(real_voices)
+
+
+def test_a_verdict_from_before_a_change_elsewhere_is_said_so_and_tried_again_and_a_new_no_found():
+    real_voices = dict(voices.VOICES)
+    voices.VOICES.clear()
+    real_stamp, table._sources_stamp = table._sources_stamp, lambda: ("sources pinned for this test",)  # another builder saving bower/*.py mid-test would change every key
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            working = _started(tmp, three())
+            table.span(working, "P.1", 2.0, "T.2", 1.45, cable_id="X")  # through Q.2
+            table.look(working, a_book(), wait_s=0.0, numbered=True, judge="apart", tried=False)
+            table.judge_offers(working, a_book())
+            first = N.read(working)
+            (to,) = [o for o in first["offers"] if o["check"] == room.SPANS and "--to=T.2@" in o["command"]]
+            assert not to.get("makes_noes") and not to.get("unjudged") and not to.get("tried_before"), to
+            # elsewhere: a timber W.9 put where X would run if its end were moved as offered; it is not X's record, nor Q.2's, nor P.1's or T.2's
+            s = table.read(working)
+            lines = {m.id: structure.as_filed(m) for m in s.lines}
+            a = lines["P.1"].path.station_at(2.0).point
+            b = lines["T.2"].path.station_at(float(to["command"].split("--to=T.2@")[1].split()[0])).point
+            mid = tuple((p + q) / 2.0 for p, q in zip(a, b))
+            table.draw(working, "W.9", None, [[mid[0], mid[1], 0.5], [mid[0], mid[1], mid[2] + 0.4]], section="60x140", word="branch")  # an upright from the ground, a move of its own
+            before_commands = {tuple(table.offer_commands(m)) for n in first["notes"] for m in n.get("moves") or [] if isinstance(m, dict) and m.get("command")}  # copies too: they are tried as well
+            again = table.look(working, a_book(), wait_s=0.0, numbered=True, judge="apart", tried=False)  # the change's own look: X's cures left to come again
+            assert [n for n in again["notes"] if table._cures_pending(n) and "X" in n["about"]], "X's cures are left to come"
+            written, real_put, real_move = [], table._put_notes, table._move
+            judged = []
+            table._put_notes = lambda folder, out, guard=True: (written.append(copy.deepcopy(out)), real_put(folder, out, guard))[1]
+            here = str(Path(working).resolve())
+            table._move = lambda args, *x, **k: (judged.append(((args[0],) + tuple(str(w) for w in args[2:]), table.CHECKS_ASKED[(here, "room")])), real_move(args, *x, **k))[1]
+            try:
+                table.judge_offers(working, a_book())
+            finally:
+                table._put_notes, table._move = real_put, real_move
+            taken = written[0]  # the cures taken up, written at once: said as tried before the change, never as tried
+            (shown,) = [o for o in taken["offers"] if tuple(o.get("commands") or [o["command"]]) == tuple(to.get("commands") or [to["command"]])]
+            assert shown.get("tried_before") and shown["n"] == to["n"], shown
+            assert table.TRIED_BEFORE_SAID in table.stops_words(taken, working) and shown["n"] in table.stops(taken)["offers_tried_before"]
+            assert any(o["tried_before"] for o in table.now_fields(taken, working)["offers"]) or shown["n"] not in [o["n"] for o in table.now_fields(taken, working)["offers"]]
+            last = N.read(working)
+            same = [o for o in last["offers"] if tuple(o.get("commands") or [o["command"]]) == tuple(to.get("commands") or [to["command"]])]
+            assert not [o for o in last["offers"] if o.get("tried_before")], "nothing from before the change is left said as from before"
+            if same:  # still offered by the check asked in this state: then its trying here found the new no
+                assert [x for x in same[0].get("makes_noes") or [] if "W.9" in x["about"]] and same[0]["words"].count("makes a new no") <= 1 and same[0]["n"] == to["n"], same
+            else:  # the check, asked in this state, no longer offers it: W.9 is in its way
+                assert not [o for o in last["offers"] if o["n"] == to["n"]], "its number is never given to another move"
+            # nothing never tried waited behind the trying again: before the check was asked again, every offer not offered before was tried first
+            rooms_before = min(k for _, k in judged) if judged else 0
+            early = [c for c, k in judged if k == rooms_before]
+            offered_before = {(a[0], a[2]) for cmd in before_commands for c in cmd for a in [table._command_args(working, c, offered=True)] if len(a) > 2}  # by move and what it moves: a curve's figures are written afresh each look
+            stale_at = [i for i, c in enumerate(early) if c[:2] in offered_before]
+            fresh_at = [i for i, c in enumerate(early) if i not in stale_at]
+            assert not stale_at or not fresh_at or max(fresh_at) < min(stale_at), ([early[i] for i in fresh_at], sorted(offered_before))
+    finally:
+        voices.VOICES.update(real_voices)
+        table._sources_stamp = real_stamp
+
+
 def test_a_kind_the_plant_library_does_not_hold_is_refused_with_the_nearest_it_holds():
     held = table._library_taxa()
     if held is None:
@@ -870,6 +1015,23 @@ def test_a_kind_the_plant_library_does_not_hold_is_refused_with_the_nearest_it_h
         result = subprocess.run([sys.executable, "-m", "bower.table", "plant", str(working), "P.x", "clematis-armandii", "P.bed", "P.1"], capture_output=True, text=True, cwd=Path(__file__).resolve().parents[1])
         assert result.returncode != 0 and "The nearest names it holds: clematis-armandi." in result.stdout + result.stderr, result
         assert "P.x" not in {p["id"] for p in table.read(working).plants}
+
+
+def test_a_container_given_no_face_is_hung_on_the_first_clear_one_and_said_and_tended_with_no_places():
+    s = three()
+    s.places.clear()  # containers and no places: each container is still said to be tended
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp, s)
+        table.container(working, "C1", "P.1@1.0", 60)
+        c = next(c for c in table.read(working).containers if c["id"] == "C1")
+        face, words = room.clear_face(table.read(working), "P.1", 1.0, 60.0)
+        assert face is not None and c["on"].get("side") == face, c  # written into the file
+        assert words.rstrip(".") in table.journal(working)[-1]["words"] and f"hung on P.1's {face} face" in table.journal(working)[-1]["words"], table.journal(working)[-1]["words"]
+        table.container(working, "C1", "P.1@1.0", 60, side="width-")
+        assert next(c for c in table.read(working).containers if c["id"] == "C1")["on"]["side"] == "width-"  # a face given is kept as given
+        assert not table.read(working).places
+        found = table.look(working, a_book(), registry={}, ask=False)
+        assert ["C1"] in [n["about"] for n in found["notes"] if n["check"] == "place.tend"] or table.places_check is None, [n["check"] for n in found["notes"]]  # and its copies, each
 
 
 def test_a_container_on_a_block_and_the_keys_read_back_the_same():

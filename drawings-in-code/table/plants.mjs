@@ -643,9 +643,42 @@ export function lengthAfter(model, n) {
   const leader = model?.params?.['extension.leaderMPerSeason']?.value;
   if (typeof leader !== 'number') return null;
   const slow = model.params['extension.establishmentFactorByYear']?.value ?? [];
-  let covered = model.params['architecture.nurseryCaneM']?.value ?? 0;
+  let covered = isNum(model.plantedM) ? model.plantedM : model.params['architecture.nurseryCaneM']?.value ?? 0;
   for (let k = 0; k < n; k++) covered += leader * (k < slow.length ? slow[k] : 1);
   return covered;
+}
+
+/** A plant's stated stock length (plants[].stock.length_m), m, or null where it states none. */
+export function stockLengthOf(plant) {
+  const st = plant?.stock && typeof plant.stock === 'object' ? plant.stock : null;
+  return st && isNum(st.length_m) && st.length_m >= 0 ? st.length_m : null;
+}
+
+/**
+ * Where a climber's leading stem starts at year 0, decided here and nowhere else: what is planted is the design's fact
+ * and outranks the library's default, so where the plant states its stock's length it starts from that, and where it
+ * states none, from the library's nursery cane (architecture.nurseryCaneM), as before. The simulator does the same
+ * (sim/engine.ts: the stock's length, else the nursery cane). Every sum of how far a planted climber has got
+ * (lengthAfter, and so seasonsToCover) reads the model this gives; it is the model itself where no stock is stated.
+ */
+export function plantedModel(model, plant) {
+  const len = stockLengthOf(plant);
+  return len === null || !model ? model : { ...model, plantedM: len };
+}
+
+/**
+ * What a planted climber's year 0 rests on, where the plant states its stock's length: the figure (ours) and the words
+ * every note that rests on it says. Null where it states none: those notes stay as they were, on the nursery cane.
+ */
+function plantedStart(t, plant, standing) {
+  const len = stockLengthOf(plant);
+  if (len === null) return null;
+  const cane = t?.model?.params?.['architecture.nurseryCaneM']?.value;
+  return {
+    m: len,
+    figure: ourFigure({ id: `${plant.id}.stock.length_m`, value: len, unit: 'm', standing: plant.stock.standing ?? standing }),
+    words: `Year 0 starts from the ${len} m plant stated (plants[${plant.id}].stock.length_m), not the library's nursery cane${isNum(cane) ? ` of ${cane} m` : ''}: what is planted is the design's fact.`,
+  };
 }
 
 /**
@@ -710,11 +743,11 @@ function kindName(t) {
  * of cover on that support asks, else the first year drawn by which it covers it all, else the last year drawn. Null
  * where no year is drawn or the kind has no growth model.
  */
-function upWords(lib, t, route, structure, phases, fromYear = 0) {
+function upWords(lib, t, route, structure, phases, fromYear = 0, plant = null) {
   const last = route?.legs?.at(-1);
   const sorted = [...phases].sort((a, b) => a.year - b.year);
   if (!last || !t.model || !sorted.length) return null;
-  const slow = lib.atBandEnd(t.model, 'low');
+  const slow = plantedModel(lib.atBandEnd(t.model, 'low'), plant);
   if (!isNum(lengthAfter(slow, 0))) return `the library gives no year's growth for ${t.profile.names.label}, so how far up ${last.id} it gets is not known`;
   const want = (Array.isArray(structure.wants) ? structure.wants : []).filter((w) => w?.what === 'cover' && w.of === last.id && sorted.some((p) => p.id === w.by)).map((w) => ({ w, p: sorted.find((p) => p.id === w.by) })).sort((a, b) => a.p.year - b.p.year)[0] ?? null;
   const first = sorted.find((p) => p.year - fromYear >= 0 && lengthAfter(slow, p.year - fromYear) >= route.total_m - 0.005) ?? null;
@@ -724,7 +757,7 @@ function upWords(lib, t, route, structure, phases, fromYear = 0) {
   const on = Math.min(Math.max(got - (route.total_m - last.length_m), 0), last.length_m);
   const whole = on >= last.length_m - 0.005;
   const name = ph.name ? ph.name.charAt(0).toLowerCase() + ph.name.slice(1) : `year ${ph.year}`;
-  return `${whole ? `all ${m(on)}` : m(on)} of ${last.id} covered by ${name}${want ? ` (the year ${want.w.id} asks)` : ph === first ? ' (the first year drawn by which it is)' : ' (the last year drawn)'} at the slow pace`;
+  return `${whole ? `all ${m(on)}` : m(on)} of ${last.id} covered by ${name}${want ? ` (the year ${want.w.id} asks)` : ph === first ? ' (the first year drawn by which it is)' : ' (the last year drawn)'} at the slow pace${isNum(slow.plantedM) ? `, from the ${slow.plantedM} m plant stated` : ''}`;
 }
 
 function pathWords(route) {
@@ -871,7 +904,8 @@ function leadersOne(t, plant, limbs, tree, phases) {
 }
 
 /** How far along its route a climber has got by each phase, at the slow and fast ends of its year's extension: a measure. */
-function coverOne(lib, t, route, phases, life = { fromYear: 0, off: null, bonds: [], container: null }) {
+function coverOne(lib, t, route, phases, life = { fromYear: 0, off: null, bonds: [], container: null }, plant = null, standing = undefined) {
+  const planted = plantedStart(t, plant, standing); // null where no stock is stated: the note is as it was
   const label = t.profile.names.label;
   const R = route.total_m;
   const stretches = stretchesOf(route);
@@ -892,8 +926,8 @@ function coverOne(lib, t, route, phases, life = { fromYear: 0, off: null, bonds:
     said.push(t.model ? 'The plant library gives no figure for a year\'s growth of it, so how far it gets is not known.' : 'The plant library has no growth model for it, so how far it gets is not known.');
     return { says: 'unknown', text: said.join(' '), figures, rests_on: [], moves: [{ words: `A year's extension for ${label} in the plant library would answer this.` }], waits_on: 'library', missing_figure: t.model ? { id: 'extension.leaderMPerSeason', words: "year's growth of a leading stem", taxon: t.id, label, asks: 'how far along its route it gets by each year' } : { id: 'model.json', words: 'growth model', taxon: t.id, label, asks: 'how long its stems get and how fast they grow' } };
   }
-  const slowModel = lib.atBandEnd(t.model, 'low');
-  const fastModel = lib.atBandEnd(t.model, 'high');
+  const slowModel = plantedModel(lib.atBandEnd(t.model, 'low'), plant);
+  const fastModel = plantedModel(lib.atBandEnd(t.model, 'high'), plant);
   // a stretch through the air longer than the library says a shoot of this plant stands out unsupported
   // (mechanics.searcherReachM, its own figure): by the library's figures the stem does not get across, and the
   // simulator refuses a lead longer than it (sim/planting.ts checkLeads). Where it gives none, crossing is not known.
@@ -941,7 +975,7 @@ function coverOne(lib, t, route, phases, life = { fromYear: 0, off: null, bonds:
       b.depth_m = { slow: { ...b.breadth_m.slow }, fast: { ...b.breadth_m.fast } };
     }
     said.push(B.base
-      ? `How broad: at the tip, young growth, its leaves stand ${band2(B.tip)} off the support to each side and out from it; on wood ${B.age} year${B.age === 1 ? '' : 's'} old and more its side shoots and their leaves stand ${band2(B.base)}, so it is thinner toward the tip; ${r3(B.base.high)} m is the most its side shoots could stand by the library's high figure (sideShoots.lengthM ${B.high.shoot} m, ${IN_WORDS[B.high.status] ?? 'its standing not said'}${B.high.angled ? '' : ', taken square to the stem'}), the same in the first year it bears as later. ${(() => { const cane = t.model.params['architecture.nurseryCaneM']?.value; const first = phases.find((p) => p.year - life.fromYear === B.age); return isNum(cane) && first ? `By ${first.name ?? first.id} the only wood that old is the nursery cane it was planted with (architecture.nurseryCaneM, ${cane} m), so that is where its side shoots first stand. ` : ''; })()}${B.words}`
+      ? `How broad: at the tip, young growth, its leaves stand ${band2(B.tip)} off the support to each side and out from it; on wood ${B.age} year${B.age === 1 ? '' : 's'} old and more its side shoots and their leaves stand ${band2(B.base)}, so it is thinner toward the tip; ${r3(B.base.high)} m is the most its side shoots could stand by the library's high figure (sideShoots.lengthM ${B.high.shoot} m, ${IN_WORDS[B.high.status] ?? 'its standing not said'}${B.high.angled ? '' : ', taken square to the stem'}), the same in the first year it bears as later. ${(() => { const cane = t.model.params['architecture.nurseryCaneM']?.value; const first = phases.find((p) => p.year - life.fromYear === B.age); if (planted) return first ? `By ${first.name ?? first.id} the only wood that old is what was planted (the ${planted.m} m plant stated), so that is where its side shoots first stand. ` : ''; return isNum(cane) && first ? `By ${first.name ?? first.id} the only wood that old is the nursery cane it was planted with (architecture.nurseryCaneM, ${cane} m), so that is where its side shoots first stand. ` : ''; })()}${B.words}`
       : `How broad: its leaves stand ${band2(B.tip)} off the support to each side and out from it, the same all along. ${B.words}`);
   }
   figures.breadth_missing = B.missing.map((x) => x.id);
@@ -955,19 +989,23 @@ function coverOne(lib, t, route, phases, life = { fromYear: 0, off: null, bonds:
   });
   if (rows.length) said.push(`By phase, slow end to fast end of a year's growth: ${rows.join('; ')}.`);
   else said.push('The structure gives no phases to measure by.');
+  if (planted) {
+    said.push(planted.words);
+    figures.start = { from: 'stock', m: planted.m };
+  }
   // the season it gets to the end, counted from planting, at the fast and slow ends
   const toEnd = (model) => (stop < R ? null : seasonsToCover(model, R));
   figures.end_reached = { fast_season: toEnd(fastModel), slow_season: toEnd(slowModel), planted_year: life.fromYear };
   if (stop >= R) {
     const [f, sl] = [figures.end_reached.fast_season, figures.end_reached.slow_season];
     const end = route.stop ? 'its stop' : 'the end';
-    said.push(f === null ? `By the library's figures it never gets to ${end}.` : `It gets to ${end} ${seasonWords(f)} at the fast end${sl === f ? '' : sl === null ? ', never at the slow end' : `, ${seasonWords(sl).replace(/^in its /, 'its ')} at the slow end`}.`);
+    said.push(f === null ? `By the library's figures it never gets to ${end}.` : `It gets to ${end} ${seasonWords(f, !!planted)} at the fast end${sl === f ? '' : sl === null ? ', never at the slow end' : `, ${seasonWords(sl, !!planted).replace(/^in its /, 'its ')} at the slow end`}.`);
   }
   if (leader.range === undefined || leader.range === null) said.push('The library gives one figure for a year\'s growth and no range, so the slow and fast ends are the same.');
   said.push('A stem is taken to grow along the route as fast as its leader extends, the air stretches too; nothing is taken off for shade or for the turns round its support, so these are the furthest the figures allow.');
   const stem = t.model.params['architecture.maxStemLengthM'];
   if (stem && Array.isArray(stem.value) && stem.value[1] < R) said.push(`Its stems are given as at most ${stem.value[1]} m long, short of the route: they stop there whatever these rows say.`);
-  const { rest, guesses } = growthFigures(t);
+  const { rest, guesses } = growthFigures(t, planted);
   if (guesses.length) said.push(`That rests on guesses: ${list(guesses)}.`);
   const moves = stop < R ? [{ words: `A bed within ${reachM} m of where it starts to climb, or something to lean on across the air.` }] : [];
   // the furthest the figures allow, on guesses: a grown run answers it first, the library's own figures second
@@ -1018,14 +1056,17 @@ function breadthOf(t) {
   return { tip, base, rests, missing, from: 'side shoots and leaves', age, words, high: { shoot: ss.value[1], status: ss.status, angled: !!angle } };
 }
 
-const seasonWords = (n) => (n === 0 ? 'on its nursery cane, the day it is planted' : `in its ${ordinal(n)} growing season`);
+const seasonWords = (n, planted = false) => (n === 0 ? (planted ? 'as planted, the day it goes in' : 'on its nursery cane, the day it is planted') : `in its ${ordinal(n)} growing season`);
 function ordinal(n) {
   const tail = n % 100 >= 11 && n % 100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] ?? 'th');
   return `${n}${tail}`;
 }
 
-/** The words for the figures a band of seasons rests on, and those of them that are guesses. */
-function growthFigures(t) {
+/**
+ * The words for the figures a band of seasons rests on, and those of them that are guesses. Where the plant states its
+ * stock's length (`planted`, plantedStart's), year 0 rests on that figure of ours, not on the library's nursery cane.
+ */
+function growthFigures(t, planted = null) {
   const p = t.model.params;
   const rest = [];
   const guesses = [];
@@ -1037,13 +1078,19 @@ function growthFigures(t) {
     slow.value.forEach((v, i) => rest.push(theirFigure(`${t.id}.model.extension.establishmentFactorByYear[${i}]`, slow, v, { unit: 'share of a year' })));
     if (STANDING[slow.status] === 'guess') guesses.push(`its first seasons slowed to ${list(slow.value.map(String))} of that`);
   }
+  if (planted) {
+    rest.push(planted.figure);
+    if (planted.figure.status === 'guess') guesses.push(`a stock of ${planted.m} m planted`);
+    return { rest, guesses };
+  }
   const cane = p['architecture.nurseryCaneM'];
   rest.push(theirFigure(`${t.id}.model.architecture.nurseryCaneM`, cane));
   if (STANDING[cane.status] === 'guess') guesses.push(`a nursery cane of ${cane.value} m`);
   return { rest, guesses };
 }
 
-function reachOne(lib, t, route) {
+function reachOne(lib, t, route, plant = null, standing = undefined) {
+  const planted = plantedStart(t, plant, standing); // null where no stock is stated: the note is as it was
   const label = t.profile.names.label;
   const stem = t.model?.params?.['architecture.maxStemLengthM'] ?? null;
   const knownStem = stem && stem.value !== null ? stem : null;
@@ -1073,19 +1120,22 @@ function reachOne(lib, t, route) {
   }
 
   if (says !== 'no') {
-    const { rest, guesses } = growthFigures(t);
+    const { rest, guesses } = growthFigures(t, planted);
     restsOn.push(...rest);
-    const low = seasonsToCover(lib.atBandEnd(t.model, 'low'), R);
-    const high = seasonsToCover(lib.atBandEnd(t.model, 'high'), R);
-    const asModelled = seasonsToCover(t.model, R);
+    const low = seasonsToCover(plantedModel(lib.atBandEnd(t.model, 'low'), plant), R);
+    const high = seasonsToCover(plantedModel(lib.atBandEnd(t.model, 'high'), plant), R);
+    const asModelled = seasonsToCover(plantedModel(t.model, plant), R);
     figures.seasons = { slow_end: low, fast_end: high, as_modelled: asModelled };
+    if (planted) figures.start = { from: 'stock', m: planted.m };
+    const sw = (n) => seasonWords(n, !!planted);
     if (low === null && high === null) {
       said.push("The library's figures for how fast it grows never cover this route.");
     } else if (low === high) {
-      said.push(`How soon: ${seasonWords(high)} at the earliest. The library gives one figure for a year's growth and no range to make a band of.`);
+      said.push(`How soon: ${sw(high)} at the earliest. The library gives one figure for a year's growth and no range to make a band of.`);
     } else {
-      said.push(`How soon: ${seasonWords(high)} at the earliest at the fast end of what is given for a year's growth, ${low === null ? 'never' : seasonWords(low).replace(/^in its /, 'its ')} at the slow end.`);
+      said.push(`How soon: ${sw(high)} at the earliest at the fast end of what is given for a year's growth, ${low === null ? 'never' : sw(low).replace(/^in its /, 'its ')} at the slow end.`);
     }
+    if (planted) said.push(planted.words);
     said.push('Nothing is taken off for shade or for the turns a stem makes round its support.');
     if (guesses.length) said.push(`That rests on guesses: ${list(guesses)}.`);
   }
@@ -1858,7 +1908,7 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
       } else {
         const stem = t.model.params['architecture.maxStemLengthM'];
         limbs.forEach((lb, k) => {
-          const f = withLimb(k, reachOne(lib, t, lb.route));
+          const f = withLimb(k, reachOne(lib, t, lb.route, plant, structure.standing));
           if (!many) reachNote = f;
           if (!many && (f.short === "a route within its stems' length band" || (f.says === 'no' && isNum(f.figures?.stem_m?.[1])))) {
             const kinds = kindsThatReach(lib, t, lb.route, given, cableSizes);
@@ -1874,7 +1924,7 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
               if (!r.missing && r.limbs.length === 1 && r.total_m <= low + 1e-9) { best = { climbs: climbs.slice(0, j), r }; break; }
             }
             f.moves = best
-              ? [{ do: 'plant', command: `python -m bower.table plant ${shownAs} ${plant.id} ${taxonId} ${plant.bed} ${best.climbs.join(',')}${keptFlags(plant)}`, words: `End ${plant.id}'s route on ${best.climbs.at(-1)}: ${m(best.r.total_m)}, within the ${low} m every stem of it gets to (it then climbs ${best.climbs.at(-1)} to its end${(() => { const dropped = climbs.slice(best.climbs.length); const bare = dropped.filter((id) => !plants.some((q) => q.id !== plant.id && (Array.isArray(q.climbs) ? q.climbs : []).includes(id))); const kept = dropped.filter((id) => !bare.includes(id)); return `${bare.length ? `, and leaves ${list(bare)} with no plant` : ''}${kept.length ? `${bare.length ? ';' : ', and leaves'} ${list(kept)} to the other plants on ${kept.length === 1 ? 'it' : 'them'}` : ''}`; })()})${(() => { const up = upWords(lib, t, best.r, structure, phases); return up ? `: ${up}` : ''; })()}.` }]
+              ? [{ do: 'plant', command: `python -m bower.table plant ${shownAs} ${plant.id} ${taxonId} ${plant.bed} ${best.climbs.join(',')}${keptFlags(plant)}`, words: `End ${plant.id}'s route on ${best.climbs.at(-1)}: ${m(best.r.total_m)}, within the ${low} m every stem of it gets to (it then climbs ${best.climbs.at(-1)} to its end${(() => { const dropped = climbs.slice(best.climbs.length); const bare = dropped.filter((id) => !plants.some((q) => q.id !== plant.id && (Array.isArray(q.climbs) ? q.climbs : []).includes(id))); const kept = dropped.filter((id) => !bare.includes(id)); return `${bare.length ? `, and leaves ${list(bare)} with no plant` : ''}${kept.length ? `${bare.length ? ';' : ', and leaves'} ${list(kept)} to the other plants on ${kept.length === 1 ? 'it' : 'them'}` : ''}`; })()})${(() => { const up = upWords(lib, t, best.r, structure, phases, 0, plant); return up ? `: ${up}` : ''; })()}.` }]
               : [{ words: `No route on these supports is ${low} m or less: ${climbs[0]} alone, climbed to its top, is ${m(routeFor(plant, climbs.slice(0, 1), beds, things, step).total_m ?? NaN)}. A stop partway along its last support, a kind whose stems are all longer than the route, or a shorter support would answer it; or it stands, some stems stopping short.` }];
           }
           if (f.kindMoves) {
@@ -1901,7 +1951,7 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
         const life = lifeOf(plant, beds, structure, phases);
         const coverWords = [];
         limbs.forEach((lb, k) => {
-          const { breadth_missing: gaps = [], ...c0 } = coverOne(lib, t, lb.route, phases, life);
+          const { breadth_missing: gaps = [], ...c0 } = coverOne(lib, t, lb.route, phases, life, plant, structure.standing);
           const c = withLimb(k, c0);
           // a stop offered where the route is longer than the plant gets: on the reach note where that is open,
           // else on the cover note; what it leaves is worked out once every route is known
@@ -1941,7 +1991,8 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
     const R = route.total_m;
     const stemF = t.model.params['architecture.maxStemLengthM'];
     const stemLow = stemF && Array.isArray(stemF.value) && isNum(stemF.value[0]) ? stemF.value[0] : null;
-    const [slowM, fastM] = [lib.atBandEnd(t.model, 'low'), lib.atBandEnd(t.model, 'high')];
+    const [slowM, fastM] = [plantedModel(lib.atBandEnd(t.model, 'low'), plant), plantedModel(lib.atBandEnd(t.model, 'high'), plant)];
+    const stocked = isNum(fastM?.plantedM);
     if (!isNum(lengthAfter(fastM, 0))) return null;
     const wanted = (Array.isArray(structure.wants) ? structure.wants : []).filter((w) => w?.what === 'cover' && climbs.includes(w.of) && phases.some((p) => p.id === w.by)).map((w) => ({ w, p: phases.find((p) => p.id === w.by) })).sort((a, b) => a.p.year - b.p.year)[0] ?? null;
     // a year is asked only by a want of cover: without one, the years drawn are not a limit the plant must meet
@@ -1968,12 +2019,12 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
     const yearWords = ph ? `${ph.name ?? ph.id} (the year ${wanted.w.id} asks)` : '';
     const why = {
       stem: `where every stem of it gets to (the shortest its stems are given is ${stemLow} m)`,
-      slow: `where it gets to by ${yearWords} at the slow end of the library's pace`,
-      fast: `where it gets to by ${yearWords} at the fast end of the library's pace: the most it could do by then, not a promise (at the slow end it is not on ${last.id} by then)`,
+      slow: `where it gets to by ${yearWords} at the slow end of the library's pace${stocked ? `, from the ${fastM.plantedM} m plant stated` : ''}`,
+      fast: `where it gets to by ${yearWords} at the fast end of the library's pace${stocked ? `, from the ${fastM.plantedM} m plant stated` : ''}: the most it could do by then, not a promise (at the slow end it is not on ${last.id} by then)`,
     }[pick.why];
     const reachT = byStem(stemF && stemF.value !== null ? stemF : null, T);
     const [f, sl] = [seasonsToCover(fastM, T), seasonsToCover(slowM, T)];
-    const when = f === null ? 'which the library\'s pace never gets to' : `reached ${seasonWords(f)}${sl === f ? ' (the library gives one pace)' : ' at the fast end'}${sl === f ? '' : sl === null ? ', never at the slow end' : `, ${seasonWords(sl).replace(/^in its /, 'its ')} at the slow end`}`;
+    const when = f === null ? 'which the library\'s pace never gets to' : `reached ${seasonWords(f, stocked)}${sl === f ? ' (the library gives one pace)' : ' at the fast end'}${sl === f ? '' : sl === null ? ', never at the slow end' : `, ${seasonWords(sl, stocked).replace(/^in its /, 'its ')} at the slow end`}${stocked && pick.why === 'stem' ? `, from the ${fastM.plantedM} m plant stated` : ''}`;
     const stems = reachT === 'fine' ? 'within the shortest its stems are given' : reachT === 'no' ? 'longer than its longest stems are given' : stemLow === null ? 'the library gives no length of stem to judge it by' : 'longer than the shortest its stems are given';
     return {
       plant: plant.id,
@@ -2046,7 +2097,7 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
       if (!g) continue;
       const rest = spans.filter((x) => x[2] !== p.id).concat([[Math.min(g.from_m, g.to_m), Math.max(g.from_m, g.to_m), p.id]]);
       const bare = cl.slice(at + 1).filter((id) => !(onRoutes.get(id) ?? []).some(([a, b, who]) => who !== p.id && b - a > step));
-      if (coveredBy(rest, L) <= step) offers.push({ do: 'plant', command: `python -m bower.table plant ${shownAs} ${p.id} ${p.taxon ?? p.species} ${p.bed} ${cl.slice(0, at + 1).join(',')}`, words: `End ${p.id}'s route on ${cable.id}: it then climbs ${cable.id} to its end, and none of it is left${(() => { const up = upWords(lib, t, r, structure, phases); return up ? `: ${up}` : ''; })()}${bare.length ? `; ${list(bare)}, which ${p.id} climbs now, would then be on no plant's route` : ''}.` });
+      if (coveredBy(rest, L) <= step) offers.push({ do: 'plant', command: `python -m bower.table plant ${shownAs} ${p.id} ${p.taxon ?? p.species} ${p.bed} ${cl.slice(0, at + 1).join(',')}${keptFlags(p)}`, words: `End ${p.id}'s route on ${cable.id}: it then climbs ${cable.id} to its end, and none of it is left${(() => { const up = upWords(lib, t, r, structure, phases, 0, p); return up ? `: ${up}` : ''; })()}${bare.length ? `; ${list(bare)}, which ${p.id} climbs now, would then be on no plant's route` : ''}.` });
     }
     // a new plant, or one already there routed another way: the ways onto the cable a voice can find (ontoOffers)
     return offers.concat(ontoOffers(cable, L, spans).offers);
@@ -2155,7 +2206,8 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
   const phaseName = (ph) => ph.name ? ph.name.charAt(0).toLowerCase() + ph.name.slice(1) : `year ${ph.year}`;
   /** How far up `cable` a tried way gets by the year asked at the slow end of the library's pace, in words and figures. */
   function upBy(t, plant, beds, tried, cable) {
-    const slow = t.model ? lib.atBandEnd(t.model, 'low') : null;
+    const slow = t.model ? plantedModel(lib.atBandEnd(t.model, 'low'), plant) : null;
+    const stocked = isNum(slow?.plantedM);
     let y = yearFor(cable);
     if (y && !y.want && isNum(lengthAfter(slow, 0))) {
       const life0 = lifeOf(plant, beds, structure, phases);
@@ -2171,10 +2223,10 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
     const on = Math.min(Math.max(got - start, 0), tried.g.length_m);
     const all = seasonsToCover(slow, tried.r.total_m);
     const whole = on >= tried.g.length_m - 0.005;
-    const later = whole ? '' : all === null ? '; the slow pace never gets it to the end' : `; all of it ${seasonWords(all + life.fromYear).replace(/^in its/, 'in its')} at the slow pace`;
+    const later = whole ? '' : all === null ? '; the slow pace never gets it to the end' : `; all of it ${seasonWords(all + life.fromYear, stocked).replace(/^in its/, 'in its')} at the slow pace`;
     return {
-      words: `${whole ? `all ${m(on)}` : m(on)} of ${cable.id} covered by ${phaseName(y.ph)}${y.want ? ` (the year ${y.want} asks)` : y.first ? ' (the first year drawn by which it is)' : ' (the last year drawn)'} at the slow pace${later}`,
-      figures: { phase: y.ph.id, year: y.ph.year, ...(y.want ? { want: y.want } : {}), covered_m: r3(on), of_m: r3(tried.g.length_m), slow_m: r3(got) },
+      words: `${whole ? `all ${m(on)}` : m(on)} of ${cable.id} covered by ${phaseName(y.ph)}${y.want ? ` (the year ${y.want} asks)` : y.first ? ' (the first year drawn by which it is)' : ' (the last year drawn)'} at the slow pace${later}${stocked ? `, from the ${slow.plantedM} m plant stated` : ''}`,
+      figures: { phase: y.ph.id, year: y.ph.year, ...(y.want ? { want: y.want } : {}), covered_m: r3(on), of_m: r3(tried.g.length_m), slow_m: r3(got), ...(stocked ? { start: { from: 'stock', m: slow.plantedM } } : {}) },
     };
   }
   const kindWords = kindName;

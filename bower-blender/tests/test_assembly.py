@@ -5,6 +5,7 @@ The figures in the book used here are made up for these tests.
 from __future__ import annotations
 
 import json
+import math
 import sys
 import tempfile
 from pathlib import Path
@@ -14,6 +15,9 @@ sys.path.insert(0, str(REPO))
 
 from bower import assembly as A  # noqa: E402
 from bower import book as books  # noqa: E402
+from bower import pieces as P  # noqa: E402
+
+P.CUT_RAISES = True  # in the tests a lap's cut that cannot be worked out raises, so a circle is found where it is
 from bower import structure  # noqa: E402
 from bower.centreline import Anchor, BezierPath  # noqa: E402
 from bower.member import Member  # noqa: E402
@@ -307,9 +311,11 @@ def test_a_woven_triangle_has_no_order_and_says_which_timber_fails_where_and_a_c
     notes, fig = A.arrivals(a_woven_triangle(), {"steps": []})
     (no,) = [n for n in notes if n["kind"] == "bench_order"]
     assert no["says"] == "no" and no["waits_on"] == "designer" and no["short"] == A.SHORT["bench_order"]
-    assert no["text"].startswith("A, B and C: no order of laying its timbers on the bench lets each one make its laps in one motion within their fit. The best order found, "), no["text"]
-    assert "at once and would leave" in no["text"] and "unable to enter" in no["text"]  # the timber laid last cannot go into one of its two laps on any one motion
-    assert all(f"{x}'s notches for" in no["text"] for x in "ABC")
+    assert no["text"].startswith("A, B and C: no bench order makes each timber's laps in one motion within their fit (2 mm, this tool's own figure, or what a lap's own way in leaves). Best found, "), no["text"]
+    assert "at once: " in no["text"] and "it cannot enter" in no["text"]  # the timber laid last cannot go into one of its two laps on any one motion
+    last = fig["shop"][0]["bench"]["order"][-1]
+    assert f" {last} lies between timbers lapped on opposite faces." in no["text"] and "So each lap is cut for its own way in." in no["text"]
+    assert not P.cut_ways(a_woven_triangle())  # the order gave none: no record carries a motion nobody chose
     assert no["moves"][0]["words"].startswith("Make one of ") and "lies against both the others on the same face" in no["moves"][0]["words"]
     was = A.BENCH_TRIES_MOST
     A.BENCH_TRIES_MOST = 4
@@ -319,6 +325,103 @@ def test_a_woven_triangle_has_no_order_and_says_which_timber_fails_where_and_a_c
         A.BENCH_TRIES_MOST = was
     (no,) = [n for n in notes if n["kind"] == "bench_order"]
     assert "The search stopped at its cap of 4 partial orders, so a better one may exist." in no["text"] and fig["shop"][0]["bench"]["tried"] == 4
+
+
+def _leaned(name, start, end, deg):
+    """As _laid, its section turned `deg` about its run: its side faces lean that much."""
+    a = math.radians(deg)
+    return Member(name, "primary", 0.1, 0.14, straight(name, start, end, (0.0, math.sin(a), math.cos(a))).path, family="rib")
+
+
+def a_post_across_two_leaning_beams(deg=3.0, fit="curve", made=None) -> Structure:
+    """P lies across A1 and A2, both below it, one leaning twice as far as the other: laid by name, P makes both laps at once, and each lap alone would want its own way in."""
+    s = Structure("pair", [_leaned("A1", (0.0, -0.6, 0.0), (2.0, -0.6, 0.0), deg), _leaned("A2", (0.0, 0.6, 0.0), (2.0, 0.6, 0.0), deg / 2.0), _laid("P", (1.0, -1.0, 0.07), (1.0, 1.0, 0.07))])
+    s.meetings = [dict(lap("L.1", "A1", 1.0, "P", 0.4), cut_share=0.5, fit=fit), dict(lap("L.2", "A2", 1.0, "P", 1.6), cut_share=0.5, fit=fit, **({"made": made} if made else {}))]
+    return s
+
+
+def test_a_timber_making_two_laps_in_one_motion_has_both_notches_cut_for_that_motion_and_the_order_says_what_the_records_carry():
+    import numpy as np
+
+    s = a_post_across_two_leaning_beams()
+    notes, fig = A.arrivals(s, {"steps": []})
+    (st,) = [st for st in fig["shop"][0]["bench"]["steps"] if len(st["laps"]) == 2]
+    assert st["piece"] == "P" and st["laps"] == ["L.1", "L.2"]
+    cut = P.cut_ways(s)
+    assert sorted(cut) == ["L.1", "L.2"] and all(c["piece"] == "P" for c in cut.values())
+    d = np.asarray(st["motion"]) / np.linalg.norm(st["motion"])  # the way P comes in
+    for m in s.meetings:
+        plays = []
+        for lid in ("A1", "A2", "P"):
+            notch = P.lap_notch(s, m, lid)
+            if notch is None or lid not in [e["line"] for e in m["joins"]]:
+                continue
+            w = notch["walls"]
+            assert w["one_motion"] and w["off_square_deg"] > 0.0
+            arrives = d if lid != "P" else -d  # how the other timber comes into this one's notch
+            assert float(np.dot(w["way_in"], arrives)) > 1.0 - 1e-6, (m["id"], lid, w["way_in"], arrives)
+            k = w["rows"] and len(w["plus"]) // w["rows"]
+            for side in ("plus", "minus"):  # the walls are swept along it: up each station's row, the samples step along the way in
+                row = np.asarray(w[side][:k])
+                for a, b in zip(row[:-1], row[1:]):
+                    assert abs(abs(float(np.dot((b - a) / np.linalg.norm(b - a), w["way_in"]))) - 1.0) < 1e-6
+            plays.append(w["play_m"])
+        assert st["play_mm"][m["id"]] == round(max(plays) * 1000.0, 1)  # the order says what the records carry
+        assert st["play_mm"][m["id"]] > st["alone_mm"][m["id"]]
+    (laid,) = [n for n in notes if n["kind"] == "laid_for_laps"]
+    said = f"P comes onto A1 and A2 in one motion (on the bench), so L.1 and L.2 are cut for that one way in: {st['play_mm']['L.1']:.1f} and {st['play_mm']['L.2']:.1f} mm of play, where each cut for itself would leave"
+    assert said in laid["text"], laid["text"]
+    for piece in P.of(s):
+        for f in piece["making"]["features"]["features"]:
+            if f["kind"] == "notch":
+                assert f["one_motion"] == {"piece": "P", "laps": ["L.1", "L.2"], "with": ["A1", "A2"], "where": "shop"} and "way_in" in f
+    faults = [f for lid in ("A1", "P") for f in P.machine_features(s, next(m for m in s.lines if m.id == lid))["faults"] if f.get("for") == "L.1"]
+    assert faults and all(said in f["text"] for f in faults), [f["text"] for f in faults]
+
+
+def test_a_lap_stated_made_on_site_is_no_longer_made_in_the_shared_motion_and_its_record_says_its_own_way():
+    s = a_post_across_two_leaning_beams(made="site")
+    assert not P.cut_ways(s)  # P makes L.1 alone on the bench; L.2 alone on site
+    for lid in ("A1", "P"):
+        notch = P.lap_notch(s, s.meetings[0], lid)
+        assert not notch["walls"]["one_motion"] and "motion" not in notch
+        (f,) = [f for f in P.machine_features(s, next(m for m in s.lines if m.id == lid))["features"] if f["kind"] == "notch" and f["for"] == "L.1"]
+        assert "one_motion" not in f
+    both = P.lap_notch(a_post_across_two_leaning_beams(), s.meetings[0], "A1")
+    alone = P.lap_notch(s, s.meetings[0], "A1")["walls"]
+    assert math.degrees(math.acos(min(1.0, sum(x * y for x, y in zip(both["walls"]["way_in"], alone["way_in"]))))) > 0.1  # the way in moved with the order
+    assert P.lap_play(s, s.meetings[0], P.ALONE) < P.lap_play(s, s.meetings[0], P.cut_ways(a_post_across_two_leaning_beams())["L.1"]["way"])  # cut for itself, it leaves less
+
+
+def test_the_order_s_search_may_not_ask_for_the_cut_it_decides():
+    s = a_post_across_two_leaning_beams(deg=2.0)
+    was = P.lap_play_along
+
+    def sneaks_a_look(s_, m, way):
+        P.lap_notch(s_, m, m["joins"][0]["line"])  # the cut, asked for while the order is worked out
+        return was(s_, m, way)
+
+    P.lap_play_along = sneaks_a_look
+    try:
+        P.cut_ways(s)
+        raise AssertionError("the order's search asked for the cut and was not refused")
+    except RuntimeError as error:
+        assert "asked for by sneaks_a_look while the order's grouping is being worked out" in str(error), error
+    finally:
+        P.lap_play_along = was
+    assert not P._GROUPING and sorted(P.cut_ways(s)) == ["L.1", "L.2"]
+
+
+def test_the_same_structure_listed_in_another_order_is_cut_the_same():
+    import numpy as np
+
+    s = a_post_across_two_leaning_beams(deg=2.5)
+    turned = a_post_across_two_leaning_beams(deg=2.5)
+    turned.lines = turned.lines[::-1]
+    turned.meetings = turned.meetings[::-1]
+    a, b = P.cut_ways(s), P.cut_ways(turned)
+    assert sorted(a) == sorted(b) and all(a[k]["piece"] == b[k]["piece"] and np.allclose(a[k]["way"], b[k]["way"], atol=1e-12) for k in a)
+    assert A.arrivals(s, {"steps": []})[1]["shop"][0]["bench"]["order"] == A.arrivals(turned, {"steps": []})[1]["shop"][0]["bench"]["order"]
 
 
 def test_each_lifted_piece_says_its_box_and_mass_and_the_crane_or_what_the_travel_book_lacks():

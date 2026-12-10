@@ -1240,38 +1240,51 @@ def _span_ends_moved(s: Structure, folder, cable: dict, lines: dict, stems: dict
 MAKER_ASK = []  # the structures the maker's check was asked of by `_threaded`, in this process: read by the tests, which count work, never time
 
 
-def _maker_cable_nos(s: Structure, cable_id: str, keep: bool = False):
-    """What the maker's check (making.send_check) says no to about one cable, as a set of words; None where it cannot be run here."""
+def _identities(notes: list, says: str, cable_id: str) -> dict:
+    """The maker's notes of one kind of verdict about one cable, each by its identity (check, kind, about sorted, and how many of that identity came before it, so that a second
+    of the same is counted): {identity: the note}, in the order the maker gives them. A trial is weighed against the state by identity, never by words."""
+    out, seen = {}, {}
+    for n in notes:
+        if n.get("says") != says or cable_id not in (n.get("about") or []):
+            continue
+        base = (n.get("check"), n.get("kind"), tuple(sorted(str(a) for a in n.get("about") or [])))
+        seen[base] = seen.get(base, 0) + 1
+        out[base + (seen[base],)] = n
+    return out
+
+
+def _maker_said(s: Structure, cable_id: str, keep: bool = False):
+    """The maker's notes of a structure, asked as a first pass (making.send_check with cures False: none of the maker's own cures is tried inside a trial of this check's;
+    the first pass says no to the same things as the whole answer, cable by cable, but never folds cables moved together into one note); None where it cannot be run here."""
     if _MAKER_LAST and _MAKER_LAST[0][0] is s:  # the structure as looked at, asked once however many spans ask of it
-        said = _MAKER_LAST[0][1]
-    elif id(s) in _MAKER_TRIAL and _MAKER_TRIAL[id(s)][0] is s:  # the trial just asked: its nos and its unknowns from one ask
-        said = _MAKER_TRIAL[id(s)][1]
-    else:
-        try:
-            from . import making
-            MAKER_ASK.append(cable_id)
-            _, said, _ = making.send_check(s)
-        except Exception:  # noqa: BLE001 - the maker's check could not be run: said so in the offer, not taken as a pass
-            said = None
-        if keep:  # the structure looked at, not a trial: kept for the next span that asks
-            _MAKER_LAST[:] = [(s, said)]
-        else:  # a trial: kept only while its offer is weighed (its nos, then its unknowns)
-            _MAKER_TRIAL.clear()
-            _MAKER_TRIAL[id(s)] = (s, said)
-    if said is None:
-        return None
-    return {n["text"] for n in said if n.get("says") == "no" and cable_id in (n.get("about") or [])}
+        return _MAKER_LAST[0][1]
+    if id(s) in _MAKER_TRIAL and _MAKER_TRIAL[id(s)][0] is s:  # the trial just asked: its nos and its unknowns from one ask
+        return _MAKER_TRIAL[id(s)][1]
+    try:
+        from . import making
+        MAKER_ASK.append(cable_id)
+        _, said, _ = making.send_check(s, cures=False)
+    except Exception:  # noqa: BLE001 - the maker's check could not be run: said so in the offer, not taken as a pass
+        said = None
+    if keep:  # the structure looked at, not a trial: kept for the next span that asks
+        _MAKER_LAST[:] = [(s, said)]
+    else:  # a trial: kept only while its offer is weighed (its nos, then its unknowns)
+        _MAKER_TRIAL.clear()
+        _MAKER_TRIAL[id(s)] = (s, said)
+    return said
+
+
+def _maker_cable_nos(s: Structure, cable_id: str, keep: bool = False):
+    """What the maker's check (making.send_check, its first pass) says no to about one cable: {identity: its words}; None where it cannot be run here."""
+    said = _maker_said(s, cable_id, keep)
+    return None if said is None else {k: n["text"] for k, n in _identities(said, "no", cable_id).items()}
 
 
 def _maker_cable_unknowns(s: Structure, cable_id: str, keep: bool = False):
-    """What the maker's check (making.send_check) cannot yet say about one cable: {text: its note}; None where it cannot be run here. Asked as _maker_cable_nos asks it,
-    of the same kept answer: the structure looked at is asked once however many spans ask."""
-    if _maker_cable_nos(s, cable_id, keep) is None:
-        return None
-    said = _MAKER_LAST[0][1] if _MAKER_LAST and _MAKER_LAST[0][0] is s else _MAKER_TRIAL.get(id(s), (None, None))[1]
-    if said is None:
-        return None
-    return {n["text"]: n for n in said if n.get("says") == "unknown" and cable_id in (n.get("about") or [])}
+    """What the maker's check (making.send_check, its first pass) cannot yet say about one cable: {identity: its note}; None where it cannot be run here. Asked of the same
+    kept answer as _maker_cable_nos: the structure looked at is asked once however many spans ask."""
+    said = _maker_said(s, cable_id, keep)
+    return None if said is None else _identities(said, "unknown", cable_id)
 
 
 _MAKER_TRIAL = {}  # {id(structure): (structure, the maker's notes)}: the trial last asked, so its nos and its unknowns are one ask of the maker
@@ -1290,7 +1303,7 @@ def _holes_said(trial: Structure, cable_id: str, drilled: list) -> tuple[list, l
         if line is None:
             continue
         HOLE_ASK.append(lid)
-        hole = next((f for f in P.machine_features(trial, line, details=details)["features"] if f.get("threaded") and f.get("for") == cable_id), None)
+        hole = next((f for f in P.machine_features(trial, line, details=details, cures=False)["features"] if f.get("threaded") and f.get("for") == cable_id), None)  # the features only: no cure of the maker's tried
         if hole is None:
             continue
         records.append({"line": lid, **{k: hole.get(k) for k in ("from_square_deg", "length_mm", "diameter_mm", "face", "fixing")}})
@@ -1324,11 +1337,11 @@ def _threaded(s: Structure, folder, cable: dict, hits: list, lines: dict, stems:
     if before is None or after is None:
         return {"do": "restring", "cable": cable["id"], "through": names, "command": command,
                 "words": f"{head} Tried with this check, which then finds it clear; the maker's check could not be asked here, so whether it allows a hole there is not yet known. {command}"}
-    new_nos = sorted(after - before)
+    new_nos = sorted(text for k, text in after.items() if k not in before)  # new by identity: the same trouble said in other figures is not new
     if new_nos:
         return {"words": f"{head} But the maker's check does not allow it, tried: " + "; ".join(new_nos) + ". Move an end instead, or span it between other places."}
     was_open, now_open = _maker_cable_unknowns(s, cable["id"], keep=True), _maker_cable_unknowns(trial, cable["id"])
-    new_open = [n for t, n in (now_open or {}).items() if t not in (was_open or {})]
+    new_open = [n for k, n in (now_open or {}).items() if k not in (was_open or {})]
     records, hole_words = _holes_said(trial, cable["id"], drilled)
     by_line = dict(zip([r["line"] for r in records], hole_words))
     sized = [n for n in new_open if n.get("kind") == "thread_hole"]

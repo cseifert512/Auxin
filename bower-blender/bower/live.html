@@ -11,7 +11,9 @@ body { font: 15px/1.42 system-ui, -apple-system, "Segoe UI", Helvetica, Arial, s
 #left canvas { flex: 1; width: 100%; min-height: 0; display: block; background: #fafaf8; touch-action: none; }
 #left canvas:focus { outline: none; }
 #v3tag { position: absolute; font-size: 0.85em; background: #fff; border: 1px solid #c33; color: #a22; padding: 0 0.35em; border-radius: 3px; pointer-events: none; }
-#who { position: absolute; top: 0.5em; left: 0.7em; font-size: 0.85em; color: #555; background: rgba(250,250,248,0.85); padding: 0.1em 0.4em; border-radius: 3px; }
+#who { position: absolute; top: 0.5em; left: 0.7em; right: 0.7em; font-size: 0.85em; color: #555; background: rgba(250,250,248,0.85); padding: 0.1em 0.4em; border-radius: 3px;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }  /* two lines at most over the picture, the whole on pointing at it: a long change must not hide the model */
+#who:hover { -webkit-line-clamp: unset; }
 .v3bar, .v3years, .v3line { padding: 0 0.7em; font-size: 0.9em; margin: 0.25em 0; }
 .v3bar label { margin-right: 0.8em; white-space: nowrap; }
 .v3years { display: flex; align-items: center; gap: 0.6em; } .v3years input { flex: 1; } #v3year { min-width: 13em; }
@@ -28,7 +30,7 @@ button:disabled { cursor: default; opacity: 0.5; }
 h1 { font-size: 1.15em; margin: 0.3em 0 0; } #line { font-weight: 600; font-size: 1.05em; margin: 0.4em 0; }
 #since { margin: 0 0 0.4em; padding: 0.2em 0.4em; border-left: 3px solid #2e7d32; background: #f1f8f1; }
 #since.news { animation: news 2.4s ease-out; } @keyframes news { from { background: #c8e6c9; } to { background: #f1f8f1; } }
-#busy { color: #8a6a10; font-size: 0.9em; min-height: 1.2em; margin: 0; }
+#busy { color: #8a6a10; font-size: 0.9em; margin: 0; flex-basis: 100%; } #busy:empty { display: none; }  /* in the bar that stays at the top: what is being waited for is in sight wherever the panel is scrolled */
 h2 { font-size: 1em; margin: 0.9em 0 0.2em; border-top: 1px solid #e3e3e3; padding-top: 0.4em; }
 .row { margin: 0.25em 0 0.1em; } .row small { color: #888; }
 .offer { margin: 0.1em 0 0.25em 1.2em; font-size: 0.92em; display: flex; gap: 0.4em; align-items: baseline; } .offer span { flex: 1; }
@@ -45,7 +47,11 @@ h2 { font-size: 1em; margin: 0.9em 0 0.2em; border-top: 1px solid #e3e3e3; paddi
 #stages ul { margin: 0.1em 0; padding-left: 1.1em; font-size: 0.95em; color: #444; } #tryingline { font-size: 0.9em; margin: 0.3em 0; }
 #answer { white-space: pre-wrap; font-size: 0.85em; background: #f4f2ee; padding: 0.6em; margin: 0.4em 0; }
 #answer .lead { font-size: 1.12em; font-weight: 600; display: block; margin-bottom: 0.3em; }
+#nowtail { border-left: 3px solid #6a4bc4; padding: 0.3em 0.6em; margin: 0.2em 0 0.6em; } #nowtail p { margin: 0.2em 0; } #nowtail p.line { font-weight: 600; }
+#nowtail a { color: #2a56b8; cursor: pointer; text-decoration: underline; } .flash { animation: news 2.4s ease-out; }
 .failed { color: #a00; }
+#orderlist ol.bench { padding-left: 1.4em; margin: 0.1em 0 0.4em; } #orderlist ol.bench button.step { font-size: 0.88em; padding: 0 0.4em; } #orderlist .said { color: #8a4a10; font-size: 0.9em; } #orderlist .benchhead { font-size: 0.9em; color: #555; margin-top: 0.2em; }
+#orderlist { font-size: 0.92em; padding-left: 1.2em; } #orderlist li { margin: 0.2em 0; } #orderlist button.lift { font-size: 0.9em; } #orderlist button.chosen { background: #2673bf; color: #fff; }
 @media (max-width: 800px) { body { display: block; } #left { height: 60vh; border-right: 0; } #right { overflow: visible; } }
 </style></head>
 <body>
@@ -64,16 +70,18 @@ h2 { font-size: 1em; margin: 0.9em 0 0.2em; border-top: 1px solid #e3e3e3; paddi
   <div id="top">
     <button type="button" id="back">Back</button><button type="button" id="look">Look again</button>
     <input id="move" placeholder="a move, as: nudge B1 0 0 0.05 0" aria-label="a move"><button type="button" id="trymove">Try it</button><button type="button" id="makemove">Make it</button><div id="choices" hidden></div><button type="button" id="hang" hidden>Hang soil here</button><button type="button" id="runwater" hidden>Run water along here</button><button type="button" id="water" hidden>Water this</button><button type="button" id="two-span" hidden></button><button type="button" id="two-branch" hidden></button><button type="button" id="two-join" hidden></button><button type="button" id="two-tie" hidden></button><button type="button" id="stringit" hidden></button><button type="button" id="two-plant" hidden></button>
+    <p id="busy"></p>
   </div>
   <h1 id="name">Bower table</h1>
   <p id="line">Asking the table...</p>
   <p id="since" hidden></p>
-  <p id="busy"></p>
   <div id="tried" hidden><div id="triedwords"></div><p id="takeleave"><button type="button" id="takeit" disabled>Take it</button> <button type="button" id="leaveit">Leave it</button></p><div id="whatchanged" hidden></div><p id="tryingline"></p><p id="older" hidden><span id="olderwords"></span> <button type="button" id="olderlook">Look again</button></p><ol id="stages"></ol></div>
   <ul id="wants" class="wants"></ul>
   <div id="groups"></div>
+  <div id="order" hidden><h2>The order of putting up</h2><p id="orderhead"></p><ol id="orderlist"></ol></div>
   <h2>The table's last answer</h2>
   <div id="answer"></div>
+  <div id="nowtail" hidden></div>
 </div>
 <script type="module" nonce="__NONCE__">
 /* view3d.mjs: begins */
@@ -288,6 +296,20 @@ export function pickNear(bodies, ray, slackRays = [], shown = () => true) {  // 
   }
   return hit;
 }
+export const CUT_NEAR_M = 0.03;  // a timber pointed at within this of one of its own holes or notches (a 6 mm hole is a pixel across): the cut is what is meant
+export function cutInside(bodies, ray, hit, shown = () => true) {  // a timber hit where one of its own cuts lies under or beside the point (a hole drilled through it): the cut, so pointing at a hole names the hole
+  const b = hit && bodies[hit.index];
+  if (!b || b.kind !== "timber") return hit;
+  const p = ray.origin.map((o, k) => o + hit.t * ray.dir[k]);
+  let best = null;
+  bodies.forEach((c, i) => {
+    if (!INSIDE.has(c.kind) || !(c.of === b.id || String(c.id).startsWith(`${b.id}:`)) || !shown(c)) return;
+    c.box = c.box || bounds([c]);
+    const d = Math.hypot(...p.map((x, k) => Math.max(c.box.lo[k] - x, 0, x - c.box.hi[k])));  // from the point to the cut's box
+    if (d <= CUT_NEAR_M && (!best || d < best.d)) best = { d, i };
+  });
+  return best ? { ...hit, index: best.i, id: bodies[best.i].id } : hit;
+}
 function segDist(p, a, b) {  // on the screen: how far p is from the piece a-b
   const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy, t = L ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L)) : 0;
   return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
@@ -453,6 +475,7 @@ export function placed(matrix, at, r) {  // the view's matrix times moving the u
 
 // --- what is too thin to see: a cable of 4 mm is under a pixel at most distances, so where it is tried or picked it is drawn grown by a few pixels ---
 export const THIN = new Set(["cable", "tie", "route", "channel", "stem"]);
+export const INSIDE = new Set(["hole", "notch", "end_cut"]);  // a cut lies inside its timber: tried, it is drawn through the timber
 export const FAT_PX = 2.5;  // a thin thing tried or picked is drawn this many pixels further out all round, however near or far
 export function pxToM(view, height) { return view.distance * Math.tan(FOV / 2) * 2 / Math.max(height, 1); }  // how many metres a pixel is, at the depth of the middle of the picture
 export function inflate(positions, indices, d) {  // each point moved out by d along its own normal (the faces round it, weighed by their size): a tube of radius r becomes one of r + d
@@ -491,7 +514,7 @@ export function start(canvas, model, info, ui) {
     ui.line.textContent = "This browser gives no WebGL, so the model cannot be turned here" + (ui.flat ? ": the flat picture is under it." : ".");
     if (ui.flat) ui.flat.open = true;
     canvas.style.display = "none";
-    return { load() {}, ghost() {}, release() {}, arm() {}, disarm() {}, pickBody() { return false; } };
+    return { load() {}, ghost() {}, release() {}, arm() {}, disarm() {}, pickBody() { return false; }, light() {} };
   }
   const vs = "attribute vec3 p; attribute vec3 n; uniform mat4 m; varying vec3 v; void main(){ v = n; gl_Position = m * vec4(p, 1.0); }";
   const fs = "precision mediump float; varying vec3 v; uniform vec3 c; uniform float a; void main(){ vec3 l = normalize(vec3(0.35, -0.5, 0.8)); float s = 0.58 + 0.42 * abs(dot(normalize(v), l)); gl_FragColor = vec4(c * s, a); }";
@@ -504,7 +527,7 @@ export function start(canvas, model, info, ui) {
   const solids = (list) => list.map((b) => { const f = flat(b.positions, b.indices); return upload(f.pos, f.nrm); });
   const aspect = () => canvas.clientWidth / Math.max(canvas.clientHeight, 1);
   let own = [], years = [], bodies = [], drawn = [], ground = null, view = null, pinned = null, matrix = null, queued = false, year = 0, playing = null;
-  let ghostBodies = [], ghostDrawn = [];
+  let ghostBodies = [], ghostDrawn = [], lit = new Set();
   const fatBufs = new Map();  // thin things drawn grown, made once for each size step
   let armed = null, armTo = null, armBuf = null, groundZ = 0;  // a move that takes two places, waiting for its second click: {from, onHover, onClick, onCancel}
   // taking hold: the picked timber's handles, the one held (by pointer or keys) and how far it has moved
@@ -545,7 +568,7 @@ export function start(canvas, model, info, ui) {
     gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
     const needs = ui.boxes.needs && ui.boxes.needs.checked;
     legend();
-    const tint = (b) => (pinned && pinned.id === b.id && !ghostBodies.length ? PICKED : colourOf(b, (info[b.id] || {}).worst, needs));  // while a try is drawn, the pick goes plain so the ghost on it reads
+    const tint = (b) => ((pinned && pinned.id === b.id || lit.has(b.id)) && !ghostBodies.length ? PICKED : colourOf(b, (info[b.id] || {}).worst, needs));  // while a try is drawn, the pick goes plain so the ghost on it reads
     bodies.forEach((b, i) => { if (inYear(b) && ticked(group(b.kind)) && !seeThrough(b)) one(drawn[i], tint(b), 1.0); });
     gl.depthMask(false);
     bodies.forEach((b, i) => { if (inYear(b) && ticked(group(b.kind)) && seeThrough(b)) one(drawn[i], tint(b), FAST_ALPHA); });  // the fast cover see-through round the slow
@@ -558,8 +581,13 @@ export function start(canvas, model, info, ui) {
     };
     if (pinned && pinned.body && THIN.has(pinned.body.kind) && !ghostBodies.length && inYear(pinned.body)) one(fat(pinned.body, "m"), PICKED, 0.6);  // a thin thing picked, grown so it can be seen
     gl.depthFunc(gl.LEQUAL);  // a ghost on the very faces of what is drawn (a plant's bed and what it climbs) shows over them, not under
-    ghostBodies.forEach((b, i) => { if (inYear(b)) one((THIN.has(b.kind) || b.context) && !b.gone ? fat(b, "g") : ghostDrawn[i], b.gone ? GONE : GHOST, b.gone ? 0.22 : 0.55); });  // what it would make or change in violet, a thin thing (and what a plant goes in and climbs) grown to be seen; what it would take away faint red
+    ghostBodies.forEach((b, i) => { if (inYear(b) && !INSIDE.has(b.kind)) one((THIN.has(b.kind) || b.context) && !b.gone ? fat(b, "g") : ghostDrawn[i], b.gone ? GONE : GHOST, b.gone ? 0.22 : 0.55); });  // what it would make or change in violet, a thin thing (and what a plant goes in and climbs) grown to be seen; what it would take away faint red
     gl.depthFunc(gl.LESS);
+    if (ghostBodies.some((b) => INSIDE.has(b.kind) && inYear(b))) {  // a hole or a notch lies inside its timber: drawn through it, grown a few pixels, or a hole drilled would not be seen at all
+      gl.disable(gl.DEPTH_TEST);
+      ghostBodies.forEach((b, i) => { if (inYear(b) && INSIDE.has(b.kind)) one(b.gone ? ghostDrawn[i] : fat(b, "g"), b.gone ? GONE : GHOST, b.gone ? 0.3 : 0.75); });
+      gl.enable(gl.DEPTH_TEST);
+    }
     gl.depthMask(true);
     if (canHold() && chosen) {  // the handles, seen through the timber; the held one where it has been moved to, and the sketch of the change
       gl.disable(gl.DEPTH_TEST);
@@ -612,6 +640,7 @@ export function start(canvas, model, info, ui) {
       const near = nearOnScreen(bodies, matrix, inv, x, y, w, h, NEAR_PX, shown);
       if (near && (!hit || near.t < hit.t)) hit = near;
     }
+    if (hit && !hit.ray && far) hit = cutInside(bodies, ray, hit, shown);  // a hole inside the timber under the pointer is what is pointed at (not for a move's second place, which wants the timber)
     if (hit) { const r = hit.ray || ray; hit.point = r.origin.map((o, k) => o + hit.t * r.dir[k]); }  // where on it the pointer fell
     return hit;
   };
@@ -821,7 +850,8 @@ export function start(canvas, model, info, ui) {
     if (ui.onPickAt) ui.onPickAt(body.kind === "timber" && alongs[body.id] ? { line: body.id, m: alongAt(alongs[body.id], p), face: faceAt(alongs[body.id], p), point: p } : null, body, p);
     return true;
   };
-  return { load, ghost, release, arm, disarm, pickBody };
+  const light = (ids) => { lit = new Set(ids || []); redraw(); };  // timbers named from the page (a lift of the order of putting up) drawn in the pick's blue; none to clear
+  return { load, ghost, release, arm, disarm, pickBody, light };
 }
 /* view3d.mjs: ends */
 
@@ -865,9 +895,16 @@ export function bedWords(body, model) {  // who grows from a plant marker's bed:
 }
 const CUT_KINDS = new Set(["hole", "notch", "end_cut", "shoe"]);  // a cut or a shoe is in its timber ("P1:hole:P1.c1" is in P1)
 const andList = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}` : xs[0] || "");
+export function cutWords(body) {  // a notch or a hole named from the body's own fields: "MT.3 on P3: notch (cut to the curve)"; "hole for S11, threaded through B1"; nothing the model does not say
+  const [timber, , what] = String(body.id).split(":"), on = body.of || timber, thing = what && what !== on ? what : null;
+  if (body.kind === "notch") return `${thing ? `${thing} on ${on}` : `on ${on}`}: ${body.name || "a notch"}`;
+  if (body.threaded) return `hole for ${thing || "a cable"}, threaded through ${on}` + (body.diameter_stated === false ? ": its size waits on the maker (the book gives none)" : "");
+  return `a hole in ${on}` + (thing ? ` for ${thing}` : "");
+}
 export function onWords(body, model) {  // a cable, box or run named as a person would: "P3.c1, a cable along P3", "S12, a cable spanned between P3 and P4"
   const thing = thingOf(body), on = ((model && model.on) || {})[thing];
   if (body.kind === "cable") return on && on.lines.length ? (on.how === "along" ? `${thing}, a cable along ${on.lines[0]}` : `${thing}, a cable spanned between ${andList(on.lines)}`) : `${thing}, a cable`;
+  if (body.kind === "hole" || body.kind === "notch") return cutWords(body);
   if (CUT_KINDS.has(body.kind)) { const timber = String(body.id).split(":")[0]; return `${KIND_WORDS[body.kind] || body.kind} in ${timber}` + (thing !== timber ? ` for ${thing}` : ""); }
   return `${thing}, ${KIND_WORDS[body.kind] || body.kind}` + (on && on.lines.length ? ` ${on.how} ${andList(on.lines)}` : "");
 }
@@ -925,6 +962,19 @@ export function withFlag(move, flag, value) {  // the move with --flag= set to v
   const v = String(value || "").replace(/['();<>|&`$\\\r\n]/g, "").trim();
   return (v ? [...kept, `--${flag}=${/\s/.test(v) ? `'${v}'` : v}`] : kept).join(" ");
 }
+export function orderLines(order) {  // the order of putting up as /state gives it (the assembly check's kept answer): its head, then one line a lift, in the check's own words
+  if (!order || !(order.steps || []).length) return null;
+  const head = `${order.head || ""}${order.fresh === false ? " (said of an earlier state of the folder: it is said again when the assembly check answers)" : ""} Click a lift to light its timbers in the view.`.trim();
+  return { head, lines: order.steps.map((st) => ({ n: st.n, pieces: st.pieces || [], words: String(st.words || "").replace(/^\d+\.\s*/, ""), bench: benchLines(st.bench) })) };
+}
+export function benchLines(bench) {  // the order a lift's timbers are laid on the bench, one line a timber: "B1 onto P2 (MT.1)", the timbers down by then (to light), and the check's own words about it
+  return (bench || []).map((b) => ({
+    n: b.n, piece: b.piece, down: b.down || [b.piece], said: b.said || "",
+    words: (b.onto || []).length ? `${b.piece} onto ${andList(b.onto)} (${(b.laps || []).join(", ")})${b.from_below ? ", coming up from below" : ""}` : b.n === 1 ? `${b.piece} first` : `${b.piece}, touching nothing yet`,
+  }));
+}
+export const ANSWER_SHOWN = 4;  // lines of what a move changed under its answer before the rest is one click away: the offers to press come next, in sight
+export const ANSWER_CHARS = 400;  // an answer's words past its first lines, shown open up to this long; longer, folded
 export const CHANGED_SHOWN = 5;  // lines of what changed at the head of the try card before the rest is one click away
 export function whatChanged(t) {  // every note the try changed in verdict or figures, before and after ("stays: ... 122% where it was 256%"; "better: now fine, was no: ..."), from each stage that has said, once each
   const out = [];
@@ -981,10 +1031,37 @@ export function keepBody(answer, body, triedBody) {  // "keep it anyway" after a
 export function acceptedWords(row) {  // a cost accepted, with who and why: "accepted by hand: the client asked for it"
   return `accepted by ${row.by || "someone"}${row.why ? `: ${row.why}` : ", no reason given"}`;
 }
+export const OFFER_MARKS = [  // the quiet words beside an offer, by the field that carries each, the first that holds wins: a mark the table adds is one more line here
+  ["makes_noes", "cures this, but makes a new no"],
+  ["unjudged", "not yet tried against the other checks"],
+  ["tried_before", "tried before the last change elsewhere: being tried again"],
+];
 export function offerMark(offer) {  // a few quiet words beside an offer: not yet judged, or a cure that makes a new no; none for a plain cure
-  if (offer && offer.makes_noes && offer.makes_noes.length) return "cures this, but makes a new no";
-  if (offer && offer.unjudged) return "not yet tried against the other checks";
+  for (const [field, words] of OFFER_MARKS) { const v = offer && offer[field]; if (Array.isArray(v) ? v.length : v) return words; }
   return "";
+}
+export function nowParts(now, state) {  // a move's answer's tail (table.now_fields) as the page shows it: the headline, the first offers (each read as the list reads it), how many more, the costs, the ways out still being looked for
+  if (!now) return null;
+  const offers = (state && state.offers) || {};
+  const rows = (now.offers || []).map((o) => ({ n: o.n, offer: offers[String(o.n)] || { words: o.words, ...o } }));  // the list's own offer where /state has it, so its words and marks are the list's
+  const costRows = ((((state && state.stops && state.stops.groups) || []).find((g) => g.who === "costs") || {}).rows || []);
+  const costs = costRows.reduce((k, r) => k + ((r.accept || []).length || r.count || 0), 0) || (now.costs ? now.costs[1] - now.costs[0] + 1 : 0);
+  const u = now.untried, names = u ? (u.about || []).slice(0, 3).join(", ") + ((u.about || []).length > 3 ? ` and ${u.about.length - 3} more` : "") : "";
+  return {
+    line: now.line || "",
+    rows,
+    more: now.numbered === false ? "" : now.more_offers ? `and ${now.more_offers} more` : "",
+    costs: costs ? `${costs} cost${costs === 1 ? "" : "s"} to accept or change` : "",
+    untried: u && u.count ? `${u.count} of yours ${u.count === 1 ? "has its ways out" : "have their ways out"} still being worked out${names ? ` (${names})` : ""}: ` + (u.being_looked_for ? "they will show in the list with nothing to press" : "Look again works them out") : "",
+    unnumbered: now.numbered === false ? "The moves offered are not numbered yet: Look again numbers them, to try or take." : "",
+  };
+}
+export function takeBody(n, state) {  // a take by number, with the commands the page showed under it: the server refuses it where the offers have been numbered again since
+  const o = ((state && state.offers) || {})[String(n)], commands = ((o && o.commands) || []).filter(Boolean);
+  return commands.length ? { n, expect: commands } : { n };
+}
+export function withoutNow(text) {  // the answer's words without its "Now: <headline>" line, where the tail under it says the headline itself
+  return String(text || "").split("\n").filter((l) => !l.startsWith("Now: ")).join("\n").replace(/\n+$/, "");
 }
 export function countWords(c) {  // {no, costs, unknown, fine} -> "1 no, 2 costs"; none open -> "nothing open"
   if (!c) return "";
@@ -1117,7 +1194,7 @@ export function modelFrom(j) {  // the view's model from /model's answer, {"stat
     ...(j.on && !model.on ? { on: j.on } : {}) }, j.beds);
 }
 export function withBeds(model, beds) {  // every bed drawn: the model draws a marker only where a plant grows, so a bed with none is given /model's marker for it, to be picked and planted in
-  if (!model || !Array.isArray(beds) || !beds.length) return model;
+  if (!model || model.error || !Array.isArray(beds) || !beds.length) return model;  // a model that could not be made stays empty, so the view says why instead of drawing the beds alone
   const marked = new Set((model.bodies || []).filter((b) => b.kind === "plant").map((b) => b.of));
   const empty = beds.filter((b) => b && b.of && !marked.has(b.of));
   return empty.length ? { ...model, bodies: (model.bodies || []).concat(empty) } : model;
@@ -1221,18 +1298,23 @@ if (typeof document !== "undefined") {
   let view = null, version = "", modelState = null, model = null, state = null, last = null, tried = null, seen = { key: null, at: null }, lastEntry = null;
 
   let changesOf = { answer: null, changes: null };  // a move's changes, as the try card says them, kept with the answer they came with
-  const showAnswer = (text) => {
-    if (changesOf.changes && text === changesOf.answer) {  // a move made at the page: what changed, as the card says it; the table's words folded under "as text"
+  const showAnswer = (said) => {
+    const text = nowOf ? withoutNow(said) : said;  // the headline is said in the tail under it, with what to press
+    if (changesOf.changes && said === changesOf.answer) {  // a move made at the page: what changed, as the card says it; the table's words folded under "as text"
       const p = answerParts(text, changesOf.changes);
-      q("answer").replaceChildren(el("span", { class: "lead", text: p.lead }), ...(p.lines.length ? [el("ul", {}, ...p.lines.map((x) => el("li", { text: x })))] : [el("div", { text: "No note changed but in its words." })]),
+      const line = (x) => { const [head, rest] = splitFirst(x); return el("li", { text: head + (rest ? " ..." : ""), ...(rest ? { title: x } : {}) }); };  // the first sentence; the whole on pointing at it
+      const shown = p.lines.slice(0, ANSWER_SHOWN), folded = p.lines.slice(ANSWER_SHOWN);  // a few lines, so the offers under the answer stay in sight; the rest one click away
+      q("answer").replaceChildren(el("span", { class: "lead", text: p.lead }), ...(p.lines.length ? [el("ul", {}, ...shown.map(line))] : [el("div", { text: "No note changed but in its words." })]),
+        ...(folded.length ? [el("details", {}, el("summary", { text: `${folded.length} more change${folded.length === 1 ? "" : "s"}` }), el("ul", {}, ...folded.map(line)))] : []),
         el("details", {}, el("summary", { text: "as text" }), document.createTextNode(p.text)));
       return;
     }
     const [lead, rest] = splitAnswer(text);
-    q("answer").replaceChildren(...(lead ? [el("span", { class: "lead", text: lead }), document.createTextNode(rest)] : []));
+    const long = rest.length > ANSWER_CHARS;  // a long answer folded, so what comes under it (the offers to press) stays near
+    q("answer").replaceChildren(...(lead ? [el("span", { class: "lead", text: lead }), long ? el("details", {}, el("summary", { text: "the rest of the answer" }), document.createTextNode(rest)) : document.createTextNode(rest)] : []));
   };
   const buttons = (off) => document.querySelectorAll("#right button").forEach((b) => { b.disabled = off; });
-  let doing = null, lastTried = null, keepAgain = null;
+  let doing = null, lastTried = null, keepAgain = null, toAnswer = false;
   q("answer").addEventListener("click", (e) => { if (e.target.closest("#keepit") && keepAgain) { const again = keepAgain; keepAgain = null; leave(); post("/take", again); } });
   setInterval(() => { if (doing) q("busy").textContent = doingLine(doing.words, (Date.now() - doing.at) / 1000); }, 1000);
   async function post(path, body) {
@@ -1243,11 +1325,13 @@ if (typeof document !== "undefined") {
       const r = await fetch(withToken(path), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const j = await r.json().catch(() => ({ ok: false, answer: `the server said ${r.status}` }));
       changesOf = { answer: j.answer, changes: j.ok ? j.changes || null : null };
+      nowOf = j.ok ? j.now || null : null;
       last = j.answer;
       showAnswer(j.answer);
+      showNow(state);
       keepAgain = path === "/take" ? keepBody(j.answer, body, lastTried) : null;
       if (keepAgain) q("answer").append(el("div", {}, el("button", { type: "button", id: "keepit", title: `Take offer ${keepAgain.n} again and keep it, the new no and all`, text: "keep it anyway" })));
-      if (path !== "/try") q("answer").scrollIntoView({ block: "nearest", behavior: "smooth" });
+      if (path !== "/try") toAnswer = true;  // once the poll after it has drawn (the line in the bar at the top may grow), the answer's head under the buttons, its tail of offers under it in sight
       return j;
     } catch (error) {
       showAnswer(`The server did not answer: ${error.message}. Is python -m bower.serve still running?`);
@@ -1256,7 +1340,12 @@ if (typeof document !== "undefined") {
       doing = null;
       q("busy").textContent = "";
       buttons(false);
-      poll();
+      poll().then(() => {
+        if (!toAnswer) return;
+        toAnswer = false;
+        q("answer").style.scrollMarginTop = `${q("top").offsetHeight + 6}px`;
+        q("answer").scrollIntoView({ block: "start" });
+      });
     }
   }
   async function ask(path, body) {  // a quick POST: nothing greyed, nothing said while it works
@@ -1275,7 +1364,7 @@ if (typeof document !== "undefined") {
     q("stages").replaceChildren();
     q("whatchanged").replaceChildren(); q("whatchanged").hidden = true;
     q("older").hidden = true;  // the try before's foot goes with it
-    q("tryingline").textContent = "";
+    q("tryingline").textContent = "Making the move on a copy, to draw what it would change; then every check runs.";
     q("takeit").disabled = true;
     q("tried").hidden = false;
     q("tried").style.scrollMarginTop = `${q("top").offsetHeight + 6}px`;  // clear of the buttons that stay at the top
@@ -1292,7 +1381,8 @@ if (typeof document !== "undefined") {
     const drawable = j.ghost && !j.ghost.error && (j.ghost.bodies || []).length > 0;
     if (view) view.ghost(drawable ? j.ghost : null);
     const planted = j.ghost && (j.ghost.plants || []).length ? `. ${plantedWords(j.ghost.plants)}: its bed and what it climbs are drawn in violet. Its leaves are not drawn in a try: the model draws them by year once the move is made and the plants' check has answered` : "";
-    const how = (drawable ? (j.ghost.bodies.some((b) => b.gone) ? ", what would change drawn in violet, what would go in faint red" : ", what would change drawn in violet") : j.ghost && j.ghost.error ? `; nothing to draw: ${j.ghost.error}` : j.ghost ? "; nothing in the model would change, so nothing is drawn in violet" : "") + planted;
+    const holes = drawable ? j.ghost.bodies.filter((b) => b.kind === "hole" && !b.gone).map((b) => cutWords(b)) : [];
+    const how = (drawable ? (j.ghost.bodies.some((b) => b.gone) ? ", what would change drawn in violet, what would go in faint red" : ", what would change drawn in violet") + (holes.length ? ` (${andList(holes)}: drawn through ${holes.length > 1 ? "their timbers" : "its timber"})` : "") : j.ghost && j.ghost.error ? `; nothing to draw: ${j.ghost.error}` : j.ghost ? "; nothing in the model would change, so nothing is drawn in violet" : "") + planted;
     q("triedwords").replaceChildren(el("b", { text: what }), `, the folder not touched${how}.`);
     if (tried.whole) q("triedwords").append(el("br"), splitAnswer(j.answer)[0]);
     poll();
@@ -1310,7 +1400,12 @@ if (typeof document !== "undefined") {
     q("whatchanged").replaceChildren(...(moved.length ? [el("b", { text: "What changed" }), el("ul", {}, ...moved.slice(0, CHANGED_SHOWN).map(line)),
       ...(moved.length > CHANGED_SHOWN ? [el("details", wasOpen ? { open: "" } : {}, el("summary", { text: `${moved.length - CHANGED_SHOWN} more` }), el("ul", {}, ...moved.slice(CHANGED_SHOWN).map(line)))] : [])] : []));
     q("tryingline").textContent = tryingLine(t, (Date.now() - tried.at) / 1000) + (t.answer ? ` ${t.answer}` : "") + (t.not_asked ? ` ${t.not_asked}` : "");
+    const couldNot = q("takeit").disabled;
     q("takeit").disabled = !t.quick_done || !!t.cancelled;
+    if (couldNot && !q("takeit").disabled) {  // Take it has just lit: brought back into sight where the card's rows, or a line over it, moved it away
+      const r = q("takeit").getBoundingClientRect(), top = q("top").getBoundingClientRect().bottom;
+      if (r.top < top || r.bottom > window.innerHeight) q("tried").scrollIntoView({ block: "start" });
+    }
     q("older").hidden = !t.older; q("olderwords").textContent = t.older || "";
     tried.record = t;
   }
@@ -1330,8 +1425,8 @@ if (typeof document !== "undefined") {
     const t = tried; if (!t) return;
     leave(false);
     lastTried = t.body;
-    if (t.id) await post("/take", { trying: t.id });
-    else await post(t.body.n ? "/take" : "/move", t.body.n ? { n: t.body.n } : { move: t.body.move });
+    const j = t.id ? await post("/take", { trying: t.id }) : await post(t.body.n ? "/take" : "/move", t.body.n ? { n: t.body.n } : { move: t.body.move });
+    if (j && j.ok && t.body.move && q("move").value.trim() === String(t.body.move).trim()) { q("move").value = ""; showChoices(null); }  // a typed move taken: the box and its choices emptied, so Try it does not offer the same move again
   });
   q("back").addEventListener("click", () => {  // a change not made by hand here is asked about first: Back right after a refused take would otherwise undo someone else's move unseen
     const b = q("back");
@@ -1357,9 +1452,63 @@ if (typeof document !== "undefined") {
     if (u) { leave(); post("/unaccept", { k: +u.dataset.unaccept }); return; }
     const b = e.target.closest("button[data-n]");
     if (!b) return;
-    if (b.dataset.do === "try") tryIt({ n: +b.dataset.n }); else { leave(); post("/take", { n: +b.dataset.n }); }
+    if (b.dataset.do === "try") tryIt({ n: +b.dataset.n }); else { leave(); post("/take", takeBody(+b.dataset.n, state)); }
   });
 
+  let litLift = null;  // the lift of the order whose timbers are lit, by its button's list
+  q("orderlist").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-lift]");
+    if (!b || !view || !view.light) return;
+    const again = litLift === b.dataset.lift;
+    litLift = again ? null : b.dataset.lift;
+    view.light(again ? [] : litLift.split(","));
+    for (const x of q("orderlist").querySelectorAll("button[data-lift]")) x.classList.toggle("chosen", x.dataset.lift === litLift);
+    q("v3line").textContent = again ? "Nothing lit." : `${liftSaid(b)}. Click it again to clear it.`;
+  });
+  const liftSaid = (b) => b.dataset.step ? `${b.textContent}: lit in blue with the timbers already down (${b.dataset.lift.split(",").join(", ")})` : `${b.textContent}, lit in blue in the view`;
+  q("orderlist").addEventListener("mouseover", (e) => {  // pointing at a bench step lights it and the timbers already down; pointing away gives back what was clicked
+    const b = e.target.closest("button[data-step]");
+    if (!b || !view || !view.light) return;
+    view.light(b.dataset.lift.split(","));
+    q("v3line").textContent = liftSaid(b);
+  });
+  q("orderlist").addEventListener("mouseout", (e) => {
+    const b = e.target.closest("button[data-step]");
+    if (!b || !view || !view.light || (e.relatedTarget && b.contains(e.relatedTarget))) return;
+    view.light(litLift ? litLift.split(",") : []);
+  });
+  function offerRow(n, o, opened, prefix) {  // one offer as the list says it: the first sentence beside try and take, the rest one click on it away; the same row under a move's answer
+    const said = offerParts(o), mark = offerMark(o), [head, rest] = splitFirst(`${n}. ${said.words}`);
+    const summary = el("summary", { text: head }), more = el("div", { class: "more", text: rest });
+    if (mark && !said.words.startsWith("Cures this; makes a new no")) summary.append(el("span", { class: o.makes_noes ? "mark worse" : "mark", text: ` (${mark})` }));  // the poll that brings the verdict drops it
+    if (said.command) more.append(el("details", { class: "cmd" }, el("summary", { text: "as a command" }), el("code", { text: said.command })));
+    const several = offerMoves(o);
+    if (several.length) more.append(el("ol", { class: "moves", title: "made as one change: one try, one take, one back" }, ...several.map((m) => el("li", { text: m }))));
+    const key = `${prefix}-${n}-${head}`, words = el("span", {}, el("details", { class: "offerfold", data: { fold: key }, ...(opened.has(key) ? { open: "" } : {}) }, summary, more));
+    return el("div", { class: "offer" }, words,
+      el("button", { type: "button", data: { do: "try", n: String(n) }, text: "try" }), el("button", { type: "button", data: { do: "take", n: String(n) }, text: "take" }));
+  }
+  let nowOf = null;  // the last move's answer's tail (table.now_fields): from the POST's answer, then from /state
+  function showNow(s) {  // under the answer: the headline, the first offers to try or take there and then, a link to the rest of the list, and to the costs
+    const p = nowParts(nowOf, s), box = q("nowtail");
+    box.hidden = !p;
+    if (!p) { box.replaceChildren(); return; }
+    const opened = new Set([...box.querySelectorAll("details[data-fold][open]")].map((d) => d.dataset.fold));
+    const shown = new Set(p.rows.map((r) => String(r.n)));
+    const link = (text, go) => { const a = el("a", { role: "link", tabindex: "0", text }); a.addEventListener("click", go); a.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); }); return a; };
+    const toList = (target) => { if (!target) return; target.style.scrollMarginTop = `${q("top").offsetHeight + 6}px`; target.scrollIntoView({ block: "start" }); target.classList.remove("flash"); void target.offsetWidth; target.classList.add("flash"); };
+    box.replaceChildren(el("p", { class: "line", text: `Now: ${p.line}` }),
+      ...(p.unnumbered ? [el("p", { text: p.unnumbered })] : []),
+      ...p.rows.map((r) => offerRow(r.n, r.offer, opened, "now")),
+      ...(p.more ? [el("p", {}, link(p.more, () => toList([...q("groups").querySelectorAll("button[data-n]")].find((b) => !shown.has(b.dataset.n))?.closest(".offer") || q("groups"))))] : []),
+      ...(p.costs ? [el("p", {}, link(p.costs, () => toList(q("group-costs"))))] : []),
+      ...(p.untried ? [el("p", { text: p.untried })] : []));
+  }
+  q("nowtail").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-n]");
+    if (!b) return;
+    if (b.dataset.do === "try") tryIt({ n: +b.dataset.n }); else { leave(); post("/take", takeBody(+b.dataset.n, state)); }
+  });
   function render(s) {
     document.title = `${s.name || "Bower"}: the table`;
     q("name").textContent = s.name || "Bower table";
@@ -1381,22 +1530,11 @@ if (typeof document !== "undefined") {
             el("button", { type: "button", data: { unaccept: String(row.k) }, title: "Open it again: it counts as open", text: "unaccept" })))));
         continue;
       }
-      parts.push(el("h2", { text: `${g.title} (${g.count})` }));
+      parts.push(el("h2", { id: `group-${g.who}`, text: `${g.title} (${g.count})` + (g.tail ? `: ${g.tail}` : "") }));
       for (const row of g.rows || []) {
         const about = (row.about || [])[0], plain = rowWords(row);
         parts.push(el("div", { class: "row", text: g.who === "also_offered" && about && !plain.includes(about) ? `${(row.about || []).slice(0, 3).join(", ")}: ${plain}` : plain }));  // an offer where nothing is open: what it is about, then why
-        for (const n of row.offers || []) {
-          const o = (s.offers || {})[n] || {};
-          const said = offerParts(o), mark = offerMark(o), [head, rest] = splitFirst(`${n}. ${said.words}`);  // the first sentence on the line, beside try and take; the rest one click on it away
-          const summary = el("summary", { text: head }), more = el("div", { class: "more", text: rest });
-          if (mark && !said.words.startsWith("Cures this; makes a new no")) summary.append(el("span", { class: o.makes_noes ? "mark worse" : "mark", text: ` (${mark})` }));  // the poll that brings the verdict drops it
-          if (said.command) more.append(el("details", { class: "cmd" }, el("summary", { text: "as a command" }), el("code", { text: said.command })));
-          const several = offerMoves(o);
-          if (several.length) more.append(el("ol", { class: "moves", title: "made as one change: one try, one take, one back" }, ...several.map((m) => el("li", { text: m }))));
-          const key = `offer-${n}-${head}`, words = el("span", {}, el("details", { class: "offerfold", data: { fold: key }, ...(opened.has(key) ? { open: "" } : {}) }, summary, more));
-          parts.push(el("div", { class: "offer" }, words,
-            el("button", { type: "button", data: { do: "try", n: String(n) }, text: "try" }), el("button", { type: "button", data: { do: "take", n: String(n) }, text: "take" })));
-        }
+        for (const n of row.offers || []) parts.push(offerRow(n, (s.offers || {})[n] || {}, opened, "offer"));
         if (g.who === "costs" && (row.accept || []).length) {  // after the ways to change the design for it, so a yes is not given before they are seen
           const k = row.accept.join(","), why = typed[k] || "";
           parts.push(el("div", { class: "offer accept" },
@@ -1408,8 +1546,24 @@ if (typeof document !== "undefined") {
     const focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.why : undefined;
     q("groups").replaceChildren(...parts);
     if (focused !== undefined) { const back = q("groups").querySelector(`input[data-why="${CSS.escape(focused)}"]`); if (back) { back.focus(); back.setSelectionRange(back.value.length, back.value.length); } }  // a poll's redraw keeps the person typing where they were
+    const order = orderLines(s.order);
+    q("order").hidden = !order;
+    if (order) {
+      q("orderhead").textContent = order.head;
+      const key = JSON.stringify(order.lines);
+      if (q("orderlist").dataset.key !== key) {  // made again only when the order changes, so a lift lit stays lit through a poll
+        q("orderlist").dataset.key = key;
+        q("orderlist").replaceChildren(...order.lines.map((x) => el("li", {}, el("button", { type: "button", class: "lift", data: { lift: x.pieces.join(",") }, title: `Light ${x.pieces.join(", ")} in the view`, text: `Lift ${x.n}: ${x.pieces.join(", ")}` }), el("span", { text: ` ${x.words}` }),
+          ...(x.bench.length ? [el("div", { class: "benchhead", text: "On the bench, in this order (point at a step to light it and the timbers already down):" }),
+            el("ol", { class: "bench" }, ...x.bench.map((b) => el("li", {}, el("button", { type: "button", class: "lift step", data: { lift: b.down.join(","), step: b.piece }, title: `Light ${b.down.join(", ")}`, text: b.words }),
+              ...(b.said ? [el("span", { class: "said", text: ` ${b.said}` })] : []))))] : []))));
+        litLift = null; if (view && view.light) view.light([]);
+      }
+    }
     showTrying(s.trying);
+    if (s.now !== undefined) nowOf = s.now;
     if (s.answer !== undefined && s.answer !== last) { last = s.answer; showAnswer(s.answer); }
+    showNow(s);
     const journal = s.journal || [], entry = journal[journal.length - 1] || null, key = entry ? JSON.stringify(entry) + journal.length : null;
     if (key !== seen.key) seen = { key, at: seen.key === null ? null : Date.now(), back: takenBack(seen.journal, journal) };  // a move made before the page opened has no time: the journal gives none
     seen.journal = journal;
