@@ -1,0 +1,517 @@
+"""The table, for a person: one working folder served to a page in the browser on this machine.
+
+    python -m bower.serve <working folder> [--port=5311]
+
+It prints the page's address, with a token in it (http://127.0.0.1:5311/?t=<token>). The page
+shows what stops the design and what is offered, and makes the table's own moves: take an offer,
+try one, take the last change back, look again, or make a move typed as the table takes it.
+
+    GET  /                 the page: bower/live.html where it is there, else a plain page of this module's own.
+                           Open (it holds nothing of the design). The page's script tag must read
+                           <script nonce="__NONCE__">: the server writes a fresh nonce there on each answer, and
+                           its Content-Security-Policy runs no other script (no inline onclick either). The page
+                           puts text from the design in with textContent, never as HTML
+    GET  /state?t=[&since=]   what the table has said of the folder as it stands (bower.live/1), from the notes
+                           already written: no check is ever run to answer it. 304 where nothing changed since
+                           `since` (the version, or the state id, it last had), so a page can ask every two
+                           seconds, and a move an agent makes from the shell in the same folder shows here too.
+                           Its "model" is null: "model_state" says which state the model is of, "model_ready"
+                           whether it is made yet
+    GET  /model?t=         the model as bower.model/1, of the state as it stands ({"state", "model"}); made once
+                           a state, in a thread of its own, so /state never waits for it; fetch it when
+                           model_state changes
+    POST /take {"n"}       take an offer, as `take <folder> <n>` does
+    POST /try {"n"} | {"move": "<a move>"}   try one on a copy; the folder is not touched. Gives "ghost": the
+                           model of the lines the move would change, as they would be
+    POST /back             take the last change back
+    POST /look             run the checks again
+    POST /move {"move": "nudge B1 0 0 0.05 0"}   a table move, its folder left out: this folder's, always
+
+Each POST goes through the table's own functions and its own parser, in this process, one at a
+time: a second while one is being made is refused, busy. A move is a table move and nothing else:
+it is never handed to a shell, it is always made in this one folder, and `start`, `new`, `freeze`
+and anything that names a path are refused.
+
+Why a token and an Origin. The server listens on 127.0.0.1 only, but any page open in the same
+browser can send a request to 127.0.0.1. Without a check, a page from anywhere could take moves
+in this design. So every POST must carry the token printed at start (it is in the page's address,
+which only the person who started the server has), and an Origin header that is this server's own
+(a browser always sends one with a page's POST, and another site's page cannot pretend to be
+this one). Either missing or wrong: 403, said in words. /state and /model need the token too: the
+design is its owner's. Every request, GET or POST, must be addressed to 127.0.0.1:<port> or
+localhost:<port> (its Host header), so a page that points a name of its own at 127.0.0.1 (DNS
+rebinding) gets nothing. A POST's body is at most 64 KB (413). Every answer says nosniff, may not
+be framed (another page must not lay this one under its own and have a click land on take), and
+sends no referrer (the token is in the address).
+
+Standard library only (http.server, threads); the model, where bower/model.py is there, uses numpy.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import io
+import json
+import secrets
+import shlex
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from . import structure
+from . import notes as N
+from . import table as T
+from . import voices
+
+SCHEMA = "bower.live/1"
+PORT = 5311
+JOURNAL_SHOWN = 20  # the last moves said in /state
+BODY_MOST = 64 * 1024  # the longest body a POST may carry
+REFUSED_MOVES = ("start", "new", "freeze", "back")  # never taken as a typed move: back has its own POST
+PAGE = Path(__file__).with_name("live.html")
+
+
+class Refused(Exception):
+    """A request the server will not do, said in words, with its HTTP status."""
+
+    def __init__(self, status: int, words: str):
+        super().__init__(words)
+        self.status = status
+
+
+def _quiet(run):
+    """Run a table function as the command line would, and give back (what it gave back, what it printed)."""
+    printed = io.StringIO()
+    with contextlib.redirect_stdout(printed):
+        result = run()
+    return result, printed.getvalue().rstrip("\n")
+
+
+def move_args(folder, text: str) -> list:
+    """The words of a typed move for this folder, as the table's parser takes them: the move's name, this folder, the rest.
+    Refused, in words, for anything that is not one table move made here: start, new, freeze, back, a path, or shell signs."""
+    if not isinstance(text, str) or not text.strip():
+        raise Refused(400, "a move is the table's own words, as `nudge B1 0 0 0.05 0`: the folder left out")
+    try:
+        words = shlex.split(text, posix=True)
+    except ValueError as error:
+        raise Refused(400, f"the move cannot be read ({error}): {text}") from None
+    if words[:3] == ["python", "-m", "bower.table"] or words[0] in ("python", "py", "python3"):
+        raise Refused(400, "give the move alone, as `nudge B1 0 0 0.05 0`: the table and the folder are this server's own")
+    signs = sorted({c for w in words for c in w if c in T.SHELL_SIGNS})
+    if signs:
+        raise Refused(400, f"the move has {' '.join(signs)} in it, which a shell would do more with: a move here is one table move, never handed to a shell")
+    name = words[0]
+    if name in REFUSED_MOVES:
+        raise Refused(400, f"{name!r} is not taken here: " + ("back has its own button (POST /back)" if name == "back" else "it makes or names another folder, and this server works in one folder only"))
+    if name not in T.MOVES:
+        raise Refused(400, f"{name!r} is not a move that changes the folder: the moves taken are {', '.join(sorted(m for m in T.MOVES if m not in REFUSED_MOVES))}")
+    pathlike = [w for w in words[1:] if "/" in w or "\\" in w or ".." in w or (len(w) > 1 and w[1] == ":" and w[0].isalpha())]
+    if pathlike:
+        raise Refused(400, f"a move here never names a path, and {', '.join(pathlike)} looks like one: the folder is this server's own, {folder}")
+    command = " ".join(["python", "-m", "bower.table", name, shlex.quote(str(folder))] + [shlex.quote(w) for w in words[1:]])
+    try:
+        return T._command_args(folder, command)
+    except T.TableError as error:
+        raise Refused(400, str(error)) from None
+
+
+def _rows(items: list) -> list:
+    """A group's notes as rows: those with one short name from one check are one row, as `look --stops` says them."""
+    rows = []
+    for x in items:
+        same = next((r for r in rows if x.get("short") and r["short"] == x["short"] and r["check"] == x["check"]), None)
+        if same is not None:
+            same["count"] += 1
+            same["about"] += [a for a in x["about"][:1] if a not in same["about"]]
+            same["offers"] += [n for n in x["n"] if n not in same["offers"]]
+            continue
+        rows.append({"short": x.get("short"), "count": 1, "about": list(x["about"]), "check": x["check"], "word": x["says"], "text": T._first_sentence(x["text"]), "offers": list(x["n"])})
+    return rows
+
+
+class Live:
+    """One folder, served: what /state says, kept by version, and the POSTs, one at a time."""
+
+    def __init__(self, folder, port: int = PORT, token: str | None = None):
+        self.folder = Path(folder).resolve()
+        T.read(self.folder)  # refused, in words, where it is not a working folder
+        self.port = port
+        self.token = token or secrets.token_urlsafe(18)
+        self.making = threading.Lock()
+        self.answer = ""
+        self.posted = 0  # how many POSTs have been answered: part of the version
+        self.cache = {}  # version -> the /state record
+        self.models = {}  # state id -> the model (one kept: the last)
+        self.model_making = {}  # state id -> the thread making it
+        self.model_lock = threading.Lock()
+
+    # --- what is said ------------------------------------------------------------------------
+
+    def _busy(self, s=None) -> bool:
+        """Whether a move is being made, or a voice has not yet answered for the folder as it stands."""
+        if self.making.locked():
+            return True
+        try:
+            s = s or T.read(self.folder)
+            now = N.state(self.folder)
+        except (structure.StructureError, T.TableError, OSError, ValueError):
+            return False
+        for v in voices.due(s, voices.VOICES):
+            answer = voices.answer_of(self.folder, v) or {}
+            if answer.get("of") != now and voices.asking(self.folder, v, now):
+                return True
+        return False
+
+    def version(self) -> tuple[str, str, bool]:
+        """(the version of what /state would say, the state id, busy): the state, the notes as written, the journal and the last answer."""
+        now = N.state(self.folder)
+        busy = self._busy()
+        marks = []
+        for name in (N.NOTES_FILE, "journal.jsonl"):
+            p = self.folder / name
+            marks.append(f"{p.stat().st_mtime_ns}:{p.stat().st_size}" if p.exists() else "-")
+        return hashlib.sha256(json.dumps([now, marks, busy, self.posted, self.model_ready(now)]).encode()).hexdigest()[:20], now, busy
+
+    def state(self) -> dict:
+        version, now, busy = self.version()
+        if version in self.cache:
+            return self.cache[version]
+        s = T.read(self.folder)
+        found = N.read(self.folder) or {"checks": [], "notes": [], "offers": []}
+        fresh = N.fresh(self.folder, found) if found.get("of") else False
+        groups = T.stops(found)
+        unanswered, echoes = groups.pop("unanswered", []), groups.pop("echoes", [])
+        line = T.stops_words(found, self.folder).splitlines()[0]
+        if not fresh:
+            line = "These notes are of an earlier state of the folder (look runs the checks again). " + line
+        out_groups = [{"who": key, "title": words[:1].upper() + words[1:], "count": len(groups[key]), "rows": _rows(groups[key])} for key, words in T.STOPS if groups.get(key)]
+        offers = {str(o["n"]): {"words": o.get("words", ""), "commands": o.get("commands") or [o.get("command")], "check": o.get("check")} for o in found.get("offers") or [] if o.get("n")}
+        said = {next(iter(n.get("about") or []), ""): n for n in found.get("notes") or [] if n.get("check") == T.WANTS_CHECK}
+        wants = []
+        for w in s.wants:
+            if not isinstance(w, dict):
+                continue
+            n = said.get(w.get("id"))
+            answer = "fine" if n and n.get("says") == "fine" else "no" if n and n.get("says") == "no" else "not known"
+            wants.append({"id": w.get("id"), "words": T._want_words(w), "answer": answer, "why": (n or {}).get("text", "nothing has judged it yet: look")})
+        record = {
+            "schema": SCHEMA,
+            "name": s.name,
+            "state": now,
+            "version": version,
+            "busy": busy,
+            "fresh": fresh,
+            "stops": {"line": line, "groups": out_groups, "echoes": len(echoes), "unanswered": [{"voice": u["voice"], "how": u["how"], "left_out": u["left_out"]} for u in unanswered]},
+            "offers": offers,
+            "wants": wants,
+            "model": None,  # apart, at GET /model: fetched only when model_state changes
+            "model_state": now,
+            "model_ready": self.model_ready(now),
+            "journal": [{"did": e.get("did"), "words": T.did_words(e), "by": e.get("by")} for e in T.journal(self.folder)[-JOURNAL_SHOWN:]],
+            "answer": self.answer,
+        }
+        self.cache = {version: record}  # one kept: the last
+        self.start_model(now)  # made apart, so /state never waits for it
+        return record
+
+    def model_ready(self, now: str) -> bool:
+        with self.model_lock:
+            return now in self.models
+
+    def start_model(self, now: str) -> threading.Thread | None:
+        """Begin making the model of the state `now` in a thread of its own, once a state; the one being made is given back."""
+        with self.model_lock:
+            if now in self.models:
+                return None
+            if now not in self.model_making:
+                self.model_making = {now: threading.Thread(target=self._make_model, args=(now,), daemon=True)}
+                self.model_making[now].start()
+            return self.model_making[now]
+
+    def _make_model(self, now: str) -> None:
+        try:
+            from . import model
+        except ImportError:
+            record = None
+        else:
+            try:
+                record = model.as_json(model.bodies(T.read(self.folder)))
+            except Exception as error:  # noqa: BLE001 - a model that cannot be made is said, and the rest is served
+                record = {"schema": "bower.model/1", "bodies": [], "error": f"the model could not be made: {error}"}
+        with self.model_lock:
+            if N.state(self.folder) == now:  # not a state already gone by
+                self.models = {now: record}
+
+    def model(self) -> tuple[str, dict | None]:
+        """(the state id, the model as bower.model/1, None where bower/model.py is not there), waiting for it where it is being made."""
+        while True:
+            now = N.state(self.folder)
+            making = self.start_model(now)
+            if making is not None:
+                making.join()
+            with self.model_lock:
+                if now in self.models:
+                    return now, self.models[now]
+
+    def ghost(self, what: list) -> dict | None:
+        """The model of a tried state, for the lines the move would change (and what hangs on them): drawn before it is taken."""
+        try:
+            from . import model
+        except ImportError:
+            return None
+        before = {m.id: T._curve(structure.as_filed(m).path) for m in T.read(self.folder).lines}
+        with T.trying(self.folder, what) as scratch:
+            s = T.read(scratch)
+            changed = {m.id for m in s.lines if before.get(m.id) != T._curve(structure.as_filed(m).path) or m.id not in before}
+            bodies = [b for b in model.bodies(s) if b["id"] in changed or b.get("of") in changed]
+        record = model.as_json(bodies)
+        record["lines"] = sorted(changed)
+        return record
+
+    # --- what is done ------------------------------------------------------------------------
+
+    def post(self, path: str, body: dict) -> dict:
+        if not self.making.acquire(blocking=False):
+            raise Refused(409, "busy: a move is being made; ask again when it is done")
+        try:
+            folder = str(self.folder)
+            ghost = None
+            if path == "/take":
+                n = self._number(body)
+                _, words = _quiet(lambda: T._made(folder, lambda: ("take", T.take_offers(folder, [n])), False, 0.0))
+            elif path == "/try":
+                if "n" in body:
+                    what = [self._number(body)]
+                else:
+                    args = move_args(folder, body.get("move"))
+                    what = [" ".join(shlex.quote(a) for a in [args[0]] + args[2:])]
+                words = T.try_moves(folder, what, wait_s=0.0)
+                try:
+                    ghost = self.ghost(what)
+                except (T.TableError, structure.StructureError) as error:
+                    ghost = {"error": str(error)}
+            elif path == "/back":
+                _, words = _quiet(lambda: T._made(folder, lambda: ("back", T.back(folder, by="hand")), False, 0.0))
+            elif path == "/look":
+                found = T.look(folder, wait_s=0.0, timeout_s=T._timeout_for(0.0))
+                words = T.stops_words(found, folder)
+            elif path == "/move":
+                args = move_args(folder, body.get("move"))
+                _, words = _quiet(lambda: T._made(folder, lambda: (args[0], T._move(args)), False, 0.0))
+            else:
+                raise Refused(404, f"there is no {path}: the POSTs are /take, /try, /back, /look and /move")
+            self.answer = words
+            out = {"ok": True, "answer": words}
+        except (T.TableError, structure.StructureError, T.R.RecordError, T.BookError) as error:
+            self.answer = str(error)
+            out = {"ok": False, "answer": str(error)}
+        finally:
+            self.posted += 1
+            self.making.release()
+        out["state"] = N.state(self.folder)
+        if ghost is not None:
+            out["ghost"] = ghost
+        return out
+
+    @staticmethod
+    def _number(body: dict) -> int:
+        n = body.get("n")
+        if isinstance(n, str) and n.strip().isdigit():
+            n = int(n)
+        if not isinstance(n, int) or isinstance(n, bool):
+            raise Refused(400, "an offer is taken or tried by its number: {\"n\": 3}")
+        return n
+
+    # --- the guard ---------------------------------------------------------------------------
+
+    def host(self, headers) -> None:
+        """Refuse any request whose Host is not this server by name: a page elsewhere may point a name of its own at 127.0.0.1 (DNS rebinding) and read what it gets as its own."""
+        mine = {f"127.0.0.1:{self.port}", f"localhost:{self.port}"}
+        if headers.get("Host") not in mine:
+            raise Refused(403, f"refused: the request was addressed to {headers.get('Host') or 'no host'}, not to this server ({sorted(mine)[0]}); a page elsewhere must not be able to read or move a design by pointing its own name here")
+
+    def token_given(self, headers, query: dict) -> None:
+        """Refuse a request without this server's token (in the address, ?t=, or the X-Bower-Token header)."""
+        given = (query.get("t") or [None])[0] or headers.get("X-Bower-Token")
+        if not given or not secrets.compare_digest(str(given), self.token):
+            raise Refused(403, "refused: no token, or not this server's. The token is in the address printed when the server started (?t=...); another page in the same browser must not be able to read or move a design")
+
+    def guard(self, headers, query: dict) -> None:
+        """Refuse a POST without this server's token, or from a page that is not this server's (see the top of this module)."""
+        self.token_given(headers, query)
+        origin = headers.get("Origin")
+        mine = {f"http://127.0.0.1:{self.port}", f"http://localhost:{self.port}"}
+        if origin not in mine:
+            raise Refused(403, f"refused: the request came from {origin or 'no page'}, not from this server ({sorted(mine)[0]}); another page in the same browser must not be able to move a design")
+
+
+PLAIN = r"""<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Bower table</title>
+<style>body{font:15px/1.45 system-ui,sans-serif;margin:2em;max-width:60em;color:#222}h1{font-size:1.2em}h2{font-size:1em}
+.row{margin:.2em 0 .2em 1.2em}.offer{margin:.2em 0 .2em 2.4em}button{margin-right:.5em}pre{white-space:pre-wrap;background:#f4f2ee;padding:.8em}
+#busy{color:#a60}</style></head>
+<body><h1 id="name">Bower table</h1><p id="line"></p><p id="busy"></p><div id="groups"></div>
+<p><button id="look">Look again</button><button id="back">Back</button>
+<input id="move" size="40" placeholder="a move, as: nudge B1 0 0 0.05 0"><button id="make">Make it</button></p>
+<pre id="answer"></pre>
+<script nonce="__NONCE__">
+// Everything from the design (ids, notes, reasons) goes in as text: createElement and textContent only.
+const token = new URLSearchParams(location.search).get('t') || '';
+let version = '';
+function el(tag, text, cls){ const e = document.createElement(tag); if (text !== undefined) e.textContent = String(text); if (cls) e.className = cls; return e; }
+function button(text, path, body){ const b = el('button', text); b.addEventListener('click', () => post(path, body)); return b; }
+function groups(s){
+  const out = [];
+  for (const g of s.stops.groups){
+    out.push(el('h2', g.title + ' (' + g.count + ')'));
+    for (const row of g.rows){
+      out.push(el('div', (row.count > 1 ? row.count + ': ' + row.short + ' (' + row.about.join(', ') + ')' : '[' + row.word + '] ' + row.text) + ' [' + row.check + ']', 'row'));
+      for (const n of row.offers){
+        const o = s.offers[n] || {}; const d = el('div', undefined, 'offer');
+        d.appendChild(button('Take ' + n, '/take', {n: n})); d.appendChild(button('Try', '/try', {n: n})); d.appendChild(el('span', o.words || ''));
+        out.push(d);
+      }
+    }
+  }
+  return out;
+}
+function show(s){
+  document.getElementById('name').textContent = s.name;
+  document.getElementById('line').textContent = s.stops.line;
+  document.getElementById('busy').textContent = s.busy ? 'Still working: a voice has not answered yet.' : '';
+  document.getElementById('groups').replaceChildren(...groups(s));
+}
+async function post(path, body){
+  const r = await fetch(path + '?t=' + encodeURIComponent(token), {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  const j = await r.json(); document.getElementById('answer').textContent = j.answer || ''; poll();
+}
+async function poll(){
+  const r = await fetch('/state?t=' + encodeURIComponent(token) + (version ? '&since=' + version : ''));
+  if (r.status !== 200) return;
+  const s = await r.json(); version = s.version; show(s);
+}
+if (typeof document !== 'undefined' && document.getElementById('look')){
+  document.getElementById('look').addEventListener('click', () => post('/look', {}));
+  document.getElementById('back').addEventListener('click', () => post('/back', {}));
+  document.getElementById('make').addEventListener('click', () => post('/move', {move: document.getElementById('move').value}));
+  poll(); setInterval(poll, 2000);
+}
+</script></body></html>
+"""
+
+
+def page(nonce: str) -> bytes:
+    """The page, its script's nonce written where it carries the marker __NONCE__ (bower/live.html must carry it too)."""
+    text = PAGE.read_text(encoding="utf-8") if PAGE.exists() else PLAIN
+    return text.replace("__NONCE__", nonce).encode("utf-8")
+
+
+def csp(nonce: str) -> str:
+    return f"default-src 'none'; connect-src 'self'; img-src data:; style-src 'unsafe-inline'; script-src 'nonce-{nonce}'; frame-ancestors 'none'; base-uri 'none'"
+
+
+def handler_for(live: Live):
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "bower-serve"
+
+        def log_message(self, *_):  # quiet: the table's words are the answer, not the server's log
+            pass
+
+        def _headers(self, status: int, extra: dict | None = None) -> None:
+            """Every answer: never sniffed as another kind, never framed by another page (a click must not land on take), never sending its address (the token is in it) on."""
+            self.send_response(status)
+            for key, value in {"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store", **(extra or {})}.items():
+                self.send_header(key, value)
+
+        def _send(self, status: int, body, kind: str = "application/json", extra: dict | None = None) -> None:
+            data = body if isinstance(body, bytes) else (json.dumps(body) if not isinstance(body, str) else body).encode("utf-8")
+            self._headers(status, {"Content-Type": kind + "; charset=utf-8", "Content-Length": str(len(data)), **(extra or {})})
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            url = urlparse(self.path)
+            query = parse_qs(url.query)
+            try:
+                live.host(self.headers)
+                if url.path == "/":  # open: it holds nothing of the design
+                    nonce = secrets.token_urlsafe(16)
+                    self._send(200, page(nonce), "text/html", {"Content-Security-Policy": csp(nonce)})
+                    return
+                if url.path not in ("/state", "/model"):
+                    raise Refused(404, f"there is no {url.path}: GET /, /state or /model")
+                live.token_given(self.headers, query)
+                if url.path == "/model":
+                    now, record = live.model()
+                    self._send(200, {"state": now, "model": record})
+                    return
+                since = (query.get("since") or [None])[0]
+                version, now, busy = live.version()
+                if since and (since == version or (since == now and version in live.cache)):
+                    self._headers(304)
+                    self.end_headers()
+                    return
+                self._send(200, live.state())
+            except Refused as error:
+                self._send(error.status, {"ok": False, "answer": str(error)})
+            except (T.TableError, structure.StructureError, OSError, ValueError) as error:
+                self._send(500, {"ok": False, "answer": str(error)})
+
+        def do_POST(self):
+            url = urlparse(self.path)
+            try:
+                live.host(self.headers)
+                live.guard(self.headers, parse_qs(url.query))
+                try:
+                    size = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    raise Refused(400, "the body's length is not a number") from None
+                if size > BODY_MOST:
+                    raise Refused(413, f"the body is {size} bytes: a move is at most {BODY_MOST // 1024} KB")
+                raw = self.rfile.read(size) if size > 0 else b"{}"
+                try:
+                    body = json.loads(raw.decode("utf-8") or "{}")
+                except ValueError:
+                    raise Refused(400, "the body is JSON, as {\"n\": 3}") from None
+                if not isinstance(body, dict):
+                    raise Refused(400, "the body is a JSON object, as {\"n\": 3}")
+                self._send(200, live.post(url.path, body))
+            except Refused as error:
+                self.close_connection = True  # a body left unread is not read as the next request
+                self._send(error.status, {"ok": False, "answer": str(error)})
+
+    return Handler
+
+
+def serve(folder, port: int = PORT, token: str | None = None) -> tuple[ThreadingHTTPServer, Live]:
+    """A server for one folder on 127.0.0.1 (port 0: any free one), not yet serving: call serve_forever on it."""
+    live = Live(folder, port, token)
+    server = ThreadingHTTPServer(("127.0.0.1", port), handler_for(live))
+    live.port = server.server_address[1]
+    return server, live
+
+
+if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
+    args = [a for a in sys.argv[1:] if not a.startswith("--port=")]
+    ports = [a[len("--port="):] for a in sys.argv[1:] if a.startswith("--port=")]
+    if len(args) != 1:
+        sys.exit("python -m bower.serve <working folder> [--port=5311]")
+    try:
+        server, live = serve(args[0], int(ports[-1]) if ports else PORT)
+    except (T.TableError, structure.StructureError, ValueError, OSError) as error:
+        sys.exit(str(error))
+    print(f"Serving {live.folder} at http://127.0.0.1:{live.port}/?t={live.token}  (this machine only; Ctrl+C stops it)", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        server.server_close()

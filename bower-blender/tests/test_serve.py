@@ -1,0 +1,206 @@
+"""The table served to a page: bower/serve.py.
+
+    python tests/test_serve.py
+
+A server on port 0 in a thread, asked as a page would ask it. No time is asserted.
+"""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import threading
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from bower import serve, table  # noqa: E402
+from bower import notes as N  # noqa: E402
+from test_cables import _files  # noqa: E402
+from test_table import _started, a_book  # noqa: E402
+
+
+class Served:
+    def __init__(self, folder):
+        self.server, self.live = serve.serve(folder, 0)
+        self.base = f"http://127.0.0.1:{self.live.port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def get(self, path, token=True, host=None, whole=False):
+        url = self.base + path + ((("&" if "?" in path else "?") + f"t={self.live.token}") if token else "")
+        req = urllib.request.Request(url, headers={"Host": host} if host else {})
+        try:
+            r = urllib.request.urlopen(req)
+            return (r.status, r.read(), r.headers) if whole else (r.status, r.read())
+        except urllib.error.HTTPError as e:
+            return (e.code, e.read(), e.headers) if whole else (e.code, e.read())
+
+    def post(self, path, body=None, token=True, origin=True, host=None):
+        headers = {"Content-Type": "application/json", **({"Host": host} if host else {})}
+        if origin is True:
+            headers["Origin"] = self.base
+        elif origin:
+            headers["Origin"] = origin
+        url = self.base + path + (f"?t={self.live.token}" if token is True else f"?t={token}" if token else "")
+        req = urllib.request.Request(url, data=json.dumps(body or {}).encode(), headers=headers, method="POST")
+        try:
+            r = urllib.request.urlopen(req)
+            return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+
+def test_state_is_said_from_the_notes_and_follows_a_move_made_from_the_shell():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        table.look(working, a_book(), registry={})
+        with Served(working) as s:
+            code, page, headers = s.get("/", token=False, whole=True)
+            assert code == 200 and b"<html" in page.lower() and b"__NONCE__" not in page
+            nonce = headers["Content-Security-Policy"].split("'nonce-")[1].split("'")[0]
+            assert f'nonce="{nonce}"'.encode() in page and "frame-ancestors 'none'" in headers["Content-Security-Policy"]
+            assert headers["X-Frame-Options"] == "DENY" and headers["X-Content-Type-Options"] == "nosniff" and headers["Referrer-Policy"] == "no-referrer"
+            assert nonce != s.get("/", token=False, whole=True)[2]["Content-Security-Policy"].split("'nonce-")[1].split("'")[0]  # fresh each answer
+            code, out = s.get("/state", token=False)
+            assert code == 403 and b"no token" in out
+            code, raw = s.get("/state")
+            state = json.loads(raw)
+            assert code == 200 and state["schema"] == "bower.live/1" and state["state"] == N.state(working) and state["name"] == "posts"
+            assert state["stops"]["line"].startswith(("Of ", "Nothing")) and isinstance(state["offers"], dict) and isinstance(state["journal"], list)
+            assert all(set(r) >= {"short", "count", "about", "check", "word", "text", "offers"} for g in state["stops"]["groups"] for r in g["rows"])
+            assert all(set(o) == {"words", "commands", "check"} for o in state["offers"].values())
+            assert state["model"] is None and state["model_state"] == state["state"] and isinstance(state["model_ready"], bool)
+            code, raw = s.get("/model")
+            model = json.loads(raw)
+            assert code == 200 and model["state"] == state["state"] and model["model"]["schema"] == "bower.model/1" and model["model"]["bodies"]
+            ready = json.loads(s.get(f"/state?since={state['version']}")[1])  # the model made is a change: the page hears it
+            assert ready["model_ready"] is True and ready["state"] == state["state"]
+            state = ready
+            code, _ = s.get(f"/state?since={state['version']}")
+            assert code == 304  # nothing changed
+            table.sense(working, "SN.1", "P.1", at_m=1.0, reads="movement")  # a move made beside it, as an agent makes one from the shell
+            code, raw = s.get(f"/state?since={state['version']}")
+            after = json.loads(raw)
+            assert code == 200 and after["state"] == N.state(working) != state["state"] and after["journal"][-1]["did"] == "sense", after["journal"][-1]
+            assert not after["fresh"] and "earlier state" in after["stops"]["line"]  # never runs a check unasked: it says the notes are old
+
+
+def test_take_try_back_and_look_go_through_the_table():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        found = table.look(working, a_book(), registry={})
+        n = found["offers"][0]["n"]
+        with Served(working) as s:
+            before = _files(working)
+            code, out = s.post("/try", {"n": n})
+            assert code == 200 and out["ok"] and out["answer"].startswith("Tried on a copy") and _files(working) == before, out
+            assert out["ghost"] is not None and "bodies" in out["ghost"] and "lines" in out["ghost"]
+            code, out = s.post("/try", {"move": "nudge P.1 1 0 0 0.05"})
+            assert code == 200 and out["ok"] and _files(working) == before and "P.1" in out["ghost"]["lines"] and out["ghost"]["bodies"], out
+            code, out = s.post("/take", {"n": n})
+            assert code == 200 and out["ok"] and _files(working) != before and out["state"] == N.state(working), out
+            assert json.loads(s.get("/state")[1])["answer"] == out["answer"]
+            code, out = s.post("/back")
+            assert code == 200 and out["ok"] and out["answer"].startswith("Took back the last change") and _files(working) == before, out
+            code, out = s.post("/move", {"move": "sense SN.2 P.1 --at=1.0 --reads=movement"})
+            assert code == 200, out
+            code, out = s.post("/look")
+            assert code == 200 and out["ok"] and out["answer"].startswith(("Of ", "Nothing")), out
+
+
+def test_a_post_without_the_token_from_another_page_naming_a_path_or_while_busy_is_refused_in_words():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        table.look(working, a_book(), registry={})
+        with Served(working) as s:
+            before = _files(working)
+            code, out = s.post("/back", token=False)
+            assert code == 403 and "no token" in out["answer"] and "another page" in out["answer"], out
+            code, out = s.post("/back", token="guess")
+            assert code == 403 and "not this server's" in out["answer"]
+            code, out = s.post("/back", origin="http://example.com")
+            assert code == 403 and "came from http://example.com" in out["answer"], out
+            code, out = s.post("/back", origin=False)
+            assert code == 403 and "no page" in out["answer"]
+            code, out = s.post("/move", {"move": "nudge ../other P.1 1 0 0 0.05"})
+            assert code == 400 and "never names a path" in out["answer"], out
+            code, out = s.post("/move", {"move": "start somewhere else"})
+            assert code == 400 and "this server works in one folder only" in out["answer"], out
+            code, out = s.post("/move", {"move": "python -m bower.table nudge x P.1 1 0 0 0.05"})
+            assert code == 400 and "give the move alone" in out["answer"]
+            code, out = s.post("/move", {"move": "rm -rf"})
+            assert code == 400 and "not a move" in out["answer"]
+            code, out = s.post("/move", {"move": "nudge P.1 1 0 0 0.05; rm x"})
+            assert code == 400 and "never handed to a shell" in out["answer"], out
+            code, out = s.post("/back", host="evil.example:%d" % s.live.port)
+            assert code == 403 and "addressed to evil.example" in out["answer"], out
+            code, out = s.get("/state", host="evil.example:%d" % s.live.port)
+            assert code == 403 and b"addressed to evil.example" in out
+            code, out = s.get("/", token=False, host="evil.example:%d" % s.live.port)
+            assert code == 403
+            code, out = s.post("/move", {"move": "x" * (70 * 1024)})
+            assert code == 413 and "at most 64 KB" in out["answer"], out
+            s.live.making.acquire()  # a move being made
+            try:
+                code, out = s.post("/back")
+                assert code == 409 and out["answer"].startswith("busy"), out
+                assert json.loads(s.get("/state")[1])["busy"] is True
+            finally:
+                s.live.making.release()
+            assert _files(working) == before
+
+
+HOSTILE = "<img src=x onerror=alert(1)>"
+STUB = r"""
+const made = [];
+function node(tag){ const n = {tag, children: [], className: '', listeners: {}, appendChild(c){ this.children.push(c); }, addEventListener(k, f){ this.listeners[k] = f; } };
+  Object.defineProperty(n, 'textContent', {set(v){ n.text = v; }, get(){ return n.text; }});
+  Object.defineProperty(n, 'innerHTML', {set(v){ throw new Error('innerHTML set: ' + v); }});
+  made.push(n); return n; }
+const kept = {};
+globalThis.document = {createElement: node, getElementById(id){ if (!['name', 'line', 'busy', 'groups', 'answer'].includes(id)) return null; return kept[id] || (kept[id] = Object.assign(node('div'), {replaceChildren(...c){ this.children = c; }})); }};
+globalThis.location = {search: ''};
+"""
+
+
+def test_the_plain_page_puts_text_from_the_design_in_as_text_only():
+    import re
+    import shutil
+    import subprocess
+
+    page = serve.PLAIN
+    for writer in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "onclick="):
+        assert writer not in page, writer
+    assert '<script nonce="__NONCE__">' in page
+    node = shutil.which("node")
+    if node is None:
+        print("    (node is not on the path: the page's script was read, not run)")
+        return
+    script = re.search(r'<script nonce="__NONCE__">(.*?)</script>', page, re.S).group(1)
+    state = {"name": HOSTILE, "busy": False, "stops": {"line": HOSTILE, "groups": [{"title": HOSTILE, "count": 1, "rows": [
+        {"short": HOSTILE, "count": 1, "about": [HOSTILE], "check": HOSTILE, "word": "no", "text": HOSTILE, "offers": [1]}]}]},
+        "offers": {"1": {"words": HOSTILE, "commands": [], "check": HOSTILE}}}
+    run = STUB + script + "\nshow(" + json.dumps(state) + ");\nconst texts = made.map(n => n.text).filter(t => t !== undefined);\n" \
+        "if (!texts.some(t => t.includes('<img src=x onerror=alert(1)>'))) throw new Error('not shown as text');\nconsole.log('text nodes', texts.length);\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        f = Path(tmp) / "page.js"
+        f.write_text(run, encoding="utf-8")
+        done = subprocess.run([node, str(f)], capture_output=True, text=True)
+    assert done.returncode == 0 and "text nodes" in done.stdout, done.stderr
+
+
+if __name__ == "__main__":
+    from test_structure import run_all
+
+    run_all(globals())

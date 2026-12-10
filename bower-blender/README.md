@@ -1020,6 +1020,22 @@ rest faint, and the caption says where along each and which way the other lies. 
 distance is the meetings check's own, surface to surface. A designer once made ten blind
 nudges to get two ribs to meet; this is the picture that was missing.
 
+**A person at the table.** `python -m bower.serve <working folder> [--port=5311]` serves
+one folder to a browser on this machine and prints the address to open, a token in it
+(new at each start). The page shows what stops the design, group by group, each offered
+move with "try" and "take", "back", "look again", a box for a typed move, and the
+table's answer in its own words; it asks for the state every two seconds, so moves made
+from a shell in the same folder (an agent's, say) show up as they happen. One server a
+folder. What it will and will not do: it listens on 127.0.0.1 only; every request must
+be addressed to it by that name, and everything but the bare page needs the token, a
+change also an Origin that is its own, so no other page open in the browser can read or
+move a design; a typed move is one table move, read by the table's own parser, never
+handed to a shell, never naming a path or another folder, and `start`, `new`, `freeze`
+and `grow` are not taken; a body is at most 64 KB; text from the design is put into the
+page as text, never as HTML, and the page's one script runs under a nonce. `GET /state`
+(`bower.live/1`) holds the stops, offers, wants and last moves; `GET /model` the solids;
+`POST /take`, `/try`, `/back`, `/look`, `/move` change or ask.
+
 **Where a design stands, as a page.** `python -m bower.report <folder> --out=<dir>`
 writes one HTML page for a person with two minutes: the design as it stands, large; one
 sentence of what stops it, with a line for each group of who has to answer; what it is
