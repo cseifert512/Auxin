@@ -1180,14 +1180,16 @@ def _span_ends_moved(s: Structure, folder, cable: dict, lines: dict, stems: dict
 
     from . import meetings as M
 
-    cut = M.notches(s)
+    cut = {}  # each timber's stated laps' notches (the maker's: meetings.notch_of), asked only of a timber an end is tried on
 
     def clears(k, line_id, at):
         ends = [dict(e) for e in cable["ends"]]
         ends[k] = {"line": line_id, "at_m": at}
         try:
             points = structure.cable_points(s, {**cable, "ends": ends}, STEP_M)
-            if any(lo <= at <= hi for lo, hi, _ in cut.get(line_id, ())):  # never into a stated lap's notch
+            if line_id not in cut:
+                cut[line_id] = M.notches(s, {line_id}).get(line_id, ())
+            if any(lo <= at <= hi for lo, hi, _ in cut[line_id]):  # never into a stated lap's notch
                 return False
             return math.dist(points[0], points[-1]) >= SPAN_LEAST_M and not _span_hits(s, {**cable, "ends": ends}, lines, stems)
         except StructureError:
@@ -1242,6 +1244,8 @@ def _maker_cable_nos(s: Structure, cable_id: str, keep: bool = False):
     """What the maker's check (making.send_check) says no to about one cable, as a set of words; None where it cannot be run here."""
     if _MAKER_LAST and _MAKER_LAST[0][0] is s:  # the structure as looked at, asked once however many spans ask of it
         said = _MAKER_LAST[0][1]
+    elif id(s) in _MAKER_TRIAL and _MAKER_TRIAL[id(s)][0] is s:  # the trial just asked: its nos and its unknowns from one ask
+        said = _MAKER_TRIAL[id(s)][1]
     else:
         try:
             from . import making
@@ -1251,9 +1255,50 @@ def _maker_cable_nos(s: Structure, cable_id: str, keep: bool = False):
             said = None
         if keep:  # the structure looked at, not a trial: kept for the next span that asks
             _MAKER_LAST[:] = [(s, said)]
+        else:  # a trial: kept only while its offer is weighed (its nos, then its unknowns)
+            _MAKER_TRIAL.clear()
+            _MAKER_TRIAL[id(s)] = (s, said)
     if said is None:
         return None
     return {n["text"] for n in said if n.get("says") == "no" and cable_id in (n.get("about") or [])}
+
+
+def _maker_cable_unknowns(s: Structure, cable_id: str, keep: bool = False):
+    """What the maker's check (making.send_check) cannot yet say about one cable: {text: its note}; None where it cannot be run here. Asked as _maker_cable_nos asks it,
+    of the same kept answer: the structure looked at is asked once however many spans ask."""
+    if _maker_cable_nos(s, cable_id, keep) is None:
+        return None
+    said = _MAKER_LAST[0][1] if _MAKER_LAST and _MAKER_LAST[0][0] is s else _MAKER_TRIAL.get(id(s), (None, None))[1]
+    if said is None:
+        return None
+    return {n["text"]: n for n in said if n.get("says") == "unknown" and cable_id in (n.get("about") or [])}
+
+
+_MAKER_TRIAL = {}  # {id(structure): (structure, the maker's notes)}: the trial last asked, so its nos and its unknowns are one ask of the maker
+HOLE_ASK = []  # the timbers whose threaded hole was read from the maker's own record (pieces.machine_features) by `_threaded`: read by the tests, which count work
+
+
+def _holes_said(trial: Structure, cable_id: str, drilled: list) -> tuple[list, list]:
+    """Each threaded hole as the maker records it on the trial (pieces.machine_features: its angle off square to the face it enters by, its length through the wood, its
+    diameter where the book of details gives one), never worked out again here: (records, words). A timber the maker gives no hole on is left out of both."""
+    from . import pieces as P
+
+    details = P.details_book()
+    records, words = [], []
+    for lid in drilled:
+        line = next((m for m in trial.lines if m.id == lid), None)
+        if line is None:
+            continue
+        HOLE_ASK.append(lid)
+        hole = next((f for f in P.machine_features(trial, line, details=details)["features"] if f.get("threaded") and f.get("for") == cable_id), None)
+        if hole is None:
+            continue
+        records.append({"line": lid, **{k: hole.get(k) for k in ("from_square_deg", "length_mm", "diameter_mm", "face", "fixing")}})
+        deg = float(hole.get("from_square_deg") or 0.0)
+        slant = "square to the face" if deg < 0.5 else f"{deg:.0f} degrees off square"
+        size = f"{float(hole['diameter_mm']):g} mm across, " if isinstance(hole.get("diameter_mm"), (int, float)) else ""
+        words.append(f"drilled {size}{slant} through {float(hole.get('length_mm') or 0.0):.0f} mm of {lid}")
+    return records, words
 
 
 _MAKER_LAST = []  # [(structure, the maker's notes)]: the last structure the maker's check was asked of, kept while it is the one looked at
@@ -1275,15 +1320,39 @@ def _threaded(s: Structure, folder, cable: dict, hits: list, lines: dict, stems:
         return {"words": f"Threading {cable['id']} through {_and(drilled)} where it is does not clear it, tried: it would still run into {_and(sorted({h[0] for h in left}))}."}
     before, after = _maker_cable_nos(s, cable["id"], keep=True), _maker_cable_nos(trial, cable["id"])
     command = f"python -m bower.table restring {folder} {cable['id']} --through={','.join(names)}"
-    head = f"Keep {cable['id']} where it is and thread it through {_and(drilled)}, a hole drilled in each where it passes ({holes}): nothing that shows moves, and the pieces then give the holes."
+    head = f"Keep {cable['id']} where it is and thread it through {_and(drilled)}, a hole drilled in {'each' if len(drilled) > 1 else 'it'} where it passes ({holes}): nothing that shows moves, and the pieces then give the holes."
     if before is None or after is None:
         return {"do": "restring", "cable": cable["id"], "through": names, "command": command,
                 "words": f"{head} Tried with this check, which then finds it clear; the maker's check could not be asked here, so whether it allows a hole there is not yet known. {command}"}
     new_nos = sorted(after - before)
     if new_nos:
         return {"words": f"{head} But the maker's check does not allow it, tried: " + "; ".join(new_nos) + ". Move an end instead, or span it between other places."}
-    return {"do": "restring", "cable": cable["id"], "through": names, "command": command,
-            "words": f"{head} Tried with this check, which then finds it clear, and the maker's, which finds no new fault with the holes. {command}"}
+    was_open, now_open = _maker_cable_unknowns(s, cable["id"], keep=True), _maker_cable_unknowns(trial, cable["id"])
+    new_open = [n for t, n in (now_open or {}).items() if t not in (was_open or {})]
+    records, hole_words = _holes_said(trial, cable["id"], drilled)
+    by_line = dict(zip([r["line"] for r in records], hole_words))
+    sized = [n for n in new_open if n.get("kind") == "thread_hole"]
+    other = [n for n in new_open if n.get("kind") != "thread_hole"]
+    said = []
+    for n in sized:  # each hole the maker cannot yet size, in the designer's terms, with the maker's own record of it
+        lid = next((a for a in n.get("about") or [] if a != cable["id"]), None)
+        fixing = cable.get("fixing")
+        why = ("the book gives no figure for a hole a cable passes through" + (f" (thread_hole_mm, or thread_clearance_mm, on fixing {fixing})" if fixing else "")
+               if fixing else f"{cable['id']} names no fixing whose figures would give it")
+        said.append(f"The maker cannot yet say the hole's size: {why}; " + (by_line.get(lid) or f"through {lid}") + ".")
+    said += [f"The maker cannot yet say: {n['text'].rstrip('.')}." for n in other]
+    figures = {"holes": records, "maker_unknowns": len(new_open)}
+    if new_open:
+        trade = (f"It trades this no for {len(new_open)} unknown{'s' if len(new_open) > 1 else ''} of the maker's" + (", one for each hole's size" if len(sized) == len(new_open) and len(sized) > 1 else "")
+                 + ": the maker's check says no to nothing, but cannot yet say all it needs.")
+        return {"do": "restring", "cable": cable["id"], "through": names, "command": command, "figures": figures, "maker_unknowns": [n["text"] for n in new_open],
+                "words": f"{head} Tried with this check, which then finds it clear. {trade} " + " ".join(said) + f" {command}"}
+    holes_line = (" " + "; ".join(w[0].upper() + w[1:] if k == 0 else w for k, w in enumerate(hole_words)) + ".") if hole_words else ""
+    unsized = [r["line"] for r in records if not isinstance(r.get("diameter_mm"), (int, float))]
+    maker = ("the maker's, which finds no new fault, though the size of the hole in " + _and(unsized) + " was already open before this" if unsized
+             else "the maker's, which sizes each hole and finds no fault with it" if records else "the maker's, which finds no new fault")
+    return {"do": "restring", "cable": cable["id"], "through": names, "command": command, "figures": figures,
+            "words": f"{head} Tried with this check, which then finds it clear, and {maker}.{holes_line} {command}"}
 
 
 def _spans_check(s: Structure, folder, worked: dict, tried: bool = True) -> tuple[list, list]:

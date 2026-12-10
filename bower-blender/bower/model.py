@@ -92,7 +92,8 @@ COLOURS = {  # fixed per kind: a pale wood, cuts dark, cables steel, blocks and 
     "route": [0.20, 0.45, 0.75],
     "channel": [0.22, 0.16, 0.12],
 }
-MORE = ("from", "until", "year", "pace", "length_m", "breadth_m", "depth_m", "bearing_m", "taxon", "climbs", "diameter_mm", "ends", "fit", "name")  # what a body may say beyond its shape, where it says it
+MORE = ("from", "until", "year", "pace", "length_m", "breadth_m", "depth_m", "bearing_m", "taxon", "climbs", "diameter_mm", "ends", "fit", "name", "threaded", "diameter_stated")  # what a body may say beyond its shape, where it says it
+SHAPE = ("id", "kind", "of", "color", "positions", "indices")  # what every body says: with MORE, every key a body may carry (a test holds bodies() to it)
 EXTRAS = {"schema": SCHEMA, "units": "m", "frame": "site", "cuts": "cuts are shown as volumes, not cut from the timber"}
 
 

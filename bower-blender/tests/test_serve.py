@@ -86,6 +86,7 @@ def test_state_is_said_from_the_notes_and_follows_a_move_made_from_the_shell():
             state = json.loads(raw)
             assert code == 200 and state["schema"] == "bower.live/1" and state["state"] == N.state(working) and state["name"] == "posts"
             assert state["stops"]["line"].startswith(("Of ", "Nothing", "Yours")) and isinstance(state["offers"], dict) and isinstance(state["journal"], list)
+            assert state["stops"]["groups"] and state["offers"], "rows and offers to hold to their shape: none would pass the next lines on nothing"
             assert all(set(r) >= {"short", "count", "about", "check", "word", "text", "offers"} for g in state["stops"]["groups"] for r in g["rows"])
             assert all({"words", "commands", "check"} <= set(o) <= {"words", "commands", "check", "unjudged", "makes_noes"} for o in state["offers"].values())
             kept = {str(o["n"]): o for o in (N.read(working) or {}).get("offers") or [] if o.get("n")}
@@ -259,7 +260,10 @@ def test_a_server_started_under_one_name_takes_an_offer_written_under_another_an
             state = json.loads(raw)
             if name != str(working):
                 assert str(working.resolve()) not in out["answer"] and json.dumps(str(working.resolve()))[1:-1] not in raw
-            assert all("python -m bower.table" not in o["words"] for o in state["offers"].values())
+            assert state["offers"], "a take leaves the offers numbered: an empty list would pass the next lines on nothing"
+            assert all("python -m bower.table" not in o["words"] for o in state["offers"].values()), [o["words"] for o in state["offers"].values() if "python -m" in o["words"]]
+            assert all(str(working.resolve()) not in o["words"] and name not in o["words"] for o in state["offers"].values())  # no folder path in an offer's words
+            assert all(not o["words"].rstrip().endswith(":") for o in state["offers"].values())
             assert all("python -m bower.table" in c for o in state["offers"].values() for c in o["commands"] if c)
             assert state["journal"] and all("at" in e for e in state["journal"]), state["journal"][-1]
 
@@ -380,6 +384,28 @@ def test_the_plain_page_puts_text_from_the_design_in_as_text_only():
         f.write_text(run, encoding="utf-8")
         done = subprocess.run([node, str(f)], capture_output=True, text=True)
     assert done.returncode == 0 and "text nodes" in done.stdout, done.stderr
+
+
+def test_an_offer_s_words_lose_its_command_whatever_stands_before_it():
+    cmd = "python -m bower.table join work\\pw\\a MT.P.1+Q.1.1 P.1@2.635 Q.1@2.635 --what=lap"
+    assert serve.offer_words(f"State what this meeting is: a lap. The choice is the designer's to change. {cmd}", [cmd]) == "State what this meeting is: a lap. The choice is the designer's to change."
+    assert serve.offer_words(f"Move it 42 mm: {cmd}", [cmd]) == "Move it 42 mm"
+    assert serve.offer_words(f"Give P.bench as a box. {cmd.replace('work', 'other')}", [cmd]) == "Give P.bench as a box."  # listed otherwise: cut where the command starts
+    assert serve.offer_words("Grow it (a heavy job of some minutes)", []) == "Grow it (a heavy job of some minutes)"
+
+
+def test_a_note_whose_ways_out_wait_for_a_look_is_counted_and_named_for_the_line():
+    from bower import room
+
+    found = {"notes": [
+        {"check": "room.spans", "says": "no", "about": ["S8", "B5"], "moves": [{"words": room.LOOK_TRIES}]},
+        {"check": "room.spans", "says": "no", "about": ["S11", "B1"], "moves": [{"words": "Keep S11 where it is", "command": "python -m bower.table restring f S11 --through=B1"}]},  # its cure is there
+        {"check": "room.spans", "says": "no", "about": ["S9"], "accepted": True, "moves": [{"words": room.LOOK_TRIES}]},  # accepted: not open
+        {"check": "making", "says": "fine", "about": ["P1"], "moves": [{"words": room.LOOK_TRIES}]},
+    ]}
+    assert serve._cures_for_a_look(found) == 1
+    assert serve._cures_about(found) == "S8"
+    assert serve._cures_for_a_look({"notes": []}) == 0
 
 
 if __name__ == "__main__":

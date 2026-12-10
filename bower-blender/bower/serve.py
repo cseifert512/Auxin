@@ -129,10 +129,18 @@ def move_args(folder, text: str) -> list:
         raise Refused(400, str(error)) from None
 
 
-def offer_words(words: str) -> str:
-    """An offer's words without the command at their end (the command stays in "commands", for a person who wants it)."""
-    cut = str(words).find(": python -m bower.table ")
-    return words[:cut] if cut >= 0 else words
+COMMAND_SIGN = "python -m bower.table "
+
+
+def offer_words(words: str, commands=()) -> str:
+    """An offer's words without its command (the command stays in "commands", for a person who wants it): each of the offer's own commands taken out where the words hold it,
+    whatever stands before it; else cut at the last command left; what is left tidied of a dangling colon. No folder path goes through in the words."""
+    text = str(words or "")
+    for c in sorted((str(c) for c in commands or () if c), key=len, reverse=True):
+        text = text.replace(c, " ")
+    while COMMAND_SIGN in text:  # a command the offer does not list (or listed otherwise): everything from it on is the command
+        text = text[:text.rfind(COMMAND_SIGN)]
+    return " ".join(text.split()).rstrip(" :;,-")
 
 
 ALSO_OFFERED = "Also offered, where nothing is open (not counted)"
@@ -155,6 +163,26 @@ def _rows(items: list) -> list:
         if x.get("k"):
             rows[-1]["short"] = None  # each yes its own row, with who and why: one unaccept each
     return rows
+
+
+def _later_notes(found: dict) -> list:
+    """The open notes whose only way out is a look's: a check that, asked without its cures (a move's own look), says a look tries them (room's words)."""
+    try:
+        from . import room
+        later = {getattr(room, "LOOK_TRIES", None), getattr(room, "PAIR_LOOK_TRIES", None)} - {None}
+    except ImportError:
+        return []
+    return [n for n in found.get("notes") or [] if n.get("says") in ("no", "unknown") and not n.get("accepted")
+            and any(isinstance(m, dict) and m.get("words") in later and not m.get("command") for m in n.get("moves") or [])]
+
+
+def _cures_for_a_look(found: dict) -> int:
+    return len(_later_notes(found))
+
+
+def _cures_about(found: dict) -> str:
+    names = list(dict.fromkeys(a for n in _later_notes(found) for a in (n.get("about") or [])[:1]))
+    return ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
 
 
 class Live:
@@ -192,6 +220,24 @@ class Live:
             if answer.get("of") != now and voices.asking(self.folder, v, now):
                 return True
         return False
+
+    def _older_checks(self, s) -> list:
+        """The checks whose code changed since the notes were written (a voice's, as voices.changed_since says; where timbers meet, as the kept key says): the notes may offer fewer moves than a look would now."""
+        older = []
+        for v in voices.due(s, voices.VOICES):
+            try:
+                if voices.changed_since(voices.answer_of(self.folder, v), voices.VOICES[v], self.folder):
+                    older.append(str(v).split(".")[0])
+            except (KeyError, OSError, ValueError, TypeError):
+                continue
+        try:
+            kept = T._Kept(self.folder, line_ids=[m.id for m in s.lines])
+            had = (kept.store.get("meetings") or {}).get("key")
+            if had and had != kept.key("meetings"):
+                older.append("where timbers meet")
+        except (AttributeError, OSError, ValueError, T.TableError, structure.StructureError):
+            pass
+        return list(dict.fromkeys(older))
 
     def version(self) -> tuple[str, str, bool]:
         """(the version of what /state would say, the state id, busy): the state, the notes as written, the journal and the last answer."""
@@ -252,10 +298,21 @@ class Live:
             k = sum(1 for n in found.get("notes") or [] for m in n.get("moves") or [] if isinstance(m, dict) and m.get("command"))
             line = (f"{k} move{'s are' if k != 1 else ' is'} offered but not yet numbered, so none shows below: Look again numbers them, to try or take. " if k else
                     "These notes are from the move's own look, which numbers no move: Look again to see the moves offered. ") + line
+        if fresh and (later := _cures_for_a_look(found)):  # a move's own look leaves some checks' cures untried (room's "a look tries the cures"): said, or the row reads as having no way out
+            judging = False
+            with contextlib.suppress(AttributeError, OSError, ValueError, TypeError):
+                judging = bool(T._judging(self.folder, now))  # the table judging this state's offers apart, which ends on a look that works the ways out too
+            one = later == 1
+            line = (f"{later} open thing{' has' if one else 's have'} ways out not yet worked out ({_cures_about(found)}): "
+                    + (f"{'it is' if one else 'they are'} being worked out, and show{'s' if one else ''} here when done, with nothing to press. " if judging
+                       else f"Look again works {'it' if one else 'them'} out and offers {'it' if one else 'them'}. ")) + line
+        if fresh and not found.get("unnumbered") and not busy and (older := self._older_checks(s)):  # a voice still answering is not older; a check changed since the notes is, and may offer more
+            line = (f"These notes were made by older checks ({', '.join(older)}): Look again runs the checks as they are now, "
+                    "and may offer moves not shown below. ") + line
         out_groups = [{"who": key, "title": words[:1].upper() + words[1:], "count": len(groups[key]), "rows": _rows(groups[key])} for key, words in T.STOPS if groups.get(key)]
         if groups.get("also_offered"):  # offers on things not open (a measure, a fine): said last, never counted as open
             out_groups.append({"who": "also_offered", "title": ALSO_OFFERED, "count": len(groups["also_offered"]), "rows": _rows(groups["also_offered"])})
-        offers = {str(o["n"]): {"words": offer_words(o.get("words", "")), "commands": o.get("commands") or [o.get("command")], "check": o.get("check"),
+        offers = {str(o["n"]): {"words": offer_words(o.get("words", ""), o.get("commands") or [o.get("command")]),"commands": o.get("commands") or [o.get("command")], "check": o.get("check"),
                        **({"unjudged": True} if o.get("unjudged") else {}), **({"makes_noes": o["makes_noes"]} if o.get("makes_noes") else {})} for o in found.get("offers") or [] if o.get("n")}
         said = {next(iter(n.get("about") or []), ""): n for n in found.get("notes") or [] if n.get("check") == T.WANTS_CHECK}
         wants = []

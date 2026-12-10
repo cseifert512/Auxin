@@ -927,12 +927,13 @@ def test_an_offer_that_breaks_a_want_names_it_in_its_own_words_and_comes_after_t
 
 def test_an_offer_that_would_cut_a_lap_where_a_cable_is_fixed_is_not_offered_to_take():
     s = crossed()
-    s.cables = [{"id": "C1", "kind": "along", "line": "X", "from_m": 1.02, "to_m": 1.8, "side": "width+", "off_m": 0.05, "diameter_mm": 5}]
+    s.cables = [{"id": "C1", "kind": "along", "line": "X", "from_m": 1.02, "to_m": 1.04, "side": "width+", "off_m": 0.05, "diameter_mm": 5}]  # both its fixings in the cut: its start cannot move clear without passing its end
     assert M.fixings_in_notches(s) == []  # nothing stated a lap yet
     notes = [{"moves": [{"command": "python -m bower.table join here MT.1 X@1 Y@1 --what=lap --cut=half", "words": "Lap them."}]}]
     M._finish(s, "here", notes)
     (move,) = notes[0]["moves"]
-    assert "command" not in move and move["notch"] == [["C1", "X", 1.02, "MT.1"]] and move["words"].startswith("Not offered to take as it stands: C1's fixing 1.02 m along X would be in MT.1's notch: it would have to move "), move
+    assert "No move of that fixing along its timber clears the notch with the rest of this holding, tried." in move["words"], move["words"]
+    assert "command" not in move and move["notch"] == [["C1", "X", 1.02, "MT.1"], ["C1", "X", 1.04, "MT.1"]] and move["words"].startswith("Not offered to take as it stands: C1's fixing 1.02 m along X would be in MT.1's notch (the notch 0.95 to 1.05 m along X, approximated, the lap not stated yet, and 30 mm clear each side): it would have to move "), move
     lap = M._apply(s, "python -m bower.table join here MT.1 X@1 Y@1 --what=lap --cut=half")
     to_m, far = M.notch_clear_place(lap, "X", 1.02)
     (lo, hi, _), = M.notches(lap)["X"]
@@ -944,10 +945,62 @@ def test_a_stated_lap_says_in_its_own_note_which_cable_is_fixed_in_its_notch_and
     s.meetings = [{"id": "MT.1", "what": "lap", "cut_share": 0.5, "joins": [{"line": "X", "at_m": 1.0}, {"line": "Y", "at_m": 1.0}]}]
     s.cables = [{"id": "C1", "kind": "along", "line": "X", "from_m": 1.02, "to_m": 1.8, "side": "width+", "off_m": 0.05, "diameter_mm": 5}]
     (note,) = [n for n in M.check(s, folder="here", cures=False)[1] if n["about"][0] == "MT.1"]
-    assert "C1's fixing 1.02 m along X is in MT.1's notch: it would have to move " in note["text"] and note["figures"]["fixings_in_notch"][0]["cable"] == "C1", note["text"]
+    assert "C1's fixing 1.02 m along X is in MT.1's notch (the notch 0.95 to 1.05 m along X, the maker's notch, and 30 mm clear each side): it would have to move " in note["text"] and note["figures"]["fixings_in_notch"][0]["cable"] == "C1", note["text"]
     s.cables[0]["from_m"] = 1.5  # clear of the cut: nothing said
     (note,) = [n for n in M.check(s, folder="here", cures=False)[1] if n["about"][0] == "MT.1"]
     assert "notch:" not in note["text"] and "fixings_in_notch" not in note["figures"]
+
+
+def test_a_run_on_and_lap_whose_notch_would_hold_a_fixing_is_offered_as_three_moves_tried_whole():
+    up = (0.0, 0.0, 1.0)
+    s = Structure("short", [straight("X", (0.0, 0.0, 1.0), (0.9, 0.0, 1.0), up), straight("Y", (1.0, -1.0, 1.0), (1.0, 1.0, 1.0), up)])  # X stops 100 mm short of Y
+    s.cables = [{"id": "C1", "kind": "along", "line": "Y", "from_m": 1.02, "to_m": 1.8, "side": "width+", "off_m": 0.05, "diameter_mm": 5}]  # fixed where Y's notch would be cut
+    run_on, lap = "python -m bower.table extend here X --end=0.25", "python -m bower.table join here MT.1 X@1.0000 Y@1.0000 --what=lap --cut=half"
+    notes = [{"moves": [{"command": run_on, "and_then": lap, "words": "Run X on 250 mm past Y and lap it."}]}]
+    tried = M.THREE_WORK["tried"]
+    M._finish(s, "here", notes)
+    (move,) = notes[0]["moves"]
+    assert M.THREE_WORK["tried"] == tried + 1 and "and_then" not in move and move["moved_fixings"] == ["C1"]
+    first = move["commands"][0]
+    assert move["commands"][1:] == [run_on, lap] and move["command"] == first and first.startswith("python -m bower.table restring here C1 --from="), move["commands"]
+    assert move["words"].startswith("Three moves, made as one change and judged once at the end: restring C1, then extend X, then join MT.1. First move C1's fixing on Y from 1.02 m to "), move["words"]
+    assert "(the maker's notch, worked out with the lap made), so the lap is not cut where a cable is fixed; tried whole, every move made. Run X on 250 mm past Y and lap it." in move["words"]
+    taken = s
+    for c in move["commands"]:  # taken by hand, as offered: the lap stated, no fixing in its notch
+        taken = M._apply(taken, c)
+    assert taken is not None and M.fixings_in_notches(taken) == [] and any(m.get("id") == "MT.1" for m in taken.meetings)
+    moved = float(first.split("--from=")[1])
+    assert abs(moved - M.notch_clear_place(M._apply(M._apply(s, run_on), lap), "Y", 1.02)[0]) < 1e-3  # the least move that clears the maker's notch
+
+
+def test_a_stated_laps_notch_is_the_makers_asked_once_a_lap_and_timber_and_a_trial_of_a_join_is_approximated_and_says_so():
+    from bower import pieces
+
+    s = crossed()
+    s.meetings = [{"id": "MT.1", "what": "lap", "cut_share": 0.5, "joins": [{"line": "X", "at_m": 1.0}, {"line": "Y", "at_m": 1.0}]}]
+    s.cables = [{"id": "C1", "kind": "along", "line": "X", "from_m": 1.02, "to_m": 1.8, "side": "width+", "off_m": 0.05, "diameter_mm": 5}]
+    M._NOTCH_KEPT.clear()
+    asked = len(M.NOTCH_ASK)
+    (note,) = [n for n in M.check(s, folder="here", cures=False)[1] if n["about"][0] == "MT.1"]
+    assert M.NOTCH_ASK[asked:] == [("MT.1", "X")]  # only the timber a fixing is on, once however many times the look asks
+    cut = pieces.lap_notch(s, s.meetings[0], "X", samples=False)
+    assert f"(the notch {cut['at_m'] - cut['length_m'] / 2:.2f} to {cut['at_m'] + cut['length_m'] / 2:.2f} m along X, the maker's notch, and 30 mm clear each side)" in note["text"], note["text"]
+    assert note["figures"]["fixings_in_notch"][0]["notch"] == "maker"
+    M.check(s, folder="here", cures=False)
+    assert M.NOTCH_ASK[asked:] == [("MT.1", "X")]  # a second look asks nothing again
+    up = (0.0, 0.0, 1.0)  # a skew crossing: the maker's slot slants across X's width, wider along X than the approximation
+    k = Structure("skew", [straight("X", (0.0, 0.0, 1.0), (2.0, 0.0, 1.0), up), straight("Y", (0.6, -1.0, 1.0), (1.4, 1.0, 1.0), up)])
+    k.meetings = [{"id": "MT.1", "what": "lap", "cut_share": 0.5, "joins": [{"line": "X", "at_m": 1.0}, {"line": "Y", "at_m": 1.077}]}]
+    made, guessed = M.notch_of(k, k.meetings[0], "X"), M.notch_of(k, k.meetings[0], "X", trials={"MT.1"})
+    assert made[2] == "maker" and guessed[2] == "approximated" and guessed[3] == "approximated, the lap not stated yet" and made[1] - made[0] > guessed[1] - guessed[0]
+    t = crossed()
+    t.cables = [dict(s.cables[0], to_m=1.04)]  # both fixings in the cut, so no move of one clears it: the screening's words stand
+    notes = [{"moves": [{"command": "python -m bower.table join here MT.1 X@1 Y@1 --what=lap --cut=half", "words": "Lap them."}]}]
+    M._NOTCH_KEPT.clear()
+    asked = len(M.NOTCH_ASK)
+    M._finish(t, "here", notes)
+    assert "approximated, the lap not stated yet" in notes[0]["moves"][0]["words"], notes[0]["moves"][0]["words"]  # the screening of a trial of a join is approximated
+    assert M.NOTCH_ASK[asked:] == [("MT.1", "X")]  # only building the cure asks the maker, once, of the timber the fixing is on, with the lap made
 
 
 def test_two_ends_meeting_end_to_end_over_a_few_millimetres_are_offered_a_splice_not_a_binding():

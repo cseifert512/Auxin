@@ -879,6 +879,165 @@ def _slots_looser(s: Structure, line: Member, member: Member) -> list:
     return sorted((mid, piece, before.get((mid, piece), 0.0), v) for (mid, piece), v in after.items() if v > poor and before.get((mid, piece), 0.0) <= poor)
 
 
+TURN_SAME_DEG = 1.0  # two laps of one timber whose square turns are within this of each other are met by one turn (their mean): a choice of this tool
+TURN_MOST_DEG = 45.0  # the turn to square a timber in a notch is looked for within this either way
+
+
+def _lean_in(member: Member, at: float, n) -> float:
+    """How far, in degrees, a timber's side faces lean from square to a notch's floor at `at` along it (`n` the notch's normal): the side faces are the pair more across the notch."""
+    from . import pieces as P
+    from .structure import as_filed
+
+    st = as_filed(member).path.station_at(at)
+    n = np.asarray(n, dtype=float)
+    across = P._unit(np.cross(n, np.asarray(st.tangent)))
+    wide = abs(float(np.dot(st.width_axis, across))) >= abs(float(np.dot(st.depth_axis, across)))
+    side = np.asarray(st.width_axis if wide else st.depth_axis)
+    return math.degrees(math.asin(max(-1.0, min(1.0, float(np.dot(side, n))))))
+
+
+def _square_turn(member: Member, at: float, n) -> float:
+    """The turn of a timber's section about its centre line (as `turned` takes it) that stands its side faces square to a notch's floor at `at`, within TURN_MOST_DEG.
+
+    The notch's normal is square to the timber's centre line, so a turn about that line changes the lean by as much: a secant on the signed lean finds it in a few tries.
+    A side face that changes over to the other pair partway is caught by the last try being judged, not trusted."""
+    f = lambda d: _lean_in(member if d == 0.0 else turned(member, d), at, n)  # noqa: E731
+    a, fa = 0.0, f(0.0)
+    if abs(fa) < 1e-3:
+        return 0.0
+    b = max(-TURN_MOST_DEG, min(TURN_MOST_DEG, fa))
+    fb = f(b)
+    if abs(fb) > abs(fa):  # the turn runs the other way to the lean's sign
+        b = -b
+        fb = f(b)
+    for _ in range(8):
+        if abs(fb) < 1e-3 or abs(fb - fa) < 1e-12:
+            break
+        a, fa, b = b, fb, max(-TURN_MOST_DEG, min(TURN_MOST_DEG, b - fb * (b - a) / (fb - fa)))
+        fb = f(b)
+    return b if abs(fb) < abs(fa) else a
+
+
+def turn_to_square(s: Structure, meeting_id: str, piece: str, book: Book | None, table: str = "python -m bower.table", folder_word: str | None = None, memo: dict | None = None) -> tuple[dict | None, str]:
+    """For a stated lap whose straight slot in `piece` is loose: the turn of the OTHER timber's section, the same all along, that stands it square in `piece`'s notch,
+    tried by laminate and by the meetings check before it is offered. Gives (the move, or None, and what the note says of it besides: why none is offered).
+
+    Offered only where the turned timber laps one timber, or two whose notches want the same turn within TURN_SAME_DEG (their mean is offered); never where the
+    turn makes its laminate verdict worse or makes a new no where it meets the others. Twisting it between two laps that want different turns is not offered."""
+    import copy
+
+    from . import pieces as P
+    from .structure import compass_of, faces
+
+    folder_word = s.name if folder_word is None else folder_word
+    lines = {m.id: m for m in s.lines}
+    meeting = next((m for m in s.meetings if isinstance(m, dict) and m.get("id") == meeting_id), None)
+    if meeting is None or piece not in lines:
+        return None, ""
+    plain = lambda m: {k: v for k, v in m.items() if k != "fit"}  # noqa: E731  - the straight slot's notch: where the turn is measured
+    here = P.lap_notch(s, plain(meeting), piece)
+    if here is None:
+        return None, ""
+    other = here["other"]
+    member = lines[other]
+    laps = [m for m in s.meetings if isinstance(m, dict) and m.get("what") == "lap" and any(isinstance(j, dict) and j.get("line") == other for j in m.get("joins") or [])]
+    wants = []  # (meeting, the timber whose notch holds `other`, its notch, the turn that squares it there)
+    for m in laps:
+        partner = next((j["line"] for j in m["joins"] if j.get("line") != other), None)
+        no = P.lap_notch(s, plain(m), partner) if partner in lines else None
+        if no is None:
+            continue
+        wants.append((m["id"], partner, no, _square_turn(member, no["to_start_m"], no["normal"])))
+    mine = next((w for w in wants if w[0] == meeting_id), None)
+    if mine is None:
+        return None, ""
+    lean = _lean_in(member, here["to_start_m"], here["normal"])
+    if abs(mine[3]) < TURN_LEAST_DEG:
+        return None, f"Turning {other}'s section would not help: it stands within {TURN_LEAST_DEG:g} degree of square in {piece}'s notch already, and the play is from its curve."
+    if len(wants) > 2:
+        return None, f"No turn of {other}'s section is offered: it laps {len(wants)} timbers, and this check offers one turn for one or two laps only."
+    if len(wants) == 2 and abs(wants[0][3] - wants[1][3]) > TURN_SAME_DEG:
+        twist = "the book holds no figure for how fast a rib's section may turn along it (twist.most_deg_per_m)" if book is None or "twist.most_deg_per_m" not in book else "this check does not work out a twist"
+        a, b = wants
+        return None, (f"No turn of {other}'s section is offered: to sit square it would turn {abs(a[3]):.1f} degrees in {a[1]}'s notch ({a[0]}) and {abs(b[3]):.1f} degrees in {b[1]}'s ({b[0]})"
+                      + (", the other way," if a[3] * b[3] < 0 else "") + f" and one turn cannot meet both. Twisting it between the two is not offered: {twist}.")
+    deg = sum(w[3] for w in wants) / len(wants)
+    if book is None:
+        return None, f"Turning {other}'s section {abs(deg):.1f} degrees would stand it square in {piece}'s notch, but it is not offered: there is no making book here to try it against."
+    memo = {} if memo is None else memo
+    key = (other, round(deg, 1))
+    if key not in memo:  # the trial, once for a timber and a turn however many of its notches ask
+        t = turned(member, deg)
+        s2 = copy.copy(s)
+        s2.lines = _with_copies(s, other, t)
+        now, then = laminate(member, book), laminate(t, book)
+        new = []
+        if _key(weigh(then))[0] <= _key(weigh(now))[0] and len(s.lines) > 1:
+            new = [n for k, n in _meetings_nos(s2, other).items() if k not in _meetings_nos(s, other)]
+        worse = _slots_looser(s, member, t) if not new and _key(weigh(then))[0] <= _key(weigh(now))[0] else []
+        memo[key] = (s2, now, then, new, worse)
+    s2, now, then, new, worse = memo[key]
+    w0, w1 = weigh(now), weigh(then)
+    poor = P.PLAY_POOR_MM
+    glue = ""
+    if w1["glue_lines"] is not None and w0["glue_lines"] is not None and w1["glue_lines"] != w0["glue_lines"]:
+        glue = f"{abs(w1['glue_lines'] - w0['glue_lines'])} " + ("more" if w1["glue_lines"] > w0["glue_lines"] else "fewer") + " glue lines"
+    tried = f"Turning {other} {abs(deg):.1f} degrees would square it in {piece}'s notch but"
+    if _key(w1)[0] > _key(w0)[0]:
+        return None, f"{tried} this check would then say {then['says']} of it where it says {now['says']}: not offered."
+    if new:
+        return None, f"{tried} make a new no where it meets the others ({new[0].get('short') or new[0]['text'][:120]}): not offered."
+    lap = []  # the lap it hangs on, both its notches, after the turn
+    for lid in (piece, other):
+        after = P.lap_notch(s2, plain(meeting), lid)
+        if after is not None:
+            lap.append((lid, after["play_m"] * 1000.0))
+    over = [(lid, p_) for lid, p_ in lap if p_ > poor]
+    worse = [x for x in worse if x[0] != meeting_id]  # the lap it hangs on is said once, above
+    if over or worse:
+        why = []
+        if over:
+            why.append("still leave " + " and ".join(f"{p_:.1f} mm in {lid}'s notch" for lid, p_ in over))
+        if worse:
+            why.append("loosen " + " and ".join(f"{mid} in {p_} to {after:.1f} mm" for mid, p_, _b, after in worse))
+        if glue:
+            why.append(f"add {w1['glue_lines'] - w0['glue_lines']} glue lines" if w1["glue_lines"] > w0["glue_lines"] else f"take {glue}")
+        return None, f"{tried} {', and '.join(why)}: not offered (a fit is within {poor:g} mm, this tool's own figure)."
+    toward = -np.asarray(here["normal"], dtype=float)  # from the turned timber into the notch's floor
+    face_at = lambda x: max(x["faces"], key=lambda f: sum(a * b for a, b in zip(x["faces"][f]["normal"], toward)))  # noqa: E731
+    f0, f1 = faces(s, other, here["to_start_m"]), faces(s2, other, here["to_start_m"])
+    face = face_at(f1)
+    n0, n1 = f0["faces"][face]["normal"], f1["faces"][face]["normal"]
+    turn_here = math.degrees(math.acos(max(-1.0, min(1.0, sum(a * b for a, b in zip(n0, n1)) / max(1e-12, math.hypot(*n0) * math.hypot(*n1))))))
+    moved = [(f, compass_of(s, f0["faces"][f]["normal"]), compass_of(s2, f1["faces"][f]["normal"])) for f in f0["faces"]]
+    moved = [(f, a, b) for f, a, b in moved if a != b]
+    seen = (f"{other}'s faces turn {turn_here:.1f} degrees at the notch; " + ("to the nearest point of the compass each still looks where it did" if not moved else
+            "; ".join(f"its {f} face then looks {b} where it looks {a}" for f, a, b in moved)) + f", and its {face} face lies on {piece}'s notch floor")
+    fixed = [c.get("id") for c in s.cables if isinstance(c, dict) and ((c.get("kind") == "along" and c.get("line") == other)
+                                                                      or (c.get("kind") == "span" and any(isinstance(e, dict) and e.get("line") == other for e in c.get("ends") or [])))]
+    cables = ("" if not fixed else " Cable" + ("s " + ", ".join(fixed[:-1]) + " and " + fixed[-1] + " are" if len(fixed) > 1 else " " + fixed[0] + " is") + f" fixed to {other}'s faces and turn{'s' if len(fixed) == 1 else ''} with it.")
+    said_laps = []  # what each lap of the turned timber is left with, both its notches, against what it was
+    for mid, partner, _no, _d in wants:
+        m_ = next(m for m in s.meetings if isinstance(m, dict) and m.get("id") == mid)
+        pair = [(P.lap_notch(s, plain(m_), lid), P.lap_notch(s2, plain(m_), lid)) for lid in (partner, other)]
+        if any(a is None or b is None for a, b in pair):
+            continue
+        pair = [(a["play_m"] * 1000.0, b["play_m"] * 1000.0) for a, b in pair]
+        if not pair:
+            continue
+        figs = f"{pair[0][1]:.1f} mm in {partner}'s notch" + (f" and {pair[1][1]:.1f} in {other}'s, where it was {pair[0][0]:.1f} and {pair[1][0]:.1f}" if len(pair) == 2 else f", where it was {pair[0][0]:.1f}")
+        if all(b <= poor for _a, b in pair):
+            said_laps.append(f"{mid} comes within the fit ({figs})" if any(a > poor for a, _b in pair) else f"{mid} stays within the fit ({figs})")
+        else:
+            said_laps.append(f"{mid} stays loose ({figs}): this turn does not cure it")
+    both = " " + ". ".join(said_laps) + "."
+    costs = "" if not glue else f" Turned, it takes {_takes(then)} where it now takes {_takes(now)}: {glue}, and this check says " + (f"{then['says']} still." if then["says"] == now["says"] else f"{then['says']} where it said {now['says']}.")
+    words = (f"Turn {other}'s section {abs(deg):.1f} degrees about its centre line so it sits square in {piece}'s notch: it leans {abs(lean):.1f} degrees there now. "
+             f"That shows: {seen}.{both} A fit is within {poor:g} mm, this tool's own figure.{cables}{costs} Tried by laminate and the meetings check.")
+    return {"do": "reshape", "line": other, "turn_deg": round(deg, 1), "play_mm": {lid: round(p_, 1) for lid, p_ in lap}, "then": {"says": then["says"], **{k: v for k, v in w1.items() if k != "rank"}}, "words": words,
+            "command": f"{table} reshape {folder_word} {other} --turn={deg:.1f}"}, ""
+
+
 def _ease_offer(line: Member, found: dict, book: Book, folder, s: Structure | None) -> tuple[dict | None, str]:
     """A move that eases a rib's bend until the line's own boards take it each way: its ends kept, and what holds it between them (`_held`) kept in place where any curve
     can keep it, tried against this check. Gives (the move, or None, and what the note says of it besides)."""
@@ -1911,6 +2070,7 @@ def _send(s: Structure, folder, details) -> tuple[list, list]:
             by_cable.setdefault(x["for"], {}).setdefault((x["piece"], x["at_m"]), []).append(x)
     told = set()
     word_of = {v: k for k, v in P.SHORT.items()}
+    making_book, turns_tried = P.making_book(), {}  # a turn of one timber is tried once, however many of its notches ask
 
     def kind_of(x):
         return word_of.get(x.get("short"), "fault")
@@ -1978,6 +2138,12 @@ def _send(s: Structure, folder, details) -> tuple[list, list]:
                           + "That is five-axis work, which the fabricator must confirm they can cut."
                           + ("" if join_takes_fit() else " The table's join does not take --fit yet, so this is said, not offered as a move."),
                           **({"command": joined(m, fit=P.FIT_CURVE)} if join_takes_fit() else {})})
+            if x.get("piece"):  # then: turn the timber in the notch so it stands square in it, where one turn does it and is tried
+                turn, why = turn_to_square(s, x["for"], x["piece"], making_book, table, folder_word, turns_tried)
+                if turn is not None:
+                    moves.append(turn)
+                elif why:
+                    x = dict(x, text=f"{x['text']}. {why.rstrip('.')}")
         add(about, x["says"], x["text"], {k: x[k] for k in ("move_mm", "would") if k in x}, moves, waits_on=x.get("waits_on", "designer"), short=x.get("short"), kind=kind_of(x), **extra)
     _ends_together(s, notes, cables, details, restrung)
     # what is not stated, of each meeting, cable and foot

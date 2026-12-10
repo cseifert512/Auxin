@@ -2095,6 +2095,60 @@ def test_a_notch_cut_to_a_leaning_timber_is_slid_in_along_its_faces_and_leaves_n
     assert abs(pieces.lap_notch(plain, plain.meetings[0], "A")["play_m"] - walls["square_play_m"]) < 0.0005
 
 
+def test_a_loose_slot_offers_the_cut_to_the_curve_first_then_a_turn_that_stands_the_timber_square_tried_and_said():
+    s = _crossing(None, bow=0.0, tilt_deg=10.0)  # B straight, its section leaning 10 degrees across A's run: A's straight slot is loose
+    s.cables = [{"id": "C1", "kind": "along", "line": "B", "side": "width+"}]
+    was = pieces.making_book
+    pieces.making_book = a_book  # the turn is tried by laminate: the test's own book, whether or not this checkout has one
+    try:
+        (loose,) = [n for n in making.send_check(s, None, None, details=a_catalogue())[1] if n["kind"] == "loose" and "A" in n["about"]]
+    finally:
+        pieces.making_book = was
+    assert [m["do"] for m in loose["moves"]][:2] == ["join", "reshape"], loose["moves"]  # first cut it to the curve, then turn it
+    turn = loose["moves"][1]
+    assert abs(abs(turn["turn_deg"]) - 10.0) < 0.15 and turn["command"] == f"python -m bower.table reshape crossing B --turn={turn['turn_deg']:.1f}"
+    words = turn["words"]
+    assert words.startswith(f"Turn B's section {abs(turn['turn_deg']):.1f} degrees about its centre line so it sits square in A's notch: it leans 10.0 degrees there now."), words
+    assert "That shows: B's faces turn 10.0 degrees at the notch; to the nearest point of the compass each still looks where it did, and its" in words and "face lies on A's notch floor." in words, words  # what shows
+    assert "Cable C1 is fixed to B's faces and turns with it." in words and "Tried by laminate and the meetings check." in words
+    # the play it says the straight slot is left with is the play measured with B turned as the command turns it
+    s2 = _crossing(None, bow=0.0, tilt_deg=10.0)
+    s2.lines = [s2.lines[0], making.turned(s2.lines[1], turn["turn_deg"])]
+    after = pieces.lap_notch(s2, s2.meetings[0], "A")["play_m"] * 1000.0
+    assert after < 0.1 and abs(turn["play_mm"]["A"] - round(after, 1)) < 1e-9 and "L.1 comes within the fit (0.0 mm in A's notch and 0.0 in B's, where it was 6." in words and "A fit is within 2 mm, this tool's own figure." in words, (after, words)
+    # a turn that squares it but leaves the lap loose (the play from its curve) is not offered: the one short sentence says why, with the figures, and the cut to the curve stays
+    move, why = making.turn_to_square(_crossing(None, bow=0.3, tilt_deg=10.0), "L.1", "A", a_book())
+    assert move is None and re.fullmatch(r"Turning B 9\.\d degrees would square it in A's notch but still leave 6\.1 mm in A's notch: not offered \(a fit is within 2 mm, this tool's own figure\)\.", why), why
+    # nor one that would make the laminate's word worse: B bowed across its width and leaning 20 degrees takes less bend in its width than it would squared
+    move, why = making.turn_to_square(_crossing(None, bow=0.5, tilt_deg=20.0), "L.1", "A", a_book())
+    assert move is None and why.endswith("would square it in A's notch but this check would then say no of it where it says costs: not offered."), why
+    # without a making book to try it by, it is said and not offered
+    move, why = making.turn_to_square(s, "L.1", "A", None)
+    assert move is None and "no making book here to try it against" in why
+
+
+def _twisted_through_two():
+    """B straight along y, its section twisting 40 degrees end to end, lapped by A1 and A2 across it 0.6 m either side of its middle: its two notches want different turns."""
+    ax0, ax1 = ((math.sin(math.radians(k)), 0.0, math.cos(math.radians(k))) for k in (-20.0, 20.0))
+    p0, p1 = (1.0, -1.0, 0.07), (1.0, 1.0, 0.07)
+    b = Member("B", "primary", 0.06, 0.14, BezierPath((Anchor(p0, p0, (1.0, -1.0 / 3.0, 0.07), ax0), Anchor(p1, (1.0, 1.0 / 3.0, 0.07), p1, ax1))), family="rib")
+    a1 = replace(_straight_for_shop("A1", (0.0, -0.6, 0.0), (2.0, -0.6, 0.0)), width=0.24)
+    a2 = replace(_straight_for_shop("A2", (0.0, 0.6, 0.0), (2.0, 0.6, 0.0)), width=0.24)
+    s = Structure("twisted", [a1, a2, b])
+    s.meetings = [{"id": f"L.{k}", "what": "lap", "cut_share": 0.5, "joins": [{"line": a, "at_m": 1.0}, {"line": "B", "at_m": at}]} for k, a, at in ((1, "A1", 0.4), (2, "A2", 1.6))]
+    return s
+
+
+def test_no_turn_is_offered_where_two_laps_want_different_turns_or_the_timber_stands_square_and_the_note_says_why():
+    s = _twisted_through_two()
+    move, why = making.turn_to_square(s, "L.1", "A1", a_book())
+    assert move is None and "No turn of B's section is offered: to sit square it would turn" in why and "one turn cannot meet both" in why, why
+    assert "Twisting it between the two is not offered: the book holds no figure for how fast a rib's section may turn along it (twist.most_deg_per_m)" in why
+    square = _crossing(None, bow=0.6)  # B bowed, its section square to A: the slot is loose from the curve alone
+    move, why = making.turn_to_square(square, "L.1", "A", a_book())
+    assert move is None and why.startswith("Turning B's section would not help: it stands within 1 degree of square in A's notch already"), why
+
+
 def test_a_notch_cut_to_a_timber_that_leans_and_twists_leaves_the_play_the_stepping_measure_finds():
     from bower.structure import as_filed
 
@@ -2206,6 +2260,23 @@ def test_a_cable_stated_through_a_timber_gives_that_piece_a_hole_where_it_passes
     (body,) = [b for b in bs if b["id"] == "B:hole:S1"]
     assert body["kind"] == "hole" and body["threaded"] and body["diameter_stated"]
     assert not [f for m in s.lines if m.id != "B" for f in pieces.machine_features(s, m, details=sized)["features"] if f.get("threaded")]  # nothing on the pieces it is not threaded through
+
+
+def test_every_key_a_body_carries_is_written_to_the_wire_and_a_threaded_hole_says_so_there():
+    from bower import model
+
+    sized = a_catalogue(fixings=[{"id": "eye-10", "what": "an eye bolt", "hole_mm": 11, "through": True, "thread_clearance_mm": 2, "status": "guess", "source": MADE_UP}])
+    potted, voice = _potted()
+    bodies = (model.bodies(_threaded(z_c=1.04), sized, found={}, cover={}) + model.bodies(_threaded(), a_catalogue(), found={}, cover={})
+              + model.bodies(_crossing("curve"), a_catalogue()) + model.bodies(_crossing(), a_catalogue()) + model.bodies(potted, _anchored_catalogue(), found={}, cover=voice))
+    for b in bodies:  # every key a body sets is the shape's or one MORE writes: none dropped without a word
+        assert set(b) <= set(model.SHAPE) | set(model.MORE), (b["id"], sorted(set(b) - set(model.SHAPE) - set(model.MORE)))
+    written = model.as_json(bodies)["bodies"]
+    for b, w in zip(bodies, written):
+        assert {k: w[k] for k in model.MORE if k in w} == {k: b[k] for k in model.MORE if k in b}, b["id"]  # and read back off the wire as set
+    holes = {(w["id"], w["diameter_stated"]) for w in written if w["kind"] == "hole" and w.get("threaded")}
+    assert holes == {("B:hole:S1", True), ("B:hole:S1", False)}, holes  # sized by the book, and waiting on the maker
+    assert {w.get("name") for w in written if w["kind"] == "notch"} == {"notch (cut to the curve)", "notch (straight slot)"}
 
 
 def test_a_threaded_hole_is_weighed_as_any_hole_and_a_timber_the_cable_misses_is_a_no_saying_by_how_much():

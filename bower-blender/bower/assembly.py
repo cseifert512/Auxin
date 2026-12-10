@@ -439,11 +439,8 @@ def lifted(s: Structure, steps: list) -> list:
     figures the book lacks, where it lacks any."""
     from . import travel as T
 
-    import os
-
-    folder = os.environ.get(TRAVEL_BOOK_VARIABLE)  # as the table reads it: a test points it at a book of its own, or at nothing
     try:
-        bk = T.book(Path(folder) / "travel.json" if folder else None)
+        bk = T.book()  # travel.book_path() decides where it is read from (a test points BOWER_TRAVEL_BOOK_DIR at a book of its own, or at nothing)
     except (OSError, BookError):
         bk = None
     have = {f: bk.value(f) for f in LIFT_FIGURES if bk is not None and f in bk}
@@ -458,7 +455,7 @@ def lifted(s: Structure, steps: list) -> list:
         fig = {"box_m": [round(x, 3) for x in dims], "volume_m3": round(u["volume_m3"], 4), "kg": None, "crane": None}
         size = f"{dims[0]:.2f} by {dims[1]:.2f} by {dims[2]:.2f} m (the travel check's box)"
         if "timber.density_kg_m3" not in have:
-            words = f"Lifted: {size}, {u['volume_m3']:.3f} m3 of timber; its mass waits on the travel book's density."
+            words = f"Lifted: {size}, {u['volume_m3']:.3f} m3 of timber; its mass is unknown: " + ("the travel book holds no timber density (timber.density_kg_m3)." if bk is not None else "there is no travel book here to give the timber's density (timber.density_kg_m3).")
         else:
             kg = u["volume_m3"] * have["timber.density_kg_m3"]
             fig["kg"] = round(kg, 1)
@@ -475,7 +472,7 @@ def lifted(s: Structure, steps: list) -> list:
     T._MEASURED.clear()
     if not missing:
         return []
-    n = N.note(CHECK, [], "unknown", f"What lifts each piece is not known in full: the travel book gives no {', no '.join(missing)}. Each step says the piece's box and timber; "
+    n = N.note(CHECK, [], "unknown", f"What lifts each piece is not known in full: " + ("the travel book gives" if bk is not None else "there is no travel book here, so") + f" no {', no '.join(missing)}. Each step says the piece's box and timber; "
                "its mass and the crane it needs wait on those figures.", {"missing": missing}, [], [{"do": "book", "words": f"Give the travel book {', '.join(missing)} (the site's crane, and the timber's density)."}])
     n.update({"waits_on": "site", "kind": "lift_unknown", "short": SHORT["lift_unknown"]})
     return [n]
@@ -551,6 +548,166 @@ def _laid_words(d, down, north) -> str:
     tilt = math.degrees(math.asin(max(-1.0, min(1.0, float(np.dot(d, down))))))
     t = round(abs(tilt))
     return f"on its {COMPASS[int((bearing + 22.5) // 45) % 8]} side" + (f", tilted {t} degree{'s' if t != 1 else ''}" if t >= 1 else "")
+
+
+BENCH_TRIES_MOST = 20000  # partial orders of laying a shop piece's timbers that are tried before the search stops and says so: a choice of this tool
+SHORT.update({"bench_order": "no order lays a shop piece's laps"})
+WORK["bench"] = 0  # partial orders of laying tried, all shop pieces: counted, as the rest
+
+
+def bench_order(s: Structure, group: list, shop: list, down) -> dict:
+    """An order of laying a shop piece's timbers on the bench such that each one laid makes its laps with those already there in ONE motion, each lap within its fit:
+    the play that motion leaves (pieces.lap_play_along, both notches cut for it) at most pieces.PLAY_POOR_MM (this tool's own figure), or the play the lap's own way
+    leaves where that is more. A timber making one lap comes in along that lap's own way. Of the orders that do, the one with fewest timbers coming up from below
+    (against `down`, the way the piece lies); where none does, the order whose worst lap is least over its fit. Searched depth first, partial orders cut off as soon as
+    they cannot beat the best, at most BENCH_TRIES_MOST of them.
+
+    Gives {order, steps: [{piece, laps, motion, play_mm, fit_mm, over_mm, from_below}], ok, tried, capped, opposed: [(piece, [laps])]}: `opposed` names a timber
+    two of whose laps it must enter moving opposite ways (it passes in front of one and behind the other), which can never be laid after both."""
+    import math
+
+    import numpy as np
+
+    from . import pieces as P
+
+    down = np.asarray(down, dtype=float)
+    poor = P.PLAY_POOR_MM / 1000.0
+
+    def motion(w, piece):  # the way `piece` comes into the lap, the other lying still
+        return np.asarray(w["way"]) if piece == w["first"] else -np.asarray(w["way"])
+
+    own = {}
+    for mid, m, w in shop:
+        v = P.lap_play_along(s, m, w["way"])
+        own[mid] = poor if v is None or math.isinf(v) else max(poor, v + 1e-4)
+    lap_of = {}
+    for mid, m, w in shop:
+        for piece in (w["first"], w["second"]):
+            lap_of.setdefault(piece, []).append((mid, m, w))
+    opposed = []
+    for piece in group:
+        mine = lap_of.get(piece, [])
+        for i in range(len(mine)):
+            for j in range(i + 1, len(mine)):
+                if float(np.dot(motion(mine[i][2], piece), motion(mine[j][2], piece))) < 0.0:
+                    pair = sorted([mine[i], mine[j]], key=lambda x: x[0])
+                    opposed.append((piece, [x[0] for x in pair], [x[2]["second"] if piece == x[2]["first"] else x[2]["first"] for x in pair]))
+    kept = {}
+
+    def step(piece, laid):
+        made = [(mid, m, w) for mid, m, w in lap_of.get(piece, []) if (w["second"] if piece == w["first"] else w["first"]) in laid]
+        key = (piece, frozenset(mid for mid, _, _ in made))
+        if key in kept:
+            return kept[key]
+        if not made:
+            out = {"piece": piece, "laps": [], "with": [], "motion": None, "play_mm": {}, "fit_mm": {}, "over_mm": 0.0, "from_below": False}
+        else:
+            def plays(d):
+                got = {}
+                for mid, m, w in made:
+                    v = P.lap_play_along(s, m, d if piece == w["first"] else -d)
+                    got[mid] = math.inf if v is None else v
+                return got
+
+            def worst(d):
+                return max(v - own[mid] for mid, v in plays(d).items())
+
+            if len(made) == 1:
+                best = motion(made[0][2], piece)
+            else:
+                ways = [motion(w, piece) for _, _, w in made]
+                tries = ways + ([P._unit(sum(ways))] if np.linalg.norm(sum(ways)) > 1e-6 else [])
+                best = min(tries, key=worst)
+                north = np.asarray([0.0, 1.0, 0.0])
+                e1 = P._unit(np.cross(best, north if abs(float(np.dot(best, north))) < 0.9 else down))
+                e2 = np.cross(best, e1)
+                stride = 0.05
+                while stride > 1e-3 and math.isfinite(worst(best)):
+                    moved = False
+                    for dv in (e1, -e1, e2, -e2):
+                        c = P._unit(best + stride * dv)
+                        if worst(c) < worst(best) - 1e-6:
+                            best, moved = c, True
+                            break
+                    if not moved:
+                        stride /= 2.0
+            got = plays(best) if len(made) > 1 else {made[0][0]: P.lap_play_along(s, made[0][1], made[0][2]["way"]) or 0.0}  # one lap: along its own way, as cut
+            over = max(0.0, max(v - own[mid] for mid, v in got.items())) if len(made) > 1 else 0.0
+            out = {"piece": piece, "laps": sorted(got), "with": sorted(w["second"] if piece == w["first"] else w["first"] for _, _, w in made), "motion": [round(float(x), 4) for x in best], "play_mm": {k: (None if math.isinf(v) else round(v * 1000.0, 1)) for k, v in got.items()},
+                   "fit_mm": {k: round(own[k] * 1000.0, 1) for k in got}, "over_mm": math.inf if math.isinf(over) else over * 1000.0, "from_below": float(np.dot(best, down)) < 0.0}
+        kept[key] = out
+        return out
+
+    best = {"key": None, "steps": None}
+    tried, capped = 0, False
+
+    def go(laid: list, steps: list, over: float, below: int):
+        nonlocal tried, capped
+        if len(laid) == len(group):
+            key = (over, below)
+            if best["key"] is None or key < best["key"]:
+                best.update(key=key, steps=list(steps))
+            return
+        for piece in group:
+            if piece in laid:
+                continue
+            if tried >= BENCH_TRIES_MOST:
+                capped = True
+                return
+            tried += 1
+            WORK["bench"] += 1
+            st = step(piece, set(laid))
+            o, b = max(over, st["over_mm"]), below + (1 if st["from_below"] else 0)
+            if best["key"] is not None and (o, b) >= best["key"]:
+                continue
+            go(laid + [piece], steps + [st], o, b)
+
+    go([], [], 0.0, 0)
+    steps = best["steps"] or []
+    return {"order": [st["piece"] for st in steps], "steps": steps, "ok": best["key"] is not None and best["key"][0] <= 1e-9, "tried": tried, "capped": capped, "opposed": opposed,
+            "worst_over_mm": None if best["key"] is None else best["key"][0]}
+
+
+def _poor_mm_words() -> str:
+    from .pieces import PLAY_POOR_MM
+
+    return f"{PLAY_POOR_MM:g}"
+
+
+def _bench_words(group: list, bench: dict, laid: str | None) -> tuple[str, str]:
+    """The bench order in words: (the line said among the order note's, or the no's text where no order does). `laid` is how the piece lies where that is not as already said."""
+    names = _names
+    at = {p_: k for k, p_ in enumerate(bench["order"])}
+
+    def meant(piece, others):
+        """What an opposed pair means in the order found: which of the two it goes onto and which goes onto it."""
+        before = [o for o in others if at.get(o, -1) < at.get(piece, -1)]
+        after = [o for o in others if o not in before]
+        if len(before) == 1:
+            return f" In this order it goes onto {before[0]}, and {after[0]} goes onto it from the other side."
+        if not after:
+            return " In the order found it comes after both, and that is where it fails."
+        return f" In this order it is laid before {names(after)}, which come to it from its two sides."
+
+    opp = "".join(f" {piece}'s notches for {names(mids)} face opposite ways (it lies against {others[0]} on one face and {others[1]} on the opposite face), so it cannot be laid after both."
+                  + (meant(piece, others) if bench["order"] else "") for piece, mids, others in bench["opposed"])
+    cap = f" The search stopped at its cap of {BENCH_TRIES_MOST} partial orders, so a better one may exist." if bench["capped"] else ""
+    tried = f" ({bench['tried']} partial orders tried.)"
+    order = ", ".join(bench["order"])
+    if bench["ok"]:
+        below = [st for st in bench["steps"] if st["from_below"]]
+        lead = "In this order" if laid is None else f"Laid {laid}, in this order"
+        head = f"{lead} each lap drops in: {order}." if not below else f"{lead} each lap goes in in one motion: {order}."
+        apart = [st["piece"] for st in bench["steps"][1:] if not st["laps"]]
+        if apart:
+            head += f" {names(apart)} {'is' if len(apart) == 1 else 'are'} laid touching nothing yet, for timbers laid later to come onto."
+        under = "".join(f" {st['piece']} comes up into {names(st['with'])} from below ({names(st['laps'])}): turn what lies on the bench over before it is laid, or bring it in from below." for st in below)
+        return head + opp + under + cap + tried, ""
+    bad = [st for st in bench["steps"] if st["over_mm"] > 1e-9]
+    said = "; ".join(f"{st['piece']} makes {names(st['laps'])} at once and would leave " + ", ".join(
+        (f"it unable to enter {k} at all" if v is None else f"{v:.1f} mm at {k} (its fit {st['fit_mm'][k]:.1f} mm)") for k, v in sorted(st["play_mm"].items())) for st in bad)
+    return "", (f"{names(group)}: no order of laying its timbers on the bench lets each one make its laps in one motion within their fit. The best order found, {order}: {said}."
+                + opp + f" A lap's fit here is {_poor_mm_words()} mm (this tool's own figure), or the play its own way in leaves where that is more." + cap + tried)
 
 
 def arrivals(s: Structure, found: dict) -> tuple[list, dict]:
@@ -633,9 +790,27 @@ def arrivals(s: Structure, found: dict) -> tuple[list, dict]:
             text = (f"{_names(group)}: made in the shop. Laid {laid}, {'its one lap drops' if len(each) == 1 else 'each of its laps drops'} in within {most} degree{'s' if most != 1 else ''} of straight down ("
                     + ", ".join(f"{mid} {v:.0f}" for mid, v in sorted(each.items())) + "). Where "
                     + "; ".join(f"{_names(mids)} {'is' if len(mids) == 1 else 'are'} made: {r}" for r, mids in reasons.items()) + ".")
+            # the order of laying its timbers: each laid makes its laps in one motion; of the two ways up it may lie, the one fewer timbers come up into from below
+            with_m = [(mid, laps[mid][0], w) for mid, w in shop]
+            benches = [(bench_order(s, group, with_m, d), d) for d in (best, -best)]
+            bench, d_ = min(benches, key=lambda b: (not b[0]["ok"], b[0]["worst_over_mm"] or 0.0, sum(1 for st in b[0]["steps"] if st["from_below"])))
+            laid_now = None if d_ is best else f"the other way up ({_laid_words(d_, down, north)}) for the order"
+            line, no = _bench_words(group, bench, laid_now)
+            figures["shop"][-1]["bench"] = {"order": bench["order"], "ok": bench["ok"], "tried": bench["tried"], "capped": bench["capped"], "down": [round(float(x), 4) for x in d_],
+                                            "opposed": [{"piece": p_, "laps": m_, "with": o_} for p_, m_, o_ in bench["opposed"]],
+                                            "steps": [{k: v for k, v in st.items() if k != "over_mm"} | {"over_mm": None if st["over_mm"] == math.inf else round(st["over_mm"], 1)} for st in bench["steps"]]}
+            if line:
+                text = text + " " + line
             n = N_.note(CHECK, sorted(each), "fine", text, figures["shop"][-1], [])
             n.update({"measure": True, "waits_on": None, "kind": "laid_for_laps"})
             notes.append(n)
+            if no:
+                over = sorted({k for st in bench["steps"] if st["over_mm"] > 1e-9 for k in st["laps"]})
+                n = N_.note(CHECK, [p_ for p_ in group] + over, "no", no, figures["shop"][-1]["bench"], [],
+                            [{"do": "join", "words": f"Make one of {_names(over)} on site (join ... --made=site)"
+                              + (f", or change which timber lies over which so that one of {_names(sorted({p_ for p_, _m, _o in bench['opposed']}))} lies against both the others on the same face." if bench["opposed"] else ".")}])
+                n.update({"waits_on": "designer", "kind": "bench_order", "short": SHORT["bench_order"]})
+                notes.append(n)
     # on site: as the order goes
     for k, st in enumerate(found.get("steps") or []):
         if st.get("taken_away"):

@@ -706,13 +706,30 @@ bench, where a timber's two laps have two ways in, is not yet searched (see "In 
 it can be put up" for what the assembly check reads). A lap's notch is worked out once for
 the two timbers that make it: a move elsewhere on the structure works out none again.
 
+After the cut to the curve, a loose lap may be offered a turn of the held timber's section
+about its centre line so that it sits square in the notch. It is a numbered offer only
+where, tried, the lap comes within the fit on both its notches (2 mm, this tool's own
+figure), no other slot of the timber is pushed past the fit, the laminate verdict is no
+worse and the meetings check finds no new no. Its line says that it shows and by how many
+degrees, what each lap of the timber is left with against what it was, and which cables
+turn with its faces. Where it is not offered one sentence says why ("Turning P3 17.3
+degrees would square it in B2's notch but still leave 4.8 mm ..., and add 22 glue lines:
+not offered"); a turn takes away lean and not the play that curve and twist leave. A twist
+between two laps is not offered while the book holds no figure for it.
+
 **Running a timber on to make a lap.** An end that stops at another timber, stated bound or
 bolted with nothing to bolt through, is offered "run on, then lap" as one change of two
 moves. The run-on is searched from short to long (just through the far face, then 50 mm
 more each time, five lengths, never past 0.5 m) and the shortest is offered that passes the
 meetings check, the stems' room, the table's own rules and the maker's check; its line says
 how far the stub then stands proud, which shows and is the designer's to judge. Where no
-length passes, the note says what stood in the way at each.
+length passes, the note says what stood in the way at each. Where the lap would be cut
+where a cable is fixed, the offer is three moves made as one change: move the fixing clear
+of the notch (the least it needs along its own timber), run on, then lap, tried whole
+before it is offered. A fixing is weighed against the maker's own notch for a stated lap
+(its true length along the timber, slant counted, 30 mm clear each side) and against an
+approximation only for a lap that is still a trial; the words say which ("the maker's
+notch" or "approximated, the lap not stated yet").
 
 **Where a hole cannot go.** A cable's fixing held by a notch or another hole names the
 nearest clear place toward each end of the timber and which faces are clear there, and
@@ -729,7 +746,12 @@ the model draws it. Its diameter is the book of details' `thread_hole_mm` for th
 fixing, or its `thread_clearance_mm` added to the cable's diameter; where the book gives
 neither the hole is an unknown that waits on the maker, and no diameter is made up. A
 timber the cable's line misses is a no that says by how much. A move that states something
-to be cut is not done until the piece's record carries the cut.
+to be cut is not done until the piece's record carries the cut. The room check's offer to
+thread a cable says what the maker's check says of the trial: any no refuses it in words; an
+unknown is carried into the offer's line ("It trades this no for 1 unknown of the maker's ...
+The maker cannot yet say the hole's size: the book gives no figure for a hole a cable passes
+through ...; drilled 68 degrees off square through 162 mm of R.B"), and where the book sizes
+the hole the line gives it ("Drilled 8 mm across ...").
 
 **A cable no plant climbs.** A cable or support with no plant on any of it is a cost for the
 designer: cure it or accept it as meant. Its note opens with why ("S2 is bare: the one
@@ -1647,6 +1669,16 @@ own foot more than 30 degrees from plumb (this tool's own figure) is an unknown 
 designer, since the foot's detail must take a sideways approach; and where one lift makes
 two or more site laps, one motion for all of them is searched for, with a no naming the
 laps where any would need more than 2 mm of play (this tool's own figure).
+
+For each travel piece the check also searches for an order of laying its timbers on the
+bench in which each timber laid makes its laps, with what already lies there, in one
+motion and within the fit, and says it among the order note's lines ("In this order each
+lap drops in: P2, B1, P1, B5. B1's notches for MT.1 and MT.7 face opposite ways (it lies
+against P1 on one face and P2 on the opposite face), so it cannot be laid after both.").
+The orders tried are counted and capped; where none works the note is a no that names the
+best order found and the play each lap would need there. Known gap: a notch is still cut
+for its own lap's least-play way in, where the bench order may bring a timber onto two
+laps in one motion; the cut and the order are being made to agree.
 
 **The model an engineer is handed.** `python -m bower.engineer <folder> [--phase=<id>]
 [--bound=timber|hoped] [--out=<file.json>]` writes the very model the sieve solves, for one

@@ -2538,9 +2538,81 @@ def _apply(s: Structure, command: str) -> Structure | None:
             if "cut" in opts:
                 meeting["cut_share"] = {"half": 0.5, "first": 1.0, "second": 0.0}.get(opts["cut"], None) if opts["cut"] in ("half", "first", "second") else float(opts["cut"])
             return replace(s, meetings=[x for x in s.meetings if not (isinstance(x, dict) and x.get("id") == mid)] + [meeting])
+        if move == "restring" and len(rest) >= 2:  # a cable's fixing moved along (--from/--to; a span's as <line>@<m>): the cable alone, its copies not followed
+            opts = dict(a[2:].split("=", 1) for a in rest[1:] if a.startswith("--") and "=" in a)
+            cable = next((c for c in s.cables if isinstance(c, dict) and c.get("id") == rest[0]), None)
+            if cable is None or not opts or set(opts) - {"from", "to"}:
+                return None
+            new = dict(cable)
+            if cable.get("kind") == "span":
+                ends = [dict(e) for e in cable.get("ends") or []]
+                for k, key in ((0, "from"), (1, "to")):
+                    if key in opts:
+                        lid, _, at = opts[key].partition("@")
+                        if lid not in lines:
+                            return None
+                        ends[k] = {"line": lid, "at_m": float(at)}
+                new["ends"] = ends
+            else:
+                for key, field in (("from", "from_m"), ("to", "to_m")):
+                    if key in opts:
+                        new[field] = float(opts[key])
+            return replace(s, cables=[new if c is cable else c for c in s.cables])
     except (ValueError, KeyError, IndexError, TypeError, StructureError):
         return None
     return None
+
+
+THREE_WORK = {"tried": 0}  # fixings moved clear of an offered lap's notch and the whole change tried: counted, so a test can count work
+
+
+def _fixing_cleared(s: Structure, commands: list, laps: list, hit: list, folder) -> tuple[list, str] | None:
+    """An offer that runs on and laps (`commands`) whose lap would be cut where a cable is fixed (`hit`): the fixing moved the least it needs along its own timber to clear
+    the notch, then the offer's own moves, as one change. The place is found on the design with the run-on and the lap made, against the maker's notch there; the
+    restring is put first, in the design's own measure along the timber (where the run-on lengthens that timber at its start, the fixing's place is shifted back by as
+    much). Tried whole before it is offered: every move made in memory, and then no cable fixed in any lap's notch that was not so before. (restring commands, words), or
+    None where no place clears it or the whole does not hold."""
+    THREE_WORK["tried"] += 1
+    made = s
+    for c in commands:
+        made = _apply(made, c) if made is not None else None
+    if made is None:
+        return None
+    by_cable = {}
+    said = []
+    for cid, lid, at, mid in hit:
+        place = notch_clear_place(made, lid, at)  # the maker's notch, the lap made: the offer is being built, not screened
+        before = next((c for c in s.cables if isinstance(c, dict) and c.get("id") == cid), None)
+        after = next((c for c in made.cables if isinstance(c, dict) and c.get("id") == cid), None)
+        if place is None or before is None or after is None:
+            return None
+        k = next((i for i, (l_, a_) in enumerate(_fixing_places(after)) if l_ == lid and isinstance(a_, (int, float)) and abs(a_ - at) < 1e-9), None)
+        if k is None:
+            return None
+        was = _fixing_places(before)[k][1]
+        to = place[0] - (at - was)  # in the design's own measure along the timber, before the run-on
+        by_cable.setdefault(cid, (before, {}))[1][k] = (lid, to)
+        said.append(f"{cid}'s fixing on {lid} from {was:.2f} m to {to:.2f} m along it, {_mm(place[1])}, clear of {mid}'s notch with {_mm(NOTCH_CLEAR_M)} to spare (the maker's notch, worked out with the lap made)")
+    restrings = []
+    for cid, (cable, moved) in by_cable.items():
+        if cable.get("kind") == "span":
+            parts = [f"--{'from' if k == 0 else 'to'}={lid}@{to:.4f}" for k, (lid, to) in sorted(moved.items())]
+        else:
+            ends = {0: float(cable.get("from_m") or 0.0), 1: cable.get("to_m")}
+            ends.update({k: to for k, (_, to) in moved.items()})
+            if isinstance(ends[1], (int, float)) and ends[0] >= ends[1]:  # the fixing would pass the cable's other end
+                return None
+            parts = [f"--{'from' if k == 0 else 'to'}={to:.4f}" for k, (_, to) in sorted(moved.items())]
+        restrings.append(f"python -m bower.table restring {folder} {cid} " + " ".join(parts))
+    whole = s
+    for c in restrings + commands:
+        whole = _apply(whole, c) if whole is not None else None
+    if whole is None:
+        return None
+    was_in = {(c, l_, m_) for c, l_, _, m_ in fixings_in_notches(s)}
+    if any((c, l_, m_) not in was_in for c, l_, _, m_ in fixings_in_notches(whole)):
+        return None
+    return restrings, "; ".join(said)
 
 
 def _want_readings(s: Structure, wants: list, folder) -> dict:
@@ -2624,29 +2696,85 @@ def _broken(s: Structure, trial: Structure, wants: list, before: dict, folder) -
 NOTCH_CLEAR_M = 0.03  # a fixing this near a lap's notch, or in it, is in the way of the cut. A choice of this tool
 
 
-def notches(s: Structure) -> dict:
-    """Where each stated lap is cut along each of its two timbers: {line: [(from_m, to_m, meeting id)]}, the notch being the other's width seen across at their angle, and NOTCH_CLEAR_M more each side."""
-    lines = {x.id: structure.as_filed(x) for x in s.lines}
+NOTCH_ASK = []  # (meeting id, line) each time the maker's notch was asked (pieces.lap_notch), not served from what this check keeps: read by the tests, which count work
+_NOTCH_KEPT: dict = {}  # {(the lap as stated, its two timbers, which timber): (from_m, to_m, by, why)}: the maker's notch asked once a lap and timber, however many fixings or trials ask
+
+
+def notch_of(s: Structure, st: dict, lid: str, trials=()) -> tuple | None:
+    """Where a stated lap is cut along one of its two timbers, NOTCH_CLEAR_M more each side: (from_m, to_m, by, why), `by` "maker" or "approximated".
+
+    The maker's notch (pieces.lap_notch, the figures only) where the lap is stated: along the timber, the slot's length there (its true width, a leaning timber's lean
+    counted) and, where the other crosses at a skew, the slant of the slot across this timber's whole width. One fact, one place: the notch is the maker's, not worked
+    out again here. Approximated (the other's larger side over the sine of their angle) only for a lap not yet stated, a trial of a join (its id in `trials`), or where
+    the maker cuts no notch there as drawn; `why` says which."""
+    lines = {x.id: x for x in s.lines}
+    ends = _ends_of(st)
+    if st.get("what") != "lap" or ends is None or any(x not in lines for x, _ in ends) or ends[0][0] == ends[1][0] or lid not in (ends[0][0], ends[1][0]):
+        return None
+    (la, at_a), (lb, at_b) = ends
+    at, other = (at_a, lb) if lid == la else (at_b, la)
+    key = None
+    if st.get("id") not in set(trials or ()):
+        key = (json.dumps(st, sort_keys=True, default=repr), lid, _stable(structure.as_filed(lines[la])), _stable(structure.as_filed(lines[lb])))
+        if key in _NOTCH_KEPT:
+            return _NOTCH_KEPT[key]
+        from . import pieces as P
+
+        NOTCH_ASK.append((st.get("id"), lid))
+        try:
+            cut = P.lap_notch(s, st, lid, samples=False)
+        except (KeyError, ValueError, TypeError, ZeroDivisionError, StructureError):
+            cut = None
+        if cut is not None and isinstance(cut.get("at_m"), (int, float)) and isinstance(cut.get("length_m"), (int, float)):
+            half = cut["length_m"] / 2.0 + (cut.get("across_m") or 0.0) / 2.0 * abs(math.tan(math.radians(min(abs(cut.get("skew_deg") or 0.0), 80.0))))
+            found = (cut["at_m"] - half - NOTCH_CLEAR_M, cut["at_m"] + half + NOTCH_CLEAR_M, "maker", "the maker's notch")
+            if len(_NOTCH_KEPT) > MEMO_MOST:
+                _NOTCH_KEPT.clear()
+            _NOTCH_KEPT[key] = found
+            return found
+    filed = {x: structure.as_filed(lines[x]) for x in (la, lb)}
+    try:
+        ta, tb = (filed[x].path.station_at(min(max(a, 0.0), filed[x].path.length)).tangent for x, a in ends)
+    except ValueError:
+        return None
+    sin = max(math.sin(math.radians(_angle_deg(ta, tb))), 0.2)
+    half = max(filed[other].width, filed[other].depth) / sin / 2.0 + NOTCH_CLEAR_M
+    why = "approximated, the lap not stated yet" if key is None else "approximated, the maker cutting no notch there as drawn"
+    found = (at - half, at + half, "approximated", why)
+    if key is not None:
+        _NOTCH_KEPT[key] = found
+    return found
+
+
+def notches(s: Structure, only_lines=None, trials=()) -> dict:
+    """Where each stated lap is cut along each of its two timbers: {line: [(from_m, to_m, meeting id)]}, NOTCH_CLEAR_M more each side (notch_of: the maker's notch, or
+    approximated for a lap in `trials`). Only along those lines, where given: the maker is asked only of a timber something wants to know about."""
     out = {}
     for st in _stated(s):
         ends = _ends_of(st)
-        if st.get("what") != "lap" or ends is None or any(lid not in lines for lid, _ in ends) or ends[0][0] == ends[1][0]:
+        if st.get("what") != "lap" or ends is None:
             continue
-        try:
-            (la, at_a), (lb, at_b) = ends
-            ta, tb = (lines[lid].path.station_at(min(max(at, 0.0), lines[lid].path.length)).tangent for lid, at in ends)
-        except ValueError:
-            continue
-        sin = max(math.sin(math.radians(_angle_deg(ta, tb))), 0.2)
-        for (lid, at), other in (((la, at_a), lb), ((lb, at_b), la)):
-            half = max(lines[other].width, lines[other].depth) / sin / 2.0 + NOTCH_CLEAR_M
-            out.setdefault(lid, []).append((at - half, at + half, st.get("id")))
+        for lid, _ in ends:
+            if only_lines is not None and lid not in only_lines:
+                continue
+            cut = notch_of(s, st, lid, trials)
+            if cut is not None:
+                out.setdefault(lid, []).append((cut[0], cut[1], st.get("id")))
     return out
 
 
-def fixings_in_notches(s: Structure, only_meetings=None) -> list:
-    """Each cable fixing that lies in a stated lap's notch (or within NOTCH_CLEAR_M of it): (cable, line, at_m, meeting id). Only of those meetings, where given."""
-    cut = notches(s)
+def _fixing_places(c: dict) -> list:
+    return ([(e.get("line"), e.get("at_m")) for e in c.get("ends") or [] if isinstance(e, dict)] if c.get("kind") == "span" else
+            [(c.get("line"), c.get("from_m") or 0.0)] + ([(c.get("line"), c["to_m"])] if isinstance(c.get("to_m"), (int, float)) else []))
+
+
+def fixings_in_notches(s: Structure, only_meetings=None, trials=()) -> list:
+    """Each cable fixing that lies in a stated lap's notch (or within NOTCH_CLEAR_M of it): (cable, line, at_m, meeting id). Only of those meetings, where given; the laps in
+    `trials` are trials of a join, their notch approximated (notch_of)."""
+    fixed = {lid for c in s.cables if isinstance(c, dict) for lid, _ in _fixing_places(c)}
+    if only_meetings is not None:
+        s = replace(s, meetings=[m for m in _stated(s) if m.get("id") in only_meetings])
+    cut = notches(s, fixed, trials)
     out = []
     for c in s.cables:
         if not isinstance(c, dict):
@@ -2659,10 +2787,10 @@ def fixings_in_notches(s: Structure, only_meetings=None) -> list:
     return out
 
 
-def notch_clear_place(s: Structure, line_id: str, at: float):
+def notch_clear_place(s: Structure, line_id: str, at: float, trials=()):
     """The nearest place along a timber, to a fixing at `at`, that lies in no stated lap's notch (nor within NOTCH_CLEAR_M of one): (metres along, how far from `at`), or None where the
-    timber has no such place."""
-    cut = notches(s).get(line_id, [])
+    timber has no such place. The laps in `trials` are trials of a join, their notch approximated (notch_of)."""
+    cut = notches(s, {line_id}, trials).get(line_id, [])
     member = next((x for x in s.lines if x.id == line_id), None)
     if member is None:
         return None
@@ -2676,12 +2804,22 @@ def notch_clear_place(s: Structure, line_id: str, at: float):
     return best, abs(best - at)
 
 
-def _notch_words(s: Structure, cid, lid, at, mid, verb: str = "would be") -> str:
-    """One fixing in a lap's notch, in words: which cable, where, and how far it would have to move to clear the cut."""
-    place = notch_clear_place(s, lid, at)
+def _notch_words(s: Structure, cid, lid, at, mid, verb: str = "would be", trials=()) -> str:
+    """One fixing in a lap's notch, in words: which cable, where, how far it would have to move to clear the cut, and whose notch that is (the maker's, or approximated and why)."""
+    place = notch_clear_place(s, lid, at, trials)
     clear = (f": it would have to move {_mm(place[1])}, to {place[0]:.2f} m along {lid}, to clear the cut" if place is not None
              else f", and nowhere along {lid} is clear of its notches")
-    return f"{cid}'s fixing {at:.2f} m along {lid} {verb} in {mid}'s notch{clear}"
+    st = next((m for m in _stated(s) if m.get("id") == mid), None)
+    cut = notch_of(s, st, lid, trials) if st is not None else None
+    whose = "" if cut is None else f" (the notch {cut[0] + NOTCH_CLEAR_M:.2f} to {cut[1] - NOTCH_CLEAR_M:.2f} m along {lid}, {cut[3]}, and {_mm(NOTCH_CLEAR_M)} clear each side)"
+    return f"{cid}'s fixing {at:.2f} m along {lid} {verb} in {mid}'s notch{whose}{clear}"
+
+
+def notch_by(s: Structure, lid: str, mid, trials=()) -> str | None:
+    """Whose notch a fixing was weighed against: "maker" or "approximated"."""
+    st = next((m for m in _stated(s) if m.get("id") == mid), None)
+    cut = notch_of(s, st, lid, trials) if st is not None else None
+    return None if cut is None else cut[2]
 
 
 def _finish(s: Structure, folder, notes: list) -> None:
@@ -2705,14 +2843,26 @@ def _finish(s: Structure, folder, notes: list) -> None:
                 trial = s
                 for c in commands:
                     trial = _apply(trial, c) if trial is not None else None
-                hit = fixings_in_notches(trial, set(laps)) if trial is not None else []
+                hit = fixings_in_notches(trial, set(laps), trials=set(laps)) if trial is not None else []  # a lap the offer states is a trial: its notch approximated, and said so
                 if hit:
                     mv["notch"] = [list(h) for h in hit]
-                    said = "; ".join(_notch_words(trial, cid, lid, at, mid) for cid, lid, at, mid in hit)
-                    mv["words"] = f"Not offered to take as it stands: {said}. Move that fixing clear of the notch first (restring it), then this. " + mv["words"]
-                    for k2 in ("command", "commands", "and_then"):
-                        mv.pop(k2, None)
-                    continue
+                    cleared = _fixing_cleared(s, commands, laps, hit, folder)
+                    if cleared is None:
+                        said = "; ".join(_notch_words(trial, cid, lid, at, mid, trials=set(laps)) for cid, lid, at, mid in hit)
+                        mv["words"] = f"Not offered to take as it stands: {said}. No move of that fixing along its timber clears the notch with the rest of this holding, tried. " + mv["words"]
+                        for k2 in ("command", "commands", "and_then"):
+                            mv.pop(k2, None)
+                        continue
+                    restrings, said = cleared
+                    two = f"Two moves, made as one change and judged once at the end: {_verb(commands[0])}, then {_verb(commands[1])}. " if len(commands) == 2 else ""
+                    words = mv["words"][len(two):] if two and mv["words"].startswith(two) else mv["words"]
+                    commands = restrings + commands
+                    count = {2: "Two", 3: "Three", 4: "Four", 5: "Five"}.get(len(commands), str(len(commands)))
+                    mv["commands"], mv["command"] = commands, commands[0]
+                    mv.pop("and_then", None)
+                    mv["moved_fixings"] = [r.split()[5] for r in restrings]
+                    mv["words"] = (f"{count} moves, made as one change and judged once at the end: " + ", then ".join(_verb(c) for c in commands)
+                                   + f". First move {said}, so the lap is not cut where a cable is fixed; tried whole, every move made. " + words)
             if not wants:
                 continue
             if rest is None:
@@ -2836,7 +2986,8 @@ def check(s: Structure, found: list | None = None, folder=None, only=None, cures
             in_notch = fixings_in_notches(s, {st["id"]})
             if in_notch:
                 text += " " + "; ".join(_notch_words(s, cid, lid, at, mid, "is") for cid, lid, at, mid in in_notch) + "."
-                figures["fixings_in_notch"] = [{"cable": cid, "line": lid, "at_m": at, "clear_at_m": None if (p := notch_clear_place(s, lid, at)) is None else round(p[0], 3)} for cid, lid, at, _ in in_notch]
+                figures["fixings_in_notch"] = [{"cable": cid, "line": lid, "at_m": at, "clear_at_m": None if (p := notch_clear_place(s, lid, at)) is None else round(p[0], 3),
+                                                "notch": notch_by(s, lid, mid)} for cid, lid, at, mid in in_notch]
         a, b = m["between"]
         text, figures = _while(s, m, text, figures)
         late = says == "no" and not cures

@@ -127,8 +127,7 @@ def details_book() -> dict | None:
 def travel_book() -> Book | None:
     from . import travel
 
-    folder = os.environ.get("BOWER_TRAVEL_BOOK_DIR")  # as the table reads it
-    return travel.book(Path(folder) / "travel.json" if folder else None)
+    return travel.book()  # travel.book_path() is the one place that decides where it is read from
 
 
 # --- one line in its own frame ------------------------------------------------------------
@@ -2197,6 +2196,10 @@ def _feature_words(f: dict) -> str:
 
 def words(pieces: list) -> str:
     out = []
+    try:
+        has_travel_book = travel_book() is not None
+    except Exception:  # noqa: BLE001 - a faulty travel book is refused by the travel check, in its own words
+        has_travel_book = True
     for p in pieces:
         w, d = p["section_mm"]
         lines = [f"{p['id']} ({p['word']}), {w:.0f} by {d:.0f} mm, {p['length_m']:.3f} m along its centre line; made {len(p['copies'])} time{'s' if len(p['copies']) != 1 else ''}: {', '.join(p['copies'])}"]
@@ -2225,7 +2228,8 @@ def words(pieces: list) -> str:
         if p["mass_kg"] is not None:
             lines.append(f"  about {p['mass_kg']:.0f} kg at {p['density']['value']:g} {p['density']['unit']} ({p['density']['status']}), laps not taken off")
         else:
-            lines.append("  its mass is not given: the travel book has no density")
+            lines.append("  its mass is not given: " + ("the travel book holds no timber density (timber.density_kg_m3)" if has_travel_book else
+                                                          "there is no travel book here, so the timber's density (timber.density_kg_m3) is unknown"))
         worst = max(x["off_mm"] for x in p["places"])
         lines.append(f"  placed {len(p['places'])} time{'s' if len(p['places']) != 1 else ''} on site, each within {worst:.3f} mm of its line")
         for x in p["not_held"]:
@@ -2485,7 +2489,7 @@ def schedule_words(sc: dict) -> str:
     buy = ", ".join(f"{m:.1f} m of {mm} mm" for mm, m in t["lamella_m_by_mm"].items()) or "none"
     glue = "glue lines not counted" if t["glue_lines"] is None else f"{t['glue_lines']} glue lines"
     area = "glued area not counted" if t["glued_area_m2"] is None else f"{t['glued_area_m2']:.1f} m2 glued"
-    mass = "mass not given (the travel book has no density)" if t["mass_kg"] is None else f"{t['mass_kg']:.0f} kg"
+    mass = "mass not given (no timber density: timber.density_kg_m3 in the travel book)" if t["mass_kg"] is None else f"{t['mass_kg']:.0f} kg"
     lines += ["", f"{t['pieces']} pieces, {t['distinct_pieces']} distinct; {t['timber_m3']:.3f} m3 of timber; lamellae: {buy}; {glue}, {area}; {mass}."]
     for x in sc.get("costs") or []:
         lines.append(f"Costs: {x}.")

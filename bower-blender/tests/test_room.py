@@ -423,6 +423,58 @@ def test_a_thread_through_a_timber_the_maker_refuses_is_said_and_not_offered():
     assert fine["says"] == "fine"
 
 
+def _threaded_offer(tmp_path, eye: dict):
+    """The thread offered for three_ribs()'s span, with fixing eye-10 named, read against a book of details of the test's own whose eye-10 is `eye`."""
+    import json
+    import os
+
+    from bower import pieces
+
+    folder = tmp_path / f"details-{len(list(tmp_path.iterdir()))}"
+    folder.mkdir()
+    (folder / "details.json").write_text(json.dumps({"schema": pieces.DETAILS_SCHEMA, "name": "a test's details", "bolts": [],
+                                                     "fixings": [{"id": "eye-10", "what": "an eye bolt", "hole_mm": 11, "through": True, "status": "guess", "source": "made up for a test", **eye}]}), encoding="utf-8")
+    was = os.environ.get(pieces.DETAILS_BOOK_VARIABLE)
+    os.environ[pieces.DETAILS_BOOK_VARIABLE] = str(folder)
+    try:
+        s = three_ribs()
+        s.cables[0]["fixing"] = "eye-10"
+        asked, holes = len(room.MAKER_ASK), len(room.HOLE_ASK)
+        (note,) = span_notes(s)
+        (thread,) = [mv for mv in note["moves"] if mv.get("through")]
+        return thread, len(room.MAKER_ASK) - asked, len(room.HOLE_ASK) - holes, s
+    finally:
+        if was is None:
+            os.environ.pop(pieces.DETAILS_BOOK_VARIABLE, None)
+        else:
+            os.environ[pieces.DETAILS_BOOK_VARIABLE] = was
+
+
+def test_a_thread_whose_hole_the_maker_cannot_size_says_so_with_the_makers_own_record_of_the_hole(tmp_path):
+    from bower import pieces
+
+    thread, asked, holes, s = _threaded_offer(tmp_path, {})  # the book names eye-10 but gives no figure for a hole a cable passes through
+    assert thread is not None and thread["command"].endswith("--through=R.B") and asked == 2 and holes == 1  # the maker asked once of the design and once of the trial; the hole read once
+    (rec,) = thread["figures"]["holes"]
+    s.cables[0]["through"] = ["R.B"]
+    (hole,) = [f for f in pieces.machine_features(s, s.lines[1], details=pieces.read_details(tmp_path / "details-0" / "details.json"))["features"] if f.get("for") == "S1"]
+    assert rec["from_square_deg"] == hole["from_square_deg"] and rec["length_mm"] == hole["length_mm"] and rec["diameter_mm"] is None  # the maker's own record, not worked out again
+    words = thread["words"]
+    assert "It trades this no for 1 unknown of the maker's" in words and "no new fault" not in words, words
+    assert (f"The maker cannot yet say the hole's size: the book gives no figure for a hole a cable passes through (thread_hole_mm, or thread_clearance_mm, on fixing eye-10); "
+            f"drilled {hole['from_square_deg']:.0f} degrees off square through {hole['length_mm']:.0f} mm of R.B.") in words, words
+    assert thread["maker_unknowns"] and "thread_hole_mm" in thread["maker_unknowns"][0]
+
+
+def test_a_thread_whose_hole_the_book_sizes_says_the_size_and_trades_nothing(tmp_path):
+    thread, asked, holes, _ = _threaded_offer(tmp_path, {"thread_clearance_mm": 2})  # the cable's 6 mm and 2 mm clearance: an 8 mm hole
+    words = thread["words"]
+    (rec,) = thread["figures"]["holes"]
+    assert rec["diameter_mm"] == 8.0 and thread["figures"]["maker_unknowns"] == 0 and "trades" not in words and "cannot yet say" not in words, words
+    assert "the maker's, which sizes each hole and finds no fault with it. Drilled 8 mm across, " in words and f"through {rec['length_mm']:.0f} mm of R.B." in words, words
+    assert asked == 2 and holes == 1
+
+
 def test_a_span_through_a_stem_is_a_no():
     s = three_ribs(outer_z=1.12)  # the span runs 50 mm over the middle rib's top, clear of it
     assert [n["says"] for n in span_notes(s)] == ["fine"]

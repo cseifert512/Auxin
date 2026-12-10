@@ -264,6 +264,63 @@ def _with_travel_book(figures, run):
                 os.environ[A.TRAVEL_BOOK_VARIABLE] = was
 
 
+def _laid(name, start, end):
+    """A straight 0.1 x 0.14 m timber, its depth up: the bench order's tests lay them flat."""
+    return Member(name, "primary", 0.1, 0.14, straight(name, start, end, (0.0, 0.0, 1.0)).path, family="rib")
+
+
+def a_rib_between_two_posts() -> Structure:
+    """B lies across A1 and A2, above A1 and below A2: its two notches face opposite ways. Unstated laps of one travel piece: made in the shop."""
+    s = Structure("between", [_laid("A1", (0.0, -0.6, 0.0), (2.0, -0.6, 0.0)), _laid("A2", (0.0, 0.6, 0.14), (2.0, 0.6, 0.14)), _laid("B", (1.0, -1.0, 0.07), (1.0, 1.0, 0.07))])
+    s.meetings = [dict(lap("L.1", "A1", 1.0, "B", 0.4), cut_share=0.5), dict(lap("L.2", "A2", 1.0, "B", 1.6), cut_share=0.5)]
+    return s
+
+
+def a_woven_triangle() -> Structure:
+    """Three timbers flush in one plane, each lapped over the next and under the one before: every timber's two notches face opposite ways."""
+    corners = [(0.0, 0.0), (2.0, 0.0), (1.0, 1.732)]
+    lines = []
+    for i, name in enumerate("ABC"):
+        p, q = corners[i], corners[(i + 1) % 3]
+        d = ((q[0] - p[0]) * 0.25, (q[1] - p[1]) * 0.25)
+        lines.append(_laid(name, (p[0] - d[0], p[1] - d[1], 0.0), (q[0] + d[0], q[1] + d[1], 0.0)))
+    s = Structure("woven", lines)
+    s.meetings = [dict(lap(f"L.{k + 1}", a, 2.5, b, 0.5), cut_share=0.5) for k, (a, b) in enumerate((("A", "B"), ("B", "C"), ("C", "A")))]
+    return s
+
+
+def test_a_shop_piece_is_laid_in_an_order_where_each_lap_drops_in_and_a_rib_between_two_posts_is_found_to_go_between_them():
+    was = A.WORK["bench"]
+    notes, fig = A.arrivals(a_rib_between_two_posts(), {"steps": []})
+    (laid,) = [n for n in notes if n["kind"] == "laid_for_laps"]
+    bench = fig["shop"][0]["bench"]
+    assert bench["ok"] and bench["order"] in (["A1", "B", "A2"], ["A2", "B", "A1"]), bench["order"]  # B can never be laid after both posts
+    assert bench["opposed"] == [{"piece": "B", "laps": ["L.1", "L.2"], "with": ["A1", "A2"]}]
+    assert f"In this order each lap drops in: {', '.join(bench['order'])}." in laid["text"], laid["text"]
+    assert "B's notches for L.1 and L.2 face opposite ways (it lies against A1 on one face and A2 on the opposite face), so it cannot be laid after both." in laid["text"]
+    assert f"In this order it goes onto {bench['order'][0]}, and {bench['order'][2]} goes onto it from the other side." in laid["text"]
+    assert f"({bench['tried']} partial orders tried.)" in laid["text"] and A.WORK["bench"] - was >= bench["tried"] > 0  # counted (both ways up are searched)
+    assert not [n for n in notes if n["kind"] == "bench_order"]
+
+
+def test_a_woven_triangle_has_no_order_and_says_which_timber_fails_where_and_a_capped_search_says_so():
+    notes, fig = A.arrivals(a_woven_triangle(), {"steps": []})
+    (no,) = [n for n in notes if n["kind"] == "bench_order"]
+    assert no["says"] == "no" and no["waits_on"] == "designer" and no["short"] == A.SHORT["bench_order"]
+    assert no["text"].startswith("A, B and C: no order of laying its timbers on the bench lets each one make its laps in one motion within their fit. The best order found, "), no["text"]
+    assert "at once and would leave" in no["text"] and "unable to enter" in no["text"]  # the timber laid last cannot go into one of its two laps on any one motion
+    assert all(f"{x}'s notches for" in no["text"] for x in "ABC")
+    assert no["moves"][0]["words"].startswith("Make one of ") and "lies against both the others on the same face" in no["moves"][0]["words"]
+    was = A.BENCH_TRIES_MOST
+    A.BENCH_TRIES_MOST = 4
+    try:
+        notes, fig = A.arrivals(a_woven_triangle(), {"steps": []})
+    finally:
+        A.BENCH_TRIES_MOST = was
+    (no,) = [n for n in notes if n["kind"] == "bench_order"]
+    assert "The search stopped at its cap of 4 partial orders, so a better one may exist." in no["text"] and fig["shop"][0]["bench"]["tried"] == 4
+
+
 def test_each_lifted_piece_says_its_box_and_mass_and_the_crane_or_what_the_travel_book_lacks():
     s = a_beam_before_two_posts()  # one lift of three 0.1 x 0.1 m timbers: 3.6 + 2 + 2 m, 0.076 m3
     book = {"timber.density_kg_m3": 500, "crane.lorry_lift_kg": 30, "crane.lorry_reach_m": 8, "crane.site_lift_kg": 1000, "crane.site_reach_m": 20}
@@ -272,7 +329,7 @@ def test_each_lifted_piece_says_its_box_and_mass_and_the_crane_or_what_the_trave
     assert " Lifted: 3." in line and "(the travel check's box), about 38 kg (0.076 m3 at the travel book's density, laps not taken off); it needs the small site crane, which lifts it at up to 20 m." in line, line
     assert not [n for n in notes if n["kind"] == "lift_unknown"]
     notes = _with_travel_book(None, lambda: A.check(s, a_book(), most_mm=None)[1])
-    assert notes[0]["more"][1].endswith("0.076 m3 of timber; its mass waits on the travel book's density."), notes[0]["more"][1]
+    assert notes[0]["more"][1].endswith("0.076 m3 of timber; its mass is unknown: there is no travel book here to give the timber's density (timber.density_kg_m3)."), notes[0]["more"][1]
     (wait,) = [n for n in notes if n["kind"] == "lift_unknown"]
     assert wait["says"] == "unknown" and wait["waits_on"] == "site" and "no timber.density_kg_m3" in wait["text"] and wait["short"]
 
