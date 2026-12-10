@@ -1326,37 +1326,50 @@ def _sheet_with(frame: Frame, book: Book | None, held: dict, sets: list, pairs_o
 
 
 def _stated_note(s: Structure, meetings, book: Book, frame: Frame, deciding: dict, kindest: dict | None, rests) -> dict:
-    """standing.stated: the joints not stated make the worse bound fall, so nobody can say it stands; the fewest that, stated stiff, hold it up, offered first, with what both bounds would then be."""
+    """standing.stated: the joints not stated make the worse bound fall, so nobody can say it stands. The fewest that, stated stiff, hold it up are one move, all its commands,
+    tried whole, with what each check would then say; a single joint follows only where it alone holds it up."""
     import copy
 
-    chosen = deciding["each"][:1] or deciding["together"] or []
-    ids = [_stated_id(lab) for lab in chosen]
+    sets = [[lab] for lab in deciding["each"][:OFFERED]] if deciding["each"] else ([deciding["together"]] if deciding["together"] else [])
     best = None if kindest is None else {"stands": True, "move_m": round(kindest["lines"][kindest["worst_move"]]["move_m"], 6), "share": round(kindest["share"], 4)}
-    people_after = None
-    if ids and all(ids) and s.lines:  # every one a stated meeting: ask the people of it as it would then be
-        s2 = copy.copy(s)
-        s2.meetings = [dict(m, holds="stiff") if isinstance(m, dict) and m.get("id") in ids else m for m in s.meetings]
-        got = people_worst(s2, meetings, book)
-        worst = got["bounds"].get("worst") or got["bounds"].get("stated")
-        if worst is not None:
-            people_after = {"falls": True} if worst["falls"] else {k: round(worst[k]["share"], 4) for k in PEOPLE_KINDS if worst.get(k)}
-    moves = []
-    for m in deciding["moves"]:
-        m = dict(m)
-        m["would"] = dict(m["would"], best=best, **({"people_worst": people_after} if people_after is not None else {}))
-        moves.append(m)
-    names = _and([i or lab for i, lab in zip(ids, chosen)])
-    w = moves[0]["would"]["worst"] if moves else {}
-    then = (f"Stated stiff, {names} {'holds' if len(chosen) == 1 else 'together hold'} it up with the other joints as pins: at worst it then moves {_mm(w.get('move_m'))}"
-            + (f" and is bent to {_pct(w['share'])} of the strength under its own weight" if w.get("share") is not None else "")
-            + (f"; at best it is unchanged ({_pct(best['share'])})" if best else "") + ".")
-    if people_after and not people_after.get("falls"):
-        then += f" With one person on it, at worst it is then bent to {_pct(max(people_after.values()))}."
+    by_lab = {}
+    for lab, m in zip(deciding["each"][:OFFERED] if deciding["each"] else deciding["together"] or [], deciding["moves"]):
+        by_lab[lab] = m
+    moves, after = [], []
+    for chosen in sets:
+        ids = [_stated_id(lab) or lab for lab in chosen]
+        key = chosen[0] if len(chosen) == 1 else "together"
+        worst = {"stands": True, "move_m": round(deciding["move_m"][key], 6), "share": round(deciding["share"][key], 4) if key in deciding["share"] else None}
+        people_after = None
+        if all(_stated_id(lab) for lab in chosen) and s.lines:  # every one a stated meeting: ask the people of it as it would then be
+            s2 = copy.copy(s)
+            s2.meetings = [dict(m, holds="stiff") if isinstance(m, dict) and m.get("id") in ids else m for m in s.meetings]
+            got = people_worst(s2, meetings, book)
+            bounds = {k: v for k, v in got["bounds"].items()}
+            if bounds and not any(v["falls"] for v in bounds.values()):
+                shares = {k: max(v[x]["share"] for x in PEOPLE_KINDS if v.get(x)) for k, v in bounds.items()}
+                hi, lo = max(shares.values()), min(shares.values())
+                people_after = {"share_best": round(lo, 4), "share_worst": round(hi, 4), "says": "no" if lo >= 1 else "unknown" if hi >= 1 else "fine"}
+        commands = [by_lab[lab]["command"] for lab in chosen]
+        span = ids[0] if len(ids) == 1 else (f"{ids[0]} to {ids[-1]}" if len(ids) > 3 else _and(ids))
+        lead = f"State {'this joint' if len(ids) == 1 else f'these {len(ids)} joints'} stiff ({span}): it then stands with every other joint a pin"
+        clauses = [f"standing timber, at worst bent to {_pct(worst['share'])} under its own weight ({'a measure' if worst['share'] is not None and worst['share'] < 1 else 'past its strength'})" if worst["share"] is not None else "standing timber, it stands"]
+        if people_after:
+            pb, pw = people_after["share_best"], people_after["share_worst"]
+            fig = _pct(pb) + " in both bounds" if abs(pb - pw) < 5e-4 else f"{_pct(pb)} at best and {_pct(pw)} at worst"
+            clauses.append(f"a person on it, {fig} ({ {'fine': 'fine', 'unknown': 'still not known', 'no': 'no'}[people_after['says']] })")
+        move = {"do": "join", "holds": "stiff", "command": commands[0], **({"commands": commands} if len(commands) > 1 else {}), "joints": ids,
+                "words": f"{lead}. After it: {'; '.join(clauses)}. " + " ; ".join(commands) + f". {PROMISE}",
+                "would": {"moves": None, "hums": None, "best": best, "worst": worst, **({"people": people_after} if people_after else {})}}
+        moves.append(move)
+        after.append({"lead": lead, "clauses": clauses})
+    first = moves[0] if moves else None
     text = (f"With its joints as pins it falls, and they do not say how they hold ({counted_words(frame)}): so nobody can say it stands, and its other checks are unknown for it. "
-            f"The first cure is to state them. {then} {PROMISE} Once stated, it waits on the engineer and the maker to make the joints so.")
-    note = N.note(STATING, [], "unknown", text, {"counted": counted_words(frame), "chosen": [i or lab for i, lab in zip(ids, chosen)], "best": best,
-                                               "worst_after": w or None, "people_worst_after": people_after}, rests, moves)
-    return note | {"waits_on": "designer", "short": STATED_SHORT}
+            f"The first cure is to state them. " + (f"{after[0]['lead']}. After it: {'; '.join(after[0]['clauses'])}. " if after else "")
+            + f"{PROMISE} Once stated, it waits on the engineer and the maker to make the joints so.")
+    note = N.note(STATING, [], "unknown", text, {"counted": counted_words(frame), "chosen": first["joints"] if first else [], "best": best,
+                                                "worst_after": first["would"]["worst"] if first else None, "people_after": first["would"].get("people") if first else None}, rests, moves)
+    return note | {"waits_on": "designer", "short": STATED_SHORT, "_after": after}
 
 
 def _deciding_words(d: dict) -> str:
@@ -1505,6 +1518,9 @@ def _check_timber(s: Structure, meetings=(), loads=(), book: Book | None = None,
     kindest = min(standing, key=lambda c: c["share"]) if standing else None
     worst = max(standing, key=lambda c: c["share"]) if standing else None
     says = "no" if (kindest is None or kindest["share"] >= 1.0) else "unknown"
+    every_case = bool(standing) and len(standing) == len(cases) and worst["share"] < 1.0
+    if says == "unknown" and every_case:  # it stands in every case, both bounds, under the strength: a measure of what was found, with the sieve's caveat, not an open question
+        says = "fine"
     pushed = [c for c in cases if c.get("push")]
     push_up = [c for c in pushed if c["push"]["stands"]]
     push_kind = min(push_up, key=lambda c: (c["push"]["stress_share"], c["push"]["move_m"])) if push_up else None
@@ -1578,6 +1594,8 @@ def _check_timber(s: Structure, meetings=(), loads=(), book: Book | None = None,
     moves.append({"words": "Have an engineer check it: this check can only reject a design."})
     head = N.note(CHECK, [], says, text, figures, rests_on, moves)
     head["more"] = more
+    if says == "fine":
+        head["measure"] = True
     out_notes = [head]
     if stated_note is not None:
         head["echo_of"] = STATING
@@ -1593,7 +1611,7 @@ def _check_timber(s: Structure, meetings=(), loads=(), book: Book | None = None,
     line_says = {}
     for m in s.lines:
         if kindest is not None:
-            line_says[m.id] = "no" if kindest["lines"][m.id]["stress_share"] >= 1.0 else "unknown"
+            line_says[m.id] = "no" if kindest["lines"][m.id]["stress_share"] >= 1.0 else "fine" if every_case and all(c["lines"][m.id]["stress_share"] < 1.0 for c in cases) else "unknown"
         else:
             line_says[m.id] = "no" if all(m.id in c["falls_lines"] for c in cases) else "unknown"
         tally[line_says[m.id]] += 1
@@ -1607,6 +1625,8 @@ def _check_timber(s: Structure, meetings=(), loads=(), book: Book | None = None,
         line_more = [_case_sentence(c, l) if (c["stands"] or l in c["falls_lines"]) else f"{c['words'][0].upper() + c['words'][1:]}: the structure falls, though {l} is not among the lines that move." for c in cases]
         note = N.note(CHECK, l, line_says[l], text, {"cases": [_case_figures(c, l) if (c["stands"] or l in c["falls_lines"]) else {"joints": c["joints"], "feet": c["feet"], "stands": False} for c in cases]}, rests_on)
         note["more"] = line_more
+        if line_says[l] == "fine":
+            note["measure"] = True
         if stated_note is not None and line_says[l] == "unknown":  # unknown only because the worse bound falls for want of stating
             note["echo_of"] = STATING
         out_notes.append(note)
@@ -1822,7 +1842,7 @@ def lost_check(s: Structure, found_cases: dict, book: Book) -> tuple[list, list,
     goes_with = _goes_with(frame, result)
     fells, doubles, fine = _lost_words(result["lines"], size)
     jfells, jdoubles, jfine = _lost_words(result["joints"], size)
-    says = "no" if fells or jfells else "unknown"
+    says = "no" if fells or jfells else "fine"  # where no one loss brings anything down, how much more the rest moves is a measure, not an open question
     sentences = []  # what fails first
     for piece, down in fells[:4]:
         sentences.append(f"Losing {piece} brings {_names(down)} down.")
@@ -1851,9 +1871,11 @@ def lost_check(s: Structure, found_cases: dict, book: Book) -> tuple[list, list,
                "joints": {p: {k: (round(v, 6) if isinstance(v, float) else v) for k, v in r.items()} for p, r in result["joints"].items()},
                "joints_untried": result["untried"], "goes_with": goes_with}
     for m in s.lines:
-        tally["no" if any(p == m.id for p, _ in fells) else "unknown"] += 1
+        tally["no" if any(p == m.id for p, _ in fells) else "fine"] += 1
     note = N.note(LOST, [p for p, _ in fells], says, " ".join(sentences), figures, rests_on,
                   [{"words": f"Give {p}'s load another way down: a second foot, or a joint to a line that stands without it."} for p, _ in fells[:3]])
+    if says == "fine":
+        note["measure"] = True
     if result["untried"]:
         more.append(f"Not tried: losing {', '.join(result['untried'])}.")
     note["more"] = more
@@ -4563,6 +4585,34 @@ def made_by(part: str | None = None) -> str:
     return MADE_BY if part is None else hashlib.sha256(Path(__file__).read_bytes() + part.encode()).hexdigest()[:12]
 
 
+ENGINEER = "standing.engineer"
+ASKS_ENGINEER = "Has an engineer seen it?"
+
+
+def _after_from_the_others(notes: list) -> None:
+    """Into standing.stated's first offer, what the wind and one piece lost would say once it is stated: neither asks a joint as a pin, so stating does not change them (in place)."""
+    stated = next((n for n in notes if n.get("check") == STATING and n.get("_after")), None)
+    if stated is None or not stated["moves"]:
+        return
+    extra = []
+    wind_n = next((n for n in notes if n.get("check") == WIND and n.get("figures", {}).get("bare")), None)
+    if wind_n:
+        f = wind_n["figures"]
+        word = {"fine": "a measure", "unknown": "still not known: that is the wind's own", "no": "no: that is the wind's own"}[wind_n["says"]]
+        extra.append(f"the wind, {_pct(f['bare']['share_of_strength'])} bare and {_pct(f['sheet']['share_of_strength'])} as a sheet ({word})")
+    lost_n = next((n for n in notes if n.get("check") == LOST), None)
+    if lost_n:
+        extra.append("one piece lost, " + ("unchanged: no one loss brings anything down (a measure)" if lost_n["says"] == "fine" else "unchanged: a loss still brings something down (no)" if lost_n["says"] == "no" else "unchanged"))
+    if not extra:
+        return
+    first = stated["moves"][0]
+    a = stated["_after"][0]
+    old = f"After it: {'; '.join(a['clauses'])}."
+    new = f"After it: {'; '.join(a['clauses'] + extra)}."
+    first["words"] = first["words"].replace(old, new, 1)
+    stated["text"] = stated["text"].replace(old, new, 1)
+
+
 def short_of(note: dict) -> str | None:
     """The kind of trouble an open note is about, in at most eight plain words, with no ids or figures: the same words for every note of that kind from that check. None for a fine note."""
     if note.get("says") not in ("no", "costs", "unknown"):
@@ -4590,6 +4640,8 @@ def short_of(note: dict) -> str | None:
         if WIND_FIGURE in text and "gives no wind pressure" in text:
             return "the book gives no wind to ask"
         return "even bare, a wind may break it" if says == "no" else "a wind as a sheet may break it"
+    if check == ENGINEER:
+        return "no engineer has seen it"
     if check == PEOPLE:
         if says == "no":
             return "one person may break it"
@@ -4706,7 +4758,13 @@ def answer(folder, every_spare: bool = False, part: str | None = None) -> dict:
     if trouble is not None:
         notes = [N.note(CHECK, [], "unknown", trouble)]
         checks = [{"id": CHECK, "asks": ASKS, "book": None, "lines": {w: 0 for w in N.SAYS}}]
+    if is_ and trouble is None and checks:  # once, for the whole: whatever this sieve finds, the engineer's look is still to come
+        _after_from_the_others(notes)
+        checks.append({"id": ENGINEER, "asks": ASKS_ENGINEER, "book": None})
+        notes.append(N.note(ENGINEER, [], "unknown", "No engineer has seen it. Every figure here is a rough sieve's: an engineer checks the whole, its joints, its feet and the loads on it, before it is built.",
+                            {}) | {"waits_on": "engineer", "short": "no engineer has seen it"})
     for n in notes:
+        n.pop("_after", None)
         if "waits_on" not in n:  # a note that names who it waits on (the site, for a tie) keeps it
             n["waits_on"] = waits_on(n)
         if "short" not in n and short_of(n):

@@ -301,7 +301,7 @@ def test_crossed_willows_four_cases():
     assert np.linalg.norm(np.subtract(a.path.station_at(2.524).point, b.path.station_at(2.524).point)) < 0.002  # the meeting written by hand is where the two cross
     checks, found, paint = standing.check(s, WILLOWS_MEETING)
     assert checks[0]["id"] == standing.CHECK and checks[0]["lines"]["fine"] == checks[0]["lines"]["costs"] == 0
-    assert all(n["says"] in ("no", "unknown") for n in found)
+    assert all(n["says"] in ("no", "unknown") or n.get("measure") for n in found)  # one piece lost, where nothing comes down: a measure
     assert standing.SIEVE in found[0]["text"] and all("not an engineer's check" in n["text"] for n in found)
     timber = [n for n in found if n["check"] == standing.CHECK]
     assert all(len(n["text"]) < 700 for n in found) and len(timber[0]["more"]) == 8 and all(len(n["more"]) == 4 for n in timber[1:])  # short; the four cases (and the four pushed) one sentence each in more
@@ -617,19 +617,19 @@ def _stool(legs: int):
 def test_one_piece_lost():
     checks, notes, paint = standing.check(_stool(3), [])
     lost = next(n for n in notes if n["check"] == standing.LOST)
-    assert lost["says"] == "unknown" and not lost["figures"]["joints_untried"] and paint == {}
+    assert lost["says"] == "fine" and lost["measure"] and not lost["figures"]["joints_untried"] and paint == {}
     assert all(not r["falls"] for r in lost["figures"]["lines"].values())  # any one leg or rail lost, the rest stands
     assert any(c["id"] == standing.LOST and c["asks"] == standing.ASKS_LOST for c in checks)
     print(f"    three-legged stool: {lost['text']}")
     _, notes, _ = standing.check(_stool(2), [])
     lost2 = next(n for n in notes if n["check"] == standing.LOST)
-    assert lost2["says"] == "unknown" and all(not r["falls"] for r in lost2["figures"]["lines"].values())  # its feet held, a lost leg leaves the seat on the other, stiffly joined
+    assert lost2["says"] == "fine" and all(not r["falls"] for r in lost2["figures"]["lines"].values())  # its feet held, a lost leg leaves the seat on the other, stiffly joined
     print(f"    two-legged stool: {lost2['text']}")
     # a seat on one leg: the seat bears only on the leg, so it goes with it, as a branch goes with its stem: one loss, not a no
     table = structure.Structure("table-1", [bar("L1", (0, 0, 0), (0, 0, 0.7), ("L1.foot", "L1.top")), bar("T", (0, 0, 0.7), (0.8, 0, 0.7), ("L1.top", "T.tip"))], feet=[foot("L1", 0.0)])
     _, notes, paint = standing.check(table, [])
     lost1 = next(n for n in notes if n["check"] == standing.LOST)
-    assert lost1["says"] == "unknown" and "Losing L1 takes all of it: everything bears on L1." in lost1["text"] and paint == {}, lost1["text"]
+    assert lost1["says"] == "fine" and "Losing L1 takes all of it: everything bears on L1." in lost1["text"] and paint == {}, lost1["text"]
     assert lost1["figures"]["goes_with"]["T's end at L1.top"] == ["T"]  # and so with the joint it hangs from
 
 
@@ -745,7 +745,7 @@ def test_a_prop_taken_away_at_year_ten():
     timber = [n for n in notes if n["check"] == standing.CHECK and n["about"] == []]
     assert [n["figures"]["phases"] for n in timber] == [["y0", "y5"], ["y10"]]
     assert timber[0]["text"].startswith("From year 0 to year 5, with P.X in:") and timber[1]["text"].startswith("From year 10, with P.X taken away and the joints M.L and M.R with it:")
-    assert all(n["says"] in ("no", "unknown") for n in notes) and any("living wood" in m for m in checks[0]["more"])
+    assert all(n["says"] in ("no", "unknown") or n.get("measure") for n in notes) and any("living wood" in m for m in checks[0]["more"])  # fine only as a measure
     held = [{(c["joints"], c["feet"]): c for c in n["figures"]["cases"]}["stiff", "fixed"] for n in timber]
     assert held[0]["stands"] and held[1]["stands"] and held[1]["move"]["m"] > 3 * held[0]["move"]["m"], held  # the prop gone, the posts lean on their feet alone
     lost = next(n for n in notes if n["check"] == standing.LOST)
@@ -1274,7 +1274,7 @@ def test_the_two_parts_give_the_whole():
     assert len({whole["made_by"], is_["made_by"], would["made_by"]}) == 3
     key = lambda n: json.dumps(n, sort_keys=True)
     assert sorted(map(key, whole["notes"])) == sorted(map(key, is_["notes"] + would["notes"]))
-    assert {c["id"] for c in is_["checks"]} == {standing.CHECK, standing.LOST, standing.WIND, standing.PEOPLE, standing.LIVING, standing.FEET, standing.FORCES}
+    assert {c["id"] for c in is_["checks"]} == {standing.CHECK, standing.LOST, standing.WIND, standing.PEOPLE, standing.LIVING, standing.FEET, standing.FORCES, standing.ENGINEER}
     assert {c["id"] for c in would["checks"]} <= {standing.JOINS, standing.SENSORS, standing.SPARE, standing.BONDS} and standing.SPARE in {c["id"] for c in would["checks"]}
     assert would["paint"] == {} and is_["paint"] == whole["paint"]
 
@@ -1476,10 +1476,10 @@ def test_which_joints_decide_it():
     n = notes[0]
     (st,) = [x for x in notes if x["check"] == standing.STATING]  # the cure, said once in a note of its own, which the timber's note points to
     assert f"It falls whenever its joints are pins: whether it stands waits on stating them ({standing.STATING})." in n["text"] and n["echo_of"] == standing.STATING, n["text"]
-    assert "Stated stiff, MT.1 holds it up" in st["text"] and standing.PROMISE in st["text"], st["text"]
+    assert "State this joint stiff (MT.1): it then stands with every other joint a pin." in st["text"] and standing.PROMISE in st["text"], st["text"]
     (move,) = [m for m in st["moves"] if m.get("do") == "join"]
     assert move["command"] == "python -m bower.table join arm MT.1 A@3.2016 D@0.0000 --what=bolted --holds=stiff" and standing.PROMISE in move["words"]
-    assert move["would"]["move_m"] > 0 and move["would"]["case"].endswith("MT.1 stiff")
+    assert move["would"]["worst"]["move_m"] > 0 and move["would"]["worst"]["stands"] and move["would"]["best"]["share"] > 0
     d = n["figures"]["deciding_joints"]
     assert d["each"] == ["the bolted joint MT.1 (A with D)"] and d["tried"] == d["of"] == 3
     # the work of finding it: for each joint tried one factorisation, solved for its weight and for a probe of any free motion, and no more
@@ -1555,8 +1555,7 @@ def test_the_piece_bent_most_and_its_section():
 def test_a_joint_offer_says_what_it_does_in_the_wind():
     (n,) = [x for x in standing.check(_tripod_with_an_arm(), [], folder="arm")[1] if x["check"] == standing.STATING]
     (move,) = [m for m in n["moves"] if m.get("do") == "join"]
-    assert move["words"].startswith("MT.1 stated stiff: as a sheet bent to ") and "with every joint stiff" in move["words"].split(". ")[0], move["words"]
-    assert move["would"]["sheet_share"] > 0 and move["would"]["sheet_share_every_joint_stiff"] > 0  # with the legs' joints as pins it is bent less or more: both are said
+    assert move["words"].startswith("State this joint stiff (MT.1): ") and "as a sheet bent" not in move["words"], move["words"]  # what stating settles, not a wind figure
     print(f"    {move['words'].split('. ')[0]}.")
 
 
@@ -1721,7 +1720,7 @@ def test_the_first_cure_for_an_unknown_is_stating():
     (move,) = stated["moves"]
     assert move["command"] == "python -m bower.table join ell MT.1 P@2.5000 B@0.0000 --what=bolted --holds=stiff", move
     w = move["would"]
-    assert w["worst"]["stands"] and w["worst"]["share"] < 1 and w["best"]["share"] < 1 and w["people_worst"]["leaned"] < 1, w  # both bounds after, and one person at worst
+    assert w["worst"]["stands"] and w["worst"]["share"] < 1 and w["best"]["share"] < 1 and w["people"]["share_worst"] < 1 and w["people"]["says"] == "fine", w  # both bounds after, and one person
     assert head["echo_of"] == standing.STATING and not [m for m in head["moves"] if m.get("command")] and f"({standing.STATING})" in head["text"]
     assert all(n.get("echo_of") == standing.STATING for n in notes if n["check"] == standing.CHECK and n["says"] == "unknown")
     assert any(c["id"] == standing.STATING for c in checks)
@@ -1731,6 +1730,37 @@ def test_the_first_cure_for_an_unknown_is_stating():
     assert people["echo_of"] == standing.STATING and f"which waits on stating them ({standing.STATING})" in people["text"] and "falls under its own weight already" not in people["text"]
     after = standing.check(_ell("stiff"), [], folder="ell")[1]  # the move taken: nothing more to state
     assert not any(n["check"] == standing.STATING or n.get("echo_of") for n in after)
+
+
+
+def _two_arms():
+    """A post on a foot stated stiff with two arms bolted on, nothing stated of how they hold: neither joint alone holds it up, the two together do."""
+    f = dict(foot("P", 0.0), detail={"holds": "stiff", "what": "a test's"})
+    mts = [{"id": "MT.1", "what": "bolted", "joins": [{"line": "P", "at_m": 2.5}, {"line": "B", "at_m": 0.0}]},
+           {"id": "MT.2", "what": "bolted", "joins": [{"line": "P", "at_m": 2.0}, {"line": "C", "at_m": 0.0}]}]
+    return structure.Structure("arms", [upright("P", 0.0, 0.0, 2.5), bar("B", (0, 0, 2.5), (1.5, 0, 2.5)), bar("C", (0, 0, 2.0), (0, 1.2, 2.0))], feet=[f], meetings=mts)
+
+
+def test_the_fewest_joints_are_one_move():
+    (st,) = [n for n in standing.check(_two_arms(), [], folder="arms")[1] if n["check"] == standing.STATING]
+    (move,) = st["moves"]  # one move, every command in it; no single joint alone changes the verdict, so none follows
+    assert move["commands"] == ["python -m bower.table join arms MT.1 P@2.5000 B@0.0000 --what=bolted --holds=stiff",
+                                "python -m bower.table join arms MT.2 P@2.0000 C@0.0000 --what=bolted --holds=stiff"] and move["command"] == move["commands"][0], move
+    assert move["words"].startswith("State these 2 joints stiff (MT.1 and MT.2): it then stands with every other joint a pin. After it: standing timber, at worst bent to "), move["words"]
+    assert "a person on it, " in move["words"] and "as a sheet bent" not in move["words"]  # what stating settles, in each check's own terms; not a wind figure
+    assert move["would"]["worst"]["stands"] and move["would"]["people"]["says"] in ("fine", "unknown", "no")
+
+
+def test_a_measure_is_not_an_open_question():
+    stiff = standing.check(_ell("stiff"), [], folder="ell")[1]
+    assert stiff[0]["says"] == "fine" and stiff[0]["measure"], stiff[0]  # stands in every case, under the strength: what was found, with the sieve's caveat
+    assert all(n["says"] in ("fine", "no") for n in stiff if n["check"] in (standing.CHECK, standing.LOST))
+    with tempfile.TemporaryDirectory() as d:
+        structure.write(_ell("stiff"), Path(d) / "ell", replace=True, sound=False)
+        got = standing.answer(Path(d) / "ell", part="is")
+    eng = [n for n in got["notes"] if n["check"] == standing.ENGINEER]
+    assert len(eng) == 1 and eng[0]["waits_on"] == "engineer" and eng[0]["short"] == "no engineer has seen it" and eng[0]["text"].startswith("No engineer has seen it.")
+    assert [n["check"] for n in got["notes"] if n["says"] != "fine"] == [standing.ENGINEER], [(n["check"], n["says"]) for n in got["notes"]]
 
 
 if __name__ == "__main__":
