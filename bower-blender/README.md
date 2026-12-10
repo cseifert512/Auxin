@@ -1202,6 +1202,16 @@ any foot it has none for. A `hold-down` want reads the worst of own weight and t
 and says which case and direction it came from: held only if the sheet bound holds it,
 not held if the bare bound breaks it, unknown between, with both ends.
 
+**Is enough stated to say whether it stands?** (`standing.stated`) Every standing check
+answers in two bounds, and the worse bound takes as a pin only what is not stated: a
+foot or a joint stated stiff is stiff in both, stated a pin is a pin in both, a tie is
+as stated, and each note says how many were stated and how many were taken both ways.
+Where a design falls with its unstated joints as pins, that is said once, here, with
+the fewest joints that would hold it up if stated stiff, offered as moves; the other
+checks then say only what is their own and point to this note, counted once. Stating a
+joint stiff is a promise the maker and the engineer must keep, not a finding, and the
+offer says so.
+
 **Someone hangs from it, or leans on it.** (`standing.people`, in `--part=is`) A Bower
 stands where people are. One person's weight is hung, at one place at a time, about
 every half metre along every timber within reach of the ground; and a sideways push is

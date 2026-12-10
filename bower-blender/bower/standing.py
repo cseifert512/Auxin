@@ -1151,7 +1151,32 @@ def _push_sentence(case: dict, share: float) -> str:
 
 
 JOINT_TRIES_BEAMS = 6000  # beams' worth of trying which joints, stated stiff, would hold it up: fixed by the model's size, so the same folder gives the same answer
-PROMISE = "Stating a joint stiff is a promise that a detail and an engineer must keep, not a finding."
+PROMISE = ("Stating a joint stiff is a promise that the maker and the engineer must keep, not a finding: the bolt count and spacing that make it so are theirs to confirm.")
+STATING = "standing.stated"
+ASKS_STATED = "Is enough stated about its joints and feet to say whether it stands?"
+STATED_SHORT = "joints not stated: nobody can say it stands"
+
+
+def counted_words(frame: Frame) -> str:
+    """How many feet, joints and ties state how they hold, and how many are taken both ways: '5 feet as stated; 8 joints not stated, taken both ways'."""
+    def n(k, one, many):
+        return f"{k} {one if k == 1 else many}"
+
+    fs = sum(1 for i in frame.feet if i in (frame.stated_feet or {}))
+    labels, _ = _joint_labels_open(frame)
+    stated = len({lab for pr, lab in zip(frame.joints, frame.joint_labels) if (frame.joint_holds or {}).get(tuple(pr))} - set(labels))
+    bits = []
+    if fs:
+        bits.append(f"{n(fs, 'foot', 'feet')} as stated")
+    if len(frame.feet) - fs:
+        bits.append(f"{n(len(frame.feet) - fs, 'foot', 'feet')} not stated, taken both ways")
+    if stated:
+        bits.append(f"{n(stated, 'joint', 'joints')} as stated")
+    if labels:
+        bits.append(f"{n(len(labels), 'joint', 'joints')} not stated, taken both ways")
+    if frame.held_to:
+        bits.append(f"{n(len(frame.held_to), 'tie', 'ties')} as stated")
+    return "; ".join(bits)
 
 
 def _joint_labels_open(frame: Frame) -> tuple[list, dict]:
@@ -1202,7 +1227,8 @@ def deciding_joints(s: Structure, frame: Frame, built: dict, feet: str = "fixed"
             frame.joint_holds = saved
 
     allowed = max(LOST_LEAST, JOINT_TRIES_BEAMS // max(len(frame.beams), 1))
-    out = {"each": [], "together": None, "move_m": {}, "tried": 0, "of": len(labels), "moves": []}
+    out = {"each": [], "together": None, "move_m": {}, "share": {}, "tried": 0, "of": len(labels), "moves": []}
+    mat = material(book) if book is not None else None
     near = {}
     for lab in labels[:allowed]:
         q = tried([lab])
@@ -1210,6 +1236,8 @@ def deciding_joints(s: Structure, frame: Frame, built: dict, feet: str = "fixed"
         if q["stands"]:
             out["each"].append(lab)
             out["move_m"][lab] = float(np.linalg.norm(q["shifts"][:, :3], axis=1).max())
+            if mat is not None:
+                out["share"][lab] = float(_bent(built, q["shifts"], 0, mat).max())
         else:
             near[lab] = len(q["falls_lines"])
     if not out["each"] and near:
@@ -1222,6 +1250,8 @@ def deciding_joints(s: Structure, frame: Frame, built: dict, feet: str = "fixed"
                 if q["stands"]:
                     out["together"] = chosen + [lab]
                     out["move_m"]["together"] = float(np.linalg.norm(q["shifts"][:, :3], axis=1).max())
+                    if mat is not None:
+                        out["share"]["together"] = float(_bent(built, q["shifts"], 0, mat).max())
                     break
                 if best is None or len(q["falls_lines"]) < best[0]:
                     best = (len(q["falls_lines"]), lab)
@@ -1245,6 +1275,7 @@ def deciding_joints(s: Structure, frame: Frame, built: dict, feet: str = "fixed"
             command = (f"python -m bower.table join {where} <id> {frame.node_line[a]}@{frame.node_at[a]:.4f} {frame.node_line[b]}@{frame.node_at[b]:.4f} "
                        "--what=<lap|bolted|bound|splice> --holds=stiff")
         then = out["move_m"].get(lab, out["move_m"].get("together"))
+        then_share = out["share"].get(lab, out["share"].get("together"))
         key = (lab,) if lab in out["each"] else tuple(out["together"])
         wind_said = ""
         if sheet and key in sheet["with"]:
@@ -1256,6 +1287,7 @@ def deciding_joints(s: Structure, frame: Frame, built: dict, feet: str = "fixed"
         out["moves"].append({"do": "join", "command": command, "holds": "stiff",
                              "words": f"{wind_said}State {lab} stiff{'' if lab in out['each'] else ' (with the others named)'}: {command}. {PROMISE}",
                              "would": {"moves": None, "hums": None, "move_m": None if then is None else round(then, 6), "case": CASE_WORDS["pinned", feet] + (f", {ident} stiff" if ident else f", {lab} stiff"),
+                                       "worst": {"stands": True, "move_m": None if then is None else round(then, 6), "share": None if then_share is None else round(then_share, 4)},
                                        **({"sheet_share": sheet["with"][key]["share"], "sheet_share_every_joint_stiff": sheet["stiff"]} if sheet and key in sheet["with"] else {})}})
     return out
 
@@ -1291,6 +1323,40 @@ def _sheet_with(frame: Frame, book: Book | None, held: dict, sets: list, pairs_o
         out["with"][tuple(chosen)] = worst(False)
     fr.joint_holds = saved
     return out
+
+
+def _stated_note(s: Structure, meetings, book: Book, frame: Frame, deciding: dict, kindest: dict | None, rests) -> dict:
+    """standing.stated: the joints not stated make the worse bound fall, so nobody can say it stands; the fewest that, stated stiff, hold it up, offered first, with what both bounds would then be."""
+    import copy
+
+    chosen = deciding["each"][:1] or deciding["together"] or []
+    ids = [_stated_id(lab) for lab in chosen]
+    best = None if kindest is None else {"stands": True, "move_m": round(kindest["lines"][kindest["worst_move"]]["move_m"], 6), "share": round(kindest["share"], 4)}
+    people_after = None
+    if ids and all(ids) and s.lines:  # every one a stated meeting: ask the people of it as it would then be
+        s2 = copy.copy(s)
+        s2.meetings = [dict(m, holds="stiff") if isinstance(m, dict) and m.get("id") in ids else m for m in s.meetings]
+        got = people_worst(s2, meetings, book)
+        worst = got["bounds"].get("worst") or got["bounds"].get("stated")
+        if worst is not None:
+            people_after = {"falls": True} if worst["falls"] else {k: round(worst[k]["share"], 4) for k in PEOPLE_KINDS if worst.get(k)}
+    moves = []
+    for m in deciding["moves"]:
+        m = dict(m)
+        m["would"] = dict(m["would"], best=best, **({"people_worst": people_after} if people_after is not None else {}))
+        moves.append(m)
+    names = _and([i or lab for i, lab in zip(ids, chosen)])
+    w = moves[0]["would"]["worst"] if moves else {}
+    then = (f"Stated stiff, {names} {'holds' if len(chosen) == 1 else 'together hold'} it up with the other joints as pins: at worst it then moves {_mm(w.get('move_m'))}"
+            + (f" and is bent to {_pct(w['share'])} of the strength under its own weight" if w.get("share") is not None else "")
+            + (f"; at best it is unchanged ({_pct(best['share'])})" if best else "") + ".")
+    if people_after and not people_after.get("falls"):
+        then += f" With one person on it, at worst it is then bent to {_pct(max(people_after.values()))}."
+    text = (f"With its joints as pins it falls, and they do not say how they hold ({counted_words(frame)}): so nobody can say it stands, and its other checks are unknown for it. "
+            f"The first cure is to state them. {then} {PROMISE} Once stated, it waits on the engineer and the maker to make the joints so.")
+    note = N.note(STATING, [], "unknown", text, {"counted": counted_words(frame), "chosen": [i or lab for i, lab in zip(ids, chosen)], "best": best,
+                                               "worst_after": w or None, "people_worst_after": people_after}, rests, moves)
+    return note | {"waits_on": "designer", "short": STATED_SHORT}
 
 
 def _deciding_words(d: dict) -> str:
@@ -1459,7 +1525,10 @@ def _check_timber(s: Structure, meetings=(), loads=(), book: Book | None = None,
     deciding, falls = None, _falling(cases)
     if falls == "It falls whenever its joints are pins.":
         deciding = deciding_joints(s, frame, found["built"], "fixed", folder, book)
-        falls = falls + " " + _deciding_words(deciding)
+        if deciding["moves"]:  # the cure is stating: said once, in a note of its own, which this one points to
+            falls = f"It falls whenever its joints are pins: whether it stands waits on stating them ({STATING})."
+        else:
+            falls = falls + " " + _deciding_words(deciding)
     if one_way:
         sentences = ["Every joint and foot states how it holds, so it is asked the one way they state.", first, falls]
     else:
@@ -1498,9 +1567,10 @@ def _check_timber(s: Structure, meetings=(), loads=(), book: Book | None = None,
     moves = []
     if alone and len(alone) * 2 > len(ids):
         moves.append({"words": "Where timbers are meant to be held to each other, say so: state the joint in the structure (its meetings: lap, bolted, bound or splice)."})
+    stated_note = None
     if deciding and deciding["moves"]:
-        moves += deciding["moves"]
         figures["deciding_joints"] = {k: deciding[k] for k in ("each", "together", "tried", "of")} | {"move_m": {k: round(v, 6) for k, v in deciding["move_m"].items()}}
+        stated_note = _stated_note(s, meetings, book, frame, deciding, kindest, rests_on)
     if any(not c["stands"] for c in cases):
         moves.append({"words": "Where it falls: give the moving lines another foot, join them to a line that stands, or make the joints stiff."})
     if says == "no" and kindest is not None:
@@ -1509,6 +1579,9 @@ def _check_timber(s: Structure, meetings=(), loads=(), book: Book | None = None,
     head = N.note(CHECK, [], says, text, figures, rests_on, moves)
     head["more"] = more
     out_notes = [head]
+    if stated_note is not None:
+        head["echo_of"] = STATING
+        out_notes.append(stated_note)
 
     # one note for each line that is the worst in some case
     named = []
@@ -1534,6 +1607,8 @@ def _check_timber(s: Structure, meetings=(), loads=(), book: Book | None = None,
         line_more = [_case_sentence(c, l) if (c["stands"] or l in c["falls_lines"]) else f"{c['words'][0].upper() + c['words'][1:]}: the structure falls, though {l} is not among the lines that move." for c in cases]
         note = N.note(CHECK, l, line_says[l], text, {"cases": [_case_figures(c, l) if (c["stands"] or l in c["falls_lines"]) else {"joints": c["joints"], "feet": c["feet"], "stands": False} for c in cases]}, rests_on)
         note["more"] = line_more
+        if stated_note is not None and line_says[l] == "unknown":  # unknown only because the worse bound falls for want of stating
+            note["echo_of"] = STATING
         out_notes.append(note)
 
     # paint: only where something is said that a designer can act on. A line is painted no over the
@@ -1554,6 +1629,8 @@ def _check_timber(s: Structure, meetings=(), loads=(), book: Book | None = None,
             letters = "".join("n" if min(shares, key=lambda a: abs(a[0] - j * step))[1] >= 1.0 else "f" for j in range(count + 1))
         paint[m.id] = {"step_m": round(step, 5), "says": letters}
     checks = [{"id": CHECK, "asks": ASKS, "book": book.name, "lines": tally, "more": _book_more(book)}]
+    if stated_note is not None:
+        checks.append({"id": STATING, "asks": ASKS_STATED, "book": book.name, "more": [PROMISE, "A cause said once: the other checks it makes unknown point to it (their echo_of)."]})
     return checks, out_notes, paint, found
 
 
@@ -1767,7 +1844,7 @@ def lost_check(s: Structure, found_cases: dict, book: Book) -> tuple[list, list,
         everyone = len(whole) == len(result["lines"])
         sentences.append("Losing any one line leaves the rest standing." if everyone else f"Losing {'any one of ' if len(whole) > 1 else ''}{_names(whole, 8)} leaves the rest standing.")
     sentences += _goes_with_words(s, frame, goes_with)
-    sentences.append("Asked only with every joint stiff and every foot held. A sieve, not an engineer's check.")
+    sentences.append("Asked only with every joint stiff and every foot held" + (f" ({counted_words(frame)}: a stated pin is a pin here too)" if counted_words(frame) else "") + ". A sieve, not an engineer's check.")
     more = [f"Losing {p} brings down {', '.join(d)}." for p, d in fells] + [f"Losing {p} brings down {', '.join(d)}." for p, d in jfells]
     more += [f"Losing {p}: the rest moves {r['times']:.1f} times as far, {_mm(r['move_m'])} at {r['line']} {r['at_m']:.2f} m along." for p, r in doubles + jdoubles]
     figures = {"lines": {p: {k: (round(v, 6) if isinstance(v, float) else v) for k, v in r.items()} for p, r in result["lines"].items()},
@@ -3192,6 +3269,8 @@ def wind(s: Structure, meetings, book: Book, folder: str | None = None) -> tuple
         sentences += [w for w in (tie_words("bare"), tie_words("sheet")) if w]
     sentences += bent_words(by, near, frame)
     sentences.append(pin_words())
+    if counted_words(frame):
+        sentences.append(f"Its feet bounded so: {counted_words(frame)}; every joint stiff in a wind.")
     sentences.append(shelter.strip())
 
     # what would do most against it: a join of an open meeting, or a foot held stiff, tried under the worst wind as a sheet
@@ -3426,7 +3505,7 @@ PEOPLE_KIND_WORDS = {"hung": "hung from", "leaned": "leaned on"}
 PEOPLE_WORDS = ("Not judged: anything that can be climbed brings what is above it within reach; cables are left out, so a person pulling on a cable is not here; "
                 "one person, still: no crowd, no swinging or dropping on to it (no dynamics); an engineer sets the real loads.")
 PEOPLE_BOUNDS = {"best": (True, "fixed"), "worst": (False, "pinned")}
-PEOPLE_BOUND_WORDS = {"best": "at best (every joint stiff, every foot held fully)", "worst": "at worst (every joint a pin, every foot a pin)",
+PEOPLE_BOUND_WORDS = {"best": "at best (every joint and foot not stated held fully)", "worst": "at worst (every joint and foot not stated a pin)",
                       "stated": "as stated (every joint and foot states how it holds)"}
 
 
@@ -3555,7 +3634,7 @@ def _people_case_words(c: dict) -> str:
             f"{c['bent_at_m']:.2f} m along it")
 
 
-def people(s: Structure, meetings, book: Book, folder: str | None = None) -> tuple[list, list]:
+def people(s: Structure, meetings, book: Book, folder: str | None = None, stated_open: bool = False) -> tuple[list, list]:
     """standing.people: one person hung from every timber within reach, and one leaning on every timber in the band, each alone, on the last year's timber; the worst said in each bound, with what would help."""
     if not s.lines:
         return [], []
@@ -3597,8 +3676,10 @@ def people(s: Structure, meetings, book: Book, folder: str | None = None) -> tup
     else:
         says = "fine"
     sentences = []
+    echo = stated_open and low is None  # the worse bound falls for want of stating its joints: said once, in standing.stated
     lead = {"no": f"Even {PEOPLE_BOUND_WORDS[first]}, one person bends it past its strength: no. ",
-            "unknown": ("At best it holds one person, and at worst it falls already under its own weight: the bounds straddle it, so it is not known. " if low is None else
+            "unknown": (f"At best it holds one person; at worst it falls with its joints as pins, which waits on stating them ({STATING}). " if echo else
+                        "At best it holds one person, and at worst it falls already under its own weight: the bounds straddle it, so it is not known. " if low is None else
                         f"One person bends it to {_pct(top['share'])} of the strength at best and {_pct(low['share'])} at worst: the bounds straddle the strength, so it is not known. "),
             "fine": ""}[says]
     for kind in PEOPLE_KINDS:
@@ -3606,7 +3687,8 @@ def people(s: Structure, meetings, book: Book, folder: str | None = None) -> tup
         for name in names:
             r = B[name]
             if r["falls"]:
-                bits.append(f"{PEOPLE_BOUND_WORDS[name]}, it falls under its own weight already")
+                if not echo:
+                    bits.append(f"{PEOPLE_BOUND_WORDS[name]}, it falls under its own weight already")
             elif r.get(kind):
                 bits.append(f"{PEOPLE_BOUND_WORDS[name]}, the worst is {_people_case_words(r[kind])}")
         if bits:
@@ -3614,6 +3696,8 @@ def people(s: Structure, meetings, book: Book, folder: str | None = None) -> tup
         else:
             sentences.append("No timber is within reach to hang from." if kind == "hung" else f"No timber is {LEAN_BAND_M[0]:g} to {LEAN_BAND_M[1]:g} m up to lean on.")
     sentences[0] = lead + sentences[0]
+    if counted_words(got["frame"]):
+        sentences.append(f"Bounded so: {counted_words(got['frame'])}.")
     sentences.append(loads_words)
     feet, ties = got["feet"], got["ties"]
     if feet:
@@ -3639,6 +3723,8 @@ def people(s: Structure, meetings, book: Book, folder: str | None = None) -> tup
         note["measure"], note["waits_on"] = True, None
     else:
         note["waits_on"] = "designer" if says == "no" and moves else "engineer"
+    if echo:
+        note["echo_of"] = STATING
     X = got["frame"].points[min(got["along"][top["line"]], key=lambda pi: abs(pi[0] - top["at_m"]))[1]]
     note["at"] = [round(float(c), 4) for c in X]
     if pid:
@@ -4486,7 +4572,9 @@ def short_of(note: dict) -> str | None:
         if text.startswith("The standing sieve could not work it out"):
             return "the standing sieve could not work it out"
         if note.get("about"):
-            return "this timber is bent past its strength" if says == "no" else "this timber falls in some cases"
+            if says == "no":
+                return "this timber is bent past its strength"
+            return "this timber falls in some cases" if "falls" in text.split("; at best")[-1] or "It falls" in text else "a sieve cannot say this timber holds"
         if says == "no":
             return "falls in every case tried" if "falls in every case" in text else "bent past its strength under its own weight"
         if "falls whenever its joints are pins" in text:
@@ -4603,7 +4691,7 @@ def answer(folder, every_spare: bool = False, part: str | None = None) -> dict:
                 wc, wn, wind_feet = wind(s, found, book, _folder_words(folder))
                 said["wind"] = (wc, wn)
                 _feet_in_wind(said["feet"][1], wind_feet)
-                said["people"] = people(s, found, book, _folder_words(folder))
+                said["people"] = people(s, found, book, _folder_words(folder), stated_open=any(n.get("check") == STATING for n in said.get("timber", ([], []))[1]))
             mine = ("timber", "wind", "people", "living", "feet") if part == "is" else ("joins", "sensors", "spare", "bonds") if part == "would" else ("timber", "wind", "people", "joins", "living", "sensors", "spare", "bonds", "feet")
             for key in mine:
                 c, n = said.get(key, ([], []))
