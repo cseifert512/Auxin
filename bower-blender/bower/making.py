@@ -539,6 +539,353 @@ def _keeping(line: Member, found: dict, book: Book, along: list, folder, s: Stru
     return said, moves
 
 
+CURES_KEY = "cures"  # on a note from a first pass (cures=False): its cures were not looked for yet, as the meetings and room checks mark it
+CURES_NOT_YET = "not looked for yet"
+EASE_MARGIN = 1.01  # an eased curve is drawn to bend no tighter than its target radius and this much more, so the file's rounding cannot tip it back: a choice of this tool
+EASE_SAMPLES = 24  # each piece of a curve between two anchors is weighed at this many points when it is eased
+EASE_HOLD_WEIGHT = 20.0  # a held station (a meeting, a cable's end, a tie) moved counts this many times as much as the line moving, where an eased curve cannot keep them all: a choice of this tool
+EASE_HOLD_MM = 2.0  # and one moved no more than this is kept where it is: this tool's own figure
+EASE_REACH_M = 0.5  # the furthest an eased curve's anchors and handles are moved: a choice of this tool
+EASE_ITERATIONS = 120  # the most steps the search for an eased curve takes, each time it is asked
+EASE_WHOLE_ANCHORS = 6  # a line of more anchors than this is eased only near where it bends too tight: moving them all is too long a search for a look
+EASE_STAGES = 3  # where easing all the way at once finds nothing, it is eased in this many steps
+EASE_FAR_M = 0.10  # a line moved further than this to ease its bend is a change to the design, said so: this tool's own figure (as for a cable's end, and a meeting's)
+
+
+def _held(s: Structure | None, line_id: str, length: float) -> list:
+    """What holds a line at a station between its ends, which an eased curve must keep in place: its stated meetings, the span cables fixed to it and its ties.
+    [(what, station m)], those at an end left out (an eased curve keeps its ends)."""
+    if s is None:
+        return []
+    out = []
+    for m in s.meetings:
+        for j in (m.get("joins") or []) if isinstance(m, dict) else []:
+            if isinstance(j, dict) and j.get("line") == line_id and isinstance(j.get("at_m"), (int, float)):
+                out.append((f"meeting {m.get('id')}", float(j["at_m"])))
+    for c in s.cables:
+        if isinstance(c, dict) and c.get("kind") == "span":
+            for e in c.get("ends") or []:
+                if isinstance(e, dict) and e.get("line") == line_id and isinstance(e.get("at_m"), (int, float)):
+                    out.append((f"cable {c.get('id')}'s end", float(e["at_m"])))
+    for t in s.ties:
+        if isinstance(t, dict) and t.get("line") == line_id and isinstance(t.get("at_m"), (int, float)):
+            out.append((f"tie {t.get('id')}", float(t["at_m"])))
+    return [(w, a) for w, a in out if POINT_M / 4.0 < a < length - POINT_M / 4.0]
+
+
+def _controls(path: BezierPath) -> np.ndarray:
+    """A curve's control points, one row of four for each piece between two anchors."""
+    a = path.anchors
+    return np.array([[a[i].co, a[i].handle_right, a[i + 1].handle_left, a[i + 1].co] for i in range(len(a) - 1)], dtype=float)
+
+
+_EASE_T = np.linspace(0.0, 1.0, EASE_SAMPLES + 1)
+_U = 1.0 - _EASE_T
+_W0 = np.stack([_U ** 3, 3 * _U ** 2 * _EASE_T, 3 * _U * _EASE_T ** 2, _EASE_T ** 3], axis=1)  # Bernstein weights of a cubic's point, its first and its second derivative
+_W1 = np.stack([-3 * _U ** 2, 3 * _U ** 2 - 6 * _U * _EASE_T, 6 * _U * _EASE_T - 3 * _EASE_T ** 2, 3 * _EASE_T ** 2], axis=1)
+_W2 = np.stack([6 * _U, -12 * _U + 6 * _EASE_T, 6 * _U - 12 * _EASE_T, 6 * _EASE_T], axis=1)
+
+
+def _bez(ctrl: np.ndarray):
+    """Points, first and second derivatives of each piece at the weighing points: arrays (pieces, samples, 3)."""
+    return np.einsum("sk,pkd->psd", _W0, ctrl), np.einsum("sk,pkd->psd", _W1, ctrl), np.einsum("sk,pkd->psd", _W2, ctrl)
+
+
+def _at_shares(pts: np.ndarray, shares) -> np.ndarray:
+    """Points of a curve (its weighing points, in order) at shares of its length, measured along the chords between them."""
+    flat = pts.reshape(-1, 3)
+    run = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(flat, axis=0), axis=1))])
+    at = np.asarray(shares, dtype=float) * run[-1]
+    return np.stack([np.interp(at, run, flat[:, k]) for k in range(3)], axis=1)
+
+
+_EASED_KEPT: dict = {}  # each search's answer, by the line's exact anchors, section, the radii asked and what holds it: trial copies of a folder ask the same of every line they did not change
+
+
+def _eased(line: Member, radii: dict, held: list):
+    """`_search_eased`, kept in this process: the answer is the same for the same line, radii and holds, whatever folder it is asked from. Read-only."""
+    key = json.dumps([[[a.co, a.handle_left, a.handle_right, a.depth_axis] for a in line.path.anchors], line.width, line.depth, sorted(radii.items()), held], default=repr)
+    if key not in _EASED_KEPT:
+        if len(_EASED_KEPT) > 512:
+            _EASED_KEPT.clear()
+        _EASED_KEPT[key] = _search_eased(line, radii, held)
+    return _EASED_KEPT[key]
+
+
+def _search_eased(line: Member, radii: dict, held: list):
+    """The least change of a line's anchors that brings its bend in each way to no tighter than `radii` gives ({"deep": m, "wide": m}): its two end points kept, each
+    anchor's handles kept in one line through it (so the curve has no kink), and each station of `held` kept where it is in space as nearly as can be (held as the table's
+    moves hold it: at its share of the line's length). The change is weighed as how far any point of the line moves from where it was, at the same share of its length, the
+    furthest counted most; a held station moved counts EASE_HOLD_WEIGHT times as much. Each way is measured against the line's section as it faces now at the same place.
+    Gives {"anchors": [[point, left, right]], "moved_m": the furthest a point moves, "held_m": how far each held station moves} or None where no curve was found."""
+    from scipy.optimize import minimize
+
+    path = line.path
+    a = path.anchors
+    n = len(a)
+    if n < 2:
+        return None
+    co = np.array([x.co for x in a], dtype=float)
+    hl = np.array([x.handle_left for x in a], dtype=float)
+    hr = np.array([x.handle_right for x in a], dtype=float)
+    ratio = [float(np.linalg.norm(hl[i] - co[i]) / max(np.linalg.norm(hr[i] - co[i]), 1e-9)) for i in range(n)]
+
+    def unpack(x):
+        """Interior anchors: their point and their right handle's offset (the left handle opposite it, as long as it was in proportion); the first anchor: its right
+        handle; the last: its left handle. The two outer handles stay as they were beside their points, which do not move."""
+        c, l_, r_ = co.copy(), hl.copy(), hr.copy()
+        k = 0
+        for i in range(n):
+            if 0 < i < n - 1:
+                c[i] = x[k:k + 3]
+                k += 3
+            d = x[k:k + 3]
+            k += 3
+            if i < n - 1:
+                r_[i] = c[i] + d
+                if i > 0:
+                    l_[i] = c[i] - ratio[i] * d
+            else:
+                l_[i] = c[i] + d
+        return c, l_, r_
+
+    x0, owner = [], []  # owner: which anchor each figure of x belongs to
+    for i in range(n):
+        if 0 < i < n - 1:
+            x0 += list(co[i])
+            owner += [i] * 3
+        x0 += list((hr[i] - co[i]) if i < n - 1 else (hl[i] - co[i]))
+        owner += [i] * 3
+    x0, owner = np.array(x0), np.array(owner)
+
+    def ctrl_of(x):
+        c, l_, r_ = unpack(x)
+        return np.array([[c[i], r_[i], l_[i + 1], c[i + 1]] for i in range(n - 1)])
+
+    # the control points are an affine map of x, so the weighing points and their derivatives are too: found once, then each step is a product
+    base = ctrl_of(x0)
+    probe = np.stack([(ctrl_of(x0 + e) - base).reshape(-1) for e in np.eye(len(x0))], axis=1)  # d(control points)/dx
+
+    def linear(w):
+        """The affine map from x to points weighted by w (samples x 4) on every piece: (matrix (pieces*samples*3, len x), offset)."""
+        m = np.einsum("sk,pkdv->psdv", w, probe.reshape(n - 1, 4, 3, -1)).reshape(-1, len(x0))
+        return m, np.einsum("sk,pkd->psd", w, base).reshape(-1) - m @ x0
+
+    P, p0 = linear(_W0)
+    D1, d10 = linear(_W1)
+    D2, d20 = linear(_W2)
+    length = path.length
+    was = (P @ x0 + p0).reshape(-1, 3)
+    run = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(was, axis=0), axis=1))])
+    frames = [path.station_at(min(length, float(r) * length / max(run[-1], 1e-9))) for r in run]
+    depth = np.array([st.depth_axis for st in frames], dtype=float)
+    width = np.array([st.width_axis for st in frames], dtype=float)
+    # a held station is weighed at the place on its piece where it is now (its share of the length, by the chords): near enough for a search, and the offer measures it exactly after
+    pins = [h[1] / length for h in held]
+    hold_rows = []
+    for f in pins:
+        k = int(min(max(np.searchsorted(run, f * run[-1]) - 1, 0), len(run) - 2))
+        g = (f * run[-1] - run[k]) / max(run[k + 1] - run[k], 1e-12)
+        hold_rows.append((k, g))
+    H = np.zeros((3 * len(pins), len(x0)))
+    h0 = np.zeros(3 * len(pins))
+    for j, (k, g) in enumerate(hold_rows):
+        for d in range(3):
+            H[3 * j + d] = (1 - g) * P[3 * k + d] + g * P[3 * (k + 1) + d]
+            h0[3 * j + d] = (1 - g) * p0[3 * k + d] + g * p0[3 * (k + 1) + d]
+    pinned = H @ x0 + h0
+    most = {w: 1.0 / (r * EASE_MARGIN) for w, r in radii.items()}
+    scale = max(length, 1e-6)
+    soft = 0.001 / scale  # a millimetre: the furthest and the held are measured smoothly below it, so the search can start from the line as it is
+
+    def moved(x):
+        return np.linalg.norm((P @ x + p0).reshape(-1, 3) - was, axis=1)
+
+    def held_moved(x):
+        return np.linalg.norm((H @ x + h0 - pinned).reshape(-1, 3), axis=1) if pins else np.zeros(0)
+
+    def objective(x):
+        dv = ((P @ x + p0).reshape(-1, 3) - was) / scale
+        r = np.linalg.norm(dv, axis=1)
+        g8 = np.mean(r ** 8) + soft ** 8
+        f = g8 ** 0.125
+        grad = (g8 ** -0.875) * ((r ** 6)[:, None] * dv).reshape(-1) @ P / (len(r) * scale)
+        if pins:
+            hv = (H @ x + h0 - pinned) / scale
+            q = np.sqrt(np.sum(hv ** 2) + soft ** 2)
+            f += EASE_HOLD_WEIGHT * q
+            grad = grad + EASE_HOLD_WEIGHT * (hv @ H) / (q * scale)
+        f += 1e-3 * float(np.mean((x - x0) ** 2)) / scale ** 2
+        grad = grad + 2e-3 * (x - x0) / (len(x0) * scale ** 2)
+        return float(f), grad
+
+    def bend_room(x):
+        d1, d2 = (D1 @ x + d10).reshape(-1, 3), (D2 @ x + d20).reshape(-1, 3)
+        sp = np.maximum(np.linalg.norm(d1, axis=1), 1e-9)
+        t = d1 / sp[:, None]
+        k = (d2 - np.sum(d2 * t, axis=1)[:, None] * t) / sp[:, None] ** 2  # the bend, as a vector towards the inside
+        out = []
+        for way, axis in (("deep", depth), ("wide", width)):
+            ax = axis - np.sum(axis * t, axis=1)[:, None] * t
+            ax = ax / np.maximum(np.linalg.norm(ax, axis=1), 1e-9)[:, None]
+            out.append((most[way] - np.abs(np.sum(k * ax, axis=1))) / most[way])
+        return np.concatenate(out)
+
+    reach = min(EASE_REACH_M, length / 3.0)  # no anchor or handle is moved further than this: an easing, not a new line
+    goal = dict(most)
+
+    def search(start, free):
+        """The search over the figures of the anchors in `free` only, the rest held as they are."""
+        idx = np.flatnonzero(np.isin(owner, sorted(free)))
+        if not len(idx):
+            return None
+
+        def full(y):
+            x = start.copy()
+            x[idx] = y
+            return x
+
+        def obj(y):
+            f, g = objective(full(y))
+            return f, g[idx]
+
+        moving = np.zeros((2, n - 1, EASE_SAMPLES + 1), dtype=bool)  # only the pieces whose anchors move are weighed: the rest bend as they did
+        moving[:, [i for i in range(n - 1) if i in free or i + 1 in free]] = True
+        moving = moving.reshape(-1)
+        try:
+            y = minimize(obj, start[idx], jac=True, method="SLSQP", bounds=[(x0[k] - reach, x0[k] + reach) for k in idx],
+                         constraints=[{"type": "ineq", "fun": lambda y: bend_room(full(y))[moving]}], options={"maxiter": EASE_ITERATIONS, "ftol": 1e-9}).x
+        except (ValueError, np.linalg.LinAlgError):
+            return None
+        return full(y)
+
+    def fits(x):
+        return x is not None and np.all(np.isfinite(x)) and bend_room(x).min() >= -1e-4
+
+    room = bend_room(x0).reshape(2, n - 1, -1)
+    tight = sorted({i for i in range(n - 1) if room[:, i].min() < 0.0})  # the pieces that bend too tight now
+    near = {j for i in tight for j in (i, i + 1)}  # first only the anchors at their ends move, then one more each side, then all
+    tried, x = [], None
+    wider = {j for i in near for j in (i - 1, i, i + 1) if 0 <= j < n}
+    for free in (near, wider) + ((set(range(n)),) if n <= EASE_WHOLE_ANCHORS else ()):
+        if free in tried:
+            continue
+        tried.append(free)
+        x = search(x0, free)
+        if fits(x):
+            break
+    if not fits(x) and n <= EASE_WHOLE_ANCHORS:  # eased in stages, each from the last, where the whole way at once is too far for the search
+        now = {}
+        flat_room = bend_room(x0)
+        half = len(flat_room) // 2
+        for k, part in (("deep", flat_room[:half]), ("wide", flat_room[half:])):
+            now[k] = goal[k] * (1.0 - float(part.min()))  # the tightest it bends now in that way, as a bend
+        x = x0
+        for j in range(1, EASE_STAGES + 1):
+            for k in goal:
+                most[k] = goal[k] if now[k] <= goal[k] else now[k] * (goal[k] / now[k]) ** (j / EASE_STAGES)
+            got = search(x, set(range(n)))
+            if got is None:
+                break
+            x = got
+        most.update(goal)
+    if not fits(x):
+        return None
+    c, l_, r_ = unpack(x)
+    return {"anchors": [[list(c[i]), list(l_[i]), list(r_[i])] for i in range(n)], "moved_m": float(moved(x).max()), "held_m": [float(v) for v in held_moved(x)]}
+
+
+def _eased_member(line: Member, anchors: list) -> Member:
+    """The line on eased anchors, each faced as the table's reshape faces an anchor given its facing: the way it faced, turned square to the new curve; to the file's own figures."""
+    out = []
+    for a, (c, l_, r_) in zip(line.path.anchors, anchors):
+        way = unit(tuple(q - p for p, q in zip(l_, r_)))
+        d = unit(reject(a.depth_axis, way))
+        out.append([[round(v, 5) + 0.0 for v in p] for p in (c, l_, r_)] + [[round(v, 6) + 0.0 for v in d]])
+    return replace(line, path=path_of([Anchor(*(tuple(p) for p in x)) for x in out])), out
+
+
+def _play_poor_mm() -> float:
+    from .pieces import PLAY_POOR_MM
+
+    return PLAY_POOR_MM
+
+
+def _slots_looser(s: Structure, line: Member, member: Member) -> list:
+    """The stated laps on a line whose straight slot would fit worse with the line reshaped (and its copies after it), past the poor-fit figure where it was not:
+    [(meeting, piece, play mm before, play mm after)]. Only the pieces in a lap with it are looked at."""
+    import copy
+
+    from . import pieces as P
+
+    laps = [m for m in s.meetings if isinstance(m, dict) and m.get("what") == "lap" and any(isinstance(j, dict) and j.get("line") == line.id for j in m.get("joins") or [])]
+    if not laps:
+        return []
+    names = {j.get("line") for m in laps for j in m.get("joins") or [] if isinstance(j, dict)}
+    s2 = copy.copy(s)
+    s2.lines = _with_copies(s, line.id, member)
+
+    def plays(x: Structure) -> dict:
+        out = {}
+        for piece in (m for m in x.lines if m.id in names):
+            for f in P.machine_features(x, piece).get("features") or []:
+                if f.get("kind") == "notch" and isinstance(f.get("play_mm"), (int, float)):
+                    out[(f.get("for"), piece.id)] = float(f["play_mm"])
+        return out
+
+    try:
+        before, after = plays(s), plays(s2)
+    except Exception:  # noqa: BLE001 - a piece the maker's check cannot cut is its own note; it says nothing here
+        return []
+    poor = _play_poor_mm()
+    return sorted((mid, piece, before.get((mid, piece), 0.0), v) for (mid, piece), v in after.items() if v > poor and before.get((mid, piece), 0.0) <= poor)
+
+
+def _ease_offer(line: Member, found: dict, book: Book, folder, s: Structure | None) -> tuple[dict | None, str]:
+    """A move that eases a rib's bend until the line's own boards take it each way: its ends kept, and what holds it between them (`_held`) kept in place where any curve
+    can keep it, tried against this check. Gives (the move, or None, and what the note says of it besides)."""
+    ways = [w for w, *_ in WAYS if found[w]["says"] != "fine"]
+    if not ways:
+        return None, ""
+    radii = {w: found[w]["fine_from_radius_m"] for w, *_ in WAYS}
+    radius = max(radii[w] for w in ways)
+    sides = {w: s_ for w, s_, *_ in WAYS}
+    to = " and ".join(f"{radii[w]:.2f} m in its {sides[w]}" for w in ways)  # what its own boards take, each way it bends too tight
+    held = _held(s, line.id, line.path.length)
+    got = _eased(line, radii, held)
+    if got is None:
+        which = "its anchors" if len(line.path.anchors) <= EASE_WHOLE_ANCHORS else "the anchors near where it bends too tight (it has too many to move them all in a look)"
+        return None, f"No change of {which} that keeps its ends was found that eases it to {to}."
+    member, anchors = _eased_member(line, got["anchors"])
+    then = laminate(member, book)
+    if any(then[w]["says"] != "fine" for w, *_ in WAYS):
+        return None, f"Eased to {to} by moving its anchors, it would still not take its own boards, so that is not offered."
+    moved = _moved_mm(line, member) / 1000.0
+    far = moved > EASE_FAR_M + 1e-9
+    shift = []
+    for what, at in held:  # how far each held thing moves on the curve as the file will hold it
+        p = line.path.station_at(at).point
+        q = member.path.station_at(min(member.path.length, at * member.path.length / line.path.length)).point
+        shift.append((math.dist(p, q), what))
+    off = sorted(((d, w) for d, w in shift if d * 1000.0 > EASE_HOLD_MM), reverse=True)
+    names = lambda xs: (lambda u: u[0] if len(u) == 1 else ", ".join(u[:-1]) + " and " + u[-1])(list(dict.fromkeys(xs)))  # noqa: E731
+    line_words = f"no point of the line moves more than {moved * 1000.0:.0f} mm, {'more than' if far else 'within'} the {EASE_FAR_M * 1000.0:.0f} mm this tool calls a change to the design"
+    if off:
+        return None, (f"No change of its curve was found that eases it to {to} and keeps {names([w for _, w in shift])} where {'it is' if len(shift) == 1 else 'they are'}. "
+                      f"The least bad found: {line_words}, and it moves " + "; ".join(f"{w} {d * 1000.0:.0f} mm" for d, w in off) + ", so it is not offered.")
+    w = weigh(then)
+    worse = _slots_looser(s, line, member) if s is not None else []
+    loose = ("" if not worse else " A straight slot would then fit worse: " + "; ".join(f"{mid} in {piece}, {after:.1f} mm of play where it was {before:.1f} mm" for mid, piece, before, after in worse)
+             + f" (more than {_play_poor_mm():g} mm, this tool's own figure for a poor fit).")
+    kept = f", and {names([x for _, x in shift])} kept where {'it is' if len(shift) == 1 else 'they are'} (within {EASE_HOLD_MM:.0f} mm)" if shift else ""
+    words = (f"Ease the bend: this changes the curve. Its anchors moved so it bends nowhere tighter than {to}, its ends kept{kept}; {line_words}. "
+             f"Then it takes {_takes(then)}, {w['glue_lines']} glue lines.{loose} The look is the designer's to judge: try it and look.")
+    move = {"do": "ease", "line": line.id, "way": ways[0] if len(ways) == 1 else "both", "radius_m": round(radius, 3), "radii_m": {w: round(radii[w], 3) for w in ways}, "anchors": anchors, "moved_mm": round(moved * 1000.0, 1), "far": far,
+            "held": [x for _, x in shift], "then": {"says": then["says"], **{k: v for k, v in w.items() if k != "rank"}}, "words": words,
+            "command": f"python -m bower.table reshape {folder} {line.id} --anchors='{json.dumps(anchors, separators=(',', ':'))}'"}
+    return move, ""
+
+
 def _spans(stretches: list, length: float) -> str:
     """Stretches along a line in words: a stretch shorter than POINT_M is a point ("at 1.8 m"), and one at an end is "at its start" or "at its end"."""
     out, ranged = [], False
@@ -551,7 +898,7 @@ def _spans(stretches: list, length: float) -> str:
     return " and ".join(out) + (" along it" if ranged else "")
 
 
-def _in_words(line: Member, found: dict, book: Book, along: list | None = None, folder=None, s: Structure | None = None) -> tuple[str, list]:
+def _in_words(line: Member, found: dict, book: Book, along: list | None = None, folder=None, s: Structure | None = None, cures: bool = True) -> tuple[str, list]:
     """A line's laminating answer in plain words, and the moves that would change it.
 
     First what the curve takes, then what would take less and keep it, and last the easing,
@@ -581,8 +928,15 @@ def _in_words(line: Member, found: dict, book: Book, along: list | None = None, 
     said.append(f"All told {glue}{thin}; it bends {'two ways' if w['ways_bent'] == 2 else 'one way'}.")
     keep_said, moves = _keeping(line, found, book, along, folder, s)
     said += keep_said
+    eased, why_not = _ease_offer(line, found, book, folder, s) if ease and cures else (None, "")  # the easing is a cure: looked for only on a pass with cures
     said.append("Or the bend can be eased, at the cost of the curve." if moves else "Easing the bend would do it, at the cost of the curve.")
+    if why_not:
+        said.append(why_not)
     lead = "Or e" if moves else "E"
+    if eased is not None:  # offered as a move beside the words: the look is the designer's to judge
+        moves.append({**eased, "words": lead + eased["words"][1:]})
+        ease = [(m, w) for m, w in ease if m["radius_m"] < eased["radius_m"] - 1e-6]  # the words of an easing the move does not already make
+        lead = "Or e"
     moves += [{**move, "words": lead + words[1:]} for move, words in ease]
     return " ".join(said), moves
 
@@ -617,22 +971,45 @@ def _reshaped(line: Member, move: dict, book: Book) -> Member | None:
         return in_one_plane(line, book)["member"]
     if move.get("section_mm"):
         return replace(line, width=move["section_mm"][0] / 1000.0, depth=move["section_mm"][1] / 1000.0)
+    if move.get("do") == "ease" and move.get("anchors"):
+        return replace(line, path=path_of([Anchor(*(tuple(p) for p in a)) for a in move["anchors"]]))
     return None
 
 
 def _meetings_nos(s: Structure, line_id: str) -> dict:
     from . import meetings
 
-    _, found, _ = meetings.check(s, only=[line_id])
+    _, found, _ = meetings.check(s, only=[line_id], cures=False)  # its nos, not their cures: whether a move makes a new no is all that is asked
     return {(n["check"], n.get("kind") or n["says"], tuple(sorted(map(str, n["about"])))): n for n in found if n["says"] == "no"}
+
+
+def _with_copies(s: Structure, line_id: str, member: Member) -> list:
+    """The structure's lines with one line changed and each copy of it in the other modules of its type carried after it, as the table's reshape carries them."""
+    from . import structure
+
+    homes = structure.home(s)
+    pairs = s.made.get("table", {}).get("copies") if isinstance(s.made, dict) else None
+    new = {line_id: member}
+    if line_id in homes:
+        into_point, into_way = structure._into(homes[line_id])
+        for other, sense in (structure.copies(s) if pairs is None else pairs).get(line_id, ()):
+            was = next((x for x in s.lines if x.id == other), None)
+            if was is None or other not in homes:
+                continue
+            out_point, out_way = structure._out_of(homes[other])
+            carried = path_of([Anchor(out_point(into_point(a.co)), out_point(into_point(a.handle_left)), out_point(into_point(a.handle_right)),
+                                       None if a.depth_axis is None else out_way(into_way(a.depth_axis)))
+                               for a in member.path.anchors])
+            new[other] = replace(was, path=carried.reversed() if sense < 0 else carried)
+    return [new.get(x.id, x) for x in s.lines]
 
 
 def _tried_on_the_rest(s: Structure, line: Member, book: Book, text: str, moves: list) -> tuple[str, list]:
     """Each reshape this check offers, tried against where the line meets the others: one that would make a new no there (a turned section passing into the
-    timber bound beside it) is not offered, and the note says why. The line alone is tried, as the meetings check asks of it."""
+    timber bound beside it) is not offered, and the note says why. The line is tried with its copies in the other modules of its type, which the reshape moves with it."""
     import copy
 
-    tried = [m for m in moves if m.get("do") == "reshape" and m.get("command")]
+    tried = [m for m in moves if m.get("do") in ("reshape", "ease") and m.get("command")]
     if not tried or len(s.lines) < 2:
         return text, moves
     before = _meetings_nos(s, line.id)
@@ -643,7 +1020,7 @@ def _tried_on_the_rest(s: Structure, line: Member, book: Book, text: str, moves:
             kept.append(m)
             continue
         s2 = copy.copy(s)
-        s2.lines = [member if x.id == line.id else x for x in s.lines]
+        s2.lines = _with_copies(s, line.id, member)
         new = [n for k, n in _meetings_nos(s2, line.id).items() if k not in before]
         if new:
             head = m["words"].split(":")[0].rstrip(".")
@@ -657,11 +1034,13 @@ def _tried_on_the_rest(s: Structure, line: Member, book: Book, text: str, moves:
     return text, kept
 
 
-def check(s: Structure, book: Book, step: float = STEP_M, folder=None) -> tuple[list, list, dict]:
+def check(s: Structure, book: Book, step: float = STEP_M, folder=None, cures: bool = True) -> tuple[list, list, dict]:
     """Every line of a structure against the making line: the checks run, their notes, and what is said along each line.
 
     `folder` is the working folder as it is to be named in a move's command (the structure's
-    name where none is given). Where the structure has more than one line, one more note
+    name where none is given). With `cures` False it is a first pass: the same notes, but no cure is looked for (no eased curve offered, no
+    reshape tried against the meetings check), each note that would carry one marked CURES_KEY: CURES_NOT_YET, and nothing kept; the same
+    call with `cures` True gives the whole answer. Where the structure has more than one line, one more note
     measures what the curving takes all told (`COUNT`): it judges nothing, so it is marked as a
     measure, says fine in the file and paints nothing. Of one line, its own note says as much.
     """
@@ -674,7 +1053,8 @@ def check(s: Structure, book: Book, step: float = STEP_M, folder=None) -> tuple[
             notes[check_id, text]["about"].append(line.id)
         else:
             notes[check_id, text] = N.note(check_id, line.id, says, text, figures, rests_on, moves) | {"waits_on": waits_on(check_id, says), "kind": KIND_CHECK.get((check_id, says), says)} | (
-                {"short": SHORT_CHECK.get((check_id, says)) or SHORT_UNKNOWN} if says in ("no", "costs", "unknown") else {})
+                {"short": SHORT_CHECK.get((check_id, says)) or SHORT_UNKNOWN} if says in ("no", "costs", "unknown") else {}) | (
+                {CURES_KEY: CURES_NOT_YET} if not cures and check_id == LAMINATE and says != "fine" else {})  # a first pass: the easing that would be offered was not looked for
 
     counts = {key: {word: 0 for word in N.SAYS} for key in ASKS}
     rules = [book.get(key) for key in ("bend.fine_ratio", "bend.least_ratio", "lamella.thinnest_mm", "lamella.standard_mm", "layer.standard_mm", "bend.full_strength_ratio")]
@@ -689,9 +1069,9 @@ def check(s: Structure, book: Book, step: float = STEP_M, folder=None) -> tuple[
 
     for line in s.lines:
         key = _line_key(as_filed(line), s, common)  # keyed by the line as its file holds it: one read back is the same line
-        answer = (kept.get(line.id) or {}).get("answer") if (kept.get(line.id) or {}).get("key") == key else None
+        answer = (kept.get(line.id) or {}).get("answer") if cures and (kept.get(line.id) or {}).get("key") == key else None  # what is kept is a pass with cures
         if answer is None:
-            answer = json.loads(json.dumps(_line_answer(line, s, book, step, folder, can_twist, bed)))  # as it would come back from disk, so a kept answer and a fresh one are the same to the word
+            answer = json.loads(json.dumps(_line_answer(line, s, book, step, folder, can_twist, bed, cures)))  # as it would come back from disk, so a kept answer and a fresh one are the same to the word
             asked.append(line.id)
         now_kept[line.id] = {"key": key, "answer": answer}
         weighed[line.id] = answer["weighed"]
@@ -699,9 +1079,10 @@ def check(s: Structure, book: Book, step: float = STEP_M, folder=None) -> tuple[
             counts[check_id][says] += 1
         paint[line.id] = answer["paint"]
         for check_id, says, text, figures, rest, moves in answer["tells"]:
-            text, moves = _tried_on_the_rest(s, line, book, text, moves)
+            if cures:
+                text, moves = _tried_on_the_rest(s, line, book, text, moves)
             tell(check_id, line, says, text, figures, rests[rest], moves)
-    if kept_path is not None and (asked or set(kept) != set(now_kept)):
+    if cures and kept_path is not None and (asked or set(kept) != set(now_kept)):
         _write_kept(kept_path, now_kept)
     check.asked = asked  # which lines were asked afresh on the last call (the rest were served from what was kept): for the tests
     checks = [{"id": key, "asks": asks, "book": book.name, "lines": counts[key]} for key, asks in ASKS.items()]
@@ -782,11 +1163,12 @@ def _line_key(line: Member, s: Structure, common: str) -> str:
              on(s.living_members, lambda m: m.get("along") == line.id),
              on(s.cables, lambda c: c.get("line") == line.id or any(isinstance(e, dict) and e.get("line") == line.id for e in c.get("ends") or [])),
              on(s.bonds, lambda b: any(isinstance(j, dict) and j.get("line") == line.id for j in b.get("joins") or [])),
-             on(s.sensors, lambda x: x.get("on") == line.id), on(s.feet, lambda f: f.get("line") == line.id), _family(s, line.id)]
+             on(s.sensors, lambda x: x.get("on") == line.id), on(s.feet, lambda f: f.get("line") == line.id), _family(s, line.id),
+             on(s.ties, lambda t: t.get("line") == line.id)]  # what holds it in place, which an eased curve keeps
     return hashlib.sha256(json.dumps([common, me, hangs], sort_keys=True, default=repr).encode()).hexdigest()
 
 
-def _line_answer(line: Member, s: Structure, book: Book, step: float, folder, can_twist, bed) -> dict:
+def _line_answer(line: Member, s: Structure, book: Book, step: float, folder, can_twist, bed, cures: bool = True) -> dict:
     """One line's whole answer, as plain figures: what it weighs, what each check says of it, its paint, and its notes (check, says, text, figures, which figures it rests on, moves)."""
     along = bends(line, step)
     found = laminate(line, book, along)
@@ -803,7 +1185,7 @@ def _line_answer(line: Member, s: Structure, book: Book, step: float, folder, ca
     paint = {"step_m": round(line.path.length / max(1, len(along) - 1), 5), "says": "".join(N.LETTER[x] for x in said)}
     tells = []
     if found["says"] != "fine":
-        text, moves = _in_words(line, found, book, along, folder, s)
+        text, moves = _in_words(line, found, book, along, folder, s, cures)
         figures = {"length_m": round(line.path.length, 3), **{way: {k: (round(v, 4) if isinstance(v, float) else v) for k, v in found[way].items() if k not in ("stretches", "word")} for way, *_ in WAYS},
                    **{k: v for k, v in weighed.items() if k != "rank"}}
         tells.append((LAMINATE, found["says"], text, figures, "rules", moves))
@@ -1292,6 +1674,22 @@ def _ends_together(s: Structure, notes: list, cables: dict, details, restrung) -
                  | {"waits_on": "designer", "kind": "cable_end", "short": P.SHORT["end"]})
 
 
+def _echoed(s: Structure, meeting_id: str, about: list, kind: str) -> dict:
+    """Which of the meetings check's notes a note of this check echoes, for a stated meeting: the no it gives of that meeting, asked of it (where the two timbers stand apart
+    it says the meeting is stated where nothing meets, not that a bolt has nothing to bolt through); `kind` and `about` where it gives none."""
+    from . import meetings
+
+    lines = [a for a in about if a != meeting_id]
+    try:
+        _, found, _ = meetings.check(s, only=lines[:1] or None, cures=False)
+    except Exception:  # noqa: BLE001 - the meetings check says its own trouble; this only names its note
+        found = []
+    for n in found:
+        if n.get("says") == "no" and meeting_id in (n.get("about") or []):
+            return {"check": MEETINGS_CHECK, "kind": n.get("kind") or meetings.kind_word(n), "about": sorted(map(str, n["about"]))}
+    return {"check": MEETINGS_CHECK, "kind": kind, "about": sorted(about)}
+
+
 def _send(s: Structure, folder, details) -> tuple[list, list]:
     from . import pieces as P
     from .structure import SIDES, meeting_faults, as_filed
@@ -1385,7 +1783,7 @@ def _send(s: Structure, folder, details) -> tuple[list, list]:
                 from .meetings import kind_word
 
                 about = [x["for"]] + list(dict.fromkeys(x.get("lines") or []))
-                extra = {"echo_of": MEETINGS_CHECK, "echoes": {"check": MEETINGS_CHECK, "kind": kind_word({"short": P.SHORT["no_face"]}), "about": sorted(about)}}
+                extra = {"echo_of": MEETINGS_CHECK, "echoes": _echoed(s, x["for"], about, kind_word({"short": P.SHORT["no_face"]}))}
                 if w.get("face_mm"):
                     x = dict(x, text=f"{x['for']}: {m.get('count')} {m.get('with')} at the catalogue's distances want the two to face each other over {w['face_mm']:.0f} mm, seen along the bolt (that they do not is the meetings check's no)")
             if w.get("count"):

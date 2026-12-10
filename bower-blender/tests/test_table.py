@@ -211,7 +211,7 @@ def test_notes_are_about_one_state_of_the_structure():
         second = table.look(working, a_book(), registry={})
         assert N.fresh(working) and second["of"] != first["of"] and second["notes"] != first["notes"]
         words = table.in_words(second)
-        assert "Can our line laminate each rib" in words and "[costs] " in words and re.search(r"    could( \[\d+\])?: Ease the bend", words)
+        assert "Can our line laminate each rib" in words and "[costs] " in words and re.search(r"    could( \[\d+\])?( \(not yet tried against the other checks\))?: Ease the bend", words)
         assert [n["says"] for n in second["notes"]] == sorted((n["says"] for n in second["notes"]), key=N.PRESSING.index)
 
 
@@ -734,6 +734,31 @@ def test_a_look_asks_a_named_few_checks_and_nothing_else():
         assert again["kept"] == ["meetings"] and again["asked"] == []  # nothing it reads changed
         fresh = table.look(working, a_book(), registry={}, only=("timber.meet",), fresh=True)
         assert fresh["asked"] == ["meetings"]
+
+
+def test_a_file_a_voice_brings_in_changed_reads_as_its_code_changed():
+    from bower import voices
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        code = Path(tmp) / "code"
+        code.mkdir()
+        (code / "helper.mjs").write_text("export const k = 1;\n", encoding="utf-8")
+        (code / "voice.mjs").write_text("import { k } from './helper.mjs';\nconsole.log(k);\n", encoding="utf-8")
+        voice = {"asks": "?", "run": ["node", str(code / "voice.mjs")], "when": lambda s: True}
+        assert {f.name for f in voices._brought_in(code / "voice.mjs")} == {"voice.mjs", "helper.mjs"}
+        was = voices.code_of(voice)
+        answer = {"schema": voices.SCHEMA, "voice": "v", "of": N.state(working), "made_by": voices.made_by(voice), "checks": [], "notes": [], "paint": {}}
+        assert not voices.changed_since(answer, voice, working), "nothing kept of how it was asked: only its entry file says"
+        voices.code_file_of(working, "v").write_text(json.dumps({"of": answer["of"], "code": was}), encoding="utf-8")
+        assert not voices.changed_since(answer, voice, working)
+        (code / "helper.mjs").write_text("export const k = 22;\n", encoding="utf-8")  # another size too: a coarse clock cannot hide it
+        assert voices.code_of(voice) != was and voices.made_by(voice) == answer["made_by"], "the entry file is as it was"
+        assert voices.changed_since(answer, voice, working) and not voices.changed_since(answer, voice), "a file it brings in changed: its code changed"
+        script = code / "answers.py"  # a voice that answers, asked as the table asks: what code asked it is kept beside its answer
+        script.write_text("import json, sys\nprint(json.dumps({'schema': 'bower.voice/1', 'voice': 'py', 'of': 'x', 'checks': [], 'notes': [], 'paint': {}}))\n", encoding="utf-8")
+        assert voices.ask(working, {"py": {"asks": "?", "run": [sys.executable, str(script)], "when": lambda s: True}}) == ["py"]
+        kept = json.loads(voices.code_file_of(working, "py").read_text(encoding="utf-8"))
+        assert kept["of"] == N.state(working) and kept["code"] == voices.code_of({"run": [sys.executable, str(script)]})
 
 
 if __name__ == "__main__":

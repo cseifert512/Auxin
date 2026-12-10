@@ -184,7 +184,9 @@ def _trying_now(tried: dict, now: float | None = None) -> dict:
 def model_answer() -> dict:
     """/model as bower/serve.py answers it: the model, the handles and the points along each timber beside it (tests/test_serve.py holds the real one to this shape)."""
     return {"state": "m1", "model": {k: v for k, v in MODEL.items() if k != "handles"}, "handles": MODEL["handles"],
-            "along": {"B1": {"length": 2.0, "points": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]]}}}
+            "along": {"B1": {"length": 2.0, "points": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]]}},
+            "plants": [{"id": "p1", "taxon": "akebia-quinata", "bed": "bed1", "climbs": ["c1"]}], "taken": ["B1", "P1", "bed1", "c1", "p1"],
+            "beds": [_box("bed1:bed", "plant", [0.4, -0.3, 0], [0.55, -0.15, 0.15], of="bed1")], "on": {"c1": {"how": "along", "lines": ["P1"]}}}
 
 
 def stub(port: int = 0):
@@ -233,6 +235,7 @@ def stub(port: int = 0):
                 out["ghost"] = {"schema": "bower.model/1", "bodies": [_box("B1", "timber", [0, -0.05, 2.3], [2, 0.05, 2.4])], "lines": ["B1"]}
                 tried.update({"n": tried.get("n", 0) + 1, "at": time.time(), "what": body.get("move") or f"offer {body.get('n')}", "cancelled": False})
                 out["trying"] = f"try-{tried['n']}"
+                out["what"] = tried["what"]
             if url.path == "/try/cancel" and body.get("id") == f"try-{tried.get('n')}":
                 tried["cancelled"] = True
             self.send(200, out)

@@ -264,14 +264,6 @@ def test_the_check_says_the_heights_it_used_and_their_status():
     assert "from the ground" in line and "from steps" in line and "beyond reach" in line
 
 
-if __name__ == "__main__":
-    tests = [fn for name, fn in sorted(globals().items()) if name.startswith("test_")]
-    for fn in tests:
-        fn()
-        print(f"ok  {fn.__name__}")
-    print(f"{len(tests)} passed")
-
-
 def test_a_cable_with_both_ends_high_says_both_once_and_plainly():
     cable = {"id": "C1", "kind": "along", "line": "P0", "from_m": 2.3, "to_m": 3.2, "side": "width+", "off_m": 0.08, "diameter_mm": 4, "standing": {"status": "guess", "source": MADE_UP}}
     (note,) = [n for n in reach.check(post(cables=[cable], climbs=["C1"]), book())[1] if n["about"] == ["C1"]]
@@ -279,3 +271,27 @@ def test_a_cable_with_both_ends_high_says_both_once_and_plainly():
     cable["from_m"] = 3.0
     (note,) = [n for n in reach.check(post(cables=[cable], climbs=["C1"]), book())[1] if n["about"] == ["C1"]]
     assert note["text"] == "C1's ends are fixed 3.20 m and 3.00 m up, both from a tower or a lift: a climber is tied to it there.", note["text"]
+
+
+def test_a_cable_fixed_out_of_reach_is_offered_its_end_moved_down_as_a_restring_tried():
+    cable = {"id": "C1", "kind": "along", "line": "P0", "from_m": 0.5, "to_m": 3.9, "side": "width+", "off_m": 0.08, "diameter_mm": 4, "standing": {"status": "guess", "source": MADE_UP}}
+    s, care = post(cables=[cable], climbs=["C1"]), book(limit=3.4, tower=3.4)
+    (note,) = [n for n in reach.check(s, care, "work/posts")[1] if n["about"] == ["C1"]]
+    assert note["says"] == "no"
+    (move,) = note["moves"]
+    assert move["command"] == f"python -m bower.table restring work/posts C1 --to={move['to_m']:g}" and 3.398 <= move["to_m"] <= 3.4, move["command"]
+    assert "within the 3.4 m planned limit" in move["words"] and "leaving 2.90 m of its 3.40 m run" in move["words"], move["words"]
+    taken = structure.Structure(**{**s.__dict__, "cables": [{**cable, "to_m": move["to_m"]}]})
+    (after,) = [n for n in reach.check(taken, care, "work/posts")[1] if n["about"] == ["C1"]]
+    assert after["says"] != "no", after["text"]
+    cable_low = {**cable, "to_m": 3.0}  # within reach already: no move
+    (note,) = [n for n in reach.check(post(cables=[cable_low], climbs=["C1"]), care, "work/posts")[1] if n["about"] == ["C1"]]
+    assert note["says"] != "no" and not note["moves"]
+
+
+if __name__ == "__main__":
+    tests = [fn for name, fn in sorted(globals().items()) if name.startswith("test_")]
+    for fn in tests:
+        fn()
+        print(f"ok  {fn.__name__}")
+    print(f"{len(tests)} passed")

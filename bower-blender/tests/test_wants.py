@@ -71,6 +71,17 @@ def test_cover_a_band_either_side_is_unknown_a_ceiling_short_of_it_is_no_and_nev
     assert abs(got["end"]["at"][0] - 2.0) < 1e-3  # at the furthest it reaches along B: its far end
 
 
+def test_cover_not_held_where_a_plant_is_stopped_by_choice_says_so_and_keeps_its_verdict():
+    s = frame(want("end", "cover", "B", "y10", least=4.0), want("under", "cover", "B", "y10", most=5.0))
+    stopped = {**COVER, "figures": {**COVER["figures"], "stop": {"on": "B", "at_m": 3.1, "short_m": 0.9}, "by_phase": {**COVER["figures"]["by_phase"], "y10": {"slow_m": 3.6, "fast_m": 3.6}}}}
+    got = one(s, [stopped])
+    assert got["end"]["says"] == "no" and "P.1's route is stopped 3.10 m along B (plant --stop), 0.90 m short of its end" in got["end"]["text"], got["end"]["text"]
+    assert got["end"]["text"].split(":")[1].strip().startswith("short even at the fastest pace")  # the verdict as it was
+    assert got["under"]["says"] == "fine" and "plant --stop" not in got["under"]["text"]  # held: nothing to explain
+    other = {**stopped, "figures": {**stopped["figures"], "stop": {"on": "S3", "at_m": 1.0, "short_m": 0.5}}}
+    assert "plant --stop" not in one(s, [other])["end"]["text"]  # stopped on another support: not this want's reason
+
+
 def test_shade_is_a_floor_and_sun_a_ceiling():
     s = frame(want("shady", "shade", "PL.1", least=0.5), want("not-dark", "shade", "PL.1", most=0.1),
               want("sunny", "sun", "PL.1", least=12.0), want("not-baked", "sun", "PL.1", most=12.0))

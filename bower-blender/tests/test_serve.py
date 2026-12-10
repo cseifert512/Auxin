@@ -74,12 +74,22 @@ def test_state_is_said_from_the_notes_and_follows_a_move_made_from_the_shell():
             assert nonce != s.get("/", token=False, whole=True)[2]["Content-Security-Policy"].split("'nonce-")[1].split("'")[0]  # fresh each answer
             code, out = s.get("/state", token=False)
             assert code == 403 and b"no token" in out
+            code, out = s.get("/taxa", token=False)
+            assert code == 403 and b"no token" in out  # the library's kinds, guarded as the rest
+            code, out = s.get("/taxa", host="evil.example:80")
+            assert code != 200
+            code, out = s.get("/taxa")
+            kinds = json.loads(out)
+            assert code == 200 and set(kinds) == {"taxa", "answer"} and all(set(k) == {"id", "words"} for k in kinds["taxa"]), kinds
+            assert kinds["taxa"] or kinds["answer"]  # a list, or the table's words for why there is none
             code, raw = s.get("/state")
             state = json.loads(raw)
             assert code == 200 and state["schema"] == "bower.live/1" and state["state"] == N.state(working) and state["name"] == "posts"
             assert state["stops"]["line"].startswith(("Of ", "Nothing")) and isinstance(state["offers"], dict) and isinstance(state["journal"], list)
             assert all(set(r) >= {"short", "count", "about", "check", "word", "text", "offers"} for g in state["stops"]["groups"] for r in g["rows"])
-            assert all(set(o) == {"words", "commands", "check"} for o in state["offers"].values())
+            assert all({"words", "commands", "check"} <= set(o) <= {"words", "commands", "check", "unjudged", "makes_noes"} for o in state["offers"].values())
+            kept = {str(o["n"]): o for o in (N.read(working) or {}).get("offers") or [] if o.get("n")}
+            assert all(bool(o.get("unjudged")) == bool(kept[n].get("unjudged")) and o.get("makes_noes") == kept[n].get("makes_noes") for n, o in state["offers"].items())  # the mark as the look kept it
             assert state["model"] is None and state["model_state"] == state["state"] and isinstance(state["model_ready"], bool)
             code, raw = s.get("/model")
             model = json.loads(raw)
@@ -143,8 +153,28 @@ def test_take_try_back_and_look_go_through_the_table():
             code, out = s.post("/move", {"move": "sense SN.2 P.1 --at=1.0 --reads=movement"})
             assert code == 200, out
             assert table.journal(working)[-1]["by"] == "hand" and "changes" in out
-            code, out = s.post("/look")
+            asked, apart = [], table.judge_apart
+            table.judge_apart = lambda folder, of: asked.append(of) or False  # the page's look asks for the judging apart; no process is started from a test
+            try:
+                code, out = s.post("/look")
+            finally:
+                table.judge_apart = apart
             assert code == 200 and out["ok"] and out["answer"].startswith(("Of ", "Nothing")), out
+            unjudged = (N.read(working) or {}).get("unjudged")
+            assert asked == ([N.state(working)] if unjudged else []), (asked, unjudged)
+            state = json.loads(s.get("/state")[1])
+            costs = next((g for g in state["stops"]["groups"] if g["who"] == "costs"), None)
+            assert costs and all(r.get("accept") and len(r["accept"]) == r["count"] for r in costs["rows"]), costs  # each row the numbers accept takes
+            k = costs["rows"][0]["accept"][0]
+            assert s.post("/accept", {"n": "1; rm"})[0] == 400 and s.post("/accept", {"n": k, "why": "two\nlines"})[0] == 400 and s.post("/unaccept", {"k": True})[0] == 400
+            code, out = s.post("/accept", {"n": k, "why": "the client wants it"})
+            assert code == 200 and out["ok"] and table.journal(working)[-1]["by"] == "hand" and table.journal(working)[-1]["did"] == "accept", out
+            state = json.loads(s.get("/state")[1])
+            yes = next((g for g in state["stops"]["groups"] if g["who"] == "accepted"), {"rows": [[g["who"] for g in state["stops"]["groups"]], state["stops"]["line"], out]})["rows"]
+            assert len(yes) == 1 and yes[0]["k"] == 1 and yes[0]["by"] == "hand" and yes[0]["why"] == "the client wants it", yes
+            code, out = s.post("/unaccept", {"k": 1})
+            assert code == 200 and out["ok"] and table.journal(working)[-1]["did"] == "unaccept", out
+            assert not any(g["who"] == "accepted" for g in json.loads(s.get("/state")[1])["stops"]["groups"])
 
 
 def test_a_post_without_the_token_from_another_page_naming_a_path_or_while_busy_is_refused_in_words():
@@ -219,7 +249,11 @@ const said = JSON.parse(readFileSync(process.argv[3], "utf8"));
 const out = {};
 const model = L.modelFrom(said.model);
 out.handles = (model && model.handles || []).length;
+out.plants = (model && model.plants || []).length;
+out.taken = (model && model.taken || []).length;
+out.coverLabels = ((model && model.bodies) || []).filter((b) => b.kind === "cover").map((b) => L.infoFrom({ ...said.state, model })[b.id].label);
 out.bodies = (model && model.bodies || []).length;
+out.through = ((model && model.bodies) || []).map((b) => L.throughOf(b, model).length).reduce((a, b) => a + b, 0);
 const info = L.infoFrom({ ...said.state, model });
 out.labelled = Object.keys(info).length;
 out.rows = said.state.stops.groups.flatMap((g) => g.rows.map(L.rowWords));
@@ -228,6 +262,7 @@ out.busy = L.busyLine(said.state);
 out.wants = L.wantsInOrder(said.state.wants).length;
 const t = said.state.trying;
 out.stages = t.stages.map(L.stageLine).concat(t.stages.map(L.stageMood));
+out.stageRows = t.stages.flatMap(L.stageRows).map((r) => r.text + r.cures.map((c) => " / " + c.words).join(""));
 out.foot = L.tryingLine(t, 12);
 console.log(JSON.stringify(out));
 """
@@ -261,7 +296,7 @@ def test_the_page_reads_the_server_s_own_answers_and_the_stub_is_shaped_as_they_
         with Served(working) as s:
             s.live.tries.registry = {}
             code, tried = s.post("/try", {"n": found["offers"][0]["n"]})
-            assert code == 200 and set(tried) == {"ok", "trying", "ghost", "state"}, tried
+            assert code == 200 and set(tried) == {"ok", "trying", "what", "ghost", "state"}, tried
             s.live.tries.current.thread.join(300)
             model = json.loads(s.get("/model")[1])
             state = json.loads(s.get("/state")[1])
@@ -271,8 +306,17 @@ def test_the_page_reads_the_server_s_own_answers_and_the_stub_is_shaped_as_they_
         assert set(stub_try) <= set(state["trying"]) and set(stub_try["stages"][0]) <= set(state["trying"]["stages"][0]) | {"failed"}, (sorted(stub_try), sorted(state["trying"]))
         reads = _page_reads({"model": model, "state": state})
         assert reads["handles"] == len(model["handles"]) > 0, reads  # the view gets the handles the server sends beside the model
-        assert reads["bodies"] == len(model["model"]["bodies"]) and reads["labelled"] == reads["bodies"]
-        words = reads["rows"] + reads["offers"] + reads["stages"] + [reads["foot"], reads["busy"]]
+        assert reads["plants"] == len(model["plants"]), reads  # and the plants, so a click on a cover says whose it is
+        assert reads["taken"] == len(model["taken"]) > 0 and all(b["id"].split(":")[0] in model["taken"] for b in model["model"]["bodies"] if b["kind"] == "timber"), reads  # and every name in use, so a move begun at the page is named the next free one
+        taxa = {p["id"]: p.get("taxon") for p in model["plants"]}
+        assert all(any(f"{pid}, {taxon}" in label for pid, taxon in taxa.items()) for label in reads["coverLabels"]), reads["coverLabels"][:3]
+        planted = {b["of"] for b in model["model"]["bodies"] if b["kind"] == "plant"}
+        empty = [b for b in model["beds"] if b["of"] not in planted]
+        assert reads["bodies"] == len(model["model"]["bodies"]) + len(empty) and reads["labelled"] == reads["bodies"], (reads["bodies"], len(empty))  # every bed drawn, a planted one by the model's own marker
+        assert len(model["beds"]) == len(table.read(working).beds) and all(b["kind"] == "plant" and b["positions"] for b in model["beds"])
+        assert all("came_cures" in st and "came_looking" in st for st in state["trying"]["stages"] if st["state"] == "said" and not st.get("failed")), state["trying"]["stages"]  # each row that came carries its cures, read by stageRows
+        assert reads["through"] >= sum(1 for b in model["model"]["bodies"] if b["kind"] == "cable") and set(model["on"]) >= {c["id"] for c in table.read(working).cables}, reads  # a cable reaches the timber it is on
+        words = reads["rows"] + reads["offers"] + reads["stages"] + reads["stageRows"] + [reads["foot"], reads["busy"]]
         assert all(isinstance(w, str) for w in words) and not any("undefined" in w or "[object" in w for w in words), words
         assert reads["stages"][:3] == [line for line in reads["stages"][:3] if line.startswith(("Where timbers meet", "Room", "The maker's"))]
 

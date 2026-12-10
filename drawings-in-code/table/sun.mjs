@@ -37,7 +37,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { STANDING, openLibrary, state } from './plants.mjs';
+import { OPEN, STANDING, openLibrary, state, stoppedStretch, waitsOn } from './plants.mjs';
 import { voiceLine, withKinds } from './taxa.mjs';
 
 export const SCHEMA = 'bower.voice/1';
@@ -343,7 +343,36 @@ function sunBetween(light, g, i, month, [a, b]) {
  * afternoon_shaded_by_blocks, afternoon_shaded_by_timber (the share the timber shades beyond the blocks); and
  * leaves_counted: false, blocks_counted: the ids of the blocks counted.
  */
-export function sayPlaces({ places, structure, timber, light, latitude, bearingDeg, placeFigures, north }) {
+/**
+ * The work an answer took, counted rather than timed, so a test can hold the voice to it on any machine: how many light
+ * geometries it built (each casts the library's rays once) and how many readings it took from them, for the plants and
+ * for the places. One geometry serves every plant; each place along a support and each bed is read once, however many
+ * plants share it.
+ */
+export const newWork = () => ({ plant_geometries: 0, plant_readings: 0, place_geometries: 0, place_readings: 0 });
+
+/**
+ * Who must answer an open note of the sun's, and the kind of trouble it is in a few plain words (as plants.mjs shortOf):
+ * set where a note does not say. A note that is not open is left as it is: nothing waits on it.
+ */
+const SUN_KINDS = [
+  [/where on earth/, 'site', 'no latitude given for the site'],
+  [/not installed|could not be opened/, 'designer', 'the light model is not installed'],
+  [/no middle to read/, 'designer', 'a place with no middle given'],
+  [/holds no plant called|could not be read:/, 'designer', 'no taxon given for it'],
+  [/shadier than its profile accepts/, 'designer', 'shadier than its kind accepts'],
+  [/sunnier than its profile accepts/, 'library', 'the library does not say what too much sun does'],
+  [/profile cannot be read|what its profile says about light cannot be read/, 'library', 'nothing read of the light it needs'],
+];
+export function stamped(n) {
+  if (!OPEN.includes(n.says)) return n;
+  const k = SUN_KINDS.find(([re]) => re.test(n.text));
+  n.waits_on ??= k ? k[1] : waitsOn(n.check, n);
+  n.short ??= k ? k[2] : 'a bed or support that cannot be read';
+  return n;
+}
+
+export function sayPlaces({ places, structure, timber, light, latitude, bearingDeg, placeFigures, north, work = newWork() }) {
   const notes = [];
   const counts = { fine: 0, costs: 0, no: 0, unknown: 0 };
   const ground = isNum(structure.site?.ground?.level_m) ? structure.site.ground.level_m : 0;
@@ -366,6 +395,7 @@ export function sayPlaces({ places, structure, timber, light, latitude, bearingD
     const key = `${t.members.map((l) => l.id).join('|')}#${withTimber && (structure.cables ?? []).length ? 'c' : ''}#${withBlocks ? 'b' : ''}`;
     if (!geometries.has(key)) {
       const { bower, unsized } = bowerFor(light, t, withTimber ? structure : { ...structure, cables: [] }, new Map(), stations);
+      work.place_geometries += 1;
       geometries.set(key, { g: new light.LightGeometry(bower, { latitudeDeg: latitude, longitudeDeg: 0, bearingDeg, obstructions: withBlocks ? blocks.obstructions : [], name: 'the table', assumed: false, basis: 'structure.json' }), unsized });
     }
     return geometries.get(key);
@@ -380,6 +410,7 @@ export function sayPlaces({ places, structure, timber, light, latitude, bearingD
     const { g } = geometryOf(year, true, true);
     const i = g.byStation.get(`place:${pl.id}`);
     const l = g.light(i);
+    work.place_readings += 1;
     const all = sunBetween(light, g, i, summer, AFTERNOON);
     let byBlocks = 0;
     if (hasBlocks) {
@@ -444,8 +475,10 @@ export async function speak(folder, { light = null, library = null, every = READ
   const checkMore = []; // what every answer rests on, said once (the check's own `more`)
   const places = placesOf(structure);
   const placeCounts = { fine: 0, costs: 0, no: 0, unknown: 0 };
+  const work = newWork(); // the work the answer took, counted (newWork)
   let placeBook = null;
   const done = (book, extra = {}) => {
+    notes.forEach(stamped);
     const order = Object.fromEntries(PRESSING.map((w, i) => [w, i]));
     notes.sort((a, b) => order[a.says] - order[b.says] || (a.check < b.check ? -1 : a.check > b.check ? 1 : 0) || (a.about.join() < b.about.join() ? -1 : 1));
     return {
@@ -456,6 +489,7 @@ export async function speak(folder, { light = null, library = null, every = READ
       checks: [{ id: LIGHT, asks: ASKS, book, plants: counts, ...(checkMore.length ? { more: checkMore } : {}) }, ...(places.length ? [{ id: PLACE, asks: PLACE_ASKS, book: placeBook ?? book, measure: true, places: placeCounts }] : [])],
       notes: withKinds(notes),
       paint,
+      work,
       ...extra,
     };
   };
@@ -512,7 +546,7 @@ export async function speak(folder, { light = null, library = null, every = READ
 
   if (places.length) {
     placeBook = `the light model of the plant library at ${light.dir} (light/exposure.ts, light/sun.ts), the timber and cables alone in the way`;
-    const said = sayPlaces({ places, structure, timber, light, latitude, bearingDeg, placeFigures, north });
+    const said = sayPlaces({ places, structure, timber, light, latitude, bearingDeg, placeFigures, north, work });
     notes.push(...said.notes);
     Object.assign(placeCounts, said.counts);
   }
@@ -560,8 +594,9 @@ export async function speak(folder, { light = null, library = null, every = READ
   const plantYear = phasesOf(structure).length ? Math.min(...phasesOf(structure).map((p) => p.year)) : null;
   const { bower, unsized } = bowerFor(light, timberIn(structure, timber, plantYear), structure, things, beds);
   const g = new light.LightGeometry(bower, { latitudeDeg: latitude, longitudeDeg: 0, bearingDeg, obstructions: blocks.obstructions, name: 'the table', assumed: false, basis: 'structure.json' });
+  work.plant_geometries += 1;
   const summer = light.midsummerMonth(latitude);
-  const readAt = (i) => g.light(i); // no foliage: nothing has grown at the table
+  const readAt = (i) => { work.plant_readings += 1; return g.light(i); }; // no foliage: nothing has grown at the table
   const lightOf = new Map(); // thing id -> per place {hours, share}
   for (const thing of things.values()) {
     lightOf.set(thing.id, thing.places.map((_, k) => {
@@ -621,12 +656,20 @@ export async function speak(folder, { light = null, library = null, every = READ
     const placed = given.filter((x) => !x.missing);
     const parts = []; // [where words, hours, verdict]
     const words = [];
+    // a plant whose route stops partway along its last support (plants[].stop_m) is read only as far as its stop
+    const stopped = stoppedStretch(structure, timber, plant);
+    const onRoute = (x, k) => {
+      if (!stopped || x.id !== stopped.on) return true;
+      const thing = things.get(x.id);
+      const at = thing.places[k].along_m;
+      return at >= stopped.from_m - thing.step / 2 - TINY_M && at <= stopped.to_m + thing.step / 2 + TINY_M;
+    };
     if (placed.length) {
       const readings = placed.flatMap((x) => lightOf.get(x.id));
-      const weights = placed.flatMap((x) => weightsOf(things.get(x.id)));
+      const weights = placed.flatMap((x) => weightsOf(things.get(x.id)).map((w, k) => (onRoute(x, k) ? w : 0)));
       const over = meanOver(readings, weights);
       const v = verdictOf(reading, over.hours[summer]);
-      parts.push({ where: `along ${list(placed.map((x) => x.id))}`, light: over, verdict: v });
+      parts.push({ where: `along ${list(placed.map((x) => (stopped && x.id === stopped.on ? `${x.id} as far as its stop` : x.id)))}`, light: over, verdict: v });
       words.push(FROM_VERDICT[v]);
       // paint: each place by the same rule
       for (const x of placed) {
@@ -644,7 +687,9 @@ export async function speak(folder, { light = null, library = null, every = READ
     }
     const missing = [...given.filter((x) => x.missing).map((x) => x.missing), ...(bedMissing ? [bedMissing] : [])];
     if (missing.length) words.push('unknown');
-    if (!placed.length && !missing.length) missing.push('it is given nothing to grow on');
+    // a plant given nothing to grow on is read at its bed alone: nothing else is there to ask, so nothing is open for it
+    const bedOnly = !placed.length && !missing.length && bed;
+    if (!placed.length && !missing.length && !bed) missing.push('it is given nothing to grow on');
     if (!parts.length) words.push('unknown');
     const says = worst(words);
 
@@ -668,6 +713,7 @@ export async function speak(folder, { light = null, library = null, every = READ
       if (parts.some((p) => p.verdict === 'more_sun')) clauses.push(`${whereIs('more_sun')} that is sunnier than its profile accepts (${accepts}), and the library does not say what too much sun does${reading.fullSunOnlyIf ? `; its profile says "${reading.fullSunOnlyIf}"` : ''}`);
     }
     clauses.push(...missing);
+    if (bedOnly) clauses.push('it is given nothing to grow on, so its bed alone is read');
     const text = `${label}: ${[hoursSaid, ...clauses].filter(Boolean).join('; ')}.`;
 
     const more = [reading.accepts.length
@@ -678,6 +724,7 @@ export async function speak(folder, { light = null, library = null, every = READ
       const growth = growthOf(p.light);
       more.push(`${p.where[0].toUpperCase()}${p.where.slice(1)}: ${r1(p.light.hours[summer])} h of direct sun on a clear day in ${MONTHS[summer]}, of ${r1(g.possibleHours[summer])} h from sunrise to sunset; ${light.SUN_CLASS_WORDS[light.sunClassOf(p.light.hours[summer])]} by the RHS's classes.${season === null ? '' : ` Over its growing months (${MONTHS[growing[0]]} to ${MONTHS[growing.at(-1)]}) it has ${pct(season)} of an open site's light, and the library's engine would hold its growth to ${pct(growth)} of what its model gives.`}`);
     }
+    if (stopped) more.push(`Its route is stopped ${stopped.at_m.toFixed(2)} m along ${stopped.on}, ${stopped.short_m.toFixed(2)} m short of its end (plant --stop): the light along ${stopped.on} is read only as far as that.`);
     if (growing.length) {
       if (needed) more.push(said(`The light at which ${label}'s growth stops being held back, for a plant that accepts ${light.SUN_CLASS_WORDS[light.shadiestAccepted(reading)]} at its shadiest`, needed));
       more.push(`Its growing months are those of its growth model's budburst (day ${burst.value}, ${IN_WORDS[burst.status]}) to end of growth (day ${end.value}, ${IN_WORDS[end.status]}). None of this decides the word, which is the RHS's classes alone.`);

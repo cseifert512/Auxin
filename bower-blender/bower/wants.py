@@ -292,7 +292,7 @@ def _union(spans: list) -> float:
 def _cover(s, want, mine):
     thing, by = want["of"], want["by"]
     spans = {"slow": [], "fast": []}
-    runs, guess, stopped, rests = [], False, [], []
+    runs, guess, stopped, rests, chosen = [], False, [], [], []
     for n in mine:
         f = n.get("figures") or {}
         route = f.get("route") if isinstance(f.get("route"), list) else []
@@ -314,6 +314,10 @@ def _cover(s, want, mine):
         rests += [r for r in n.get("rests_on") or [] if isinstance(r, dict) and r.get("status") == "guess" and r.get("id")]
         if _num(f.get("stops_at_m")):
             stopped.append(runs[-1])
+        stop = f.get("stop") if isinstance(f.get("stop"), dict) else None  # a route stopped partway by choice (plant --stop): said, so a chosen stop is never read as a plant that fails
+        if stop and stop.get("on") == thing and _num(stop.get("at_m")):
+            short = f", {_fmt(stop['short_m'], 'm')} short of its end" if _num(stop.get("short_m")) and stop["short_m"] > 0.0005 else ""
+            chosen.append(f"{runs[-1]}'s route is stopped {_fmt(stop['at_m'], 'm')} along {thing} (plant --stop){short}")
         for end, reach in (("slow", b["slow_m"]), ("fast", b["fast_m"])):
             for c, length, origin, way in legs:
                 got = min(max(reach - c, 0.0), length)
@@ -334,7 +338,7 @@ def _cover(s, want, mine):
     cable = next((c for c in s.cables if isinstance(c, dict) and c.get("id") == thing), None)
     on = [thing] + ([cable["line"]] if cable and isinstance(cable.get("line"), str) else []) + runs  # what the want rests on: the thing, the line it hangs on, the plants on it
     return {"lo": 0.0, "hi": fast, "band": (slow, fast), "words": f"{_year(s, by).strip() or 'in time'} {whose} {'covers' if len(runs) == 1 else 'cover'} {got} of {thing}{long}", "caveat": caveat, "at": at, "ceiling": True, "length": length,
-            "on": on, "rests": rests}
+            "on": on, "rests": rests, **({"stopped": "; ".join(chosen)} if chosen else {})}
 
 
 def _cover_verdict(s, want: dict, reading: dict, says: str):
@@ -914,6 +918,8 @@ def check(s: Structure, notes: list, folder=None) -> tuple[list, list, dict]:
                 else:
                     verdict = "not ruled out, and not shown"
             caveat = f"; {reading['caveat']}" if reading.get("caveat") else ""
+            if reading.get("stopped") and says != "fine":  # not held where a plant on it is stopped by choice: said why, the verdict as it is
+                caveat = f"; {reading['stopped']}" + caveat
             text = f"{head}: {verdict}. {reading['words'][0].upper()}{reading['words'][1:]}{caveat} ({kind['check']})."
             figures = {"want": {k2: want.get(k2) for k2 in ("what", "of", "by", "least", "most", "as") if k2 != "as" or want.get("as") is not None}, "from": kind["check"],
                        "low": None if math.isinf(reading["lo"]) else round(reading["lo"], 6), "high": None if math.isinf(reading["hi"]) else round(reading["hi"], 6)}

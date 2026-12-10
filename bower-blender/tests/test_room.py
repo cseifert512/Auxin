@@ -624,12 +624,6 @@ def test_a_route_on_a_face_another_timber_lies_on_is_a_no():
     assert no["short"] == "a conduit runs where a timber meets" and "R" in no["about"]
 
 
-if __name__ == "__main__":
-    tests = [fn for name, fn in sorted(globals().items()) if name.startswith("test_")]
-    for fn in tests:
-        fn()
-        print(f"ok  {fn.__name__}")
-    print(f"{len(tests)} passed")
 
 
 def test_asked_about_one_timber_room_gives_the_whole_answers_notes_touching_it_to_the_byte():
@@ -654,3 +648,19 @@ def test_clear_face_gives_the_first_face_where_a_container_is_clear_by_the_conta
     face, words = room.clear_face(s, "P", 1.5)
     assert face is None and ("volume" in words or "size" in words), words
     assert room.clear_face(s, "nowhere", 1.0, volume_l=60) == (None, "There is no timber nowhere.")
+
+
+if __name__ == "__main__":
+    import inspect
+    import tempfile
+    from pathlib import Path as _Path
+
+    tests = [fn for name, fn in sorted(globals().items()) if name.startswith("test_")]
+    for fn in tests:
+        if "tmp_path" in inspect.signature(fn).parameters:  # as pytest gives it: a fresh folder of its own
+            with tempfile.TemporaryDirectory() as tmp:
+                fn(_Path(tmp))
+        else:
+            fn()
+        print(f"ok  {fn.__name__}")
+    print(f"{len(tests)} passed")

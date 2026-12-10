@@ -70,7 +70,7 @@ from dataclasses import replace
 from . import notes as N
 from . import structure
 from .centreline import Anchor, BezierPath
-from .structure import Structure
+from .structure import Structure, StructureError
 
 CHECK = "timber.meet"
 ASKS = "Where do the timbers meet, and what does each meeting take?"
@@ -1475,6 +1475,11 @@ def _making_book():
 
 def _kinks(s: Structure, trial: Structure, moved: set) -> list[str]:
     """Each moved timber that the change bends tighter than the maker's laminate rule lets it be made (making.laminate, the book of making), where as drawn it could be: in words."""
+    return [f"{lid} would be {KINK}: bent to a {r:.2f} m radius in its {'depth' if way == 'deep' else 'width'}, where the least it can be made to is {least:.2f} m" for lid, way, r, least in _kink_list(s, trial, moved)]
+
+
+def _kink_list(s: Structure, trial: Structure, moved: set) -> list[tuple]:
+    """`_kinks` as figures: (line, way, radius_m, least_radius_m) for each."""
     book = _making_book()
     if book is None:
         return []
@@ -1492,7 +1497,7 @@ def _kinks(s: Structure, trial: Structure, moved: set) -> list[str]:
         for way in ("deep", "wide"):
             r, least, r_was = now[way].get("radius_m"), now[way].get("least_radius_m"), was[way].get("radius_m")
             if r is not None and least is not None and r < least and (r_was is None or r_was >= least or r < r_was - 1e-3):
-                out.append(f"{x.id} would be {KINK}: bent to a {r:.2f} m radius in its {'depth' if way == 'deep' else 'width'}, where the least it can be made to is {least:.2f} m")
+                out.append((x.id, way, r, least))
     return out
 
 
@@ -1658,10 +1663,253 @@ def _nudges_tried(s: Structure, folder, m: dict, aim: str, stated_id=None) -> li
                                 + (f" --over={round(together_m(here), 3):g}" if then == "bound" else ""))
             move["words"] = words + f" State it then, or it stays a meeting nothing holds: {move['and_then']}"
         return [move]
+    if aim == "touch" and m["ends"] and stated_id is None:  # an end that nearly meets the other: brought onto its face, along its own way, along what it is stated to meet, or across
+        move, more = _end_moves(s, folder, m, "touch")
+        if move is not None:
+            return [move]
+        why_not += more
     aims = {"touch": "brings them face to face", "apart": "parts them", "layer": "brings them onto one layer"}
-    if why_not and all(KINK in w for w in why_not):  # every nudge that would do it kinks a rib: said plainly, with what a person would do instead
-        return [{"at": m["at"], "words": f"No nudge clears this without bending the rib tighter than it can be made ({'; '.join(why_not)}). Move the other timber instead, put one on another face, or, if they are not meant to meet, draw them apart."}]
-    return [{"at": m["at"], "words": f"No nudge of one anchor of either timber that {aims[aim]} passes the trial: " + "; ".join(why_not) + "."}] if why_not else []
+    if why_not and all(KINK in w for w in why_not):  # every nudge that would do it kinks a rib: said plainly, with the least bad, so that the cure is seen to be a redraw
+        return [{"at": m["at"], "words": f"Every nudge of one anchor that would do it bends a timber tighter than it can be made, so the cure is to redraw a timber here, not to nudge one: {_least_kinked(why_not)}. "
+                                        f"Each tried: {'; '.join(why_not)}. Redraw the curve near the meeting, move the other timber, put one on another face, or, if they are not meant to meet, draw them apart."}]
+    least = _least_kinked(why_not)
+    return [{"at": m["at"], "words": f"No nudge of one anchor of either timber that {aims[aim]} passes the trial: " + "; ".join(why_not) + "."
+             + (f" Of those that bend a timber tighter than it can be made, {least}." if least else "")}] if why_not else []
+
+
+END_FAR_M = 0.10  # an end moved further than this is a change to the design, and the offer says so: this tool's own figure (the same as the making check's for a cable's end)
+END_FACE_AIM_M = 0.04  # how far an end brought onto another's face is to face it along the bolt: twice the least a bolt needs (BOLT_FACE_LEAST_M), so that it is not left on the edge. A choice of this tool
+END_FACE_LEAST_M = 0.024  # the least an end brought onto another's face is tried facing it, where twice what a bolt needs bends it too far: a fifth over BOLT_FACE_LEAST_M. A choice of this tool
+END_MOST_M = 0.6  # the furthest the end of a timber is tried moved onto another's face. A choice of this tool
+_KINK_RE = re.compile(r"(\S+) would be " + KINK + r": bent to a ([\d.]+) m radius in its (\w+), where the least it can be made to is ([\d.]+) m")
+
+
+def _least_kinked(why_not: list) -> str | None:
+    """Of tries each said to bend a timber tighter than it can be made, the least bad (the one whose tightest bend comes nearest what can be made), in words; None where none is."""
+    best = None
+    for w in why_not:
+        bends = [(float(r) / float(least), lid, float(r), way, float(least)) for lid, r, way, least in _KINK_RE.findall(w)]
+        if not bends:
+            continue
+        worst = min(bends)
+        if best is None or worst[0] > best[0][0]:
+            best = (worst, w.split(" would do it", 1)[0].split(", but", 1)[0])
+    if best is None:
+        return None
+    (_, lid, r, way, least), how = best
+    return f"the least bad, {how}, bends {lid} to a {r:.2f} m radius in its {way}, where the least it can be made to is {least:.2f} m" + (" (just short of it)" if f"{r:.2f}" == f"{least:.2f}" else "")
+
+
+def _ending(s: Structure, m: dict, st: dict | None = None):
+    """The timber that ends at a meeting, where it ends (0 its start), and the other: (end line, at_start, other), or None. Read from the stated meeting where there is one."""
+    lines = {x.id: x for x in s.lines}
+    if st is not None:
+        ends = _ends_of(st)
+        if ends is None or any(lid not in lines for lid, _ in ends):
+            return None
+        (la, at_a), (lb, at_b) = ends
+        found = [(lid, at, other) for (lid, at), other in (((la, at_a), lb), ((lb, at_b), la)) if min(at, structure.as_filed(lines[lid]).path.length - at) <= END_REACH_M]
+        if not found:
+            return None
+        lid, at, other = found[0]
+        return lid, at <= structure.as_filed(lines[lid]).path.length / 2.0, other
+    (a, b) = m["between"]
+    for mine, theirs in ((a, b), (b, a)):
+        if mine["line"] in m["ends"] and mine["line"] != theirs["line"] and mine["line"] in lines:
+            return mine["line"], mine["at_m"] <= structure.as_filed(lines[mine["line"]]).path.length / 2.0, theirs["line"]
+    return None
+
+
+def _end_far(d: float) -> str:
+    return f"The end moves {d * 1000.0:.0f} mm, {'more than' if d > END_FAR_M + 1e-9 else 'within'} the {END_FAR_M * 1000.0:.0f} mm this tool calls a change to the design."
+
+
+def _extended(s: Structure, line_id: str, at_start: bool, by_m: float) -> tuple[Structure, set, list]:
+    """The structure with a timber run on (or cut back, below nothing) at one end, as the table's `extend` makes it: its copies with it, and everything stated along it kept where it is
+    in space. (the structure, the lines that moved, what would fall off the piece as [(id, line, where)])."""
+    from . import table as T  # the table's own run-on and its rule for what is held in place
+
+    lines = {m.id: m for m in s.lines}
+    pairs, homes = T._pairs(s), structure.home(s)
+    old = structure.as_filed(lines[line_id]).path
+    new = {line_id: T._run_on(old, at_start, by_m)}
+    shifts = {line_id: (by_m if at_start else 0.0, new[line_id].length, old.length)}
+    for other, sense in pairs.get(line_id, ()):
+        if other in lines and line_id in homes and other in homes:
+            there = structure.as_filed(lines[other]).path
+            there_start = at_start if sense > 0 else not at_start
+            new[other] = T._run_on(there, there_start, by_m)
+            shifts[other] = (by_m if there_start else 0.0, new[other].length, there.length)
+    things, _, fallen = T._held_in_place(s, shifts)
+    fields = {}
+    for kind, y, _ in things.values():
+        fields.setdefault(kind, {})[y["id"]] = y
+    changed = {kind: [by_id.get(x.get("id"), x) if isinstance(x, dict) else x for x in getattr(s, kind)] for kind, by_id in fields.items()}
+    trial = replace(s, lines=[replace(x, path=new[x.id]) if x.id in new else x for x in s.lines], **changed)
+    return trial, set(new), fallen
+
+
+def _end_moves(s: Structure, folder, m: dict, aim: str, st: dict | None = None) -> tuple:
+    """Tried nudges of the end anchor of a timber that ends at a meeting, that bring its end onto the other's face. Aim "face": a stated bolted meeting whose two face each other too little
+    along the bolt, the end moved across the other's face to its middle and kept touching. Aim "touch": a near miss, the end moved along its own way, along a timber it is stated to meet near
+    that end (slid along it), or straight across, until the two touch. (move or None, why each try did not pass, in words)."""
+    ending = _ending(s, m, st)
+    if ending is None:
+        return None, []
+    end_id, at_start, other_id = ending
+    lines = {x.id: x for x in s.lines}
+    member = lines[end_id]
+    k = 0 if at_start else len(member.path.anchors) - 1
+    e_line, o_line = structure.as_filed(member), structure.as_filed(lines[other_id])
+    st_end = e_line.path.station_at(0.0 if at_start else e_line.path.length)
+    p = st_end.point
+    q = min(o_line.path.stations(0.005), key=lambda x: math.dist(p, x.point))
+    la, lb = _line(member), _line(lines[other_id])
+    reach = _reach(la, lb) + la.diag + lb.diag
+    out_way = tuple(-c for c in st_end.tangent) if at_start else tuple(st_end.tangent)
+    toward = _unit(_cross(st_end.tangent, q.tangent))
+    if toward is not None and _dot(toward, _sub(q.point, p)) < 0:
+        toward = tuple(-c for c in toward)
+
+    def measured(by):  # a nudge as a vector, or a run on (or cut back) of the end as one figure: what the table's nudge, or its extend, makes
+        if isinstance(by, (int, float)):
+            trial, moved, fallen = _extended(s, end_id, at_start, by)
+            if fallen:
+                raise ValueError("it would leave " + ", ".join(sorted({who for who, _, _ in fallen})) + " off the piece")
+        else:
+            trial, moved = _nudged(s, end_id, k, by)
+        return trial, moved, _pair_at(trial, end_id, other_id, m["at"], reach)
+
+    tries = []  # (how in words, the nudge as a vector), in the order tried
+    if aim == "face":
+        if toward is None:
+            return None, [f"{end_id} and {other_id} run alongside each other at its end, so there is no face across which to move it"]
+        w = _sub(q.point, p)
+        side = _sub(_sub(w, tuple(c * _dot(w, toward) for c in toward)), tuple(c * _dot(w, q.tangent) for c in q.tangent))
+
+        def touching(frac):  # the end moved across by this share of the way to the other's middle, then along the bolt until the two touch (onto its face, where across they pass into each other)
+            base = tuple(c * frac for c in side)
+
+            def gap(d):
+                try:
+                    _, _, here = measured(tuple(b + c * d for b, c in zip(base, toward)))
+                except (ValueError, KeyError, ZeroDivisionError, StructureError):
+                    return math.inf
+                return math.inf if here is None else here["gap_m"]
+
+            g0 = gap(0.0)
+            if not math.isfinite(g0) or abs(g0) <= NUDGE_TOL_M:
+                return base
+            sign = 1.0 if g0 > 0 else -1.0  # apart: towards it; into it: back out along the bolt
+            d = _solve(lambda x: sign * gap(sign * x), sign * g0, 0.0, abs(g0), END_MOST_M, NUDGE_TOL_M)
+            return base if d is None else tuple(b + c * sign * d for b, c in zip(base, toward))
+
+        def faces(frac):  # how far they face each other along the bolt, once touching; nothing where the move leaves them apart or in each other
+            try:
+                trial, _, here = measured(touching(frac))
+                return 0.0 if here is None or abs(here["gap_m"]) > TOUCH_M + NUDGE_TOL_M else (_facing_m(trial, st) or 0.0)
+            except (ValueError, KeyError, ZeroDivisionError, StructureError):
+                return 0.0
+
+        tries.append(("across its face to the middle of it", touching(1.0)))
+        if faces(1.0) >= END_FACE_AIM_M:
+            for aim_m in (END_FACE_AIM_M, END_FACE_LEAST_M):  # the least move across that gives the bolt its wood, closed in on; then the least that gives it no more than it needs
+                lo, hi = 0.0, 1.0
+                for _ in range(8):
+                    mid = (lo + hi) / 2.0
+                    lo, hi = (lo, mid) if faces(mid) >= aim_m else (mid, hi)
+                tries.insert(-1, ("across its face", touching(hi)))
+    else:
+        ways = [("run on along its own way", 1.0), ("cut back along its own way", -1.0)] if _table_has("extend") else []  # by the table's extend, which keeps what is stated along it where it is
+        for x in _stated(s):
+            ends = _ends_of(x)
+            if ends is None or x.get("id") == (st or {}).get("id"):
+                continue
+            mine = [at for lid, at in ends if lid == end_id]
+            partner = [(lid, at) for lid, at in ends if lid != end_id]
+            if not mine or not partner or partner[0][0] == other_id or partner[0][0] not in lines:
+                continue
+            if abs(mine[0] - (0.0 if at_start else e_line.path.length)) > PIECE_M * 2:
+                continue
+            plid, pat = partner[0]
+            tan = structure.as_filed(lines[plid]).path.station_at(min(max(pat, 0.0), structure.as_filed(lines[plid]).path.length)).tangent
+            sense = 1.0 if _dot(tan, out_way) >= 0 else -1.0  # first the way its end points, then back
+            ways.append((f"along {plid}, which it is stated to meet there ({x.get('id')})", tuple(sense * c for c in tan)))
+            ways.append((f"back along {plid}, which it is stated to meet there ({x.get('id')})", tuple(-sense * c for c in tan)))
+        if toward is not None:
+            ways.append(("straight across towards it", toward))
+        for how, way in ways:
+            def f(d, way=way):
+                try:
+                    _, _, here = measured(way * d if isinstance(way, float) else tuple(c * d for c in way))
+                except (ValueError, KeyError, ZeroDivisionError, StructureError):
+                    return math.inf
+                return math.inf if here is None else here["gap_m"]
+            first = END_MOST_M / 2.0 ** max(0, math.floor(math.log2(END_MOST_M / max(m["gap_m"], TOUCH_M))))  # doubled, it comes to END_MOST_M itself
+            try:
+                d = _solve(f, m["gap_m"], 0.0, first, END_MOST_M, NUDGE_TOL_M)
+            except (ValueError, KeyError, ZeroDivisionError, StopIteration):
+                d = None
+            if d is not None:
+                tries.append((how, way * d if isinstance(way, float) else tuple(c * d for c in way)))
+    why_not, seen = [], set()
+    for how, by in tries:
+        ran = isinstance(by, float)
+        by = round(by, 4) if ran else [round(c, 4) + 0.0 for c in by]
+        d = abs(by) if ran else math.sqrt(sum(c * c for c in by))
+        what = f"{'running' if ran and by > 0 else 'cutting'} the end of {end_id} {_mm(d)} {'on' if by > 0 else 'back'} along its own way" if ran else f"moving the end of {end_id} {_mm(d)} {how} (anchor {k})"
+        if d < NUDGE_STEP_M or what in seen:
+            continue
+        seen.add(what)
+        if aim == "face" and not ran and toward is not None and abs(_dot(by, toward)) > NEAR_M:  # the lattice stays flush and one layer: an end stacked on another's face is never the cure
+            why_not.append(f"{what} would lift its end {_mm(abs(_dot(by, toward)))} out of the layer onto {other_id}'s face, stacking it, and the lattice stays flush and one layer")
+            continue
+        try:
+            trial, moved, here = measured(by)
+        except (ValueError, KeyError, ZeroDivisionError, StructureError) as error:
+            why_not.append(f"{what} spoils its curve ({error})")
+            continue
+        harm = _harm(s, trial, moved, (end_id, other_id), stated_id=(st or {}).get("id"))
+        if harm:
+            why_not.append(f"{what} would do it, but " + "; ".join(harm))
+            continue
+        if here is None or abs(here["gap_m"]) > TOUCH_M + NUDGE_TOL_M:
+            why_not.append(f"{what}, as the table makes it, leaves them {'out of sight of each other' if here is None else _mm(abs(here['gap_m'])) + (' apart' if here['gap_m'] > 0 else ' into each other')}")
+            continue
+        copies = sorted(moved - {end_id})
+        tried = f"Tried against this check, the stems' room, the table's own rules{_bent_too()}."
+        with_copies = f" (its copies {', '.join(copies)} with it)" if copies else ""
+        if ran:
+            command = f"python -m bower.table extend {folder} {end_id} --{'start' if at_start else 'end'}={by:g}"
+            head = (f"Bring the end of {end_id} onto {other_id}'s face: {'run' if by > 0 else 'cut'} it {_mm(d)} {'on' if by > 0 else 'back'} at its {'start' if at_start else 'end'}, "
+                    f"{'straight along its way, ' if by > 0 else ''}everything stated along it kept where it is{with_copies}")
+        else:
+            said = lies(s, by)
+            towards = "up" if said["up_down"] == "above" else "down" if said["up_down"] == "below" else said["compass"]
+            command = f"python -m bower.table nudge {folder} {end_id} {k} {by[0]:g} {by[1]:g} {by[2]:g}"
+            head = f"Bring the end of {end_id} onto {other_id}'s face: nudge its end anchor {k} {_mm(d)} {towards}, {how}{with_copies}"
+        if aim == "face":
+            face = _facing_m(trial, st)
+            if face is None or face < BOLT_FACE_LEAST_M or _as_stated(st, here)[0] == "no":
+                why_not.append(f"{what} leaves them facing each other along the bolt over {'what cannot be measured' if face is None else _mm(max(face, 0.0))}, not the {_mm(BOLT_FACE_LEAST_M)} a bolt needs")
+                continue
+            layer = ""
+            words = f"{head}: seen along the bolt the two then face each other over {_mm(face)}, touching, and {st['id']} holds as the bolted meeting it is stated.{layer} {_end_far(d)} {tried} {command}"
+            return {"do": "extend" if ran else "nudge", "line": end_id, "anchor": k, "by_m": by, "then": "bolted", "end_mm": round(d * 1000.0), "at": m["at"], "command": command, "words": words}, why_not
+        kinds = _kinds(here, trial)
+        if not kinds:
+            why_not.append(f"{what} brings them together, but no kind of meeting this check knows fits what is then found")
+            continue
+        ea, eb = here["between"]
+        then = kinds[0][0]
+        and_then = (f"python -m bower.table join {folder} MT.{ea['line']}.{eb['line']} {ea['line']}@{ea['at_m']:.4f} {eb['line']}@{eb['at_m']:.4f} --what={then}"
+                    + (f" --over={round(together_m(here), 3):g}" if then == "bound" else ""))
+        words = f"{head}: the two then touch without passing into each other, {WOULD[then]}. {_end_far(d)} {tried} {command} State it then, or it stays a meeting nothing holds: {and_then}"
+        return {"do": "extend" if ran else "nudge", "line": end_id, "anchor": k, "by_m": by, "then": then, "end_mm": round(d * 1000.0), "at": m["at"],
+                "found": {key: here[key] for key in ("between", "gap_m", "angle_deg", "word", "over_m", "ends", "lap") if key in here}, "command": command, "and_then": and_then, "words": words}, why_not
+    if not tries:
+        why_not.append(f"no move of the end of {end_id} up to {_mm(END_MOST_M)} brings it onto {other_id}")
+    return None, why_not
 
 
 WOULD = {"bolted": "at an angle, so it would be a bolted meeting", "bound": "side by side, so it would be a bound meeting",
@@ -2027,6 +2275,21 @@ def _run_on(s: Structure, folder, st: dict, m: dict) -> list:
     return [move]
 
 
+def _onto_face(s: Structure, folder, st: dict, m: dict) -> list:
+    """For a stated bolted meeting whose two do not face each other enough along the bolt: the run on past the other and lap (`_run_on`), and where that is not offered, the end brought
+    across onto the other's face (`_end_moves`), each tried. Where neither passes, the words of both."""
+    ran = _run_on(s, folder, st, m)
+    if any("command" in x for x in ran):
+        return ran
+    move, why_not = _end_moves(s, folder, m, "face", st)
+    if move is not None:
+        return [move] + ran
+    if why_not and all(KINK in w or "stacking it" in w for w in why_not):
+        return ran + [{"at": m["at"], "words": "The end can be brought onto the other's face only by " + ("stacking it, out of the layer" if any("stacking it" in w for w in why_not) else "bending it too tight")
+                       + f", so the cure is to redraw it, not to nudge it: {'; '.join(why_not)}."}]
+    return ran + ([{"at": m["at"], "words": "Nor does bringing the end onto the other's face pass its trial: " + "; ".join(why_not) + "."}] if why_not else [])
+
+
 def _table_has(move: str) -> bool:
     """Whether the table takes a move by this name (read from its list of moves, so that an offer is commanded only once the table can make it)."""
     try:
@@ -2124,6 +2387,221 @@ def _as_stated(stated: dict, m: dict) -> tuple[str, str]:
             return "costs", f"{sid} is stated a splice: an end of {a['line']} and an end of {b['line']} meet there, {where}, at {_deg(m['angle_deg'])}, over {max(m['over_m']):.2f} m. Nothing here says how the splice is cut or held."
         return "no", f"{sid} is stated a splice, but a splice is where two ends meet, and {' and '.join(sorted({a['line'], b['line']} - ends)) or 'neither'} has no end there, {where}."
     return "no", f"{sid} says it is {what!r}, which is none of lap, bolted, bound or splice."
+
+
+# --- offers finished: two steps as one, and the wants each would break ---------------------------------
+
+WANTS_TRIED = ("glue-lines", "largest-piece", "clear-height", "apart")  # the wants whose measure is this table's own and quick, and so tried with each offer; those the plants, the sun or the standing voices measure are not
+_WEIGHED: dict = {}  # each line's glue lines as the maker's rule weighs it, by the line as filed
+_WANTS_MEMO: dict = {}  # what each offer's trial did to the wants, by the offer's commands and everything the trial reads
+
+
+def _verb(command: str) -> str:
+    """A table command, said short: its move and what it is of ("nudge B4", "join MT.5")."""
+    parts = command.split()
+    return f"{parts[3]} {parts[5]}" if len(parts) > 5 else command
+
+
+def _apply(s: Structure, command: str) -> Structure | None:
+    """A table command made on a copy of the structure in memory, as the table would make it, for the moves offers here are made of (nudge, extend, join); None for any other."""
+    import shlex
+
+    try:
+        args = shlex.split(command.replace("\\", "/"))[3:]
+    except ValueError:
+        return None
+    if len(args) < 3:
+        return None
+    move, rest = args[0], args[2:]
+    lines = {x.id for x in s.lines}
+    try:
+        if move == "nudge" and len(rest) == 5 and rest[0] in lines:
+            return _nudged(s, rest[0], int(rest[1]), tuple(float(x) for x in rest[2:5]))[0]
+        if move == "extend" and len(rest) == 2 and rest[0] in lines and rest[1].startswith(("--start=", "--end=")):
+            key, _, value = rest[1].partition("=")
+            trial, _, fallen = _extended(s, rest[0], key == "--start", float(value))
+            return None if fallen else trial
+        if move == "join" and len(rest) >= 4:
+            mid, ends = rest[0], rest[1:3]
+            opts = dict(a[2:].split("=", 1) for a in rest[3:] if a.startswith("--") and "=" in a)
+            joins = [{"line": e.split("@")[0], "at_m": float(e.split("@")[1])} for e in ends]
+            was = next((x for x in _stated(s) if x.get("id") == mid), {})
+            meeting = {**{k: v for k, v in was.items() if k not in ("joins", "what")}, "id": mid, "what": opts.get("what", was.get("what")), "joins": joins}
+            for key, field, kind in (("over", "over_m", float), ("with", "with", str), ("count", "count", int), ("made", "made", str), ("holds", "holds", str)):
+                if key in opts:
+                    meeting[field] = kind(opts[key])
+            if "cut" in opts:
+                meeting["cut_share"] = {"half": 0.5, "first": 1.0, "second": 0.0}.get(opts["cut"], None) if opts["cut"] in ("half", "first", "second") else float(opts["cut"])
+            return replace(s, meetings=[x for x in s.meetings if not (isinstance(x, dict) and x.get("id") == mid)] + [meeting])
+    except (ValueError, KeyError, IndexError, TypeError, StructureError):
+        return None
+    return None
+
+
+def _want_readings(s: Structure, wants: list, folder) -> dict:
+    """What the table's own measures read of a structure, for each want they measure: {want id: the reading wants.py makes of it (lo, hi, words), or words where none}."""
+    from . import wants as W
+
+    whats = {w["what"] for w in wants}
+    notes = []
+    if "glue-lines" in whats:
+        book = _making_book()
+        if book is not None:
+            from . import making
+
+            weighed = {}
+            for x in s.lines:
+                key = _stable(x)
+                if key not in _WEIGHED:
+                    if len(_WEIGHED) > MEMO_MOST:
+                        _WEIGHED.clear()
+                    try:
+                        _WEIGHED[key] = making.weigh(making.laminate(structure.as_filed(x), book))
+                    except Exception:  # noqa: BLE001 - a curve the maker's rule cannot read: not counted, as the maker's own count leaves it
+                        _WEIGHED[key] = None
+                if _WEIGHED[key] is not None:
+                    weighed[x.id] = _WEIGHED[key]
+            text, figures = making.count(weighed)
+            notes.append({"check": "making.count", "about": [], "says": "fine", "text": text, "figures": figures})
+    if "largest-piece" in whats:
+        from . import table as T
+        from . import travel
+
+        notes += travel.check(s, travel.book(T._book_path("travel.json", T.TRAVEL_BOOK_VARIABLE)), None, folder=folder, cures=False)[1]
+    if "clear-height" in whats and s.places:
+        from . import places
+
+        notes += places.check(s)[1]
+    if "apart" in whats and s.blocks:
+        from . import blocks
+
+        notes += blocks.check(s, folder)[1]
+    out = {}
+    for w in wants:
+        mine = [n for n in notes if n.get("check") == W.WHAT[w["what"]]["check"]]
+        try:
+            out[w["id"]] = W.READ[w["what"]](s, w, mine) if mine else None
+        except Exception:  # noqa: BLE001 - a reading that cannot be made: nothing said of it
+            out[w["id"]] = None
+    return out
+
+
+def _wants_of(s: Structure, folder) -> list:
+    try:
+        from . import wants as W
+    except ImportError:
+        return []
+    try:
+        found = W.of_(s, folder)
+    except Exception:  # noqa: BLE001 - wants that cannot be read: none tried
+        return []
+    return [w for w in found if isinstance(w, dict) and isinstance(w.get("id"), str) and w.get("what") in WANTS_TRIED and not W._faults(s, w)]
+
+
+def _broken(s: Structure, trial: Structure, wants: list, before: dict, folder) -> list:
+    """The wants an offer's trial breaks: each that holds, or is not known, as drawn and is not held after it; or is not held and is taken further from what is wanted. [(id, words)]."""
+    from . import wants as W
+
+    after = _want_readings(trial, wants, folder)
+    out = []
+    for w in wants:
+        b, a = before.get(w["id"]), after.get(w["id"])
+        if not isinstance(a, dict):
+            continue
+        now = W._judge(a["lo"], a["hi"], w)
+        was = W._judge(b["lo"], b["hi"], w) if isinstance(b, dict) else "unknown"
+        worse = isinstance(b, dict) and ((w.get("most") is not None and a["lo"] > b["lo"] + W.EPS) or (w.get("least") is not None and a["hi"] < b["hi"] - W.EPS))
+        if now == "no" and (was != "no" or worse):
+            unit = W.WHAT[w["what"]]["unit"]
+            out.append((w["id"], f"{w['id']} ({w['what']}, {W._wanted(w, unit)}): after it {a['words']}"))
+    return out
+
+
+NOTCH_CLEAR_M = 0.03  # a fixing this near a lap's notch, or in it, is in the way of the cut. A choice of this tool
+
+
+def notches(s: Structure) -> dict:
+    """Where each stated lap is cut along each of its two timbers: {line: [(from_m, to_m, meeting id)]}, the notch being the other's width seen across at their angle, and NOTCH_CLEAR_M more each side."""
+    lines = {x.id: structure.as_filed(x) for x in s.lines}
+    out = {}
+    for st in _stated(s):
+        ends = _ends_of(st)
+        if st.get("what") != "lap" or ends is None or any(lid not in lines for lid, _ in ends) or ends[0][0] == ends[1][0]:
+            continue
+        try:
+            (la, at_a), (lb, at_b) = ends
+            ta, tb = (lines[lid].path.station_at(min(max(at, 0.0), lines[lid].path.length)).tangent for lid, at in ends)
+        except ValueError:
+            continue
+        sin = max(math.sin(math.radians(_angle_deg(ta, tb))), 0.2)
+        for (lid, at), other in (((la, at_a), lb), ((lb, at_b), la)):
+            half = max(lines[other].width, lines[other].depth) / sin / 2.0 + NOTCH_CLEAR_M
+            out.setdefault(lid, []).append((at - half, at + half, st.get("id")))
+    return out
+
+
+def fixings_in_notches(s: Structure, only_meetings=None) -> list:
+    """Each cable fixing that lies in a stated lap's notch (or within NOTCH_CLEAR_M of it): (cable, line, at_m, meeting id). Only of those meetings, where given."""
+    cut = notches(s)
+    out = []
+    for c in s.cables:
+        if not isinstance(c, dict):
+            continue
+        places = [(e.get("line"), e.get("at_m")) for e in c.get("ends") or [] if isinstance(e, dict)] if c.get("kind") == "span" else                  [(c.get("line"), c.get("from_m") or 0.0)] + ([(c.get("line"), c["to_m"])] if isinstance(c.get("to_m"), (int, float)) else [])
+        for lid, at in places:
+            for lo, hi, mid in cut.get(lid, ()):
+                if isinstance(at, (int, float)) and lo <= at <= hi and (only_meetings is None or mid in only_meetings):
+                    out.append((c.get("id"), lid, at, mid))
+    return out
+
+
+def _finish(s: Structure, folder, notes: list) -> None:
+    """Each offer made whole: one of two commands carries them both (`commands`) and says first, in one line, that it is two moves made as one change; and each offer is tried, as the
+    table would make it, against the wants this table measures itself, those it breaks named in its own words and sorted after the offers that break none."""
+    wants = _wants_of(s, folder)
+    before = _want_readings(s, wants, folder) if wants and any("command" in mv for n in notes for mv in n.get("moves") or []) else {}
+    rest = None
+    for n in notes:
+        moves = n.get("moves") or []
+        for mv in moves:
+            if "command" not in mv:
+                continue
+            second = mv.get("and_then") or (mv.get("then") if isinstance(mv.get("then"), str) and mv["then"].startswith("python -m bower.table ") else None)
+            commands = [mv["command"]] + ([second] if second else [])
+            if second and "commands" not in mv:
+                mv["commands"] = commands
+                mv["words"] = f"Two moves, made as one change and judged once at the end: {_verb(commands[0])}, then {_verb(commands[1])}. " + mv["words"]
+            laps = [c.split()[5] for c in commands if c.split()[3:4] == ["join"] and "--what=lap" in c]
+            if laps and "notch" not in mv:  # the cut it states: no cable fixing is to be in its notch, on the structure as it is at the look
+                trial = s
+                for c in commands:
+                    trial = _apply(trial, c) if trial is not None else None
+                hit = fixings_in_notches(trial, set(laps)) if trial is not None else []
+                if hit:
+                    mv["notch"] = [list(h) for h in hit]
+                    said = "; ".join(f"{cid}'s fixing {at:.2f} m along {lid} would be in {mid}'s notch" for cid, lid, at, mid in hit)
+                    mv["words"] = f"Not offered to take as it stands: {said}. Move that fixing clear of the notch first (restring it), then this. " + mv["words"]
+                    for k2 in ("command", "commands", "and_then"):
+                        mv.pop(k2, None)
+                    continue
+            if not wants:
+                continue
+            if rest is None:
+                rest = (_rest_of(s), tuple(_stable(x) for x in s.lines), str(folder))
+            key = (tuple(commands), rest)
+            if key not in _WANTS_MEMO:
+                if len(_WANTS_MEMO) > MEMO_MOST:
+                    _WANTS_MEMO.clear()
+                trial = s
+                for c in commands:
+                    trial = _apply(trial, c) if trial is not None else None
+                _WANTS_MEMO[key] = None if trial is None else _broken(s, trial, wants, before, folder)
+            broke = _WANTS_MEMO[key]
+            if broke:
+                mv["breaks_wants"] = [wid for wid, _ in broke]
+                mv["words"] = f"It breaks {'a want' if len(broke) == 1 else str(len(broke)) + ' wants'}: " + "; ".join(w for _, w in broke) + ". " + mv["words"]
+        if any(mv.get("breaks_wants") for mv in moves):
+            n["moves"] = sorted(moves, key=lambda mv: bool(mv.get("breaks_wants")))
 
 
 @kinded
@@ -2228,7 +2706,7 @@ def check(s: Structure, found: list | None = None, folder=None, only=None, cures
         a, b = m["between"]
         text, figures = _while(s, m, text, figures)
         late = says == "no" and not cures
-        tried = _judged(lambda: (_run_on(s, folder, st, m) if facing is not None else _cures(s, folder, st, m)) if says == "no" and cures else [], m)
+        tried = _judged(lambda: (_onto_face(s, folder, st, m) if facing is not None else _cures(s, folder, st, m)) if says == "no" and cures else [], m)
         note = _short(_placed(N.note(CHECK, [st["id"]] + list(dict.fromkeys([a["line"], b["line"]])), says, text, figures, moves=tried), m), _stated_short(st.get("what"), says, facing is not None, m))
         if late:
             note[CURES_KEY] = CURES_NOT_YET
@@ -2305,4 +2783,6 @@ def check(s: Structure, found: list | None = None, folder=None, only=None, cures
     if asked is not None:
         notes = [n for n in notes if asked & set(n["about"])]
         paint = {lid: v for lid, v in paint.items() if lid in asked}
+    if cures:
+        _judged(lambda: _finish(s, folder, notes) or [], {"at": None})
     return checks, notes, paint

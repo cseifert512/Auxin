@@ -157,11 +157,60 @@ test("the live page's rows, lines and the order of the wants", async () => {
     "not known: cover of P1.c1 by y3, at least 3.05 m: at the library's pace the stems can get to the end of P1.c1 by year 3 (the most they can do, so not a promise); a growth run settles it");
   assert.equal(L.wantLine({ answer: "fine", words: "apart of house, at least 0.5" }), "fine: apart of house, at least 0.5");  // held says nothing more
   const state = { stops: { groups: [{ rows: [{ short: "a hole too near a timber's end", count: 2, about: ["P1.c1", "P2.c1"], word: "no" }, { text: "P1 sways; more", count: 1, about: ["P1"], word: "unknown" }] }] },
-    model: { bodies: [{ id: "P1", kind: "timber", word: "post" }, { id: "P1:hole:P1.c1", kind: "hole", of: "P1" }, { id: "S8", kind: "cable" }] } };
+    model: { bodies: [{ id: "P1", kind: "timber", word: "post" }, { id: "P1:hole:P1.c1", kind: "hole", of: "P1" }, { id: "S8", kind: "cable" }, { id: "P3.c1", kind: "cable" }, { id: "P3", kind: "timber" }],
+      on: { S8: { how: "spanned", lines: ["P2", "P3"] }, "P3.c1": { how: "along", lines: ["P3"] } } } };
   const info = L.infoFrom(state);
   assert.deepEqual(info.P1, { label: "P1, a post: 1 open", notes: ["P1 sways"], worst: "unknown" });
-  assert.equal(info["P1:hole:P1.c1"].label, "a hole for P1.c1: 1 open"); assert.equal(info["P1:hole:P1.c1"].worst, "no");
-  assert.equal(info.S8.label, "a cable for S8: nothing open");
+  assert.equal(info["P1:hole:P1.c1"].label, "a hole in P1 for P1.c1: 1 open"); assert.equal(info["P1:hole:P1.c1"].worst, "no");
+  assert.equal(info.S8.label, "S8, a cable spanned between P2 and P3: nothing open");  // named as a person would, never "a cable for S8"
+  assert.equal(info["P3.c1"].label, "P3.c1, a cable along P3: nothing open");
+  assert.equal(L.onWords({ id: "S9", kind: "cable" }, {}), "S9, a cable");
+});
+
+test("a pick reaches what it runs along or climbs in one press: the timber under a cable, the cable and bed under the leaves", async () => {
+  const L = await liveBlock();
+  const model = { bodies: [{ id: "P3", kind: "timber" }, { id: "P3.c1", kind: "cable" }, { id: "S4", kind: "cable" }, { id: "p1:cover:y1:slow", kind: "cover", of: "p1" }, { id: "P3:hole:S4", kind: "hole", of: "P3" }],
+    on: { "P3.c1": { how: "along", lines: ["P3"] }, S4: { how: "spanned", lines: ["P3", "P4"] }, C1: { how: "hung on", lines: ["P2"] } },
+    plants: [{ id: "p1", bed: "bed1", climbs: ["P3.c1", "P3"] }] };
+  assert.deepEqual(L.throughOf(model.bodies[1], model), [{ id: "P3", kind: "timber", words: "P3, the timber it runs along" }]);
+  assert.deepEqual(L.throughOf(model.bodies[2], model).map((x) => x.words), ["P3, the timber it is spanned from", "P4, the timber it is spanned to"]);
+  assert.deepEqual(L.throughOf(model.bodies[3], model), [{ id: "P3.c1", kind: "cable", words: "P3.c1, the cable p1 climbs" }, { id: "P3", kind: "timber", words: "P3, the timber p1 climbs" }, { id: "bed1", kind: "bed", words: "bed1, the bed p1 grows from" }]);
+  assert.deepEqual(L.throughOf(model.bodies[4], model), [{ id: "P3", kind: "timber", words: "P3, the timber it is in" }]);
+  assert.deepEqual(L.throughOf(model.bodies[0], model), []);  // a timber is what is reached
+  assert.deepEqual(L.throughOf({ id: "C1", kind: "container" }, model).map((x) => x.words), ["P2, the timber it hangs on"]);
+});
+
+test("every bed is drawn: one with no plant yet gets the marker /model sends for it, and says it is empty", async () => {
+  const L = await liveBlock();
+  const j = { model: { bodies: [{ id: "bed1:plant:y1", kind: "plant", of: "bed1", positions: [], indices: [] }] }, plants: [{ id: "p1", bed: "bed1", climbs: ["P1"] }],
+    beds: [{ id: "bed1:bed", kind: "plant", of: "bed1" }, { id: "bed2:bed", kind: "plant", of: "bed2" }] };
+  const model = L.modelFrom(j);
+  assert.deepEqual(model.bodies.map((b) => b.id), ["bed1:plant:y1", "bed2:bed"]);  // the planted bed keeps the model's own marker
+  assert.equal(L.infoFrom({ stops: { groups: [] }, model })["bed2:bed"].label, "bed2, a bed with nothing planted in it yet: nothing open");
+  assert.equal(L.plantedWords([{ id: "p6", taxon: "akebia-quinata", bed: "bed2", climbs: ["P2.c1", "S4"] }]), "p6 (akebia-quinata) would grow from bed2 and climb P2.c1 and S4");
+});
+
+test("a row that came with a no carries the cures the try found for it, each to try with the move; one whose cures are still sought says so", async () => {
+  const L = await liveBlock();
+  const st = { came: ["[no] S12, B2: spanned between P3 and P4, runs through B2", "[costs] S12: a hole"], came_cures: [[{ k: 0, words: "Move S12's end on P4", moves: ["respan S12 P3@3.01 P4@2.10"] }], []], came_looking: [false, false],
+    went: ["[no] S8: x"], aside: "and 3 more" };
+  assert.deepEqual(L.stageRows(st), [
+    { text: "came: [no] S12, B2: spanned between P3 and P4, runs through B2", cures: [{ k: 0, words: "Move S12's end on P4", moves: ["respan S12 P3@3.01 P4@2.10"] }], looking: false },
+    { text: "came: [costs] S12: a hole", cures: [], looking: false }, { text: "went: [no] S8: x", cures: [], looking: false }, { text: "and 3 more", cures: [], looking: false }]);
+  assert.deepEqual(L.stageRows({ came: ["[no] MT.9: x"], came_looking: [true], went: [] }), [{ text: "came: [no] MT.9: x", cures: [], looking: true }]);
+  assert.deepEqual(L.stageRows({ came: ["[no] MT.9: x"], went: [] }), [{ text: "came: [no] MT.9: x", cures: [], looking: false }]);  // a server without cures on its rows: the rows as they were
+});
+
+test("a thin thing tried or picked is drawn grown by a few pixels: a tube of radius r becomes one of r + d, whichever way its faces are wound", () => {
+  const ring = (z, r) => [0, 1, 2, 3, 4, 5, 6, 7].flatMap((i) => [r * Math.cos(i * Math.PI / 4), r * Math.sin(i * Math.PI / 4), z]);
+  const positions = [...ring(0, 0.002), ...ring(3, 0.002), 0, 0, 0, 0, 0, 3], indices = [];
+  for (let i = 0; i < 8; i++) { const j = (i + 1) % 8; indices.push(i, j, 8 + j, i, 8 + j, 8 + i, 16, j, i, 17, 8 + i, 8 + j); }  // wound outward
+  for (const faces of [indices, indices.map((_, k) => indices[k - (k % 3) + [0, 2, 1][k % 3]])]) {  // and the same wound inward
+    const out = V.inflate(positions, faces, 0.01);
+    for (let v = 0; v < 16; v++) near(Math.hypot(out[3 * v], out[3 * v + 1]), 0.012, 2e-3);
+  }
+  near(V.pxToM({ distance: 10 }, 800) * 800, 2 * 10 * Math.tan(V.FOV / 2));
+  assert.ok(V.THIN.has("cable") && V.THIN.has("tie") && V.THIN.has("route") && !V.THIN.has("timber"));
 });
 
 test("framing fits the timber and the neighbour, not a wide place or the ground", () => {
@@ -179,6 +228,19 @@ test("the live page says what it is doing while it works, and keeps the shell co
   const cut = L.offerParts({ words: "Tie T1 to the wall: python -m bower.table tie work/live/hedgescreen T1 B5@0.89 --to=wall", commands: [] });
   assert.deepEqual(cut, { words: "Tie T1 to the wall", command: "python -m bower.table tie work/live/hedgescreen T1 B5@0.89 --to=wall" });
   assert.deepEqual(L.offerParts({ words: "Move it 44 mm in", commands: ["python -m bower.table nudge x"] }), { words: "Move it 44 mm in", command: "python -m bower.table nudge x" });
+  assert.equal(L.offerMark({ words: "Move it", unjudged: true }), "not yet tried against the other checks");  // quiet words until the poll brings the verdict
+  assert.deepEqual(L.offerMoves({ commands: ["python -m bower.table restring 'my folder' P3.c1 --from=P3@0.2", "python -m bower.table restring work/x S11 --to=B5@1.6"] }), ["restring P3.c1 --from=P3@0.2", "restring S11 --to=B5@1.6"]);  // each move of one change on its own line, the folder left out
+  assert.deepEqual(L.offerMoves({ commands: ["python -m bower.table nudge x B1 0 0 0.05 0"] }), []);  // one move: its words say it
+  assert.deepEqual(L.keepBody("move 3 was taken back at once: ... To keep it anyway, take it again saying so: ...", { n: 3 }, null), { n: 3, keep: true });
+  assert.deepEqual(L.keepBody("... To keep it anyway, take it again saying so", { trying: "t1" }, { n: 5 }), { n: 5, keep: true });  // a tried offer taken from the card: that offer again
+  assert.equal(L.keepBody("Took offer 3.", { n: 3 }, null), null);
+  assert.equal(L.keepBody("To keep it anyway ...", { n: 3, keep: true }, null), null);  // never offered twice
+  assert.equal(L.keepBody("To keep it anyway ...", { trying: "t1" }, { move: "nudge B1 0 0 1 0" }), null);  // a typed move is not judged by take's rule
+  assert.equal(L.acceptedWords({ by: "hand", why: "the client asked" }), "accepted by hand: the client asked");
+  assert.equal(L.acceptedWords({ by: "agent" }), "accepted by agent, no reason given");
+  assert.equal(L.doingWords("/accept", { n: [3, 4] }), "Accepting cost 3, 4");
+  assert.equal(L.offerMark({ words: "Move it" }), "");  // judged and clean: nothing beside it
+  assert.equal(L.offerMark({ words: "Move it", makes_noes: [{ check: "room", short: "x" }] }), "cures this, but makes a new no");  // never a plain cure
 });
 
 test("a handle dragged moves in the plane facing the eye through its start, or up and down only, snapped to 10 mm, said as the table's nudge", () => {
@@ -230,6 +292,101 @@ test("a drag is geared: a timber picked is framed nearer, alt drags at a fifth, 
   near(g.run[0], 0.004);  // five fine steps of 4 mm are one of 4 mm
   assert.deepEqual(g.d, [0, 0, 0]);  // and under 10 mm it snaps to nothing
   assert.deepEqual(V.geared([0.006, 0, 0], [0.003, 0, 0]).d, [0.01, 0, 0]);
+});
+
+test("a click picks what its ray hits first: a timber a few pixels off wins only where it lies nearer the eye", () => {
+  const view = { target: [0, 0, 1], yaw: Math.PI, pitch: 0, distance: 8, radius: 3 };  // from the south, looking north
+  const inv = V.invert(V.viewProjection(view, 1)), ray = V.rayFromPixel(50, 50, 100, 100, inv);
+  const slack = V.nearPixels(V.PICK_SLACK_PX).map(([dx, dy]) => V.rayFromPixel(50 + dx, 50 + dy, 100, 100, inv));
+  const boxC1 = box("C1", "container", [-0.2, -0.3, 0.8], [0.2, 0.1, 1.2]);
+  const behind = box("B1", "timber", [0.03, 0.5, 0], [0.08, 0.6, 2]);  // a timber behind the box, its edge a pixel or two off the pointer
+  assert.equal(V.pickNear([behind, boxC1], ray, slack).id, "C1");  // hit square, the box wins: the timber hidden behind it is never caught
+  const wall = box("WALL", "block", [-3, 0.5, 0], [3, 0.7, 2.5]), front = box("P1", "timber", [0.03, -2.0, 0], [0.10, -1.97, 2]);
+  assert.equal(V.pick([wall, front], ray).id, "WALL");  // the pointer misses the thin post by a hair...
+  assert.equal(V.pickNear([wall, front], ray, slack).id, "P1");  // ...and the click still takes it, as it stands in front of the wall
+  const leaves = { ...box("p1:cover:y1:slow", "cover", [-0.3, -1.0, 0], [0.05, -0.6, 2]), of: "p1" }, hidden = box("P2", "timber", [0.08, 0.0, 0], [0.14, 0.03, 2]);
+  assert.equal(slack.map((r) => V.pick([hidden], r)).some(Boolean), true);  // a ray a few pixels off reaches the timber behind the leaves...
+  assert.equal(V.pickNear([leaves, hidden], ray, slack).id, "p1:cover:y1:slow");  // ...but it is not caught through them
+  assert.equal(V.pickNear([], ray, slack), null);  // empty ground or sky: nothing
+});
+
+test("Escape is the page's unless a box is being typed in, a hand's wobble is still a click, and a ball's first press comes near about the ball", () => {
+  assert.equal(V.isTyping({ tagName: "INPUT", type: "text" }), true);
+  assert.equal(V.isTyping({ tagName: "INPUT", type: "checkbox" }), false);
+  assert.equal(V.isTyping({ tagName: "TEXTAREA" }), true);
+  assert.equal(V.isTyping({ tagName: "CANVAS" }), false);
+  assert.equal(V.isTyping({ tagName: "DIV", isContentEditable: true }), true);
+  assert.equal(V.isTyping(null), false);
+  assert.equal(V.isClick(2, 3), true); assert.equal(V.isClick(4, 4), false);
+  const timber = box("B5", "timber", [-1.8, 0.1, 0.7], [-1.2, 0.25, 2.3]), whole = V.frame([box("A", "timber", [-4, -0.5, 0], [4, 0.5, 3]), timber], 1);
+  const at = [-1.5, 0.17, 1.5], px = (v) => V.apply(V.viewProjection(v, 1), at);
+  const near_ = V.nearAbout(whole, [timber], 1, at);
+  assert.ok(near_.distance < whole.distance / 1.5, "nearer");
+  const a = px(whole), b = px(near_);
+  assert.ok(Math.abs(a[0] - b[0]) < 1e-6 && Math.abs(a[1] - b[1]) < 1e-6, "the ball stays under the pointer");
+  assert.equal(V.nearAbout(near_, [timber], 1, at), near_);  // a second press: already near, the camera stays
+});
+
+test("the fast cover is drawn see-through round the slow one, the key says so, and a try's ghost is not the pick's blue", () => {
+  const { bodies } = yearsModel();
+  assert.equal(V.seeThrough(bodies[4]), true); assert.equal(V.seeThrough(bodies[3]), false); assert.equal(V.seeThrough(bodies[0]), false);
+  assert.ok(V.FAST_ALPHA > 0.1 && V.FAST_ALPHA < 0.6);
+  assert.match(V.legendWords(false, 0, 0, true), /slow pace.*see-through.*fast pace/);
+  assert.equal(V.legendWords(false, 0, 0, false), "");
+  assert.match(V.legendWords(true, 2, 10, false), /^Red: no\. .*2 of 10 timbers/);
+  const apart = Math.hypot(...V.GHOST.map((c, k) => c - V.PICKED[k]));
+  assert.ok(apart > 0.4, `the ghost's tint is ${apart} from the pick's`);
+});
+
+test("a plant's cover and a bed's marker say who they are, and gather that plant's notes", async () => {
+  const L = await liveBlock();
+  const model = { years: [{ id: "y1", year: 1, name: "Year 1" }], plants: [{ id: "p2", taxon: "akebia-quinata", bed: "bed2", climbs: ["P2.c1"] }, { id: "q1", taxon: "lonicera-henryi", bed: "bed2", climbs: ["P2.c1", "S8"] }],
+    bodies: [{ id: "p2:cover:y1:slow", kind: "cover", of: "p2", year: "y1", pace: "slow", length_m: 1.1, breadth_m: { base: 0.085, tip: 0.085 } },
+             { id: "p2:cover:y1:fast", kind: "cover", of: "p2", year: "y1", pace: "fast", length_m: 2.1, breadth_m: { base: 0.175, tip: 0.175 } },
+             { id: "bed2:plant:y1", kind: "plant", of: "bed2", year: "y1" }] };
+  const state = { stops: { groups: [{ rows: [{ short: "no figure for the dry wood in them", word: "unknown", about: ["p1", "p2"] }, { short: "a vine's own note", word: "no", about: ["q1"] }, { short: "rain at the beds not held", word: "unknown", about: ["bed2"] }] }] }, model };
+  const info = L.infoFrom(state);
+  assert.equal(L.thingOf(model.bodies[1]), "p2");
+  assert.equal(info["p2:cover:y1:fast"].label, "p2, akebia-quinata, climbs P2.c1 from bed2. By Year 1: 1.10 m up it at the slow pace, 85 mm broad; 2.10 m at the fast, 175 mm broad: 1 open");
+  assert.deepEqual(info["p2:cover:y1:fast"].notes, ["no figure for the dry wood in them"]);
+  assert.equal(info["p2:cover:y1:slow"].label, info["p2:cover:y1:fast"].label);  // the slow and the fast say the same plant
+  assert.equal(info["bed2:plant:y1"].label, "bed2, where 2 plants grow: p2, akebia-quinata, climbs P2.c1; q1, lonicera-henryi, climbs P2.c1, S8: 3 open");
+  assert.equal(info["bed2:plant:y1"].worst, "no");
+  const lone = { id: "x:cover:y1:slow", kind: "cover", of: "x", year: "y1", pace: "slow", length_m: 2.909, breadth_m: { base: 0.05, tip: 0.09 } };
+  assert.match(L.coverWords(lone, { bodies: [lone], years: model.years }), /^x's cover\. By Year 1: 2\.91 m up it at the slow pace, 50 to 90 mm broad \(no fast reach drawn this year\)$/);
+  assert.deepEqual(L.modelFrom({ model: { bodies: [] }, plants: model.plants }).plants, model.plants);
+});
+
+test("a move that takes two places: the second click fills it with the next free name, or says why it cannot take that place", async () => {
+  const L = await liveBlock();
+  const taken = ["P2", "B1", "B2", "S1", "S2", "S10", "MT.1", "MT.8", "wall", "p1", "p2", "bed2", "P2.c1"];
+  assert.equal(L.nextName(taken, "S"), "S3"); assert.equal(L.nextName(taken, "MT."), "MT.2"); assert.equal(L.nextName([], "T"), "T1");
+  const first = { line: "P2", m: 2.791, point: [0, 0, 2.79] }, onB1 = { kind: "timber", id: "B1", line: "B1", m: 1.2, point: [1, 0.2, 2.1] };
+  assert.equal(L.TWO.span.button(first), "Span a cable from P2 at 2.79 m to...");
+  assert.deepEqual(L.fillTwo("span", first, onB1, taken), { move: "span S3 P2@2.79 B1@1.20", cursor: 23 });
+  assert.equal(L.fillTwo("join", first, onB1, taken).move, "join MT.2 P2@2.79 B1@1.20 --what=");
+  assert.equal(L.fillTwo("branch", first, { kind: "block", id: "wall", point: [0.512, 0.749, 1.8], normal: [0, -1, 0] }, taken).move, "branch B3 P2@2.79 --to=0.51,0.6,1.8");  // just off the wall's face
+  { const wall = box("wall", "block", [-3, 0.75, 0], [3, 1.05, 3]), hit = V.pick([wall], { origin: [0, -5, 1], dir: [0, 1, 0] });
+    assert.deepEqual(hit.normal.map((x) => Math.round(x)), [0, -1, 0]); }  // the face's normal, toward the eye
+  assert.equal(L.fillTwo("branch", first, { kind: "ground", id: "ground", point: [1.234, -0.5, 0] }, taken).move, "branch B3 P2@2.79 --to=1.23,-0.5,0");
+  assert.equal(L.fillTwo("tie", first, { kind: "block", id: "wall", point: [0, 0.75, 2] }, taken).move, "tie T1 P2@2.79 --to=wall");
+  const hole = { kind: "hole", id: "B1:hole:S8", line: "B1", m: 0.4, point: [1, 0, 2] };  // a click on a cut is a place on its timber
+  assert.equal(L.fillTwo("span", first, hole, taken).move, "span S3 P2@2.79 B1@0.40");
+  // a click the move cannot take: said in words, nothing filled
+  assert.match(L.fillTwo("span", first, { kind: "block", id: "wall", point: [0, 0, 0] }, taken).refused, /^Not wall, a neighbour: a cable spans from a timber to a timber\.$/);
+  assert.match(L.fillTwo("span", first, { ...onB1, id: "P2", line: "P2" }, taken).refused, /another timber/);
+  assert.match(L.fillTwo("tie", first, onB1, taken).refused, /^Not B1 at 1\.20 m: .*neighbour/);
+  assert.match(L.fillTwo("branch", first, { kind: "sky", id: "", point: null }, taken).refused, /^Not nothing there: /);
+  // a plant: the bed picked, then what it climbs; the kind left where the cursor is
+  const bed = { bed: "bed2", point: [0, 0, 0] };
+  assert.equal(L.TWO.plant.button(bed), "Plant in bed2 to climb...");
+  const planted = L.fillTwo("plant", bed, { kind: "cable", id: "P2.c1", point: [0, 0, 1] }, taken);
+  assert.deepEqual(planted, { move: "plant p3  bed2 P2.c1", cursor: 9 });
+  assert.equal(L.fillTwo("plant", bed, onB1, taken).move, "plant p3  bed2 B1");
+  assert.match(L.fillTwo("plant", bed, { kind: "block", id: "wall", point: [0, 0, 0] }, taken).refused, /climbs a cable or a timber/);
+  assert.equal(L.placeWords(onB1), "B1 at 1.20 m"); assert.equal(L.placeWords({ kind: "ground", point: [1.234, 2, 0] }), "the ground at 1.23, 2");
+  assert.deepEqual(L.modelFrom({ model: { bodies: [] }, taken }).taken, taken);
+  assert.ok(V.ON_TIMBER.has("hole") && !V.ON_TIMBER.has("cable"));
 });
 
 test("a try's card says each check as it stands, which way it went, and when the move can be taken", async () => {

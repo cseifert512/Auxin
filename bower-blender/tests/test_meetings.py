@@ -218,7 +218,7 @@ def answers(found) -> str:
     return hashlib.sha256(json.dumps(found, sort_keys=True).encode()).hexdigest()[:16]
 
 
-WAS = {"crossed-willows-v1": "7bcaa0bde1535867", "trial-grove-stop1": "7d26496aad9628c6"}  # meetings.at_table's checks, notes and paint, taken before lines could come and go; the grove's retaken when offers came to be tried against the check (only its offered joins changed), and again when a gap came to be the larger of the pieces' and the fine boxes' (two near meetings, 3.5 mm apart now 3.8 mm), and again when timbers passing within a section's depth came to be asked about, each with its tried nudges, and again when bound came to mean side by side, and again when the nudges came to say what they do once and plainly, and again when each note came to say who it waits on (waits_on, nothing else changed), and both again when each open note came to carry a short name (short, nothing else changed), and again when a nudge came to be tried against the maker's bending rule, measured as the table makes it, and to offer the statement to make after it, and the willows again when an offered meeting came to be named from its pair (MT.R.A+R.B.1, not MT.1), and the grove with it (nothing else changed), and both when each note came to carry its kind (kind, nothing else changed)
+WAS = {"crossed-willows-v1": "7bcaa0bde1535867", "trial-grove-stop1": "28597ea956a41675"}  # meetings.at_table's checks, notes and paint, taken before lines could come and go; the grove's retaken when offers came to be tried against the check (only its offered joins changed), and again when a gap came to be the larger of the pieces' and the fine boxes' (two near meetings, 3.5 mm apart now 3.8 mm), and again when timbers passing within a section's depth came to be asked about, each with its tried nudges, and again when bound came to mean side by side, and again when the nudges came to say what they do once and plainly, and again when each note came to say who it waits on (waits_on, nothing else changed), and both again when each open note came to carry a short name (short, nothing else changed), and again when a nudge came to be tried against the maker's bending rule, measured as the table makes it, and to offer the statement to make after it, and the willows again when an offered meeting came to be named from its pair (MT.R.A+R.B.1, not MT.1), and the grove with it (nothing else changed), and both when each note came to carry its kind (kind, nothing else changed), and the grove when an offer of two commands came to say so first and to carry both (commands), a near miss at an end came to be offered that end brought onto the other's face, and where every nudge bends a timber too tight the words came to name the least bad
 
 
 def test_with_no_line_phases_the_answer_is_as_it_was():
@@ -488,7 +488,7 @@ def test_a_timber_run_on_at_its_start_names_what_the_table_would_leave_behind_an
     y_len = s.lines[1].path.length
     s.meetings.append({"id": "MT.2", "joins": [{"line": "Y", "at_m": round(y_len - 0.6 + SIDE / 2.0, 4)}, {"line": "Z", "at_m": 1.0}], "what": "lap"})
     (note,) = [n for n in M.check(s, folder="here")[1] if "MT.1" in n["about"]]
-    (move,) = note["moves"]
+    (move,) = [mv for mv in note["moves"] if mv.get("shifts")]  # the run on; the end brought onto the other's face is offered beside it
     assert "command" not in move and move["shifts"]["things"] == ["MT.2"] and "MT.2" in move["words"], move
 
 
@@ -510,7 +510,8 @@ def test_once_the_table_can_run_a_timber_on_the_lap_offer_is_two_commands_tried_
         M._FACES_SEEN.clear()  # a new fake maker: nothing it did not say is served
         M._maker_nos = lambda s_, mid: ["MT.1: no hole fits"]
         (note,) = [n for n in M.check(s, folder="here")[1] if "MT.1" in n["about"]]
-        assert "command" not in note["moves"][0] and "not the maker's with any bolt in the catalogue" in note["moves"][0]["words"] and "MT.1: no hole fits" in note["moves"][0]["words"]
+        (ran,) = [mv for mv in note["moves"] if "not the maker's with any bolt in the catalogue" in mv["words"]]  # the run on refused by the maker; the end brought onto the face may be offered beside it
+        assert "command" not in ran and "MT.1: no hole fits" in ran["words"]
         from bower import pieces
         was_book = pieces.details_book
         pieces.details_book = lambda: {"bolts": {"M10": {}, "M12": {}}}  # a catalogue of two, so that the test needs no book of details
@@ -563,12 +564,6 @@ def test_how_near_finds_the_true_nearest_of_two_that_run_alongside_and_two_that_
     assert abs(near["at_m"] - 3.0) < 1e-3 and near["other_at_m"] < 1e-3 and 0.25 < near["clear_m"] < 0.4, near
 
 
-if __name__ == "__main__":
-    tests = [fn for name, fn in sorted(globals().items()) if name.startswith("test_")]
-    for fn in tests:
-        fn()
-        print(f"ok  {fn.__name__}")
-    print(f"{len(tests)} passed")
 
 
 # --- a near miss, and the cure for every no ---------------------------------------------------------
@@ -773,7 +768,8 @@ def test_asked_about_one_timber_it_gives_the_whole_answers_notes_on_it_to_the_by
     from pathlib import Path
     from bower import structure
     up = (0.0, 0.0, 1.0)
-    cases = [structure.read(Path(__file__).parents[2] / "releases" / name, sound=False) for name in ("crossed-willows-v1", "trial-grove-stop1")]
+    kept = [Path(__file__).parents[2] / "releases" / name for name in ("crossed-willows-v1", "trial-grove-stop1")]  # a trial snapshot is this machine's own: passed over where it is not there
+    cases = [structure.read(folder, sound=False) for folder in kept if (folder / structure.STRUCTURE_FILE).exists()]
     cases.append(Structure("three", [straight("A", (0.0, 0.0, 1.0), (3.0, 0.0, 1.0), up), straight("B", (1.0, -1.0, 1.0 + SIDE), (1.0, 1.0, 1.0 + SIDE), up), straight("C", (2.5, -1.0, 1.05), (2.5, 1.0, 1.05), up)]))
     for s in cases:
         whole = M.check(s, folder="here")
@@ -871,3 +867,84 @@ def test_two_timbers_with_a_third_between_them_meeting_both_are_not_asked_about_
     s.lines = [x for x in s.lines if x.id != "M"]
     (ac,) = [n for n in M.check(s, folder="w")[1] if sorted(n["about"]) == ["A", "C"]]
     assert ac["says"] == "unknown" and "did you mean them to meet" in ac["text"]
+
+
+# --- the end brought onto the other's face; two steps as one; the wants an offer breaks ------------
+
+
+def test_an_end_that_nearly_meets_another_is_offered_run_on_onto_it_and_says_how_far_the_end_moves():
+    up = (0.0, 0.0, 1.0)
+    s = Structure("ends", [straight("A", (0.0, 0.0, 1.0), (2.0, 0.0, 1.0), up), straight("B", (2.06, 0.0, 1.0), (4.0, 0.0, 1.0), up)])
+    (m,) = [x for x in M.find(s) if x["word"] == "near"]
+    move, why_not = M._end_moves(s, "here", m, "touch")
+    assert move is not None, why_not
+    assert move["do"] == "extend" and move["command"].startswith("python -m bower.table extend here ") and move["and_then"].startswith("python -m bower.table join here MT."), move
+    assert f"The end moves {move['end_mm']} mm, within the 100 mm this tool calls a change to the design." in move["words"] and abs(move["end_mm"] - m["gap_m"] * 1000.0) <= 2, (m["gap_m"], move["words"])
+    taken = M._apply(M._apply(s, move["command"]), move["and_then"])
+    (after,) = [x for x in M.find(taken) if {e["line"] for e in x["between"]} == {"A", "B"}]
+    assert abs(after["gap_m"]) <= M.TOUCH_M + M.NUDGE_TOL_M and any(st["id"].startswith("MT.") for st in taken.meetings), after
+
+
+def test_where_every_nudge_bends_a_timber_too_tight_the_words_name_the_least_bad():
+    why = ["nudging anchor 1 of A 80 mm would do it, but A would be bent tighter than it can be made: bent to a 0.30 m radius in its width, where the least it can be made to is 0.80 m",
+           "nudging anchor 2 of B 50 mm would do it, but B would be bent tighter than it can be made: bent to a 0.60 m radius in its depth, where the least it can be made to is 0.80 m"]
+    assert M._least_kinked(why) == "the least bad, nudging anchor 2 of B 50 mm, bends B to a 0.60 m radius in its depth, where the least it can be made to is 0.80 m"
+    assert M._least_kinked(["no nudge of anchor 1 of A up to 300 mm does it"]) is None
+
+
+def test_an_offer_of_two_commands_carries_both_and_says_first_it_is_two_moves():
+    up = (0.0, 0.0, 1.0)
+    s = Structure("ends", [straight("A", (0.0, 0.0, 1.0), (2.0, 0.0, 1.0), up)])
+    notes = [{"moves": [{"words": "Only words."}, {"command": "python -m bower.table nudge here A 1 0 0 0.01", "and_then": "python -m bower.table join here MT.1 A@1 A@1.5 --what=lap", "words": "Nudge it."}]}]
+    M._finish(s, "here", notes)
+    words, move = notes[0]["moves"]
+    assert move["commands"] == [move["command"], move["and_then"]] and move["command"].endswith("0.01"), move
+    assert move["words"] == "Two moves, made as one change and judged once at the end: nudge A, then join MT.1. Nudge it." and "commands" not in words
+
+
+def test_an_offer_that_breaks_a_want_names_it_in_its_own_words_and_comes_after_the_clean_ones():
+    up = (0.0, 0.0, 1.0)
+    s = Structure("ends", [straight("A", (0.0, 0.0, 1.0), (2.0, 0.0, 1.0), up)])
+    want = {"id": "glue", "what": "glue-lines", "of": "structure", "by": None, "least": None, "most": 500}
+
+    def readings(x, wants, folder):  # a made-up measure: 547 glue lines once A is raised more than 50 mm, else 400
+        high = max(a.co[2] for line in x.lines for a in line.path.anchors) > 1.05
+        return {"glue": {"lo": 547.0 if high else 400.0, "hi": 547.0 if high else 400.0, "words": f"its ribs take {547 if high else 400} glue lines"}}
+
+    was = M._wants_of, M._want_readings
+    M._wants_of, M._want_readings = (lambda s_, f: [want]), readings
+    try:
+        M._WANTS_MEMO.clear()
+        notes = [{"moves": [{"command": "python -m bower.table nudge here A 1 0 0 0.1", "words": "Raise it far."}, {"command": "python -m bower.table nudge here A 1 0 0 0.01", "words": "Raise it a little."}]}]
+        M._finish(s, "here", notes)
+        clean, breaks = notes[0]["moves"]
+        assert clean["words"] == "Raise it a little." and "breaks_wants" not in clean, clean
+        assert breaks["breaks_wants"] == ["glue"] and breaks["words"] == "It breaks a want: glue (glue-lines, at most 500 glue lines): after it its ribs take 547 glue lines. Raise it far.", breaks["words"]
+    finally:
+        M._wants_of, M._want_readings = was
+        M._WANTS_MEMO.clear()
+
+
+def test_an_offer_that_would_cut_a_lap_where_a_cable_is_fixed_is_not_offered_to_take():
+    s = crossed()
+    s.cables = [{"id": "C1", "kind": "along", "line": "X", "from_m": 1.02, "to_m": 1.8, "side": "width+", "off_m": 0.05, "diameter_mm": 5}]
+    assert M.fixings_in_notches(s) == []  # nothing stated a lap yet
+    notes = [{"moves": [{"command": "python -m bower.table join here MT.1 X@1 Y@1 --what=lap --cut=half", "words": "Lap them."}]}]
+    M._finish(s, "here", notes)
+    (move,) = notes[0]["moves"]
+    assert "command" not in move and move["notch"] == [["C1", "X", 1.02, "MT.1"]] and move["words"].startswith("Not offered to take as it stands: C1's fixing 1.02 m along X would be in MT.1's notch."), move
+
+
+if __name__ == "__main__":
+    import inspect
+    import tempfile
+
+    tests = [fn for name, fn in sorted(globals().items()) if name.startswith("test_")]
+    for fn in tests:
+        if "tmp_path" in inspect.signature(fn).parameters:  # as pytest gives it: a fresh folder of its own
+            with tempfile.TemporaryDirectory() as tmp:
+                fn(Path(tmp))
+        else:
+            fn()
+        print(f"ok  {fn.__name__}")
+    print(f"{len(tests)} passed")

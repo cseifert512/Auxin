@@ -877,6 +877,46 @@ def test_a_container_on_a_block_and_the_keys_read_back_the_same():
         assert structure.read(Path(tmp) / "again" / s.name).containers == s.containers
 
 
+def test_a_stop_on_a_cable_is_measured_along_the_cable_from_its_own_start():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp, strung())  # P.2.c1 runs along P.2 from 0.2 m to 2.1 m: 1.9 m of its own
+        own = table._climb_length(table.read(working), "P.2.c1")
+        assert abs(own - 1.9) < 0.05, own
+        table.plant(working, "P.c", "clematis-armandi", "P.bed", "P.2.c1", only=True, unknown_kind=True, stop=round(own - 0.1, 3))
+        assert "along P.2.c1, from P.2.c1's start" in table.journal(working)[-1]["words"]
+        _refused(lambda: table.plant(working, "P.c", "clematis-armandi", "P.bed", "P.2.c1", only=True, unknown_kind=True, stop=round(own + 0.1, 3)), "past its end", "from P.2.c1's start", f"P.2.c1 is {own:.2f} m long")  # within P.2's own length from P.2's start, past the cable's
+
+
+def test_a_plant_changed_in_place_keeps_what_is_not_given_anew():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        table.plant(working, "P.k", "clematis-armandi", "P.bed", "P.1", only=True, unknown_kind=True, stock={"diameter_mm": 8, "length_m": 1.2, "age_years": 2}, cut=structure.CUTS[0], note="by the door")
+        table.plant(working, "P.k", "clematis-armandi", "P.bed", "P.1", only=True, unknown_kind=True, stop=0.5)  # only a stop given
+        plant = {p["id"]: p for p in table.read(working).plants}["P.k"]
+        assert plant["stock"]["diameter_mm"] == 8 and plant["cut"] == structure.CUTS[0] and plant["note"] == "by the door" and plant["stop_m"] == 0.5, plant
+        assert "kept as it was: its stock, cut, note" in table.journal(working)[-1]["words"], table.journal(working)[-1]["words"]
+
+
+def test_a_plant_route_stops_along_its_last_support_and_is_refused_past_its_end():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        length = table._climb_length(table.read(working), "P.2")
+        table.plant(working, "P.st", "clematis-armandi", "P.bed", "P.1,P.2", only=True, unknown_kind=True, stop=round(length / 2, 3))
+        plant = {p["id"]: p for p in table.read(working).plants}["P.st"]
+        assert plant["stop_m"] == round(length / 2, 3) and "stops" in table.journal(working)[-1]["words"], table.journal(working)[-1]
+        files = _files(working)
+        _refused(lambda: table.plant(working, "P.st", "clematis-armandi", "P.bed", "P.1,P.2", only=True, unknown_kind=True, stop=length + 1), "past its end", f"{length:.2f} m long")
+        _refused(lambda: table.plant(working, "P.st", "clematis-armandi", "P.bed", "P.1,P.2", only=True, unknown_kind=True, stop="half"), "in metres")
+        assert _files(working) == files
+        table.plant(working, "P.st", "clematis-armandi", "P.bed", "P.1,P.2", only=True, unknown_kind=True)  # changed in place on the same last support: its stop stays
+        assert {p["id"]: p for p in table.read(working).plants}["P.st"]["stop_m"] == round(length / 2, 3)
+        table.plant(working, "P.st", "clematis-armandi", "P.bed", "P.1,P.2", only=True, unknown_kind=True, stop="-")
+        assert "stop_m" not in {p["id"]: p for p in table.read(working).plants}["P.st"] and "cleared" in table.journal(working)[-1]["words"]
+        result = subprocess.run([sys.executable, "-m", "bower.table", "plant", str(working), "P.st", "clematis-armandi", "P.bed", "P.1,P.2", "--only", "--unknown-kind", "--stop=0.3"], capture_output=True, text=True, cwd=Path(__file__).resolve().parents[1])
+        assert result.returncode == 0 and {p["id"]: p for p in table.read(working).plants}["P.st"]["stop_m"] == 0.3, result.stdout + result.stderr
+
+
+
 if __name__ == "__main__":
     from test_structure import run_all
 
@@ -885,3 +925,4 @@ if __name__ == "__main__":
             print(f"    {cable_id} in {module}: {side}, {start} to {end}, {far} mm from where the module transforms carry it")
 
     run_all(globals(), after=_sides)
+

@@ -224,12 +224,6 @@ def test_the_grove_is_measured_with_no_more_work_than_it_takes():
     assert boxes <= 2 + 2 * len(s.lines) and ways <= boxes * (travel.UPS + 3 + 3 * 8 * 40)  # a module or a piece each; the ways up tried, then the best few turned (at most forty turnings each)
 
 
-if __name__ == "__main__":
-    tests = [fn for name, fn in sorted(globals().items()) if name.startswith("test_")]
-    for fn in tests:
-        fn()
-        print(f"ok  {fn.__name__}")
-    print(f"{len(tests)} passed")
 
 
 def test_a_box_kept_on_disk_is_the_same_to_the_figure_and_never_stale():
@@ -268,3 +262,19 @@ def test_a_first_pass_without_cures_does_not_split_and_says_so_and_the_cures_giv
     assert travel.SPLIT_WORK["tried"] == 0 and first[1][0][meetings.CURES_KEY] == meetings.CURES_NOT_YET and not first[1][0]["moves"]
     assert first[1][0]["says"] == note["says"]
     assert json.dumps(travel.check(s, a_book(**small)), sort_keys=True) == json.dumps(whole, sort_keys=True)
+
+
+if __name__ == "__main__":
+    import inspect
+    import tempfile
+    from pathlib import Path as _Path
+
+    tests = [fn for name, fn in sorted(globals().items()) if name.startswith("test_")]
+    for fn in tests:
+        if "tmp_path" in inspect.signature(fn).parameters:  # as pytest gives it: a fresh folder of its own
+            with tempfile.TemporaryDirectory() as tmp:
+                fn(_Path(tmp))
+        else:
+            fn()
+        print(f"ok  {fn.__name__}")
+    print(f"{len(tests)} passed")

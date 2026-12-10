@@ -17,13 +17,15 @@ try one, take the last change back, look again, or make a move typed as the tabl
                            seconds, and a move an agent makes from the shell in the same folder shows here too.
                            Its "model" is null: "model_state" says which state the model is of, "model_ready"
                            whether it is made yet
-    GET  /model?t=         the model as bower.model/1, of the state as it stands ({"state", "model", "handles", "along"}: handles where
+    GET  /model?t=         the model as bower.model/1, of the state as it stands ({"state", "model", "plants", "handles", "along"}: plants as the structure names them; handles where
                            bower/handles.py is there, else left out); made once
                            a state, in a thread of its own, so /state never waits for it; fetch it when
-                           model_state changes
+                           model_state changes. Beside them "taken": every id the structure uses, for naming a new one
+    GET  /taxa?t=          the kinds the plant library holds ({"taxa": [{"id", "words"}], "answer"}), as the table's taxa move gives them; asked once
     POST /take {"n"}       take an offer, as `take <folder> <n>` does
-    POST /try {"n"} | {"move": "<a move>"}   try one on a copy, in a thread (bower/trying.py); the folder is not touched.
-                           Answers at once with "trying" (its id) and "ghost" (the timbers the move would change); /state's
+    POST /try {"n"} | {"move": "<a move>"} | {"try": <id>, "cure": <k>}   try one on a copy, in a thread (bower/trying.py); the folder is not touched.
+                           {"try", "cure"}: the try on the card again with the cure it numbered k after it (each of the cure's moves
+                           guarded as a typed move is). Answers at once with "trying" (its id), "what" (all it tries, in words) and "ghost" (what the moves would change); /state's
                            "trying" then says each check as it answers, quickest first. A newer try stops the one before it
     POST /try/cancel {"id"}   stop a try: its thread stops before its next check, its voices are stopped, its copy removed
     POST /take {"trying": <id>}   make the tried move in this folder, once where timbers meet, room and the maker's have said
@@ -127,34 +129,6 @@ def move_args(folder, text: str) -> list:
         raise Refused(400, str(error)) from None
 
 
-def _journal_lines(folder) -> int:
-    path = Path(folder) / T.JOURNAL_FILE
-    return len(path.read_bytes().splitlines()) if path.exists() else 0
-
-
-def _by_hand(folder, since: int) -> None:
-    """The journal rows a page's move wrote, marked as by hand: the table's moves take no `by` from the command line, so they write "agent".
-    (The table could take it instead: `_move(args, by=)` passed on to each move.)"""
-    path = Path(folder) / T.JOURNAL_FILE
-    if not path.exists():
-        return
-    lines = path.read_bytes().splitlines()
-    changed = False
-    for k in range(since, len(lines)):
-        try:
-            entry = json.loads(lines[k])
-        except ValueError:
-            continue
-        if isinstance(entry, dict) and entry.get("by") == "agent":
-            entry["by"] = "hand"
-            lines[k] = json.dumps(entry).encode("utf-8")
-            changed = True
-    if changed:
-        part = path.with_name(path.name + ".part")
-        part.write_bytes(b"\n".join(lines) + b"\n")
-        structure._put_in_place(part, path)
-
-
 def offer_words(words: str) -> str:
     """An offer's words without the command at their end (the command stays in "commands", for a person who wants it)."""
     cut = str(words).find(": python -m bower.table ")
@@ -165,13 +139,18 @@ def _rows(items: list) -> list:
     """A group's notes as rows: those with one short name from one check are one row, as `look --stops` says them."""
     rows = []
     for x in items:
-        same = next((r for r in rows if x.get("short") and r["short"] == x["short"] and r["check"] == x["check"]), None)
+        same = next((r for r in rows if x.get("short") and not x.get("k") and r["short"] == x["short"] and r["check"] == x["check"]), None)
         if same is not None:
             same["count"] += 1
             same["about"] += [a for a in x["about"][:1] if a not in same["about"]]
             same["offers"] += [n for n in x["n"] if n not in same["offers"]]
+            if x.get("accept"):
+                same.setdefault("accept", []).append(x["accept"])  # the cost numbers accept takes, every one of the row
             continue
-        rows.append({"short": x.get("short"), "count": 1, "about": list(x["about"]), "check": x["check"], "word": x["says"], "text": T._first_sentence(x["text"]), "offers": list(x["n"])})
+        rows.append({"short": x.get("short"), "count": 1, "about": list(x["about"]), "check": x["check"], "word": x["says"], "text": T._first_sentence(x["text"]), "offers": list(x["n"]),
+                     **({"accept": [x["accept"]]} if x.get("accept") else {}), **({"k": x["k"], "by": x.get("by"), "why": x.get("why")} if x.get("k") else {})})
+        if x.get("k"):
+            rows[-1]["short"] = None  # each yes its own row, with who and why: one unaccept each
     return rows
 
 
@@ -227,13 +206,21 @@ class Live:
         s = T.read(self.folder)
         found = N.read(self.folder) or {"checks": [], "notes": [], "offers": []}
         fresh = N.fresh(self.folder, found) if found.get("of") else False
+        try:  # a yes to a cost said at once, as the next look would mark it: accept changes no note, only what is kept beside the structure
+            given = T.accepted_of(self.folder)
+            for n in found.get("notes") or []:
+                n.pop("accepted", None), n.pop("accepted_lapsed", None)
+            T._accepted_marks(given, found.get("notes") or [])
+        except (T.TableError, structure.StructureError, OSError, ValueError):
+            pass
         groups = T.stops(found)
         unanswered, echoes = groups.pop("unanswered", []), groups.pop("echoes", [])
         line = T.stops_words(found, self.folder).splitlines()[0]
         if not fresh:
             line = "These notes are of an earlier state of the folder (look runs the checks again). " + line
         out_groups = [{"who": key, "title": words[:1].upper() + words[1:], "count": len(groups[key]), "rows": _rows(groups[key])} for key, words in T.STOPS if groups.get(key)]
-        offers = {str(o["n"]): {"words": offer_words(o.get("words", "")), "commands": o.get("commands") or [o.get("command")], "check": o.get("check")} for o in found.get("offers") or [] if o.get("n")}
+        offers = {str(o["n"]): {"words": offer_words(o.get("words", "")), "commands": o.get("commands") or [o.get("command")], "check": o.get("check"),
+                       **({"unjudged": True} if o.get("unjudged") else {}), **({"makes_noes": o["makes_noes"]} if o.get("makes_noes") else {})} for o in found.get("offers") or [] if o.get("n")}
         said = {next(iter(n.get("about") or []), ""): n for n in found.get("notes") or [] if n.get("check") == T.WANTS_CHECK}
         wants = []
         for w in s.wants:
@@ -315,41 +302,55 @@ class Live:
                 return {"ok": False, "answer": self.shown(str(error)), "state": N.state(self.folder)}
         if path == "/try":  # changes nothing in the folder: begun in a thread, answered at once
             try:
-                what, words = self.tries.what_of(body, move_args)
+                if "cure" in body:  # the move on the card with one of the cures its try found, in order, on one copy: each cure's move guarded as a typed move is
+                    what, words = self.tries.with_cure(body.get("try"), body.get("cure"), move_args)
+                else:
+                    what, words = self.tries.what_of(body, move_args)
                 ghost = Y.ghost_of(self.folder, what)
                 current = self.tries.start(what, words)
             except (Y.TryError, T.TableError, structure.StructureError) as error:
                 return {"ok": False, "answer": self.shown(str(error)), "state": N.state(self.folder)}
-            return {"ok": True, "trying": current.id, "ghost": ghost, "state": N.state(self.folder)}
+            return {"ok": True, "trying": current.id, "what": self.shown(words), "ghost": ghost, "state": N.state(self.folder)}
         if path == "/try/cancel":
             ok = self.tries.cancel(body.get("id"))
             return {"ok": ok, "answer": "Stopped." if ok else f"there is no try {body.get('id')} now", "state": N.state(self.folder)}
         if not self.making.acquire(blocking=False):
             raise Refused(409, "busy: a move is being made; ask again when it is done")
         notes_before = (N.read(self.folder) or {}).get("notes") or []
-        journal_lines = _journal_lines(self.folder)
         try:
             folder = str(self.folder)
+            keep = body.get("keep") is True  # "keep it anyway": a take the checks would take back, made all the same
             if path == "/take" and "trying" in body:
-                words = self.tries.take(body.get("trying"))
+                words = self.tries.take(body.get("trying"), keep=keep)
             elif path == "/take":
                 n = self._number(body)
-                _, words = _quiet(lambda: T._made(folder, lambda: ("take", T.take_offers(folder, [n])), False, 0.0))
+                _, words = _quiet(lambda: T._made(folder, lambda: ("take", T.take_offers(folder, [n], by="hand", keep=keep)), False, 0.0))
+            elif path == "/accept":  # a yes to costs, by their numbers in the last look (several as one change), with why if given
+                numbers = body.get("n") if isinstance(body.get("n"), list) else [body.get("n")]
+                if not numbers or len(numbers) > 200 or not all(isinstance(x, int) and not isinstance(x, bool) and x > 0 for x in numbers):
+                    raise Refused(400, "accept takes the number of a cost, or a list of them, as the last look gave them")
+                why = body.get("why")
+                if why is not None and (not isinstance(why, str) or len(why) > 500 or any(c in why for c in "\r\n\0")):
+                    raise Refused(400, "why is a line of words, at most 500 letters")
+                _, words = _quiet(lambda: T._made(folder, lambda: ("accept", T.accept(folder, numbers if len(numbers) > 1 else numbers[0], why=(why or "").strip() or None, by="hand")), False, 0.0))
+            elif path == "/unaccept":
+                k = body.get("k")
+                if not isinstance(k, int) or isinstance(k, bool) or k < 1:
+                    raise Refused(400, "unaccept takes the number of a cost accepted")
+                _, words = _quiet(lambda: T._made(folder, lambda: ("unaccept", T.unaccept(folder, k, by="hand")), False, 0.0))
             elif path == "/back":
                 _, words = _quiet(lambda: T._made(folder, lambda: ("back", T.back(folder, by="hand")), False, 0.0))
             elif path == "/look":
-                found = T.look(folder, wait_s=0.0, timeout_s=T._timeout_for(0.0))
+                found = T.look(folder, wait_s=0.0, timeout_s=T._timeout_for(0.0), judge="apart")  # the offers judged in a process of their own; a later poll carries the verdicts
                 words = T.stops_words(found, folder)
             elif path == "/move":
                 args = move_args(folder, body.get("move"))
-                _, words = _quiet(lambda: T._made(folder, lambda: (args[0], T._move(args)), False, 0.0))
+                _, words = _quiet(lambda: T._made(folder, lambda: (args[0], T._move(args, by="hand")), False, 0.0))
             else:
-                raise Refused(404, f"there is no {path}: the POSTs are /take, /try, /try/cancel, /ghost, /back, /look and /move")
-            if path in ("/take", "/move"):
-                _by_hand(self.folder, journal_lines)  # made at the page, by a person: only a move made from a shell is the agent's
+                raise Refused(404, f"there is no {path}: the POSTs are /take, /try, /try/cancel, /ghost, /back, /look, /move, /accept and /unaccept")
             self.answer = self.shown(words)
             out = {"ok": True, "answer": self.answer}
-            if path in ("/take", "/move", "/back"):  # what the move changed, said as the try's card says it; the table's words stay in "answer"
+            if path in ("/take", "/move", "/back"):  # what the move changed (a yes to a cost changes no note: its words say it), said as the try's card says it; the table's words stay in "answer"
                 out["changes"] = json.loads(self.shown(json.dumps(Y.changes(notes_before, (N.read(self.folder) or {}).get("notes") or []))))
         except (Y.TryError, T.TableError, structure.StructureError, T.R.RecordError, T.BookError) as error:
             self.answer = self.shown(str(error))
@@ -454,6 +455,52 @@ if (typeof document !== 'undefined' && document.getElementById('look')){
 """
 
 
+def taken(s) -> list:
+    """Every id the structure uses (lines, cables, meetings, ties, plants, beds, containers, routes, blocks, places, sensors), so the page can name a new one."""
+    out = set()
+    for field_name in ("lines", "cables", "meetings", "ties", "plants", "beds", "containers", "routes", "blocks", "places", "sensors"):
+        for item in getattr(s, field_name, None) or []:
+            name = item.get("id") if isinstance(item, dict) else getattr(item, "id", None)
+            if name:
+                out.add(str(name))
+    return sorted(out)
+
+
+def on_what(s) -> dict:
+    """{id: [the timbers it is on]} for each cable (along one, or spanned between two), container and run, in the structure's own order."""
+    out = {}
+    for c in getattr(s, "cables", None) or []:
+        if isinstance(c, dict) and c.get("id"):
+            lines = [c["line"]] if c.get("line") else [e.get("line") for e in c.get("ends") or [] if isinstance(e, dict)]
+            out[str(c["id"])] = {"how": "along" if c.get("kind") == "along" else "spanned", "lines": [str(x) for x in lines if x]}
+    for c in getattr(s, "containers", None) or []:
+        line = ((c.get("on") or {}) if isinstance(c, dict) else {}).get("line")
+        if isinstance(c, dict) and c.get("id") and line:
+            out[str(c["id"])] = {"how": "hung on", "lines": [str(line)]}
+    for r in getattr(s, "routes", None) or []:
+        if isinstance(r, dict) and r.get("id"):
+            lines = list(dict.fromkeys(str(a.get("line")) for a in r.get("along") or [] if isinstance(a, dict) and a.get("line")))
+            if lines:
+                out[str(r["id"])] = {"how": "run along", "lines": lines}
+    return out
+
+
+_TAXA: dict = {}
+
+
+def taxa_list() -> dict:
+    """The plant library's kinds, {"taxa": [{"id", "words"}], "answer": the table's words where it gave no list}; asked once, then kept."""
+    if "said" not in _TAXA:
+        text = T.taxa()
+        rows = []
+        for row in text.splitlines():
+            name, _, words = row.partition("  ")
+            if name and " " not in name and words:
+                rows.append({"id": name, "words": words.strip()})
+        _TAXA["said"] = {"taxa": rows, "answer": "" if rows else text}
+    return _TAXA["said"]
+
+
 def page(nonce: str) -> bytes:
     """The page, its script's nonce written where it carries the marker __NONCE__ (bower/live.html must carry it too)."""
     text = PAGE.read_text(encoding="utf-8") if PAGE.exists() else PLAIN
@@ -492,9 +539,12 @@ def handler_for(live: Live):
                     nonce = secrets.token_urlsafe(16)
                     self._send(200, page(nonce), "text/html", {"Content-Security-Policy": csp(nonce)})
                     return
-                if url.path not in ("/state", "/model"):
-                    raise Refused(404, f"there is no {url.path}: GET /, /state or /model")
+                if url.path not in ("/state", "/model", "/taxa"):
+                    raise Refused(404, f"there is no {url.path}: GET /, /state, /model or /taxa")
                 live.token_given(self.headers, query)
+                if url.path == "/taxa":  # the kinds the plant library holds, for "plant here": asked once a server, as the table's taxa move gives them
+                    self._send(200, taxa_list())
+                    return
                 if url.path == "/model":
                     now, record = live.model()
                     out = {"state": now, "model": record}
@@ -502,8 +552,13 @@ def handler_for(live: Live):
                         from . import handles
                     except ImportError:
                         handles = None
+                    s_now = T.read(live.folder)
+                    out["plants"] = [{k: p[k] for k in ("id", "taxon", "bed", "climbs") if k in p}  # who each plant is, so a click on its cover can say so
+                                     for p in getattr(s_now, "plants", None) or [] if isinstance(p, dict) and "id" in p]
+                    out["taken"] = taken(s_now)  # every name in use, so a move begun at the page is given the next free one
+                    out["beds"] = [b for b in (Y.bed_body(bed) for bed in getattr(s_now, "beds", None) or [] if isinstance(bed, dict) and bed.get("id")) if b]  # every bed's marker, so one with no plant yet can be picked to plant in
+                    out["on"] = on_what(s_now)  # what each cable, box and run is fixed to, so a pick of one can reach the timber under it
                     if handles is not None:  # where a person may drag a timber's anchor (bower/handles.py), for /try {"move": "nudge <line> <anchor> dx dy dz"}
-                        s_now = T.read(live.folder)
                         out["handles"] = handles.handles(s_now)
                         if hasattr(handles, "along"):  # how far along each timber a click falls, for "hang soil here"
                             out["along"] = handles.along(s_now)

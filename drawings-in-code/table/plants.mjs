@@ -343,6 +343,38 @@ export async function openLibrary(dir = process.env.HORTI_DIR ?? resolve(here, '
 
 // --- the structure -------------------------------------------------------------------------
 
+/**
+ * Where the table starts measuring along a support, in metres: a cable run along a line is measured from that line's
+ * start, so its own first point is its from_m (bower/table.py _climb_points); any other support from its first point.
+ * A plant's stop_m is said in this measure.
+ */
+export const startOf = (cable) => (cable?.kind === 'along' && isNum(cable.from_m) ? cable.from_m : 0);
+
+/**
+ * A plant's stop (structure.json plants[].stop_m): how far along its last support its route ends, as the table
+ * measures it. Null where it has none or climbs nothing.
+ */
+export function stopOf(plant) {
+  const climbs = Array.isArray(plant?.climbs) ? plant.climbs : [];
+  return isNum(plant?.stop_m) && climbs.length ? { on: climbs.at(-1), at_m: plant.stop_m } : null;
+}
+
+/**
+ * Where a stopped plant's route runs on its last support, along that support's own points from its first: { on,
+ * from_m, to_m, at_m, short_m }, as the plants' voice reads the route. Null where the plant has no stop, or the route
+ * cannot be read. For the other voices (sun.mjs), so they measure the route the plant is given.
+ */
+export function stoppedStretch(structure, timber, plant) {
+  if (!stopOf(plant)) return null;
+  const things = new Map();
+  for (const l of timber?.members ?? []) things.set(l.id, { id: l.id, points: Array.isArray(l.points_m) && l.points_m.every(isPoint) ? l.points_m : null, start_m: 0 });
+  for (const c of structure.cables ?? []) things.set(c.id, { id: c.id, points: Array.isArray(c.points_m) && c.points_m.every(isPoint) ? c.points_m : null, start_m: startOf(c) });
+  const beds = new Map([...(structure.beds ?? []).map((b) => [b.id, b]), ...containerBeds(structure, things, timber).map((b) => [b.id, b])]);
+  const r = routeOf(plant, beds.get(plant.bed), plant.climbs.map((id) => ({ id, s: things.get(id) ?? null })), timber?.sample_spacing_m ?? 0);
+  const leg = r.missing ? null : r.legs.at(-1);
+  return leg?.stop ? { on: leg.id, from_m: Math.min(leg.from_m, leg.to_m), to_m: Math.max(leg.from_m, leg.to_m), at_m: leg.stop.at_m, short_m: leg.stop.short_m } : null;
+}
+
 /** Everything a plant can be given to climb, by id: cables first, then timber lines. */
 function supports(structure, timber, lib) {
   const out = new Map();
@@ -366,6 +398,7 @@ function supports(structure, timber, lib) {
       id: cable.id,
       kind: 'cable',
       points,
+      start_m: startOf(cable),
       surface: SURFACES.includes(cable.surface) ? cable.surface : null,
       gripMm: d === null ? null : lib.equivalentDiameterMm({ shape: 'round', diameterMm: d }),
       size: d === null ? null : mm(d),
@@ -504,6 +537,11 @@ function routeOf(plant, bed, things, step) {
   for (const s of given) if (s && (!s.points || s.points.length < 2)) missing.push(`"${s.id}" has no points to measure along`);
   if (!given.length) missing.push('it is given nothing to climb');
   if (missing.length) return { missing };
+  // the plant's stop, where its route ends partway along its last support: only on a route whose last thing is that
+  // support (a limb ending elsewhere, or a route tried on other supports, has none). `stop_on` set on the plant
+  // overrides which support that is (null: no stop), for routes tried on other lists of supports.
+  const stop = stopOf(plant);
+  const stopOn = 'stop_on' in plant ? plant.stop_on : stop?.on ?? null;
 
   const legs = [];
   const gaps = [];
@@ -528,11 +566,15 @@ function routeOf(plant, bed, things, step) {
     let exit;
     let gap = 0;
     let nextEntry = null;
+    let stopAt = null;
     if (i === given.length - 1) {
       // the end of the last is the end it climbs to: the higher one, or the further where they are level
       const [a, b] = [s.points[0][2], s.points.at(-1)[2]];
       if (Math.abs(a - b) > 1e-9) exit = a > b ? 0 : s.points.length - 1;
       else exit = cum[entry] >= cum.at(-1) / 2 ? 0 : s.points.length - 1;
+      // a stop: the route ends that far along the support, measured as the table measures it, whichever way that is
+      // from where the stem comes onto it
+      if (stop && stopOn !== null && s.id === stopOn) stopAt = Math.min(Math.max(stop.at_m - (s.start_m ?? 0), 0), cum.at(-1));
     } else {
       const next = given[i + 1].points;
       let best = Infinity;
@@ -544,9 +586,15 @@ function routeOf(plant, bed, things, step) {
       }
       gap = best;
     }
-    const stations = s.points.map((_, idx) => (Math.min(entry, exit) <= idx && idx <= Math.max(entry, exit) ? base + Math.abs(cum[idx] - cum[entry]) : null));
-    const length = Math.abs(cum[exit] - cum[entry]);
-    legs.push({ id: s.id, from_m: r3(cum[entry]), to_m: r3(cum[exit]), length_m: r3(length), of_m: r3(cum.at(-1)), stations, ...(i < given.length - 1 ? { gap_after_m: gap, gap_between: [s.points[exit], given[i + 1].points[nextEntry]] } : {}) });
+    const endAt = stopAt ?? cum[exit];
+    const [lo, hi] = [Math.min(cum[entry], endAt), Math.max(cum[entry], endAt)];
+    const stations = stopAt === null
+      ? s.points.map((_, idx) => (Math.min(entry, exit) <= idx && idx <= Math.max(entry, exit) ? base + Math.abs(cum[idx] - cum[entry]) : null))
+      : s.points.map((_, idx) => (cum[idx] >= lo - 1e-9 && cum[idx] <= hi + 1e-9 ? base + Math.abs(cum[idx] - cum[entry]) : null));
+    const length = Math.abs(endAt - cum[entry]);
+    // a stopped leg says where it stops, as the table measures it, and how far short of the support's end that is
+    const stopped = stopAt === null ? {} : { stop: { on: s.id, at_m: r3(stop.at_m), short_m: r3(cum.at(-1) - stopAt), own_m: r3(stopAt), unstopped_to_m: r3(cum[exit]) } };
+    legs.push({ id: s.id, from_m: r3(cum[entry]), to_m: r3(endAt), length_m: r3(length), of_m: r3(cum.at(-1)), stations, ...stopped, ...(i < given.length - 1 ? { gap_after_m: gap, gap_between: [s.points[exit], given[i + 1].points[nextEntry]] } : {}) });
     base += length;
     if (i < given.length - 1) {
       base += gap;
@@ -554,7 +602,7 @@ function routeOf(plant, bed, things, step) {
       entry = nextEntry;
     }
   }
-  return { lead_m: lead, along_m: legs.reduce((a, l) => a + l.length_m, 0), total_m: base, legs, gaps, bed_at: bed.at_m, first_at: firstAt };
+  return { lead_m: lead, along_m: legs.reduce((a, l) => a + l.length_m, 0), total_m: base, legs, gaps, bed_at: bed.at_m, first_at: firstAt, stop: legs.at(-1)?.stop ?? null };
 }
 
 /**
@@ -606,9 +654,12 @@ export function lengthAfter(model, n) {
  */
 function routeFor(plant, climbs, beds, things, step) {
   const given = climbs.map((id) => ({ id, s: things.get(id) ?? null }));
-  const whole = routeOf({ ...plant, climbs }, beds.get(plant.bed), given, step);
+  // the plant's stop stays only where its last support stays, as the table keeps it (bower/table.py plant)
+  const stop = stopOf(plant);
+  const p = { ...plant, climbs, stop_on: stop && climbs.at(-1) === stop.on ? stop.on : null };
+  const whole = routeOf(p, beds.get(plant.bed), given, step);
   if (whole.missing) return whole;
-  const limbs = limbsOf(given, step).limbs.map((lg) => routeOf({ ...plant, climbs: lg.map((g) => g.id) }, beds.get(plant.bed), lg, step));
+  const limbs = limbsOf(given, step).limbs.map((lg) => routeOf({ ...p, climbs: lg.map((g) => g.id) }, beds.get(plant.bed), lg, step));
   return limbs.length === 1 ? { ...limbs[0], limbs } : { ...whole, limbs };
 }
 
@@ -650,8 +701,23 @@ function pathWords(route) {
     const on = `${whole ? 'all' : m(l.length_m)} of ${l.id} (${m(l.of_m)} long${whole ? '' : `, from ${m(Math.min(l.from_m, l.to_m))} to ${m(Math.max(l.from_m, l.to_m))} along it`})`;
     return i < legs.length - 1 && !whole ? `${on}, leaving it where ${legs[i + 1].id} comes nearest` : on;
   };
-  return `It climbs ${list(legs.map(part))}.`;
+  return `It climbs ${list(legs.map(part))}.${route.stop ? ` ${stopWords(route.stop)}` : ''}`;
 }
+
+/**
+ * The flags that keep what a plant already has when the table plants it again (bower/table.py plant sets stock and cut
+ * only from flags, so a command without them would drop them): its stock and its cut.
+ */
+export function keptFlags(plant) {
+  const out = [];
+  const st = plant?.stock && typeof plant.stock === 'object' ? plant.stock : {};
+  for (const [key, flag] of [['diameter_mm', 'stock-diameter'], ['length_m', 'stock-length'], ['age_years', 'stock-age']]) if (isNum(st[key])) out.push(`--${flag}=${st[key]}`);
+  if (typeof plant?.cut === 'string' && plant.cut.trim()) out.push(/\s/.test(plant.cut) ? `"--cut=${plant.cut}"` : `--cut=${plant.cut}`);
+  return out.length ? ` ${out.join(' ')}` : '';
+}
+
+/** A stop in words, in the table's own measure: "Its route is stopped 1.24 m along P.2, 1.24 m short of its end (plant --stop)." */
+const stopWords = (st) => `Its route is stopped ${st.at_m.toFixed(2)} m along ${st.on}, ${st.short_m.toFixed(2)} m short of its end (plant --stop): the stop, not the plant, ends it there.`;
 
 /**
  * The free stem from a climber's bed to where it first reaches what it climbs, against the farthest the library says a
@@ -776,7 +842,7 @@ function coverOne(lib, t, route, phases, life = { fromYear: 0, off: null, bonds:
   const R = route.total_m;
   const stretches = stretchesOf(route);
   const airs = stretches.filter((x) => x.on === null);
-  const figures = { route_m: r3(R), route: stretches, by_phase: {} };
+  const figures = { route_m: r3(R), route: stretches, by_phase: {}, ...(route.stop ? { stop: route.stop } : {}) };
   const said = [`${label}: its route is ${m(R)}${life.container ? `, from container ${life.container.id}, ${m(route.bed_at[2])} up` : ''}.`, pathWords(route)];
   if (life.container) {
     figures.container = life.container.id;
@@ -841,7 +907,7 @@ function coverOne(lib, t, route, phases, life = { fromYear: 0, off: null, bonds:
       b.depth_m = { slow: { ...b.breadth_m.slow }, fast: { ...b.breadth_m.fast } };
     }
     said.push(B.base
-      ? `How broad: at the tip, young growth, its leaves stand ${band2(B.tip)} off the support to each side and out from it; on wood ${B.age} year${B.age === 1 ? '' : 's'} old and more its side shoots and their leaves stand ${band2(B.base)}, so it is thinner toward the tip. ${B.words}`
+      ? `How broad: at the tip, young growth, its leaves stand ${band2(B.tip)} off the support to each side and out from it; on wood ${B.age} year${B.age === 1 ? '' : 's'} old and more its side shoots and their leaves stand ${band2(B.base)}, so it is thinner toward the tip; ${r3(B.base.high)} m is the most its side shoots could stand by the library's high figure (sideShoots.lengthM ${B.high.shoot} m, ${IN_WORDS[B.high.status] ?? 'its standing not said'}${B.high.angled ? '' : ', taken square to the stem'}), the same in the first year it bears as later. ${(() => { const cane = t.model.params['architecture.nurseryCaneM']?.value; const first = phases.find((p) => p.year - life.fromYear === B.age); return isNum(cane) && first ? `By ${first.name ?? first.id} the only wood that old is the nursery cane it was planted with (architecture.nurseryCaneM, ${cane} m), so that is where its side shoots first stand. ` : ''; })()}${B.words}`
       : `How broad: its leaves stand ${band2(B.tip)} off the support to each side and out from it, the same all along. ${B.words}`);
   }
   figures.breadth_missing = B.missing.map((x) => x.id);
@@ -850,7 +916,7 @@ function coverOne(lib, t, route, phases, life = { fromYear: 0, off: null, bonds:
     const b = figures.by_phase[p.id];
     if (b.not_yet) return `${p.id} (year ${p.year}): not yet planted`;
     if (b.gone) return `${p.id} (year ${p.year}): gone, its container off`;
-    const words = (x) => (x >= r3(R) ? "the end" : m(x));
+    const words = (x) => (x >= r3(R) ? (route.stop ? 'its stop' : 'the end') : m(x));
     return `${p.id} (year ${p.year}): ${b.slow_m === b.fast_m ? words(b.slow_m) : `${words(b.slow_m)} to ${words(b.fast_m)}`}`;
   });
   if (rows.length) said.push(`By phase, slow end to fast end of a year's growth: ${rows.join('; ')}.`);
@@ -860,7 +926,8 @@ function coverOne(lib, t, route, phases, life = { fromYear: 0, off: null, bonds:
   figures.end_reached = { fast_season: toEnd(fastModel), slow_season: toEnd(slowModel), planted_year: life.fromYear };
   if (stop >= R) {
     const [f, sl] = [figures.end_reached.fast_season, figures.end_reached.slow_season];
-    said.push(f === null ? 'By the library\'s figures it never gets to the end.' : `It gets to the end ${seasonWords(f)} at the fast end${sl === f ? '' : sl === null ? ', never at the slow end' : `, ${seasonWords(sl).replace(/^in its /, 'its ')} at the slow end`}.`);
+    const end = route.stop ? 'its stop' : 'the end';
+    said.push(f === null ? `By the library's figures it never gets to ${end}.` : `It gets to ${end} ${seasonWords(f)} at the fast end${sl === f ? '' : sl === null ? ', never at the slow end' : `, ${seasonWords(sl).replace(/^in its /, 'its ')} at the slow end`}.`);
   }
   if (leader.range === undefined || leader.range === null) said.push('The library gives one figure for a year\'s growth and no range, so the slow and fast ends are the same.');
   said.push('A stem is taken to grow along the route as fast as its leader extends, the air stretches too; nothing is taken off for shade or for the turns round its support, so these are the furthest the figures allow.');
@@ -914,7 +981,7 @@ function breadthOf(t) {
   if (ssLeaf !== leaf) rests.push(theirFigure(`${t.id}.model.organs.sideShootLeafLengthM`, ssLeaf));
   const guessed = rests.filter((r) => r.status === 'guess').map((r) => r.id.split('.model.')[1]);
   const words = `${angle ? '' : 'The library gives no angle for its side shoots, so they are taken square to the stem: the most. '}Out from the support is taken as the same as to the side: the library gives no direction off a face.${guessed.length ? ` That rests on guesses: ${list(guessed)}.` : ''}`;
-  return { tip, base, rests, missing, from: 'side shoots and leaves', age, words };
+  return { tip, base, rests, missing, from: 'side shoots and leaves', age, words, high: { shoot: ss.value[1], status: ss.status, angled: !!angle } };
 }
 
 const seasonWords = (n) => (n === 0 ? 'on its nursery cane, the day it is planted' : `in its ${ordinal(n)} growing season`);
@@ -1674,7 +1741,8 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
   };
 
   const things = lib ? supports(structure, timber, lib) : new Map();
-  const onRoutes = new Map(); // thing id -> [[from, to, plant id]] along it, of every plant's route
+  const onRoutes = new Map(); // thing id -> [[from, to, plant id, stop?]] along it, of every plant's route
+  const pendingStops = []; // stops offered, waiting on every route to say what each leaves on no plant's route
   const coverRecs = []; // each climber's cover by phase, for what plants share a support
   if (plants.length) {
     const beds = new Map([...(structure.beds ?? []).map((b) => [b.id, b]), ...containerBeds(structure, things, timber).map((b) => [b.id, b])]);
@@ -1740,6 +1808,7 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
       const limbWords = (k) => (many ? `Limb ${k + 1} of ${limbs.length} (${limbs[k].ids.join(', then ')}): ` : '');
       const withLimb = (k, f) => (many ? { ...f, text: limbWords(k) + f.text, figures: { ...f.figures, limb: k + 1, limbs: limbs.length, limb_climbs: limbs[k].ids } } : f);
       const reachWords = [];
+      let reachNote = null; // the reach note of a plant whose route does not fork, which a stop may be offered on
       if (!climbs_at_all) {
         found = { says: 'no', short: 'a non-climber given a route to climb', text: `${label}: it does not climb, so it gets no further than its bed.`, figures: {}, rests_on: [], moves: [{ words: 'Give this route to a climber.' }] };
         tell(REACH, [plant.id, ...climbs], found);
@@ -1756,6 +1825,7 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
         const stem = t.model.params['architecture.maxStemLengthM'];
         limbs.forEach((lb, k) => {
           const f = withLimb(k, reachOne(lib, t, lb.route));
+          if (!many) reachNote = f;
           if (!many && (f.short === "a route within its stems' length band" || (f.says === 'no' && isNum(f.figures?.stem_m?.[1])))) {
             const kinds = kindsThatReach(lib, t, lb.route, given, cableSizes);
             f.kindMoves = [...(kinds.length
@@ -1770,10 +1840,11 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
               if (!r.missing && r.limbs.length === 1 && r.total_m <= low + 1e-9) { best = { climbs: climbs.slice(0, j), r }; break; }
             }
             f.moves = best
-              ? [{ do: 'plant', command: `python -m bower.table plant ${shownAs} ${plant.id} ${taxonId} ${plant.bed} ${best.climbs.join(',')}`, words: `End ${plant.id}'s route on ${best.climbs.at(-1)}: ${m(best.r.total_m)}, within the ${low} m every stem of it gets to (it then climbs ${best.climbs.at(-1)} to its end${(() => { const dropped = climbs.slice(best.climbs.length); const bare = dropped.filter((id) => !plants.some((q) => q.id !== plant.id && (Array.isArray(q.climbs) ? q.climbs : []).includes(id))); const kept = dropped.filter((id) => !bare.includes(id)); return `${bare.length ? `, and leaves ${list(bare)} with no plant` : ''}${kept.length ? `${bare.length ? ';' : ', and leaves'} ${list(kept)} to the other plants on ${kept.length === 1 ? 'it' : 'them'}` : ''}`; })()}).` }]
-              : [{ words: `No route on these supports is ${low} m or less: ${climbs[0]} alone, climbed to its top, is ${m(routeFor(plant, climbs.slice(0, 1), beds, things, step).total_m ?? NaN)}. A kind whose stems are all longer than the route, or a shorter support, would answer it; or it stands, some stems stopping short.` }];
+              ? [{ do: 'plant', command: `python -m bower.table plant ${shownAs} ${plant.id} ${taxonId} ${plant.bed} ${best.climbs.join(',')}${keptFlags(plant)}`, words: `End ${plant.id}'s route on ${best.climbs.at(-1)}: ${m(best.r.total_m)}, within the ${low} m every stem of it gets to (it then climbs ${best.climbs.at(-1)} to its end${(() => { const dropped = climbs.slice(best.climbs.length); const bare = dropped.filter((id) => !plants.some((q) => q.id !== plant.id && (Array.isArray(q.climbs) ? q.climbs : []).includes(id))); const kept = dropped.filter((id) => !bare.includes(id)); return `${bare.length ? `, and leaves ${list(bare)} with no plant` : ''}${kept.length ? `${bare.length ? ';' : ', and leaves'} ${list(kept)} to the other plants on ${kept.length === 1 ? 'it' : 'them'}` : ''}`; })()}).` }]
+              : [{ words: `No route on these supports is ${low} m or less: ${climbs[0]} alone, climbed to its top, is ${m(routeFor(plant, climbs.slice(0, 1), beds, things, step).total_m ?? NaN)}. A stop partway along its last support, a kind whose stems are all longer than the route, or a shorter support would answer it; or it stands, some stems stopping short.` }];
           }
           if (f.kindMoves) {
+            f.kindsFrom = (f.moves ?? []).length; // a stop offered goes before the other kinds, beside the routes ended sooner
             f.moves = [...(f.moves ?? []), ...f.kindMoves];
             delete f.kindMoves;
           }
@@ -1790,7 +1861,7 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
         tell(LEAD, [plant.id, route.legs[0].id], l);
         counts[LEAD][l.says] += 1;
       }
-      if (!whole.missing) for (const lb of limbs) for (const leg of lb.route.legs) (onRoutes.get(leg.id) ?? onRoutes.set(leg.id, []).get(leg.id)).push([Math.min(leg.from_m, leg.to_m), Math.max(leg.from_m, leg.to_m), plant.id]);
+      if (!whole.missing) for (const lb of limbs) for (const leg of lb.route.legs) (onRoutes.get(leg.id) ?? onRoutes.set(leg.id, []).get(leg.id)).push([Math.min(leg.from_m, leg.to_m), Math.max(leg.from_m, leg.to_m), plant.id, ...(leg.stop ? [leg.stop] : [])]);
       // cover: how far along each limb, by phase (a measure); only for a climber whose route can be measured
       if (climbs_at_all && !whole.missing) {
         const life = lifeOf(plant, beds, structure, phases);
@@ -1798,6 +1869,13 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
         limbs.forEach((lb, k) => {
           const { breadth_missing: gaps = [], ...c0 } = coverOne(lib, t, lb.route, phases, life);
           const c = withLimb(k, c0);
+          // a stop offered where the route is longer than the plant gets: on the reach note where that is open,
+          // else on the cover note; what it leaves is worked out once every route is known
+          if (!many && t.model && c.measure) {
+            const offer = stopOffer(plant, taxonId, t, lb.route, climbs, life, c, beds);
+            const onReach = reachNote && reachNote.says !== 'fine' && !reachNote.missing_figure;
+            if (offer) pendingStops.push({ ...offer, into: onReach ? reachNote.moves : c.moves, at: onReach ? reachNote.kindsFrom ?? reachNote.moves.length : c.moves.length });
+          }
           tell(COVER, [plant.id, ...lb.ids], c);
           if (k === 0) for (const f of gaps) tell(COVER, [plant.id], { says: 'unknown', text: `${f.label}: the plant library holds no ${f.words} (${f.id}).`, figures: {}, rests_on: [], moves: [{ words: `A ${f.words} for ${f.label} in the plant library would answer this.` }], missing_figure: f });
           coverWords.push(c.says);
@@ -1811,6 +1889,91 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
         }
       }
     }
+  }
+
+  /**
+   * A stop offered for a route longer than its plant gets: where every stem of it gets to (the shortest its stems are
+   * given), and where its route is longer than even the fast end of its pace gets by the year asked, no further than the
+   * slow end gets by then; the year asked is the earliest a want of cover on one of its supports asks for (with no such
+   * want, no year is asked and only its stems are judged). Where only the fast end of its pace puts it on its last support by then, that is offered and said to be
+   * the most it could do. Only a stop on its last support is offered (ending on an earlier one is plants.reach's own
+   * offer), and none where it does not get across the air. Tried on the route it would make; what it leaves is added
+   * once every route is known.
+   */
+  function stopOffer(plant, taxonId, t, route, climbs, life, cover, beds) {
+    const last = route.legs.at(-1);
+    const s = last && things.get(last.id);
+    if (!s?.points || isNum(cover.figures?.stops_at_m)) return null;
+    const R = route.total_m;
+    const stemF = t.model.params['architecture.maxStemLengthM'];
+    const stemLow = stemF && Array.isArray(stemF.value) && isNum(stemF.value[0]) ? stemF.value[0] : null;
+    const [slowM, fastM] = [lib.atBandEnd(t.model, 'low'), lib.atBandEnd(t.model, 'high')];
+    if (!isNum(lengthAfter(fastM, 0))) return null;
+    const wanted = (Array.isArray(structure.wants) ? structure.wants : []).filter((w) => w?.what === 'cover' && climbs.includes(w.of) && phases.some((p) => p.id === w.by)).map((w) => ({ w, p: phases.find((p) => p.id === w.by) })).sort((a, b) => a.p.year - b.p.year)[0] ?? null;
+    // a year is asked only by a want of cover: without one, the years drawn are not a limit the plant must meet
+    const ph = wanted?.p ?? null;
+    const n = ph ? ph.year - life.fromYear : null;
+    const tooLongForStems = stemLow !== null && R > stemLow + 1e-9;
+    const tooLongForPace = n !== null && n >= 0 && lengthAfter(fastM, n) < R - 1e-9;
+    if (!tooLongForStems && !tooLongForPace) return null;
+    const startLast = R - last.length_m;
+    const onLast = (b) => b && b.at - startLast >= Math.max(step, 0.01) && b.at < R - 1e-9;
+    const least = (bs) => bs.reduce((a, b) => (b.at < a.at ? b : a));
+    const stemBound = stemLow !== null ? [{ at: stemLow, why: 'stem' }] : [];
+    let pick = least([...stemBound, ...(tooLongForPace ? [{ at: lengthAfter(slowM, n), why: 'slow' }] : [])]);
+    if (!onLast(pick) && tooLongForPace) pick = least([...stemBound, { at: lengthAfter(fastM, n), why: 'fast' }]);
+    if (!onLast(pick)) return null;
+    const dir = last.to_m >= last.from_m ? 1 : -1;
+    const own = last.from_m + dir * (pick.at - startLast);
+    const ownCm = dir > 0 ? Math.floor(own * 100 + 1e-9) / 100 : Math.ceil(own * 100 - 1e-9) / 100; // toward where it comes on, so it gets there
+    const at = Math.round((ownCm + (s.start_m ?? 0)) * 100) / 100;
+    // tried: the route the stop would make, as the voice reads one
+    const tried = routeOf({ ...plant, stop_m: at, stop_on: last.id }, beds.get(plant.bed), climbs.map((id) => ({ id, s: things.get(id) ?? null })), step);
+    if (tried.missing || !tried.stop) return null;
+    const T = tried.total_m;
+    const yearWords = ph ? `${ph.name ?? ph.id} (the year ${wanted.w.id} asks)` : '';
+    const why = {
+      stem: `where every stem of it gets to (the shortest its stems are given is ${stemLow} m)`,
+      slow: `where it gets to by ${yearWords} at the slow end of the library's pace`,
+      fast: `where it gets to by ${yearWords} at the fast end of the library's pace: the most it could do by then, not a promise (at the slow end it is not on ${last.id} by then)`,
+    }[pick.why];
+    const reachT = byStem(stemF && stemF.value !== null ? stemF : null, T);
+    const [f, sl] = [seasonsToCover(fastM, T), seasonsToCover(slowM, T)];
+    const when = f === null ? 'which the library\'s pace never gets to' : `reached ${seasonWords(f)}${sl === f ? ' (the library gives one pace)' : ' at the fast end'}${sl === f ? '' : sl === null ? ', never at the slow end' : `, ${seasonWords(sl).replace(/^in its /, 'its ')} at the slow end`}`;
+    const stems = reachT === 'fine' ? 'within the shortest its stems are given' : reachT === 'no' ? 'longer than its longest stems are given' : stemLow === null ? 'the library gives no length of stem to judge it by' : 'longer than the shortest its stems are given';
+    return {
+      plant: plant.id,
+      on: last.id,
+      span: [Math.min(last.from_m, last.to_m), Math.max(last.from_m, last.to_m)],
+      kept: [Math.min(tried.legs.at(-1).from_m, tried.legs.at(-1).to_m), Math.max(tried.legs.at(-1).from_m, tried.legs.at(-1).to_m)],
+      move: {
+        do: 'plant',
+        command: `python -m bower.table plant ${shownAs} ${plant.id} ${taxonId} ${plant.bed} ${climbs.join(',')} --stop=${at}${keptFlags(plant)}`,
+        words: `Stop ${plant.id}'s route ${at.toFixed(2)} m along ${last.id}, ${why}. Tried: its route would be ${m(T)}, ${stems}, ${when}`,
+        stop: { on: last.id, at_m: at, route_m: r3(T), by: pick.why, ...(ph ? { year: ph.year, phase: ph.id } : {}), ...(wanted ? { want: wanted.w.id } : {}) },
+      },
+    };
+  }
+  // each stop offered says what it leaves: the stretch of its last support it no longer climbs, less what other
+  // plants' routes climb of it
+  for (const o of pendingStops) {
+    const cut = [[o.span[0], Math.min(o.span[1], o.kept[0])], [Math.max(o.span[0], o.kept[1]), o.span[1]]].filter(([a, b]) => b - a > 1e-9);
+    const cutLen = cut.reduce((x, [a, b]) => x + b - a, 0);
+    const others = (onRoutes.get(o.on) ?? []).filter((x) => x[2] !== o.plant);
+    const held = cut.reduce((x, [a, b]) => x + unionLength(others.map(([p, q]) => ({ a: Math.max(p, a), b: Math.min(q, b) })).filter((y) => y.b > y.a)), 0);
+    const bare = cutLen - held;
+    const whose = [...new Set(others.filter(([p, q]) => cut.some(([a, b]) => Math.min(q, b) - Math.max(p, a) > 1e-9)).map((x) => x[2]))];
+    o.move.words += `; it leaves ${m(cutLen)} of ${o.on} beyond the stop${bare > Math.max(step, 0.01) ? `, ${whose.length ? `${m(bare)} of it ` : ''}on no plant's route` : ''}${whose.length ? `${bare > Math.max(step, 0.01) ? ';' : ','} ${list(whose)} ${whose.length === 1 ? 'climbs' : 'climb'} ${bare > Math.max(step, 0.01) ? 'the rest' : 'it'}` : ''}.`;
+    // a want of cover on that support that the stop puts out of reach: judged on the most any route could cover of it
+    const sp = things.get(o.on);
+    const L = sp?.points ? along(sp.points).at(-1) : null;
+    const most = unionLength([...others.map(([p, q]) => ({ a: p, b: q })), { a: o.kept[0], b: o.kept[1] }]);
+    const broken = L ? (Array.isArray(structure.wants) ? structure.wants : []).filter((w) => w?.what === 'cover' && w.of === o.on && isNum(w.least) && (w.as === 'share' ? most / L < w.least - 1e-9 : most < w.least - 1e-9)) : [];
+    if (broken.length) o.move.words = o.move.words.replace(/\.$/, `; then at most ${Math.round((100 * most) / L)}% of ${o.on} (${m(most)}) is on any plant's route, so ${list(broken.map((w) => `${w.id} (at least ${w.as === 'share' ? `${Math.round(w.least * 100)}%` : `${w.least} m`} of it${w.by ? ` by ${phases.find((p) => p.id === w.by)?.name ?? w.by}` : ''})`))} cannot hold.`);
+    if (broken.length) o.move.stop.breaks = broken.map((w) => w.id);
+    o.move.stop.leaves_m = r3(cutLen);
+    o.move.stop.bare_m = r3(Math.max(bare, 0));
+    o.into.splice(o.at, 0, o.move);
   }
 
   // cables on nobody's route, or on it only in part: a measure, with the offers that would cover the rest, each
@@ -1896,8 +2059,8 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
     const found = {
       says: 'fine',
       measure: true,
-      text: `${cable.id} (${m(L)} long): ${m(free)} of it is on no plant's route${who.length ? `; ${list(spans.filter(([a, b]) => b - a > step).map(([x, y, id]) => `${id} climbs it from ${m(x)} to ${m(y)} along it`))}, each route being one path that meets or leaves it where the thing before or after comes nearest` : ''}.${moves.length ? '' : ' Nothing is offered: no plant of a kind already in a bed, up the way one of them climbs or straight from its bed, gets onto it going up with its lead and gaps within how far a shoot of it stands out unsupported.'}`,
-      figures: { cable: cable.id, length_m: r3(L), on_routes_m: r3(covered), on_no_route_m: r3(free), plants: who },
+      text: `${cable.id} (${m(L)} long): ${m(free)} of it is on no plant's route${who.length ? `; ${list(spans.filter(([a, b]) => b - a > step).map(([x, y, id, st]) => `${id} climbs it from ${m(x)} to ${m(y)} along it${st ? `, where its route is stopped (plant --stop; without the stop it would climb on to ${m(st.unstopped_to_m)})` : ''}`))}, each route being one path that meets or leaves it where the thing before or after comes nearest` : ''}.${moves.length ? '' : ' Nothing is offered: no plant of a kind already in a bed, up the way one of them climbs or straight from its bed, gets onto it going up with its lead and gaps within how far a shoot of it stands out unsupported.'}`,
+      figures: { cable: cable.id, length_m: r3(L), on_routes_m: r3(covered), on_no_route_m: r3(free), plants: who, ...(spans.some((x) => x[3]) ? { stopped: spans.filter((x) => x[3]).map(([, , id, st]) => ({ plant: id, at_m: st.at_m, short_m: st.short_m })) } : {}) },
       rests_on: [],
       moves,
     };

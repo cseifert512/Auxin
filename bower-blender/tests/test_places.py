@@ -102,12 +102,17 @@ def test_a_place_not_clear_offers_the_tried_nudge_of_the_timber_in_it_and_never_
         Anchor((0.0, 0.0, 2.0), (-0.3, 0.0, 2.0), (0.3, 0.0, 2.0), (0.0, 0.0, 1.0)),
         Anchor((1.0, 0.0, 2.0), (0.5, 0.0, 2.0), (1.5, 0.0, 2.0), (0.0, 0.0, 1.0)))), family="rib")])  # a beam with three anchors, low over the place
     s.places = [{"id": "PL.1", "at": [0.0, 0.0], "size": [0.6, 0.6], "turned": 0, "headroom_m": 2.2, "note": ""}]  # its middle is in the headroom
-    (note,) = places.check(s, "work/posts")[1]
+    from bower import meetings as M
+    was_book = M._making_book
+    M._making_book = lambda: None  # with no book of making: a 0.48 m lift of a 2 m beam bends it tighter than the real book allows, which is not what this test is of
+    try:
+        (note,) = places.check(s, "work/posts")[1]
+    finally:
+        M._making_book = was_book
     assert note["says"] == "no"
     (nudge,) = [mv for mv in note["moves"] if mv.get("do") == "nudge"]
     assert nudge["line"] == "R" and nudge["anchor"] == 1 and nudge["command"].startswith("python -m bower.table nudge work/posts R 1 ")
     assert not any("--size" in mv["words"] or "shrink" in mv["words"] for mv in note["moves"])
-    from bower import meetings as M
     moved, _ = M._nudged(s, "R", 1, nudge["by_m"])
     assert places.check(moved)[1][0]["says"] == "fine"  # taken, the place is clear
 

@@ -605,7 +605,54 @@ It is taken back at once, and the notes put back as they were, if it leaves a fa
 file, or if after it any check says a new no of anything the move touched: "move 2 was
 taken back: after it, a check says no of what it touched, where it did not before: MT.4 is
 stated bolted, but N.1 and E.1 pass 8.1 mm into each other there". `--keep` keeps it all the
-same. A move typed by hand is the person's own and is not guarded.
+same. A move typed by hand is the person's own and is not guarded. Only a no that was not
+there before counts (see "Which note is which"): a no that only changed its figures stays
+and takes nothing back.
+
+An offer of several moves is one change. Some cures take more than one move (run a branch
+on past a post, then restate the lap; move three cables' ends together): such an offer
+carries `"commands": [...]` and its line says so ("Two moves, made as one change and
+judged once at the end: extend B5, then join MT.2"). `take <n>` makes them in order under
+one lock, judges once at the end, writes one row in the journal, and one `back` takes them
+back together. Judged after the first move alone, the extend above would be taken back,
+since the lap is not yet restated; that is why they are one.
+
+An offer that says it breaks something the design is for is refused unless taken saying
+so ("move 1 breaks cov-S3 (the offer says so) ... take it again saying so: ... --keep"),
+and kept that way its row says why it was kept. Some wants are answered by a voice only
+after the take; each change keeps on its row what the wants said before it, and where one
+has broken since, the next look says that first, with the `back` that undoes it.
+
+An offer is tried before it is shown as a cure. Each offer is made on a scratch copy and
+judged by the same rule a take uses. One that would make a new no, or break something the
+design is for, says so in its own line ("Cures this; makes a new no: a hole inside a
+notch (T1, MT.8)") and is listed after the clean ones; taken, the answer says how to keep
+it anyway. An offer the table would then take back, shown as a clean cure, is a fault of
+the tool. The judging never holds up an answer: a look numbers every offer at once, one
+not yet judged says "(not yet tried against the other checks)" and can still be taken (a
+take judges anyway), and the judging is done apart, once for a state, kept in
+`offers.kept.json` and shown by the next look; an offer keeps its number through it. The
+process that judges stops as soon as the folder has moved on, works on scratch copies
+without the folder's lock, and runs at low priority. `look --wait=all` judges first;
+`look --no-judging` starts none.
+
+**Saying yes to a cost.** A note that says "costs" is the designer's to accept or to
+design away, and until one or the other the list of what is open cannot empty. `look
+--stops` lists them under their own heading with a number each; `accept <folder> <n> [<n>
+...] [--why=<words>]` (or `--note=<check>:<kind>:<about,..>[:<year>]`) says yes, to
+several as one change where several numbers are given (a group's line lists its numbers;
+if one of them cannot be accepted none is, and the refusal names it), and `unaccept` takes
+the yes back. An accepted cost is printed under "Costs accepted" with who
+accepted it and why, and is not counted as open. The yes is to the note as it stood: where
+its figures change it lapses and asks again ("Accepted at 140 mm; it is 160 mm now: accept
+again?"), and where the note goes, the yes goes with it. A no or an unknown cannot be
+accepted, and the refusal says why. A yes is the designer's judgement of a note and not a
+fact about the building, so it is kept beside the structure (`accepted.json`, covered by
+the journal and by `back`) and not in it: accepting changes no state, asks no check again,
+and leaves the last look's numbers good.
+
+**Whose hand made a move.** Any move or take can carry `--by=hand|agent`; the journal row
+says which, and the page passes "hand" for what a person does there.
 
 On a seat designed at the table, the seven turns the making check offers, made by hand,
 take its glue lines from 1027 to 453 and its ribs bending two ways from six to one with no
@@ -734,7 +781,13 @@ this order: turning the section about its centre line so the same curve bends on
 ("Turned 77 degrees ... the same curve would take 19 lamellae of 7 mm in its depth and the
 line's own 2 layers of 30 mm in its width"), laying the curve in one plane, a slimmer
 section (in words), and only then "Or ease the bend, straightening the curve". Each offer
-is tried against the check itself before it is given. `making.count` is a measure for the
+is tried against the check itself before it is given. Easing the bend is a move that can
+be taken: the smallest change of the line's anchors that brings its tightest radius to
+what the stated lamella takes, with its ends, meetings and cable fixings kept where they
+are, tried against the meetings (and on the line's module copies); its line says how far
+the curve moves at most and anything it loosens ("it loosens the MT.7 slot in P2: 2.7 mm
+of play"), and that it changes the curve, which is the designer's to judge. Where no
+easing keeps the meetings, the note says so with the least it would move them. `making.count` is a measure for the
 whole structure: "The 8 ribs take 1027 glue lines where straight ribs of the same sections
 would take 122; 6 of them bend two ways; the thinnest lamella is 6 mm (W.1)." No price and
 no time: the book has neither.
@@ -1009,6 +1062,15 @@ library does not hold and names the nearest ones it does, since every later answ
 that plant would be unknown; `--unknown-kind` plants it anyway, for a kind the library is
 still to be given.
 
+**A plant's route can stop partway.** `plant ... --stop=<m>` ends the route that far along
+its last support, kept as `stop_m` on the plant (and on its module's copies); a stop past
+the support's end is refused with the support's length, and `--stop=-` clears it. It is
+the move for a cable longer than a plant's stems will grow, where the design wants the
+cable as it is. The distance is along that support from the support's own start (a cable's
+own start, which need not be its timber's), and the words say so ("3.10 m along S3, from
+S3's start"). A plant stated again in place keeps what is not given again (its stock, cut
+and note) and its line says what was kept.
+
 **A move that breaks what the design is for says so first.** After any move, take or
 try, the answer leads with the wants that no longer hold, then those that got better,
 then the rest. Where a want of cover stated in metres broke only because its cable got
@@ -1083,10 +1145,18 @@ page as text, never as HTML, and the page's one script runs under a nonce. `GET 
 (`bower.live/1`) holds the stops, offers, wants and last moves; `GET /model` the solids;
 `POST /take`, `/try`, `/back`, `/look`, `/move` change or ask.
 
-The page it serves (`bower/live.html`) has the model on the left, turning (drag, wheel,
-double click to frame it; the arrow keys and + and - do the same), with a slider through
-the design's years, a 1.75 m figure for scale, kinds to show and hide, and "what needs
-you" painting each timber by its worst open note; click a timber for what is said of it.
+The page it serves (`bower/live.html`) has the model on the left, turning (drag to turn;
+right-drag, middle-drag or shift to slide; the wheel comes nearer where the pointer is;
+the arrow keys and + and - do the same), with a slider through the design's years, a
+1.75 m figure for scale, kinds to show and hide, and "what needs you" painting each
+timber, box and run by its worst open note. A click picks what the pointer is on and
+leaves the camera where it is: a timber, a cable, a box of soil, a run of water, a plant
+or its leaves, each answering with who it is and what every check says of it (a plant's
+leaves: which plant, what kind, what it climbs, how far and how broad by that year at the
+slow pace and the fast). What the pointer hits wins over anything hidden behind it. A
+double click brings the pick near (on nothing: frames the whole); a click on nothing, or
+Escape, drops the pick. Leaves are drawn solid as far as a plant gets at its slow pace,
+and pale and see-through round that as far as it gets at its fast.
 On the right, what stops the design, group by group, each offer with "try" and "take".
 A try comes back as a card: what would change, drawn over the model where the timber
 moves, with "take it" or "leave it"; while it is being tried the page says what is being
@@ -1097,15 +1167,17 @@ library, nothing fetched from outside; its arithmetic is tested under node
 that opens from disk.
 
 **Taking hold of a timber.** Click a timber on the live page and a ball shows at each
-anchor of its centre line (`bower/handles.py`); the view frames it nearer. Drag a ball
+anchor of its centre line (`bower/handles.py`); the first press on a ball brings the view
+nearer round it, the ball staying under the pointer. Drag a ball
 (shift: up and down only; alt or ctrl held, or F pressed first: a fine drag at a fifth of
 the speed), or pick one with [ and ] and move it
 with the arrow keys, and let go: the page asks the table to try that nudge. The folder is
 not touched. A drag snaps to 10 mm, and a move under 5 mm tries nothing.
 
 **A try answers in stages.** `POST /try` answers at once with what would change, drawn
-see-through over the model (`POST /ghost` gives the same with no check, in a fraction of a
-second). `/state` then carries the try check by check as each answers: where timbers
+see-through in violet over the model, whatever kind of thing it is (a timber, a box, a
+run, a cable, a plant), with what the move takes away drawn faint (`POST /ghost` gives
+the same with no check, in a fraction of a second). `/state` then carries the try check by check as each answers: where timbers
 meet, room and the maker's first, with no cures looked for; "take it" can be pressed as
 soon as those three have said. Then how it stands, the plants, the sun, what it gives and
 what it is for; then the cures for each no; then whether the maker could be sent it. Each
@@ -1177,7 +1249,25 @@ the table then reads them:
   litres are enough for the years: not known until the plant library holds a root volume
   and a season's water use) and `plants.off` (a plant whose container comes off with
   nothing joining it to one that stays has no roots after that year).
-- the model: the box, the run and its groove are bodies, in the years they are there.
+- the model: the box, the run and its groove are bodies, in the years they are there, and
+  so are the plants in a box.
+
+On the live page a picked timber gives "Hang soil on P2 at 2.79 m" and "Run water along P2
+to 2.79 m" (the place is where the click fell), and a picked box gives "Water C1": each
+writes the move into the box for a typed move, the next free name in it, for the person to
+finish (the litres, where the run goes) and try.
+
+**Adding things by two clicks.** A place picked on a timber also gives "Span a cable from
+P3 at 3.01 m to...", "Branch...", "Join...", "Tie..." and "String a cable along P3", and a
+picked bed gives "Plant in bed2 to climb..." with the kinds the plant library holds. One
+press arms the move; a line follows the pointer; the next click on a timber (or a cable,
+for a plant) fills the move with both places and the next free name, and Try answers it
+check by check. Where the try brings a new no, the card looks for a way out and shows the
+cure it found with "try it with this": the second try runs both moves, Take makes both and
+names each, and Back takes them back. A take the table took back has "keep it anyway". A
+cost in the list has "accept" with a box for why, a group "accept all 7", and accepted
+ones fold away under their own heading with "unaccept". A tried cable, bed or plant is
+drawn thick and violet so it can be seen before it is made.
 
 **One hand at a time.** Every move holds `table.lock` in the working folder while it reads,
 changes and writes. A second mover waits ten seconds and is then told who holds it. A lock

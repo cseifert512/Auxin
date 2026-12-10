@@ -236,6 +236,105 @@ def test_a_note_is_matched_by_what_it_is_about_never_by_its_words():
     assert len(new) == 1  # and `take` still counts it a new no, as the table does
 
 
+def test_a_note_newer_checks_give_a_kind_is_the_note_the_older_look_named_by_its_short_name():
+    """The folder's last look, made by older checks, keyed a note by its short name; the newer checks give it a kind of its own, so table.note_key differs. Never listed as came and went."""
+    old = {"check": "place.tend", "about": ["C1"], "phase": "y5", "says": "costs", "short": "a container tended from steps", "text": "C1 is tended at 2.61 m above the ground."}
+    new = {**old, "kind": "container_tended_from_steps"}
+    assert T.note_key(old) != T.note_key(new)  # the table's key differs (said to the table's builder)
+    came, went, changed = Y._paired([old], [new])
+    assert came == [] and went == [] and changed == [], (came, went, changed)
+    came, went, changed = Y._paired([old], [{**new, "says": "no"}])
+    assert came == [] and went == [] and len(changed) == 1  # its answer moved: one note, worse
+    came, went, _ = Y._paired([old], [{**new, "about": ["C2"]}])
+    assert len(came) == 1 and len(went) == 1  # about another box: another note
+
+
+def test_a_row_says_a_name_once():
+    assert Y._words({"about": ["S12"], "says": "unknown", "text": "S12: its fixing is not stated"}) == "[unknown] S12: its fixing is not stated"
+    assert Y._words({"about": ["S12", "B2"], "says": "no", "text": "S12, spanned between P3 and P4, runs through B2. More."}) == "[no] S12, B2: spanned between P3 and P4, runs through B2."
+    assert Y._words({"about": ["P3", "P4", "B2"], "says": "no", "text": "P3, P4 and B2 cross."}) == "[no] P3, P4, B2: P3, P4 and B2 cross."  # a list of names is the words, kept
+    assert Y._words({"about": [], "says": "no", "text": "S12: x"}) == "[no] S12: x"
+    assert Y._words({"about": ["P3.c1", "B2.c1", "S11"], "says": "no", "text": "P3.c1, B2.c1 and S11: each has a fixing too near its end"}) == "[no] P3.c1, B2.c1, S11: each has a fixing too near its end"
+    assert Y._changed_words({"about": ["S1"], "says": "costs", "text": "S1: a hole"}, {"about": ["S1"], "says": "no", "text": "S1: two holes"}) == "worse: now no, was costs: S1: two holes"
+
+
+def test_a_came_no_carries_its_cures_and_the_move_is_tried_and_taken_with_one():
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = _copy(tmp)
+        first = _move(folder)
+        line = first.split()[1]
+        tries = Y.Tries(folder, registry={})
+        one = Y.Try(folder, [first], first, 1, {})
+        one.scratch = Path(tmp) / "bower-try-x" / folder.name  # a copy's name, as the checks give it in a cure's command
+        one.stages = [{"check": "room", "title": "Room", "state": "asking"}]
+        cure = {"do": "nudge", "words": f"Nudge {line} back: python -m bower.table nudge {one.scratch} {line} 0 0 0 -0.02", "command": f"python -m bower.table nudge {one.scratch} {line} 0 0 0 -0.02"}
+        one.looking_in = {"room"}
+        one._said("room", [{"id": "room.clear"}], [{"check": "room.clear", "about": [line], "says": "no", "text": f"{line}: too near", "moves": [cure]},
+                                                   {"check": "room.clear", "about": ["X"], "says": "no", "text": "X: too near"}])
+        st = one.stages[0]
+        assert st["came_cures"][0] == [{"k": 0, "words": f"Nudge {line} back", "moves": [f"nudge {line} 0 0 0 -0.02"]}], st["came_cures"]
+        assert st["came_cures"][1] == [] and st["came_looking"] == [False, True]  # the one with no cure yet: a way out is still being looked for
+        assert str(one.scratch) not in json.dumps(one.record())
+        tries.current = one
+        what, words = tries.with_cure(one.id, 0, S.move_args)
+        assert what == [first, f"nudge {line} 0 0 0 -0.02"] and words == f"{first} then nudge {line} 0 0 0 -0.02", (what, words)
+        for bad in (5, "x", True):
+            try:
+                tries.with_cure(one.id, bad, S.move_args)
+                raise AssertionError(f"cure {bad!r} is refused")
+            except Y.TryError:
+                pass
+        one.cures.append({"moves": ["nudge ../other P 0 0 0 0.1"], "words": "x"})  # a cure naming a path: the typed move's own guard refuses it
+        try:
+            tries.with_cure(one.id, 1, S.move_args)
+            raise AssertionError("a cure naming a path is refused")
+        except S.Refused as error:
+            assert error.status == 400
+        both = tries.start(what, words)
+        both.thread.join(300)
+        assert tries.record()["what"] == words and tries.record()["done"]
+        count = len(T.journal(folder))
+        said = tries.take(both.id)
+        assert len(T.journal(folder)) == count + 2 and said.startswith(f"Made 2 moves, in order: {first}; then nudge {line}"), said  # both made, in order, and said so
+        assert next(h["at"] for h in H.handles(T.read(folder)) if h["line"] == line and h["anchor"] == int(first.split()[2]))  # still there
+        second = f"nudge {line} 0 0 0 0.02"
+        later = tries.start([_move(folder), second], "two")
+        later.thread.join(300)
+        count, real, calls = len(T.journal(folder)), T._move, []
+
+        def refusing(args, by=None):  # the second refused as it is made (the folder changed under it, say), though the try made it
+            calls.append(args)
+            if len(calls) == 2:
+                raise T.TableError("refused for the test")
+            return real(args, by=by)
+        T._move = refusing
+        try:
+            tries.take(later.id)
+            raise AssertionError("a take whose second move is refused says so")
+        except Y.TryError as error:
+            assert str(error).startswith("Made 1 of 2: ") and f"Not made: {second}, because {second} was refused: refused for the test" in str(error), error
+        finally:
+            T._move = real
+        assert len(T.journal(folder)) == count + 1  # the first stands, as said
+        refused = tries.start([_move(folder), "nudge NOSUCH 0 0 0 0.05"], "the second refused in the try")
+        refused.thread.join(300)
+        assert tries.record()["would_keep"] is False and "Move 2 was refused" in tries.record()["answer"]  # the card says so before any take
+
+
+def test_a_tried_plant_is_drawn_by_its_bed_and_what_it_climbs():
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = _copy(tmp)
+        s = T.read(folder)
+        bed, cable = s.beds[0]["id"], s.lines[0].id  # it climbs a timber
+        taxon = next(iter(p.get("taxon") for p in s.plants if p.get("taxon")), "akebia-quinata")
+        ghost = Y.ghost_of(folder, [f"plant pz9 {taxon} {bed} {cable}"])
+        assert ghost["plants"] == [{"id": "pz9", "taxon": taxon, "bed": bed, "climbs": [cable]}], ghost["plants"]
+        ids = {b["id"] for b in ghost["bodies"] if b.get("context")}
+        assert ids == {f"{bed}:bed", cable} and all("year" not in b for b in ghost["bodies"] if b.get("context")), ids
+        marker = Y.bed_body({"id": "bed9", "at_m": [1, 2, 0]})
+        assert marker["kind"] == "plant" and marker["of"] == "bed9" and len(marker["positions"]) == 24
+
+
 def test_a_want_resting_on_a_check_a_try_does_not_ask_is_neither_came_nor_went():
     with tempfile.TemporaryDirectory() as tmp:
         folder = _copy(tmp)

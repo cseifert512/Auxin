@@ -1178,11 +1178,17 @@ def _span_ends_moved(s: Structure, folder, cable: dict, lines: dict, stems: dict
     SPAN_END_MOST_M either way; where neither has one, the one end moved to the nearest place on another timber that clears it (nearest in space, the nearest SPAN_SEARCH_MOST tried).
     A restring move for each that passes, the least move first."""
 
+    from . import meetings as M
+
+    cut = M.notches(s)
+
     def clears(k, line_id, at):
         ends = [dict(e) for e in cable["ends"]]
         ends[k] = {"line": line_id, "at_m": at}
         try:
             points = structure.cable_points(s, {**cable, "ends": ends}, STEP_M)
+            if any(lo <= at <= hi for lo, hi, _ in cut.get(line_id, ())):  # never into a stated lap's notch
+                return False
             return math.dist(points[0], points[-1]) >= SPAN_LEAST_M and not _span_hits(s, {**cable, "ends": ends}, lines, stems)
         except StructureError:
             return False

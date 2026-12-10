@@ -4,7 +4,9 @@
 // The report puts this source, unchanged, inside its page. WebGL is written by hand: no library.
 
 export const GROUPS = { timber: "timber", notch: "cuts", hole: "cuts", end_cut: "cuts", cable: "cables", tie: "cables", container: "soil and water", route: "soil and water", channel: "soil and water", shoe: "fixings", block: "blocks", place: "places", cover: "plants", stem: "plants", plant: "plants", scale: "figure" };
-export const GREENS = { slow: [0.30, 0.52, 0.22], fast: [0.62, 0.80, 0.50], stem: [0.36, 0.48, 0.20], plant: [0.20, 0.58, 0.26] };  // cover: fast paler than slow, both green
+export const GREENS = { slow: [0.30, 0.52, 0.22], fast: [0.42, 0.66, 0.28], stem: [0.36, 0.48, 0.20], plant: [0.20, 0.58, 0.26] };  // cover: fast paler than slow, both green
+export const FAST_ALPHA = 0.5;  // the fast cover is drawn see-through, so the slow one reads inside it
+export function seeThrough(body) { return body.kind === "cover" && body.pace === "fast"; }
 export const FIGURE_M = 1.75;  // the standing figure for scale, as the flat pictures have
 export const FILL = 2 / 3;     // after framing, the model spans about this share of the canvas
 export const GONE = [0.85, 0.35, 0.3];  // a tried move's ghost: what it would take away
@@ -188,11 +190,34 @@ export function pick(bodies, ray, shown = () => true) {
     for (let k = 0; k < I.length; k += 3) {
       const at = (n) => [P[3 * n], P[3 * n + 1], P[3 * n + 2]];
       const t = rayTriangle(ray.origin, ray.dir, at(I[k]), at(I[k + 1]), at(I[k + 2]));
-      if (t !== null && (best === null || t < best.t)) best = { index: i, id: b.id, t };
+      if (t !== null && (best === null || t < best.t)) best = { index: i, id: b.id, t, tri: [at(I[k]), at(I[k + 1]), at(I[k + 2])] };
     }
   });
+  if (best) {  // the face's normal, turned toward the eye: which way is out of what was hit
+    const [a, b, c] = best.tri, n = unit(cross(sub(b, a), sub(c, a)));
+    best.normal = dot(n, ray.dir) > 0 ? scale(n, -1) : n;
+    delete best.tri;
+  }
   return best;
 }
+export function pickNear(bodies, ray, slackRays = [], shown = () => true) {  // a click: what the ray hits first, unless a timber a few pixels off lies NEARER the eye than it (a thin timber in front of a wall, missed by a hair)
+  const hit = pick(bodies, ray, shown);  // a body hit square is never lost to a timber hidden behind it, picked or not
+  if (hit && bodies[hit.index] && !BEHIND.has(bodies[hit.index].kind)) return hit;
+  for (const r of slackRays) {
+    const near = pick(bodies, r, shown);
+    if (near && bodies[near.index] && bodies[near.index].kind === "timber" && (!hit || near.t < hit.t)) return { ...near, ray: r };
+  }
+  return hit;
+}
+export function isTyping(target) {  // the keyboard is in a box being typed in: Escape there is the box's
+  if (!target) return false;
+  if (target.isContentEditable) return true;
+  const tag = String(target.tagName || "").toUpperCase();
+  return tag === "TEXTAREA" || tag === "SELECT" || (tag === "INPUT" && !["checkbox", "radio", "button", "submit", "range", "reset", "color", "file"].includes(String(target.type || "text").toLowerCase()));
+}
+export const ON_TIMBER = new Set(["hole", "notch", "end_cut", "shoe"]);  // a cut or a shoe is on its timber: a click on it is a place on that timber ("P1:hole:S1" is on P1)
+export const CLICK_PX = 5;  // a press that moves less than this before it is let go is a click, as a hand's click wobbles; more is a turn
+export function isClick(dx, dy) { return Math.hypot(dx, dy) < CLICK_PX; }
 
 // --- flat shading: each triangle its own normal ---
 export function flat(positions, indices) {
@@ -280,6 +305,10 @@ export function framedOn(view, bodies, aspect, fill = PICKED_FILL) {  // the vie
   const f = frame(bodies, aspect, fill);
   return { ...view, target: f.target, distance: Math.min(f.distance, view.distance) };
 }
+export function nearAbout(view, bodies, aspect, at, fill = PICKED_FILL) {  // a handle's first press: as near as framing on its timber would bring the eye, but come nearer about the handle, so it stays under the pointer; never further
+  const want = framedOn(view, bodies, aspect, fill).distance;
+  return want < view.distance * 0.95 ? zoomAt(view, want / view.distance, at) : view;
+}
 export function mmOf(d) { return Math.round(Math.hypot(d[0], d[1], d[2]) * 1000); }
 export function nudgeMove(line, anchor, d) {  // the table's move: the same words as bower/handles.py's nudge_words
   const f = (v) => { const r = Math.round(v * 1e4) / 1e4; return String(r === 0 ? 0 : r); };
@@ -320,8 +349,39 @@ export function placed(matrix, at, r) {  // the view's matrix times moving the u
   return multiply(matrix, [r, 0, 0, 0, 0, r, 0, 0, 0, 0, r, 0, at[0], at[1], at[2], 1]);
 }
 
+// --- what is too thin to see: a cable of 4 mm is under a pixel at most distances, so where it is tried or picked it is drawn grown by a few pixels ---
+export const THIN = new Set(["cable", "tie", "route", "channel", "stem"]);
+export const FAT_PX = 2.5;  // a thin thing tried or picked is drawn this many pixels further out all round, however near or far
+export function pxToM(view, height) { return view.distance * Math.tan(FOV / 2) * 2 / Math.max(height, 1); }  // how many metres a pixel is, at the depth of the middle of the picture
+export function inflate(positions, indices, d) {  // each point moved out by d along its own normal (the faces round it, weighed by their size): a tube of radius r becomes one of r + d
+  const n = new Float64Array(positions.length);
+  let volume = 0;  // its faces' winding: where they are wound inward (the volume they close comes out negative), out is the other way
+  const o = [positions[0], positions[1], positions[2]];
+  for (let k = 0; k < indices.length; k += 3) {
+    const [i, j, l] = [indices[k], indices[k + 1], indices[k + 2]];
+    const a = [positions[3 * i], positions[3 * i + 1], positions[3 * i + 2]], b = [positions[3 * j], positions[3 * j + 1], positions[3 * j + 2]], c = [positions[3 * l], positions[3 * l + 1], positions[3 * l + 2]];
+    const f = cross(sub(b, a), sub(c, a));
+    volume += dot(sub(a, o), cross(sub(b, o), sub(c, o)));
+    for (const v of [i, j, l]) for (let x = 0; x < 3; x++) n[3 * v + x] += f[x];
+  }
+  if (volume < 0) d = -d;
+  const out = new Array(positions.length);
+  for (let v = 0; v < positions.length / 3; v++) {
+    const u = unit([n[3 * v], n[3 * v + 1], n[3 * v + 2]]);
+    for (let x = 0; x < 3; x++) out[3 * v + x] = positions[3 * v + x] + d * u[x];
+  }
+  return out;
+}
+
 // --- the page: run only in a browser ---
-export const GHOST = [0.20, 0.45, 0.90];  // a tried move, drawn see-through blue over the model
+export const GHOST = [0.62, 0.22, 0.86];  // a tried move, drawn see-through violet over the model: its own tint, not the blue of a timber picked
+export const PICKED = [0.15, 0.45, 0.75];  // a timber picked
+export function legendWords(needs, open, of, covers) {  // the key under the picture: what the colours mean, only for what is shown
+  const out = [];
+  if (needs) out.push(`Red: no. Amber: not known. Plain: nothing open. ${open} of ${of} timbers have something open.`);
+  if (covers) out.push("Leaves: solid green, as far as each plant gets at its slow pace; pale see-through green round it, as far at its fast pace.");
+  return out.join(" ");
+}
 
 export function start(canvas, model, info, ui) {
   const gl = canvas.getContext("webgl", { antialias: true }) || canvas.getContext("experimental-webgl");
@@ -329,7 +389,7 @@ export function start(canvas, model, info, ui) {
     ui.line.textContent = "This browser gives no WebGL, so the model cannot be turned here" + (ui.flat ? ": the flat picture is under it." : ".");
     if (ui.flat) ui.flat.open = true;
     canvas.style.display = "none";
-    return { load() {}, ghost() {}, release() {} };
+    return { load() {}, ghost() {}, release() {}, arm() {}, disarm() {}, pickBody() { return false; } };
   }
   const vs = "attribute vec3 p; attribute vec3 n; uniform mat4 m; varying vec3 v; void main(){ v = n; gl_Position = m * vec4(p, 1.0); }";
   const fs = "precision mediump float; varying vec3 v; uniform vec3 c; uniform float a; void main(){ vec3 l = normalize(vec3(0.35, -0.5, 0.8)); float s = 0.58 + 0.42 * abs(dot(normalize(v), l)); gl_FragColor = vec4(c * s, a); }";
@@ -343,6 +403,8 @@ export function start(canvas, model, info, ui) {
   const aspect = () => canvas.clientWidth / Math.max(canvas.clientHeight, 1);
   let own = [], years = [], bodies = [], drawn = [], ground = null, view = null, pinned = null, matrix = null, queued = false, year = 0, playing = null;
   let ghostBodies = [], ghostDrawn = [];
+  const fatBufs = new Map();  // thin things drawn grown, made once for each size step
+  let armed = null, armTo = null, armBuf = null, groundZ = 0;  // a move that takes two places, waiting for its second click: {from, onHover, onClick, onCancel}
   // taking hold: the picked timber's handles, the one held (by pointer or keys) and how far it has moved
   let alongs = {};  // points down each timber's centre line (bower/handles.py along), to say how far along a click fell
   let handles = [], chosen = null, grip = null, focus = -1, sketchBuf = null, fineOn = false;  // fineOn: F turns every drag fine, for a hand that cannot hold a key while it drags
@@ -359,7 +421,8 @@ export function start(canvas, model, info, ui) {
   const legend = () => {
     if (!ui.legend) return;
     const on = ui.boxes.needs && ui.boxes.needs.checked, c = needsCount(bodies, info, inYear);
-    ui.legend.textContent = on ? `Red: no. Amber: not known. Plain: nothing open. ${c.open} of ${c.of} timbers have something open.` : "";
+    const covers = bodies.some((b) => seeThrough(b) && shown(b));
+    ui.legend.textContent = legendWords(on, c.open, c.of, covers);
   };
   const draw = () => {
     queued = false;
@@ -380,14 +443,21 @@ export function start(canvas, model, info, ui) {
     gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
     const needs = ui.boxes.needs && ui.boxes.needs.checked;
     legend();
-    bodies.forEach((b, i) => {
-      if (!inYear(b) || !ticked(group(b.kind))) return;
-      const pinnedHere = pinned && pinned.id === b.id;
-      one(drawn[i], pinnedHere ? [0.15, 0.45, 0.75] : colourOf(b, (info[b.id] || {}).worst, needs), 1.0);
-    });
+    const tint = (b) => (pinned && pinned.id === b.id && !ghostBodies.length ? PICKED : colourOf(b, (info[b.id] || {}).worst, needs));  // while a try is drawn, the pick goes plain so the ghost on it reads
+    bodies.forEach((b, i) => { if (inYear(b) && ticked(group(b.kind)) && !seeThrough(b)) one(drawn[i], tint(b), 1.0); });
     gl.depthMask(false);
+    bodies.forEach((b, i) => { if (inYear(b) && ticked(group(b.kind)) && seeThrough(b)) one(drawn[i], tint(b), FAST_ALPHA); });  // the fast cover see-through round the slow
     if (ghostTimber()) bodies.forEach((b, i) => { if (b.kind === "timber" && inYear(b)) one(drawn[i], colourOf(b, null, false), 0.18); });  // the cuts alone: the timber faint round them
-    ghostBodies.forEach((b, i) => { if (inYear(b)) one(ghostDrawn[i], b.gone ? GONE : GHOST, b.gone ? 0.22 : 0.38); });  // what it would make or change in blue; what it would take away faint red
+    const grown = 1.25 ** Math.round(Math.log(pxToM(view, h) * FAT_PX) / Math.log(1.25));  // how far out a thin thing is drawn, in steps, so it is not made again at every turn of the wheel
+    const fat = (b, side) => {
+      const key = `${side}|${b.id}|${grown}`;
+      if (!fatBufs.has(key)) { if (fatBufs.size > 60) { free([...fatBufs.values()]); fatBufs.clear(); } const f = flat(inflate(b.positions, b.indices, grown), b.indices); fatBufs.set(key, upload(f.pos, f.nrm)); }
+      return fatBufs.get(key);
+    };
+    if (pinned && pinned.body && THIN.has(pinned.body.kind) && !ghostBodies.length && inYear(pinned.body)) one(fat(pinned.body, "m"), PICKED, 0.6);  // a thin thing picked, grown so it can be seen
+    gl.depthFunc(gl.LEQUAL);  // a ghost on the very faces of what is drawn (a plant's bed and what it climbs) shows over them, not under
+    ghostBodies.forEach((b, i) => { if (inYear(b)) one((THIN.has(b.kind) || b.context) && !b.gone ? fat(b, "g") : ghostDrawn[i], b.gone ? GONE : GHOST, b.gone ? 0.22 : 0.55); });  // what it would make or change in violet, a thin thing (and what a plant goes in and climbs) grown to be seen; what it would take away faint red
+    gl.depthFunc(gl.LESS);
     gl.depthMask(true);
     if (canHold() && chosen) {  // the handles, seen through the timber; the held one where it has been moved to, and the sketch of the change
       gl.disable(gl.DEPTH_TEST);
@@ -408,6 +478,15 @@ export function start(canvas, model, info, ui) {
       gl.uniformMatrix4fv(loc.m, false, new Float32Array(matrix));
       gl.enable(gl.DEPTH_TEST);
     }
+    if (armed && armTo) {  // a thin line from the first place to where the pointer is: the cable or branch before the click
+      gl.disable(gl.DEPTH_TEST);
+      if (armBuf) free([armBuf]);
+      armBuf = upload(new Float32Array([...armed.from, ...armTo]), new Float32Array(6).fill(1));
+      gl.bindBuffer(gl.ARRAY_BUFFER, armBuf.bp); gl.enableVertexAttribArray(loc.p); gl.vertexAttribPointer(loc.p, 3, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, armBuf.bn); gl.enableVertexAttribArray(loc.n); gl.vertexAttribPointer(loc.n, 3, gl.FLOAT, false, 0, 0);
+      gl.uniform3fv(loc.c, SKETCH); gl.uniform1f(loc.a, 0.95); gl.drawArrays(gl.LINES, 0, 2);
+      gl.enable(gl.DEPTH_TEST);
+    }
     tag();
   };
   const tag = () => {  // the distance moved, in millimetres, beside the held handle
@@ -425,16 +504,12 @@ export function start(canvas, model, info, ui) {
     if (!matrix) return null;
     const [x, y, w, h] = at(e), inv = invert(matrix);
     if (!inv) return null;
-    const ray = rayFromPixel(x, y, w, h, inv), hit = pick(bodies, ray, shown);
-    if (hit) hit.point = ray.origin.map((o, k) => o + hit.t * ray.dir[k]);  // where on it the pointer fell
-    if (!slack || (hit && bodies[hit.index] && !BEHIND.has(bodies[hit.index].kind))) return hit;  // a box, a cable or a cut hit square is what was meant  // the slack only on a click: a pointer passing over is told what is under it, at once
-    for (const [dx, dy] of nearPixels(PICK_SLACK_PX)) {
-      const r2 = rayFromPixel(x + dx, y + dy, w, h, inv), near = pick(bodies, r2, shown);
-      if (near && bodies[near.index] && bodies[near.index].kind === "timber") { near.point = r2.origin.map((o, k) => o + near.t * r2.dir[k]); return near; }
-    }
+    const ray = rayFromPixel(x, y, w, h, inv);  // the slack only on a click: a pointer passing over is told what is under it, at once
+    const hit = slack ? pickNear(bodies, ray, nearPixels(PICK_SLACK_PX).map(([dx, dy]) => rayFromPixel(x + dx, y + dy, w, h, inv)), shown) : pick(bodies, ray, shown);
+    if (hit) { const r = hit.ray || ray; hit.point = r.origin.map((o, k) => o + hit.t * r.dir[k]); }  // where on it the pointer fell
     return hit;
   };
-  const HELP = "Drag to turn, right-drag (or middle, or shift) to slide, wheel or pinch to come nearer where the pointer is, double click to frame it again; arrow keys and + and - do the same.";
+  const HELP = "Drag to turn, right-drag (or middle, or shift) to slide, wheel or pinch to come nearer where the pointer is; click to pick, double click to bring it near (on nothing, to frame the whole); a click on nothing or Escape drops the pick; arrow keys and + and - turn and come nearer.";
   const say = (hit, list) => {
     const i = hit ? info[hit.id] || {} : null;
     ui.line.textContent = hit ? (i.label || hit.id) : (pinned ? ui.line.textContent : HELP);
@@ -445,7 +520,7 @@ export function start(canvas, model, info, ui) {
     year = Math.max(0, Math.min(k, Math.max(years.length - 1, 0)));
     if (ui.years) ui.years.value = String(year);
     if (ui.yearLine) ui.yearLine.textContent = yearWords(years[year]);
-    if (pinned && pinned.body && !shown(pinned.body)) { pinned = null; say(null, true); }
+    if (pinned && pinned.body && !shown(pinned.body)) { pinned = null; chosen = null; grip = null; say(null, true); if (ui.onPickAt) ui.onPickAt(null, null); }
     redraw();
   };
   const stop = () => { clearInterval(playing); playing = null; if (ui.play) ui.play.textContent = "Play"; };
@@ -463,6 +538,7 @@ export function start(canvas, model, info, ui) {
   const load = (m, inf, keepView = true) => {
     info = inf || {};
     free(drawn); if (ground) free([ground]);
+    free([...fatBufs.values()]); fatBufs.clear();
     own = ((m && m.bodies) || []).filter((b) => b.positions && b.indices && b.indices.length);
     years = m && Array.isArray(m.years) ? m.years : [];
     handles = m && Array.isArray(m.handles) ? m.handles : [];
@@ -474,39 +550,46 @@ export function start(canvas, model, info, ui) {
     info.figure = info.figure || { label: `a person ${FIGURE_M} m tall, for scale`, notes: [] };
     drawn = solids(bodies);
     const box = bounds(own), disc = [], dn = [];
+    groundZ = box.lo[2];
     for (let k = 0; k < 64; k++) {
       const r = box.radius * 1.6, a0 = 2 * Math.PI * k / 64, a1 = 2 * Math.PI * (k + 1) / 64, z = box.lo[2] - 0.002;
       disc.push(box.centre[0], box.centre[1], z, box.centre[0] + r * Math.sin(a0), box.centre[1] + r * Math.cos(a0), z, box.centre[0] + r * Math.sin(a1), box.centre[1] + r * Math.cos(a1), z);
       dn.push(0, 0, 1, 0, 0, 1, 0, 0, 1);
     }
     ground = upload(new Float32Array(disc), new Float32Array(dn));
-    if (ui.yearsBar) ui.yearsBar.style.display = years.length ? "" : "none";
+    if (ui.yearsBar) ui.yearsBar.style.visibility = years.length ? "visible" : "hidden";  // its room kept either way, so nothing under the picture jumps when the model comes
     if (ui.years) ui.years.max = String(Math.max(years.length - 1, 0));
     if (pinned) { const again = bodies.findIndex((b) => b.id === pinned.id); pinned = again >= 0 ? { ...pinned, index: again, body: bodies[again] } : null; }
-    say(pinned, true);
+    if (!pinned) chosen = null;
+    say(pinned, true); hint();
     setYear(year);
   };
-  const drop = () => { grip = null; ui.line.textContent = chosen ? (info[chosen] || {}).label || chosen : HELP; redraw(); };
+  const hint = () => {  // what a picked timber can be done with, after what is said of it
+    if (chosen && canHold() && handlesOf(handles, chosen).length) ui.line.textContent += `. Drag a ball to move that point of ${chosen}; or [ and ] pick one, then arrows and page up and down move it, enter tries, escape drops; F for a fine drag. Double click to bring it near.`;
+  };
+  const drop = () => { grip = null; ui.line.textContent = chosen ? (info[chosen] || {}).label || chosen : HELP; hint(); redraw(); };
+  const unpick = () => {  // nothing picked: the line back to its help, the handles gone, the camera left where it is
+    grip = null; pinned = null; chosen = null; focus = -1;
+    say(null, true); redraw();
+    if (ui.onPickAt) ui.onPickAt(null, null);
+  };
   const letGo = () => {  // a move of 10 mm or more is tried at the table, as an offer is; less is nothing
     const g = grip;
     grip = null;
     if (g && Math.hypot(...g.d) >= LEAST_MOVE_M - 1e-9) {
-      ui.line.textContent = `Trying ${nudgeMove(g.handle.line, g.handle.anchor, g.d)}: the table draws the true curve in blue when it has answered.`;
+      ui.line.textContent = `Trying ${nudgeMove(g.handle.line, g.handle.anchor, g.d)}: the table draws the true curve in violet when it has answered.`;
       ui.onNudge(nudgeMove(g.handle.line, g.handle.anchor, g.d));
     } else if (g) ui.line.textContent = "Moved under 10 mm: nothing tried.";
     redraw();
   };
-  const choose = (hit) => {  // a timber picked: its handles shown, where the page can move them
+  const choose = (hit) => {  // a timber picked: its handles shown, where the page can move them; the camera stays where it is (a double click, or the first press of a ball, brings it near)
     chosen = hit && hit.body && hit.body.kind === "timber" ? hit.id : null;
     focus = -1;
-    if (chosen && canHold() && handlesOf(handles, chosen).length && view) {  // brought nearer, so a pixel of drag is millimetres, not centimetres; double click frames the whole again
-      view = framedOn(view, [hit.body], aspect());
-      redraw();
-    }
-    if (chosen && canHold() && handlesOf(handles, chosen).length) ui.line.textContent += `. Drag a ball to move that point of ${chosen}; or [ and ] pick one, then arrows and page up and down move it, enter tries, escape drops; F for a fine drag.`;
+    hint();
   };
-  const ghost = (m) => {  // what a tried move would change, see-through blue; null takes it away
+  const ghost = (m) => {  // what a tried move would change, see-through violet; null takes it away
     free(ghostDrawn);
+    free([...fatBufs.values()]); fatBufs.clear();
     ghostBodies = ((m && m.bodies) || []).filter((b) => b.positions && b.indices && b.indices.length);
     ghostDrawn = solids(ghostBodies);
     redraw();
@@ -522,9 +605,14 @@ export function start(canvas, model, info, ui) {
   };
   canvas.addEventListener("pointerdown", (e) => {
     canvas.setPointerCapture(e.pointerId);
-    const ray = canHold() && chosen ? rayAt(e) : null, h = ray ? pickHandle(mine(), ray, ballR() * 1.6) : null;
-    if (h) { grip = { handle: h, d: [0, 0, 0], run: [0, 0, 0], last: dragDelta(h.at, ray, view, e.shiftKey), vertical: e.shiftKey, fine: fineOn || e.altKey || e.ctrlKey }; focus = mine().findIndex((x) => x.anchor === h.anchor); ui.line.textContent = HOLD; redraw(); return; }
-    drag = { x: e.clientX, y: e.clientY, moved: false, pan: e.button === 1 || e.button === 2 || (e.button === 0 && e.shiftKey && !h) };  // middle or right button (or shift and the left) slides the picture
+    const ray = canHold() && chosen && !armed ? rayAt(e) : null, h = ray ? pickHandle(mine(), ray, ballR() * 1.6) : null;
+    if (h) {
+      const body = bodies.find((b) => b.id === chosen), before = view;
+      if (body) view = nearAbout(view, [body], aspect(), h.at);  // the first press brings the eye near enough for a fine drag, about the ball, so it stays under the pointer
+      grip = { handle: h, d: [0, 0, 0], run: [0, 0, 0], last: view === before ? dragDelta(h.at, ray, view, e.shiftKey) : null, vertical: e.shiftKey, fine: fineOn || e.altKey || e.ctrlKey };
+      focus = mine().findIndex((x) => x.anchor === h.anchor); ui.line.textContent = HOLD; redraw(); return;
+    }
+    drag = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, moved: false, pan: e.button === 1 || e.button === 2 || (e.button === 0 && e.shiftKey && !h) };  // middle or right button (or shift and the left) slides the picture
   });
   canvas.addEventListener("contextmenu", (e) => e.preventDefault());
   canvas.addEventListener("pointermove", (e) => {
@@ -538,20 +626,27 @@ export function start(canvas, model, info, ui) {
         grip.last = raw; grip.vertical = e.shiftKey; redraw();
       }
     } else if (drag && view) {
-      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-      if (Math.abs(dx) + Math.abs(dy) > 2) drag.moved = true;
-      const r = canvas.getBoundingClientRect();
+      if (!drag.moved && isClick(e.clientX - drag.x0, e.clientY - drag.y0)) return;  // a hand's click wobbles a pixel or two: not a turn yet
+      drag.moved = true;
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y, r = canvas.getBoundingClientRect();
       view = drag.pan ? pan(view, dx, dy, r.height) : dragTurn(view, dx, dy, r.width, r.height); drag.x = e.clientX; drag.y = e.clientY; redraw();
-    } else if (!pinned) say(under(e), false);
+    } else if (armed) { const info = hitInfo(e); armTo = info.point; armed.onHover(info); redraw(); }
+    else if (!pinned) say(under(e), false);
   });
   canvas.addEventListener("pointerup", (e) => {
     if (grip && !grip.keys) { letGo(); return; }
+    if (armed && drag && !drag.moved && !drag.pan) { drag = null; armed.onClick(hitInfo(e)); return; }  // the second place of a move
     const was = drag; drag = null;
-    if (was && !was.moved && !was.pan) { const hit = under(e, true); if (hit) hit.body = bodies[hit.index]; pinned = hit; say(hit, true); choose(hit); redraw();
-      if (ui.onPickAt) ui.onPickAt(hit && hit.body && hit.body.kind === "timber" && hit.point && alongs[hit.id] ? { line: hit.id, m: alongAt(alongs[hit.id], hit.point), face: faceAt(alongs[hit.id], hit.point) } : null, hit && hit.body); }
+    if (was && !was.moved && !was.pan) { const hit = under(e, true); if (!hit) { unpick(); return; }  // empty ground or sky: nothing picked, nothing framed
+      hit.body = bodies[hit.index]; pinned = hit; say(hit, true); choose(hit); redraw();
+      if (ui.onPickAt) ui.onPickAt(hit && hit.body && hit.body.kind === "timber" && hit.point && alongs[hit.id] ? { line: hit.id, m: alongAt(alongs[hit.id], hit.point), face: faceAt(alongs[hit.id], hit.point), point: hit.point } : null, hit && hit.body, hit && hit.point); }
   });
   canvas.addEventListener("pointercancel", () => { if (grip) drop(); drag = null; });
-  window.addEventListener("keydown", (e) => { if (e.key === "Escape" && grip) { e.preventDefault(); drop(); } });
+  window.addEventListener("keydown", (e) => {  // Escape, wherever the keyboard is but a box being typed in: a held ball first, then the pick
+    if (e.key !== "Escape" || isTyping(e.target)) return;
+    if (armed) { e.preventDefault(); const was = armed; disarm(); if (was.onCancel) was.onCancel(); return; }
+    if (grip) { e.preventDefault(); drop(); } else if (pinned || chosen) { e.preventDefault(); unpick(); }
+  });
   canvas.addEventListener("wheel", (e) => {  // the wheel (and a pad's pinch, which comes as a wheel with ctrl) nearer to what is under the pointer; shift and a wheel, or a pad's two-finger slide sideways, slides the picture
     if (!view) return;
     e.preventDefault();
@@ -568,7 +663,11 @@ export function start(canvas, model, info, ui) {
     pinch = { d, x: mx, y: my };
   }, { passive: false });
   canvas.addEventListener("touchend", () => { pinch = null; });
-  canvas.addEventListener("dblclick", () => { if (own.length) { view = { ...frame(own, aspect()), yaw: view.yaw }; redraw(); } });
+  canvas.addEventListener("dblclick", () => {  // on what was picked: brought near it, from where the eye stands; on nothing: the whole framed again
+    if (!own.length) return;
+    view = pinned && pinned.body ? framedOn(view, [pinned.body], aspect()) : { ...frame(own, aspect()), yaw: view.yaw };
+    redraw();
+  });
   canvas.addEventListener("keydown", (e) => {
     if (!view) return;
     const list = canHold() ? mine() : [];
@@ -597,5 +696,24 @@ export function start(canvas, model, info, ui) {
   window.addEventListener("resize", redraw);
   load(model, info, false);
   const release = () => { grip = null; focus = -1; redraw(); };  // nothing held: after a try is left, no ball stays red
-  return { load, ghost, release };
+  const hitInfo = (e) => {  // what a click would land on, for a move's second place: a body (a timber's line and how far along), else the ground, else nothing
+    const hit = under(e, true);
+    if (hit) {
+      const b = bodies[hit.index], line = b.kind === "timber" ? b.id : ON_TIMBER.has(b.kind) ? String(b.id).split(":")[0] : null;
+      return { kind: b.kind, id: String(b.id), of: b.of || null, point: hit.point, normal: hit.normal || null, ...(line && alongs[line] ? { line, m: alongAt(alongs[line], hit.point), face: faceAt(alongs[line], hit.point) } : {}) };
+    }
+    const ray = rayAt(e), g = ray ? rayPlane(ray, [0, 0, groundZ], [0, 0, 1]) : null;
+    return g ? { kind: "ground", id: "ground", point: g } : { kind: "sky", id: "", point: ray ? rayPlane(ray, view.target, viewAxes(view).z) : null };
+  };
+  const arm = (opts) => { armed = opts; armTo = null; grip = null; redraw(); };  // the next click is the move's second place, not a pick
+  const disarm = () => { armed = null; armTo = null; redraw(); };
+  const pickBody = (test, point) => {  // a pick made from the page (a timber reached through the cable on it): the first body shown that passes `test`, at `point` where given
+    const index = bodies.findIndex((b) => shown(b) && test(b));
+    if (index < 0) return false;
+    const body = bodies[index], p = point || bounds([body]).centre;
+    pinned = { index, id: body.id, body, t: 0, point: p }; grip = null; say(pinned, true); choose(pinned); redraw();
+    if (ui.onPickAt) ui.onPickAt(body.kind === "timber" && alongs[body.id] ? { line: body.id, m: alongAt(alongs[body.id], p), face: faceAt(alongs[body.id], p), point: p } : null, body, p);
+    return true;
+  };
+  return { load, ghost, release, arm, disarm, pickBody };
 }

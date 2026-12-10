@@ -664,6 +664,8 @@ def _plant_faults(plant: dict) -> list[str]:
             out.append(f"stock: its standing says which of {STATUSES} holds for its figures, and the source")
     if plant.get("cut") is not None and plant["cut"] not in CUTS:
         out.append(f"cut {plant['cut']!r} is not one of the plant library's words {CUTS}")
+    if "stop_m" in plant and not (_number(plant["stop_m"]) and plant["stop_m"] >= 0 and plant.get("climbs")):
+        out.append("stop_m is how far along its last support its route ends, in metres, and is said only of a plant that climbs something")
     return out
 
 

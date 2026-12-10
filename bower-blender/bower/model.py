@@ -26,9 +26,14 @@ how far the plants' routes are covered that year when slow, where that is known)
 the file gives a life says `from` and `until` (phase ids), and these belong to one year (`year`):
 
     cover    a plant's route as far as it is covered that year: as broad and deep as the plants' voice says
-             it stands (`breadth_m`, `depth_m`: base to tip), else a thin tube COVER_RADIUS_M round it; `pace`
-             slow, and fast where that differs (the plants' voice's plants.cover, as the sketch's
-             --years reads it; where there is none, no cover, and `extras` says so)
+             it stands (`breadth_m`, `depth_m`): its base figure along the first `bearing_m` metres from its
+             bed (wood old enough for side shoots), tapering to its tip figure by the end, its tip figure all
+             along where `bearing_m` is 0; opening at the bed from its tip figure to its base figure over as many
+             metres as it is broad (this tool's own drawing of shoots leaving one crown); else a thin tube COVER_RADIUS_M round it. Nothing of it goes below
+             the ground under it, or below the underside of the container it grows in unless its route does.
+             It says the plant's kind (`taxon`) and what it climbs first (`climbs`). `pace` slow, and fast
+             where that differs (the plants' voice's plants.cover, as the sketch's --years reads it; where
+             there is none, no cover, and `extras` says so)
     stem     a trained stem swept at its thickness that year (the notes' figure, else as bought)
     plant    a small marker at each bed with a plant
 
@@ -87,7 +92,7 @@ COLOURS = {  # fixed per kind: a pale wood, cuts dark, cables steel, blocks and 
     "route": [0.20, 0.45, 0.75],
     "channel": [0.22, 0.16, 0.12],
 }
-MORE = ("from", "until", "year", "pace", "length_m", "breadth_m", "depth_m", "diameter_mm", "ends")  # what a body may say beyond its shape, where it says it
+MORE = ("from", "until", "year", "pace", "length_m", "breadth_m", "depth_m", "bearing_m", "taxon", "climbs", "diameter_mm", "ends")  # what a body may say beyond its shape, where it says it
 EXTRAS = {"schema": SCHEMA, "units": "m", "frame": "site", "cuts": "cuts are shown as volumes, not cut from the timber"}
 
 
@@ -398,15 +403,87 @@ def _span_of(figure, pace: str) -> dict | None:
     return None
 
 
-def _foliage(pts: list, broad: dict, deep: dict, centres) -> tuple[np.ndarray, np.ndarray] | None:
-    """A plant's cover as it stands: along its run, an ellipse `broad` to each side across the face it climbs and `deep` out from it, each from its base figure at the start to its tip figure
-    at the end. Out from the face is away from the nearest timber's centre line; where that cannot be told (on the middle, or no timber near), the way it was at the last point, else upward."""
+def _bearing_of(reach: dict, pace: str) -> float:
+    """How many metres from its bed a plant's wood is old enough to carry side shoots that year, at a pace (the plants' voice's bearing_m); 0 where it gives none."""
+    x = (reach.get("bearing_m") or {}).get(pace) if isinstance(reach.get("bearing_m"), dict) else None
+    return max(0.0, float(x)) if isinstance(x, (int, float)) and not isinstance(x, bool) else 0.0
+
+
+def _air_first(route: list) -> float:
+    """How far a route runs across the air from its bed before it first takes hold of something (its leading legs on nothing), in metres."""
+    air = 0.0
+    for leg in route or []:
+        if not isinstance(leg, dict) or leg.get("on") is not None:
+            break
+        air += abs(float(leg.get("to_m") or 0.0) - float(leg.get("from_m") or 0.0))
+    return air
+
+
+def _cover_says(s: Structure, plant, route: list) -> dict:
+    """What a cover body says of whose it is: the plant's kind (`taxon`, as the structure holds it) and what it climbs first (`climbs`, the cable or timber its route first follows)."""
+    pl = next((p for p in s.plants if isinstance(p, dict) and p.get("id") == plant), None)
+    first = next((leg.get("on") for leg in route or [] if isinstance(leg, dict) and isinstance(leg.get("on"), str)), None)
+    if first is None and pl is not None and isinstance(pl.get("climbs"), list) and pl["climbs"]:
+        first = pl["climbs"][0]
+    return {"taxon": pl.get("taxon") if pl is not None else None, "climbs": first}
+
+
+def _cover_floor(s: Structure, plant, pts: list, boxes: dict, lines: dict) -> float | None:
+    """The least height a plant's cover may come down to: for a plant in a container, the box's underside, or lower where its route itself goes lower; for one in the ground,
+    the site's ground (one flat level in this version), else its bed's own height. None where none of these is known."""
+    pl = next((p for p in s.plants if isinstance(p, dict) and p.get("id") == plant), None)
+    bed = pl.get("bed") if pl is not None else None
+    if bed in boxes:
+        mesh = _container(boxes[bed], lines)
+        if mesh is None:
+            return None
+        under = float(np.asarray(mesh[0], dtype=float)[:, 2].min())
+        low = min((float(p[2]) for p in pts), default=under)
+        return min(under, low)
+    ground = s.site.get("ground") if isinstance(s.site, dict) else None
+    if isinstance(ground, dict) and ground.get("type") == "flat" and isinstance(ground.get("level_m"), (int, float)) and not isinstance(ground.get("level_m"), bool):
+        return float(ground["level_m"])
+    at = next((b.get("at_m") for b in s.beds if isinstance(b, dict) and b.get("id") == bed), None)
+    return float(at[2]) if isinstance(at, (list, tuple)) and len(at) == 3 else None
+
+
+def _stood(span: dict, at: float, bearing: float, total: float) -> float:
+    """How far a cover stands (to each side, or out) `at` metres along its run: its base figure along the first `bearing` metres from its bed (wood old enough to carry
+    side shoots), then a straight taper to its tip figure at the end of the run (young growth); its tip figure all along where `bearing` is 0."""
+    if bearing <= 1e-9:
+        return span["tip"]
+    if at <= bearing or total <= bearing + 1e-9:
+        return span["base"]
+    return span["base"] + (span["tip"] - span["base"]) * (at - bearing) / (total - bearing)
+
+
+def _floored(mesh, floor: float | None):
+    """A cover's solid with no point below `floor` (the ground under it, or a container's underside): leaves do not go underground."""
+    if mesh is None or floor is None:
+        return mesh
+    pts, tris = mesh
+    pts = np.array(pts, dtype=float)
+    pts[:, 2] = np.maximum(pts[:, 2], floor)
+    return pts, tris
+
+
+def _foliage(pts: list, broad: dict, deep: dict, centres, bearing: float = 0.0, air: float = 0.0) -> tuple[np.ndarray, np.ndarray] | None:
+    """A plant's cover as it stands: along its run, an ellipse `broad` to each side across the face it climbs and `deep` out from it, each its base figure along the first
+    `bearing` metres from its bed and tapering to its tip figure by the end (_stood), with a ring where the base ends. Out from the face is away from the nearest timber's centre
+    line; where that cannot be told (on the middle, or no timber near), the way it was at the last point, else upward. The first `air` metres, from its bed across the air to
+    what it climbs, stand as it stands where it first takes hold: a plant's shoots rise from its bed, they do not lie along the air between."""
     pts = [np.asarray(p, dtype=float) for p in pts]
     if len(pts) < 2:
         return None
     run = np.concatenate([[0.0], np.cumsum([np.linalg.norm(q - p) for p, q in zip(pts, pts[1:])])])
     total = max(float(run[-1]), 1e-9)
-    rings, out_was = [], None
+    if 1e-6 < bearing < total - 1e-6:  # a ring where the older wood ends, so the body turns there
+        k = int(np.searchsorted(run, bearing))
+        if abs(run[k] - bearing) > 1e-6 and abs(run[k - 1] - bearing) > 1e-6:
+            f = (bearing - run[k - 1]) / (run[k] - run[k - 1])
+            pts.insert(k, pts[k - 1] + f * (pts[k] - pts[k - 1]))
+            run = np.insert(run, k, bearing)
+    frames, out_was = [], None
     for k, p in enumerate(pts):
         t = _unit(pts[min(k + 1, len(pts) - 1)] - pts[max(k - 1, 0)])
         out = None
@@ -419,11 +496,36 @@ def _foliage(pts: list, broad: dict, deep: dict, centres) -> tuple[np.ndarray, n
             out = out_was if out_was is not None else _unit(np.array([0.0, 0.0, 1.0]) - t[2] * t) if abs(t[2]) < 0.99 else np.array([1.0, 0.0, 0.0])
         out = _unit(out - np.dot(out, t) * t)
         out_was = out
-        across = np.cross(t, out)
-        f = run[k] / total
-        b = broad["base"] + (broad["tip"] - broad["base"]) * f
-        d = deep["base"] + (deep["tip"] - deep["base"]) * f
-        b, d = max(b, COVER_RADIUS_M), max(d, COVER_RADIUS_M)
+        frames.append((out, np.cross(t, out)))
+    hold = next((k for k in range(len(pts)) if run[k] >= air - 1e-6), len(pts) - 1)  # where it first takes hold
+    if air > 1e-6:
+        if hold == 0 or hold >= len(pts) - 1:
+            hold = min(max(hold, 1), len(pts) - 1)
+        nxt = min(hold + 1, len(pts) - 1)
+        t = _unit(pts[nxt] - pts[hold]) if nxt != hold else _unit(pts[hold] - pts[hold - 1])  # the way it climbs from there, not the way it came across the air
+        out = frames[hold][0]
+        out = _unit(out - np.dot(out, t) * t) if np.linalg.norm(out - np.dot(out, t) * t) > 1e-4 else frames[min(nxt, len(frames) - 1)][0]
+        frames[hold] = (out, np.cross(t, out))
+        for k in range(hold):
+            frames[k] = frames[hold]
+    rise = min(broad["base"], bearing)  # this tool's own drawing: shoots leave the bed from one crown, so the cover opens from its tip figure there to its base figure as far up as it is broad (side shoots at about 45 degrees)
+    if rise > 1e-6 and not any(abs(r - rise) < 1e-6 for r in run):
+        k = int(np.searchsorted(run, rise))
+        if 0 < k < len(pts):
+            f = (rise - run[k - 1]) / (run[k] - run[k - 1])
+            pts.insert(k, pts[k - 1] + f * (pts[k] - pts[k - 1]))
+            frames.insert(k, frames[k - 1])
+            run = np.insert(run, k, rise)
+
+    def opened(span: dict, at: float) -> float:
+        full = _stood(span, at, bearing, total)
+        return full if rise <= 1e-6 or at >= rise else span["tip"] + (full - span["tip"]) * at / rise
+
+    rings = []
+    for k, p in enumerate(pts):
+        out, across = frames[k]
+        b = max(opened(broad, float(run[k])), COVER_RADIUS_M)
+        d = max(opened(deep, float(run[k])), COVER_RADIUS_M)
         rings.append([p + out * (d / 2.0) + b * math.cos(2 * math.pi * i / FOLIAGE_SIDES) * across + (d / 2.0) * math.sin(2 * math.pi * i / FOLIAGE_SIDES) * out for i in range(FOLIAGE_SIDES)])
     return _closed(rings)
 
@@ -601,13 +703,16 @@ def bodies(s: Structure, details: dict | None = None, folder=None, found: dict |
                 if pace == "slow":
                     covered += got
                 broad, deep = _span_of(reach.get("breadth_m"), pace), _span_of(reach.get("depth_m"), pace)
+                floor = _cover_floor(s, plant, pts, boxes, lines)
                 if broad and deep and len(pts) >= 2:  # how broad and deep it stands: a flattened tube, out from the face it climbs
-                    mesh = _foliage(_thin(pts), broad, deep, centres)
-                    more = {"breadth_m": broad, "depth_m": deep}
+                    bearing = _bearing_of(reach, pace)
+                    mesh = _foliage(_thin(pts), broad, deep, centres, bearing=min(bearing, got), air=_air_first(figures["route"]))
+                    more = {"breadth_m": broad, "depth_m": deep, "bearing_m": round(bearing, 4)}
                 else:
                     mesh, more = (_tube(_thin(pts), COVER_RADIUS_M, COVER_SIDES) if len(pts) >= 2 else None), {}
                 if mesh is not None:
-                    add(f"{plant}:cover:{pid}:{pace}", "cover", plant, mesh, year=pid, pace=pace, length_m=round(got, 4), **more, **life)
+                    add(f"{plant}:cover:{pid}:{pace}", "cover", plant, _floored(mesh, floor), year=pid, pace=pace, length_m=round(got, 4), **more,
+                        **_cover_says(s, plant, figures["route"]), **life)
         panel = sketch.thickness(s, found, pid)
         for member in s.living_members:
             if not isinstance(member, dict) or not isinstance(member.get("id"), str):

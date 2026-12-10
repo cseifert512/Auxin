@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from bower import book as books  # noqa: E402
 from bower import making, pieces  # noqa: E402
-from bower.centreline import Anchor, BezierPath, arc_path, cross, dot  # noqa: E402
+from bower.centreline import Anchor, BezierPath, arc_path, cross, dot, unit  # noqa: E402
 from bower.member import Member  # noqa: E402
 from bower.structure import Structure, path_of  # noqa: E402
 
@@ -1470,9 +1470,67 @@ def test_a_cover_stands_as_broad_as_the_plants_voice_says_and_without_its_breadt
     (thin,) = [b for b in model.bodies(s, found={}, cover=thin_cover) if b["kind"] == "cover"]
     assert model._volume(broad["positions"], broad["indices"]) > model._volume(thin["positions"], thin["indices"])
     pts, _ = model._route_points(s, thin_cover["notes"][0]["figures"]["route"], 1.5)
-    as_before = {"id": "p1:cover:y1:slow", "kind": "cover", "of": "p1", "color": model.COLOURS["cover"], "year": "y1", "pace": "slow", "length_m": 1.5}
-    pts_, tris_ = model._tube(model._thin(pts), model.COVER_RADIUS_M, model.COVER_SIDES)
+    as_before = {"id": "p1:cover:y1:slow", "kind": "cover", "of": "p1", "color": model.COLOURS["cover"], "year": "y1", "pace": "slow", "length_m": 1.5, "climbs": "A"}
+    pts_, tris_ = model._floored(model._tube(model._thin(pts), model.COVER_RADIUS_M, model.COVER_SIDES), 0.0)  # as before, kept above the ground
     assert "breadth_m" not in thin and json.dumps(model.as_json([thin])) == json.dumps(model.as_json([as_before | {"positions": pts_, "indices": tris_}]))
+
+
+def _ring_near(body: dict, z: float):
+    """The ring of a cover body (FOLIAGE_SIDES points) whose middle stands nearest height z, on an upright route."""
+    from bower import model
+
+    rings = np.asarray(body["positions"], dtype=float).reshape(-1, model.FOLIAGE_SIDES, 3)
+    return min(rings, key=lambda r: abs(r[:, 2].mean() - z))
+
+
+def _half_across(ring) -> float:
+    return max(np.linalg.norm(a - b) for a in ring for b in ring) / 2.0
+
+
+def test_a_cover_is_as_broad_as_its_base_only_along_its_older_wood_and_never_goes_below_the_ground():
+    from bower import model
+
+    s = Structure("covered", [_straight_for_shop("A", (0.0, 0.0, 0.0), (0.0, 0.01, 2.0))])
+    s.phases = [{"id": "y1", "name": "Year 1", "year": 1}]
+    s.beds = [{"id": "bed1", "at_m": [0.12, 0.0, 0.0], "radius_m": 0.2}]
+    s.plants = [{"id": "p1", "taxon": "lonicera-henryi", "bed": "bed1", "climbs": ["A"]}]
+    span = {"base": 0.5, "tip": 0.1}
+    reach = {"slow_m": 1.5, "fast_m": 1.5, "bearing_m": {"slow": 0.6, "fast": 0.6}, "breadth_m": {"slow": span, "fast": span}, "depth_m": {"slow": span, "fast": span}}
+    route = [{"on": None, "from_m": 0.0, "to_m": 0.12, "between": [[0.12, 0.0, 0.0], [0.0, 0.0, 0.0]]}, {"on": "A", "from_m": 0.0, "to_m": 2.0}]  # across the air from its bed, then up A
+    cover = {"checks": [{"id": "plants.cover"}], "notes": [{"check": "plants.cover", "about": ["p1", "A"], "says": "fine", "figures": {"route_m": 2.12, "route": route, "by_phase": {"y1": reach}}}]}
+    (body,) = [b for b in model.bodies(s, found={}, cover=cover) if b["kind"] == "cover"]
+    pts = np.asarray(body["positions"], dtype=float).reshape(-1, 3)
+    assert pts[:, 2].min() >= -1e-9, "no leaf below the ground"
+    assert body["bearing_m"] == 0.6 and body["taxon"] == "lonicera-henryi" and body["climbs"] == "A"
+    # 0.12 m of air, then up A: 0.55 m along the route is 0.43 m up, inside the older wood (and past where it opens from its crown): its base breadth
+    assert abs(_half_across(_ring_near(body, 0.43)) - 0.5) < 0.01
+    # 1.2 m along (1.08 m up) is young wood: tapered from 0.5 at 0.6 m to 0.1 at 1.5 m
+    assert abs(_half_across(_ring_near(body, 1.08)) - (0.5 + (0.1 - 0.5) * (1.2 - 0.6) / (1.5 - 0.6))) < 0.01
+    # with no older wood it is its tip breadth all along, not tapered from a base it does not have
+    reach0 = reach | {"bearing_m": {"slow": 0.0, "fast": 0.0}}
+    cover["notes"][0]["figures"]["by_phase"]["y1"] = reach0
+    (thin,) = [b for b in model.bodies(s, found={}, cover=cover) if b["kind"] == "cover"]
+    assert abs(_half_across(_ring_near(thin, 0.43)) - 0.1) < 0.01 and abs(_half_across(_ring_near(thin, 1.08)) - 0.1) < 0.01
+    assert np.asarray(thin["positions"]).reshape(-1, 3)[:, 2].min() >= -1e-9
+
+
+def test_a_cover_from_a_container_starts_at_the_box_and_hangs_no_lower_than_its_underside():
+    from bower import model
+
+    s, _ = _potted()
+    by = {b["id"]: b for b in model.bodies(s, _anchored_catalogue(), found={}, cover={"checks": [], "notes": []})}
+    box = np.asarray(by["C1"]["positions"], dtype=float).reshape(-1, 3)
+    middle, under = box.mean(axis=0), box[:, 2].min()
+    on_a = next(st.point for st in (s.lines[0].path.station_at(x) for x in (1.6,)))
+    span = {"base": 0.4, "tip": 0.4}
+    reach = {"slow_m": 0.9, "fast_m": 0.9, "bearing_m": {"slow": 0.9, "fast": 0.9}, "breadth_m": {"slow": span, "fast": span}, "depth_m": {"slow": span, "fast": span}}
+    air = float(np.linalg.norm(np.asarray(on_a) - middle))
+    route = [{"on": None, "from_m": 0.0, "to_m": air, "between": [list(middle), list(on_a)]}, {"on": "A", "from_m": 1.6, "to_m": 2.4}]
+    voice = {"checks": [{"id": "plants.cover"}], "notes": [{"check": "plants.cover", "about": ["p1"], "says": "fine", "figures": {"route_m": 1.0, "route": route, "by_phase": {"y1": reach}}}]}
+    (body,) = [b for b in model.bodies(s, _anchored_catalogue(), found={}, cover=voice) if b["id"] == "p1:cover:y1:slow"]
+    pts = np.asarray(body["positions"], dtype=float).reshape(-1, 3)
+    assert pts[:, 2].min() >= under - 1e-9 and pts[:, 2].min() < middle[2] + 0.01  # it reaches down to the box, no further
+    assert body["climbs"] == "A"
 
 
 def _tangent(line: Member, k: int):
@@ -1729,6 +1787,98 @@ def test_a_bolted_meeting_with_nothing_to_bolt_through_is_the_meetings_check_s_n
     e = echo["echoes"]
     assert (e["check"], e["kind"], tuple(e["about"])) in owned  # names the note the meetings check gives
     assert echo["text"].startswith("MT.1: 2 M12 at the catalogue's distances want the two to face each other over ") and "do not face each other at all" not in echo["text"]
+
+
+def test_an_echo_of_two_timbers_standing_apart_names_the_note_the_meetings_check_gives_of_them():
+    from bower import meetings
+
+    s = _short_of(0.3)  # B stops 0.3 m short of A: the meetings check says the meeting is stated where nothing meets
+    s.meetings[0].update({"with": "M12", "count": 2})
+    _, theirs, _ = meetings.check(s)
+    owned = {(n["check"], n.get("kind"), tuple(sorted(n["about"]))) for n in theirs if n["says"] == "no"}
+    echoes = [n["echoes"] for n in making._send(s, None, a_catalogue())[1] if n.get("echoes")]
+    assert echoes and all((e["check"], e["kind"], tuple(e["about"])) in owned for e in echoes), (echoes, owned)
+    assert any(e["kind"] == meetings.kind_word({"short": "a stated meeting where nothing meets"}) for e in echoes)
+
+
+def _eased_note(s: Structure, line_id: str) -> dict:
+    return _laminate_note(making.check(s, a_book(), folder="work/e")[1], line_id)
+
+
+def _bent_once() -> Member:
+    """A 60 by 140 rib nearly straight, then bent once (to about 2.2 m) towards its end, its depth in the plane of the bend."""
+    from bower import table
+
+    anchors = table.anchors_of([[0.0, 0.0, 0.0], [0.02, 0.0, 1.0], [0.12, 0.0, 1.8], [0.4, 0.0, 2.6]])
+    return Member("a", "primary", 0.06, 0.14, path_of(Anchor(a.co, a.handle_left, a.handle_right, unit(cross((0.0, 1.0, 0.0), unit(tuple(r - l for l, r in zip(a.handle_left, a.handle_right))))))
+                                                    for a in anchors), family="rib")
+
+
+def test_an_eased_bend_is_offered_as_a_move_beside_the_thinner_boards_its_ends_and_what_holds_it_kept():
+    line = _bent_once()  # a circle cannot be eased and keep a point between its ends: a rib bent in one place can
+    s = _alone(line)
+    s.cables = [{"id": "S1", "kind": "span", "ends": [{"line": "a", "at_m": 0.4}, {"line": "elsewhere", "at_m": 0.4}]}]
+    note = _eased_note(s, "a")
+    assert note["says"] == "costs"  # the thinner lamellae: the answer stands, the easing is offered beside it
+    (ease,) = [m for m in note["moves"] if m["do"] == "ease" and m.get("command")]
+    assert ease["command"].startswith("python -m bower.table reshape work/e a --anchors='") and ease["words"].startswith("Ease the bend: this changes the curve.") or ease["words"].startswith("Or ease the bend: this changes the curve.")
+    eased = _applied(line, ease)
+    assert making.laminate(eased, a_book())["says"] == "fine" and ease["then"]["says"] == "fine"
+    for k in (0, -1):  # its ends kept
+        assert math.dist(eased.path.anchors[k].co, line.path.anchors[k].co) < 1e-4
+    for at in (0.4,):  # what holds it kept, within EASE_HOLD_MM, at its share of the length (as the table keeps it)
+        p, q = line.path.station_at(at).point, eased.path.station_at(at * eased.path.length / line.path.length).point
+        assert math.dist(p, q) * 1000.0 <= making.EASE_HOLD_MM + 1e-6, math.dist(p, q)
+    moved = making._moved_mm(line, eased)
+    assert abs(ease["moved_mm"] - round(moved, 1)) < 0.11 and (f"no point of the line moves more than {moved:.0f} mm" in ease["words"])
+    assert ("more than the 100 mm" in ease["words"]) == (moved > 100.0) and "cable S1's end" in ease["words"]
+
+
+def test_an_easing_that_would_move_what_holds_the_line_is_not_offered_and_the_note_gives_the_least_bad():
+    line = _arc(radius=2.4)
+    s = _alone(line)
+    s.cables = [{"id": f"S{k}", "kind": "span", "ends": [{"line": "a", "at_m": at}, {"line": "a", "at_m": 0.05}]} for k, at in enumerate((0.75, 1.5, 2.25))]  # three holds on the arc
+    note = _eased_note(s, "a")
+    assert not [m for m in note["moves"] if m["do"] == "ease" and m.get("command")]
+    assert "No change of its curve was found that eases it to" in note["text"] and "The least bad found: no point of the line moves more than" in note["text"], note["text"]
+
+
+def test_a_first_pass_without_cures_gives_the_same_notes_marked_and_the_pass_with_cures_the_whole_answer():
+    with tempfile.TemporaryDirectory() as tmp:
+        from bower import structure
+
+        shift = lambda p: tuple(c + d for c, d in zip(p, (2.0, 0.0, 0.0)))  # noqa: E731
+        s = _alone(_bent_once(), replace(_arc(radius=3.0, name="b"), path=path_of(Anchor(shift(a.co), shift(a.handle_left), shift(a.handle_right), a.depth_axis) for a in _arc(radius=3.0).path.anchors)))
+        folder = Path(tmp) / s.name
+        structure.write(s, folder)
+        quick = making.check(s, a_book(), folder=folder, cures=False)
+        assert not (folder / making.KEPT_FILE).exists()  # a first pass keeps nothing
+        whole = making.check(s, a_book(), folder=folder)
+        again = making.check(s, a_book(), folder=folder, cures=True)
+    ident = lambda found: sorted((n["check"], n.get("kind"), tuple(sorted(n["about"]))) for n in found)  # noqa: E731
+    assert ident(quick[1]) == ident(whole[1]) and quick[0] == whole[0] and quick[2] == whole[2]
+    assert json.dumps(again) == json.dumps(whole)  # with cures: what one whole call gives
+    for n in quick[1]:
+        assert not [m for m in n["moves"] if m["do"] == "ease" and m.get("command")]
+        assert (n.get(making.CURES_KEY) == making.CURES_NOT_YET) == (n["check"] == making.LAMINATE and n["says"] != "fine")
+    assert any(m["do"] == "ease" and m.get("command") for n in whole[1] for m in n["moves"]) and not any(making.CURES_KEY in n for n in whole[1])
+
+
+def test_a_reshape_is_tried_with_the_copies_of_its_line_carried_as_the_table_carries_them():
+    from test_structure import small
+
+    from bower import structure, table
+
+    s = small()
+    s.made = {**s.made, "table": {"copies": {"P.1": [["Q.1", -1]], "P.2": [["Q.2", -1]]}}}
+    p1 = next(m for m in s.lines if m.id == "P.1")
+    turned = making.turned(p1, 30.0)
+    got = {m.id: m for m in making._with_copies(s, "P.1", turned)}
+    homes = structure.home(s)
+    want = table._carried(turned.path, homes["P.1"], homes["Q.1"], -1)
+    assert got["P.1"].path is turned.path and got["P.2"] is next(m for m in s.lines if m.id == "P.2")
+    for a, b in zip(got["Q.1"].path.anchors, want.anchors):
+        assert all(math.dist(x, y) < 1e-12 for x, y in zip((a.co, a.handle_left, a.handle_right, a.depth_axis), (b.co, b.handle_left, b.handle_right, b.depth_axis)))
 
 
 def main() -> None:

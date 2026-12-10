@@ -809,7 +809,7 @@ test('a route within its stems\' band offers the longest shorter route its suppo
   const r1 = one.notes.find((n) => n.check === REACH && n.about[0] === 'P');
   assert.equal(r1.says, 'unknown');
   assert.match(r1.moves[0].words, /^No route on these supports is 5 m or less: a alone, climbed to its top, is 7\.1 m/);
-  assert.ok(r1.moves.filter((mv) => !/kinds that would reach/.test(mv.words)).every((mv) => !mv.command), 'no shorter route is offered as if it could be taken');
+  assert.ok(r1.moves.filter((mv) => !/kinds that would reach/.test(mv.words) && !mv.stop).every((mv) => !mv.command), 'no shorter route is offered as if it could be taken');
   const two = await plantsSpeak(folderOf(tall([{ id: 'a', diameter_mm: 6, surface: 'smooth', points_m: steps([0, 0, 0], [0, 0, 4]) }, { id: 'b', diameter_mm: 6, surface: 'smooth', points_m: steps([0, 0.05, 4], [0, 0.05, 7]) }])));
   const r2 = two.notes.find((n) => n.check === REACH && n.about[0] === 'P');
   assert.match(r2.moves[0].command, /^python -m bower\.table plant .* P lonicera-henryi E a$/);
@@ -888,4 +888,139 @@ test('a grouped note keeps its identity when one more plant is planted, and its 
       if (n.about.includes('Q')) assert.deepEqual([...m.about].sort(), [...n.about, 'Z'].sort(), `${voice}: ${n.check} gathers Z too`);
     }
   }
+});
+
+// --- a route that stops partway (plants[].stop_m) ------------------------------------------------
+
+const stopped = (stop, extra = {}) => ({
+  phases: [{ id: 'y1', name: 'Year 1', year: 1 }, { id: 'y5', name: 'Year 5', year: 5 }],
+  beds: [{ id: 'E', at_m: [0, -0.1, 0] }],
+  cables: [{ id: 'a', diameter_mm: 6, surface: 'smooth', points_m: steps([0, 0, 0], [0, 0, 4]) }, { id: 'b', diameter_mm: 6, surface: 'smooth', points_m: steps([0, 0.05, 4], [0, 0.05, 7]) }],
+  plants: [{ id: 'P', taxon: 'lonicera-henryi', bed: 'E', climbs: ['a', 'b'], ...(stop === null ? {} : { stop_m: stop }) }],
+  ...extra,
+});
+
+test('a stopped route ends at its stop: reach, cover and the cable left over all measure the shortened route, and say the stop is why', async () => {
+  const out = await plantsSpeak(folderOf(stopped(0.8)));
+  const c = out.notes.find((n) => n.check === COVER && n.about[0] === 'P');
+  assert.deepEqual(c.figures.route.at(-1), { on: 'b', from_m: 0, to_m: 0.8 });
+  assert.equal(c.figures.route_m, Math.round((0.1 + 4 + 0.05 + 0.8) * 1000) / 1000);
+  assert.deepEqual({ on: c.figures.stop.on, at_m: c.figures.stop.at_m, short_m: c.figures.stop.short_m }, { on: 'b', at_m: 0.8, short_m: 2.2 });
+  const said = [c.text, ...(c.more ?? [])].join(' ');
+  assert.match(said, /Its route is stopped 0\.80 m along b, 2\.20 m short of its end \(plant --stop\)/);
+  assert.match(said, /y5 \(year 5\): [^;]*its stop/, 'the rows end at its stop, not at "the end"');
+  assert.match(said, /It gets to its stop in its/);
+  const r = out.notes.find((n) => n.check === REACH && n.about[0] === 'P');
+  assert.equal(r.says, 'fine', 'within the shortest its stems are given once stopped');
+  assert.match([r.text, ...(r.more ?? [])].join(' '), /stopped 0\.80 m along b/);
+  const b = out.notes.find((n) => n.check === COVER && n.about[0] === 'b');
+  assert.equal(b.figures.on_no_route_m, 2.2, 'the want of cover on b is still against all of b');
+  assert.match(b.text, /P climbs it from 0\.0 m to 0\.8 m along it, where its route is stopped \(plant --stop; without the stop it would climb on to 3\.0 m\)/);
+  assert.deepEqual(b.figures.stopped, [{ plant: 'P', at_m: 0.8, short_m: 2.2 }]);
+  // the leaf the cover makes counts only the stopped route
+  const leaf = (o) => o.notes.find((n) => n.check === LEAF).figures.by_phase.y5.fast_m2;
+  assert.ok(leaf(out) < leaf(await plantsSpeak(folderOf(stopped(null)))));
+});
+
+test('a stop on a cable run along a line is measured from the line\'s start, as the table measures it', async () => {
+  const s = stopped(1.3);
+  Object.assign(s.cables[1], { kind: 'along', line: 'L', from_m: 0.5 });
+  const c = (await plantsSpeak(folderOf(s))).notes.find((n) => n.check === COVER && n.about[0] === 'P');
+  assert.equal(c.figures.route.at(-1).to_m, 0.8, 'its own points start 0.5 m along the line');
+  assert.equal(c.figures.stop.short_m, 2.2);
+});
+
+test('a route longer than its stems or its pace is offered a stop on its last support, tried on the route it makes, saying what it leaves', async () => {
+  const { openLibrary } = await import('./plants.mjs');
+  const lib = await openLibrary();
+  const t = lib.taxon('lonicera-henryi');
+  const s = stopped(null);
+  s.plants[0].stock = { diameter_mm: null, length_m: 1.2, age_years: 2 };
+  const out = await plantsSpeak(folderOf(s), lib);
+  const r = out.notes.find((n) => n.check === REACH && n.about[0] === 'P');
+  const low = t.model.params['architecture.maxStemLengthM'].value[0];
+  const offer = r.moves.find((mv) => mv.stop);
+  assert.ok(offer, 'a stop is offered where the route is longer than every stem gets');
+  const at = Math.floor((low - 0.1 - 4 - 0.05) * 100 + 1e-9) / 100;
+  assert.equal(offer.stop.at_m, at);
+  assert.match(offer.command, new RegExp(`^python -m bower\.table plant .* P lonicera-henryi E a,b --stop=${at} --stock-length=1\.2 --stock-age=2$`), 'the stock it has is kept');
+  assert.match(offer.words, /where every stem of it gets to \(the shortest its stems are given is 5 m\)\. Tried: its route would be 5\.0 m, within the shortest its stems are given/);
+  assert.match(offer.words, /it leaves 2\.\d m of b beyond the stop, on no plant's route\.$/);
+  assert.ok(r.moves.indexOf(offer) < r.moves.findIndex((mv) => /kinds that would reach/.test(mv.words)), 'beside the routes ended sooner, before other kinds');
+  // taken, it is fine
+  s.plants[0].stop_m = at;
+  const after = (await plantsSpeak(folderOf(s), lib)).notes.find((n) => n.check === REACH && n.about[0] === 'P');
+  assert.equal(after.says, 'fine');
+  assert.ok(!after.moves.some((mv) => mv.stop));
+  // a want of cover that even the fast end of its pace does not meet by its year: the stop where the slow end gets
+  // by then, or, where the slow end is not yet on its last support, the fast end, said to be the most it could do
+  const paced = async (by) => {
+    const w = stopped(null, { phases: [{ id: 'y1', name: 'Year 1', year: 1 }, { id: 'y3', name: 'Year 3', year: 3 }, { id: 'y5', name: 'Year 5', year: 5 }], wants: [{ id: 'w', what: 'cover', of: 'b', by, least: 0.9, most: null, as: 'share' }] });
+    w.cables = [{ id: 'a', diameter_mm: 6, surface: 'smooth', points_m: steps([0, 0, 0], [0, 0, 1]) }, { id: 'b', diameter_mm: 6, surface: 'smooth', points_m: steps([0, 0.05, 1], [0, 0.05, 7]) }];
+    const o = await plantsSpeak(folderOf(w), lib);
+    return o.notes.filter((n) => n.about[0] === 'P').flatMap((n) => n.moves ?? []).find((mv) => mv.stop);
+  };
+  const onB = 0.1 + 1 + 0.05;
+  const [slow3, fast1] = [lengthAfter(lib.atBandEnd(t.model, 'low'), 3), lengthAfter(lib.atBandEnd(t.model, 'high'), 1)];
+  assert.ok(slow3 > onB && slow3 < low && fast1 < low && lengthAfter(lib.atBandEnd(t.model, 'low'), 1) < onB, 'the figures this test is made for');
+  const y3 = await paced('y3');
+  assert.equal(y3.stop.by, 'slow');
+  assert.equal(y3.stop.at_m, Math.floor((slow3 - onB) * 100 + 1e-9) / 100);
+  assert.match(y3.words, /where it gets to by Year 3 \(the year w asks\) at the slow end of the library's pace\. Tried: its route would be/);
+  const y1 = await paced('y1');
+  assert.equal(y1.stop.by, 'fast');
+  assert.equal(y1.stop.at_m, Math.floor((fast1 - onB) * 100 + 1e-9) / 100);
+  assert.match(y1.words, /by Year 1 \(the year w asks\) at the fast end of the library's pace: the most it could do by then, not a promise/);
+});
+
+test('the sun reads a stopped plant only as far as its stop', needs, async () => {
+  const s = { ...stopped(0.8), ...sited([]) };
+  const out = await sunSpeak(folderOf(s));
+  const n = out.notes.find((x) => x.about[0] === 'P' && x.check === 'sun.light');
+  assert.match(n.text, /along a and b as far as its stop/);
+  assert.ok(n.more.some((x) => /stopped 0\.80 m along b, 2\.20 m short of its end \(plant --stop\): the light along b is read only as far as that/.test(x)));
+});
+
+test('a stop offered that puts a want of cover on its support out of reach says so before it is taken', async () => {
+  const s = stopped(null, { wants: [{ id: 'cov-b', what: 'cover', of: 'b', by: 'y5', least: 0.9, most: null, as: 'share' }] });
+  const r = (await plantsSpeak(folderOf(s))).notes.find((n) => n.check === REACH && n.about[0] === 'P');
+  const offer = r.moves.find((mv) => mv.stop);
+  assert.match(offer.words, /then at most \d+% of b \([\d.]+ m\) is on any plant's route, so cov-b \(at least 90% of it by Year 5\) cannot hold\.$/);
+  assert.deepEqual(offer.stop.breaks, ['cov-b']);
+});
+
+test('breadth: the side shoots\' high figure is named as the most, and by the first year it bears the cane is all the wood that old', async () => {
+  const c = (await plantsSpeak(folderOf(stopped(null)))).notes.find((n) => n.check === COVER && n.about[0] === 'P');
+  const said = [c.text, ...(c.more ?? [])].join(' ');
+  const m = json(join(LIBRARY, 'species', 'lonicera-henryi', 'model.json')).params;
+  assert.ok(said.includes(`is the most its side shoots could stand by the library's high figure (sideShoots.lengthM ${m['sideShoots.lengthM'].value[1]} m`), said);
+  assert.ok(said.includes(`By Year 1 the only wood that old is the nursery cane it was planted with (architecture.nurseryCaneM, ${m['architecture.nurseryCaneM'].value} m)`), said);
+  assert.equal(c.figures.by_phase.y1.bearing_m.fast, m['architecture.nurseryCaneM'].value, 'bearing wood at Year 1 is the cane, at either pace');
+});
+
+test('nothing to ask is never said as unknown, and every open note of the plants, the sun and what it gives says who answers it and what kind it is', needs, async () => {
+  const { speak: givesSpeak } = await import('./gives.mjs');
+  const shrubbed = (site) => ({ ...climbing(), ...site, plants: [...climbing().plants, { id: 'S', taxon: 'sarcococca-confusa', bed: 'E', climbs: [] }, { id: 'X', taxon: 'no-such-plant', bed: 'E', climbs: ['c1'] }] });
+  const sited1 = shrubbed(sited([{ id: 'seat', at: [0, 0], size: [1, 1] }]));
+  const unsited = shrubbed({ places: [{ id: 'seat', at: [0, 0], size: [1, 1] }] });
+  for (const s of [sited1, unsited]) {
+    const f = folderOf(s);
+    for (const out of [await plantsSpeak(f), await sunSpeak(f), await givesSpeak(f)]) {
+      for (const n of out.notes.filter((x) => ['no', 'costs', 'unknown'].includes(x.says))) {
+        assert.ok(n.waits_on, `${out.voice} ${n.check}: an open note says who answers it: ${n.text}`);
+        assert.ok(n.short, `${out.voice} ${n.check}: an open note says what kind it is: ${n.text}`);
+      }
+    }
+  }
+  const f = folderOf(sited1);
+  const sun = await sunSpeak(f);
+  const shrub = sun.notes.find((n) => n.check === 'sun.light' && n.about[0] === 'S');
+  assert.ok(shrub.figures.bed, 'a plant given nothing to grow on is read at its bed');
+  assert.ok(shrub.says !== 'unknown' || /sunnier than its profile accepts/.test(shrub.text), 'unknown only for what its bed says, never for having nothing to grow on');
+  assert.match(shrub.text, /given nothing to grow on, so its bed alone is read/);
+  const nowhere = (await sunSpeak(folderOf(unsited))).notes.find((n) => n.check === 'sun.light');
+  assert.equal(nowhere.waits_on, 'site');
+  const carbon = (await givesSpeak(f)).notes.find((n) => n.check === 'gives.carbon' && /Nothing is trained/.test(n.text));
+  assert.equal(carbon.measure, true, 'nothing trained: nothing asked, so a measure, not open');
+  assert.notEqual(carbon.says, 'unknown');
 });

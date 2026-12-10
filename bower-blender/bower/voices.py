@@ -125,13 +125,81 @@ def made_by(voice: dict) -> str | None:
     return None
 
 
-def changed_since(answer: dict | None, voice: dict) -> bool:
-    """Whether a voice's code has changed since this answer: only where the answer says what made it."""
+def changed_since(answer: dict | None, voice: dict, folder=None) -> bool:
+    """Whether a voice's code has changed since this answer: where the answer says what made it (its entry file), or, given the folder, where the code the table recorded when it asked
+    (the entry file and every file it brings in, `code_of`) is not the code there now. A file a voice brings in, changed, so reads as changed too, though the voice stamps only its entry."""
     said = (answer or {}).get("made_by")
-    if not isinstance(said, str):
+    if isinstance(said, str):
+        now = made_by(voice)
+        if now is not None and now != said:
+            return True
+    if folder is None or not answer or answer.get("failed"):
         return False
-    now = made_by(voice)
-    return now is not None and now != said
+    try:
+        kept = json.loads(code_file_of(folder, str(answer.get("voice"))).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False  # asked before the table kept what code asked it: only its entry file says
+    if not isinstance(kept, dict) or kept.get("of") != answer.get("of") or not isinstance(kept.get("code"), str):
+        return False
+    now = code_of(voice)
+    return now is not None and now != kept["code"]
+
+
+_IMPORTED = __import__("re").compile(r"""(?:\bfrom\s*|\bimport\s*\(?\s*)['"](\.{1,2}/[^'"]+)['"]""")
+_CODE_SEEN: dict = {}  # code_of's answer, by the files it read and their sizes and times: worked out again only where one of them changed
+
+
+def _brought_in(entry: Path) -> list:
+    """An entry file and every file it brings in: for JavaScript, each relative import followed in turn; for Python, every module of the bower package beside it (a voice in Python imports the table's own modules)."""
+    if entry.suffix == ".py":
+        return [entry] + sorted(x for x in (REPO_ROOT / "bower-blender" / "bower").glob("*.py") if x.resolve() != entry.resolve())
+    seen, todo = [], [entry.resolve()]
+    while todo:
+        f = todo.pop()
+        if f in seen or not f.is_file():
+            continue
+        seen.append(f)
+        try:
+            stamp = (str(f), f.stat().st_size, f.stat().st_mtime_ns)
+            if stamp not in _CODE_SEEN:
+                _CODE_SEEN[stamp] = [(f.parent / m).resolve() for m in _IMPORTED.findall(f.read_text(encoding="utf-8", errors="replace"))]
+        except OSError:
+            continue
+        todo += _CODE_SEEN[stamp]
+    return seen
+
+
+def code_of(voice: dict) -> str | None:
+    """A short hash of all the code a voice runs: its entry file (and its part's name, where it is one part of a file) and every file it brings in (`_brought_in`). None where it has no file to hash."""
+    import hashlib
+    words = [str(w) for w in voice.get("run", [])]
+    part = next((w.split("=", 1)[1] for w in words if w.startswith("--part=")), "")
+    entry = next((Path(w) for w in reversed(words) if w.endswith((".py", ".mjs", ".js")) and Path(w).is_file()), None)
+    if entry is None:
+        return None
+    try:
+        if entry.suffix == ".py":  # the bower package, read in one listing of its folder (a listing gives each file's size and time at no cost)
+            with os.scandir(REPO_ROOT / "bower-blender" / "bower") as listing:
+                found = sorted((e.path, e.stat().st_size, e.stat().st_mtime_ns) for e in listing if e.name.endswith(".py"))
+            files = [entry] + [Path(x[0]) for x in found if Path(x[0]).name != entry.name or Path(x[0]).parent != entry.parent]
+            stamp = (part, str(entry), tuple(found))
+        else:
+            files = _brought_in(entry)
+            stamp = (part, tuple((str(f), *(lambda st: (st.st_size, st.st_mtime_ns))(f.stat())) for f in files))
+    except OSError:
+        return None
+    if stamp in _CODE_SEEN:
+        return _CODE_SEEN[stamp]
+    h = hashlib.sha256(part.encode())
+    for f in files:
+        h.update(f.name.encode() + b"\0" + f.read_bytes())
+    _CODE_SEEN[stamp] = h.hexdigest()[:MADE_BY_CHARS]
+    return _CODE_SEEN[stamp]
+
+
+def code_file_of(folder, voice_id: str) -> Path:
+    """Where the table keeps what code it asked a voice with, for the answer beside it: {"of": the state asked of, "code": `code_of`}."""
+    return Path(folder) / f"voice.{voice_id}.code.json"
 
 
 def file_of(folder, voice_id: str) -> Path:
@@ -178,7 +246,7 @@ def start(folder, registry: dict | None = None, s=None) -> dict:
     of = N.state(folder)
     running = {}
     for voice_id, voice in due(s, registry).items():
-        job = {"of": of, "began": time.perf_counter(), "out": None, "process": None, "failed": None}
+        job = {"of": of, "began": time.perf_counter(), "out": None, "process": None, "failed": None, "code": code_of(voice)}
         try:
             job["process"] = subprocess.Popen([*voice["run"], str(folder)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **_quiet())
         except OSError as error:
@@ -293,6 +361,10 @@ def collect(folder, running: dict, wait: bool = False, timeout_s: float = TIMEOU
                 reader.join(5.0)
                 job["failed"] = f"did not answer within {timeout_s:g} s, and was stopped"
         _keep(folder, voice_id, _answer(voice_id, job))
+        if job.get("code"):  # the code it was asked with, kept beside its answer: a file it brings in, changed, then reads as a change
+            part = code_file_of(folder, voice_id).with_name(code_file_of(folder, voice_id).name + ".part")
+            part.write_text(json.dumps({"of": job["of"], "code": job["code"]}), encoding="utf-8")
+            structure._put_in_place(part, code_file_of(folder, voice_id))
         del running[voice_id]
         done.append(voice_id)
     return done

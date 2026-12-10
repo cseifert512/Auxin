@@ -356,6 +356,132 @@ def _lower_bond(s: Structure, folder: str, bond: dict, figs: dict, here: dict) -
     return {"do": "bond", "bond": bond["id"], "at": middle, "joins": [{"living": joins[0]["living"], "at_m": round(a, 4)}, {"living": joins[1]["living"], "at_m": round(b, 4)}], "command": command, "words": words}
 
 
+_TRYING = []  # set while a lower fixing is being tried, so that the trial's own look looks for none
+FIX_STEP_M = 0.02  # how finely a cable's end is moved along its timber when a lower place for its fixing is looked for; the place is then closed in on to a millimetre. A choice of this tool
+
+
+def _fixing_height(s: Structure, cable: dict, k: int) -> float:
+    """How high above the ground one end of a cable is fixed (0 its first end, 1 its last), as the reach check measures it."""
+    points = structure.cable_points(s, cable)
+    return (points[0] if k == 0 else points[-1])[2] - _ground(s)
+
+
+def _with_cable(s: Structure, cable: dict) -> Structure:
+    """The structure with one cable changed, and its copies with it as the table's restring carries them."""
+    from dataclasses import replace
+
+    from . import table as T  # the table's own rule for a cable's copies; imported here, since the table imports this module
+
+    try:
+        made, _ = T._with_copies(s, cable)
+    except Exception:  # noqa: BLE001 - copies that cannot be carried: the cable alone, and the trial says what it finds
+        made = {cable["id"]: cable}
+    return replace(s, cables=[made.get(c.get("id"), c) if isinstance(c, dict) else c for c in s.cables])
+
+
+def _lower_fixing(s: Structure, folder: str, cable: dict, figs: dict, book: Book | None) -> dict | None:
+    """A move that fixes a cable's end lower, within the planned limit: its end moved along its own timber to the nearest place where it is low enough (an along cable's
+    from or to, a span's end on its line), the restring command, tried on a copy of the structure with the reach check and the table's own rules. None where no place is found."""
+    limit = figs["reach.planned_limit_m"].value
+    span = cable.get("kind") == "span"
+    try:
+        heights = [_fixing_height(s, cable, k) for k in (0, 1)]
+    except StructureError:
+        return None
+    lines = {m.id: m for m in s.lines}
+    was_faults = set(structure.faults(s))
+    out = []
+    for k in (0, 1):
+        if heights[k] <= limit + 1e-9:
+            continue
+        if span:
+            end = cable["ends"][k]
+            line = lines.get(end["line"])
+            if line is None:
+                continue
+            here, length = float(end["at_m"]), structure.as_filed(line).path.length
+            ways = [(here, 1.0), (here, -1.0)]
+            lo_bound, hi_bound = 0.0, length
+        else:
+            here = float(cable["from_m"] if k == 0 else cable["to_m"])
+            other = float(cable["to_m"] if k == 0 else cable["from_m"])
+            ways = [(here, 1.0 if other > here else -1.0)]  # an along cable's end moves only towards its other end: it is shortened, never to less than SAMPLE_M
+            lo_bound, hi_bound = (here, other - SAMPLE_M) if other > here else (other + SAMPLE_M, here)
+
+        def at(a, k=k):
+            if span:
+                ends = [dict(e) for e in cable["ends"]]
+                ends[k] = {**ends[k], "at_m": round(a, 4)}
+                return {**cable, "ends": ends}
+            return {**cable, ("from_m" if k == 0 else "to_m"): round(a, 3)}
+
+        def high(a, k=k):
+            try:
+                return _fixing_height(s, at(a), k)
+            except StructureError:
+                return math.inf
+
+        best = None
+        for start, sign in ways:
+            prev, a = start, start + sign * FIX_STEP_M
+            while lo_bound - 1e-9 <= a <= hi_bound + 1e-9:
+                if high(a) <= limit:
+                    low_ok, up_bad = a, prev  # closed in on: the least move that is low enough
+                    while abs(low_ok - up_bad) > 1e-3:
+                        mid = (low_ok + up_bad) / 2.0
+                        low_ok, up_bad = (mid, up_bad) if high(mid) <= limit else (low_ok, mid)
+                    found = round(low_ok, 3)
+                    if high(found) > limit:
+                        found = round(found + sign * 0.001, 3)
+                    if best is None or abs(found - start) < abs(best - start):
+                        best = found
+                    break
+                prev, a = a, a + sign * FIX_STEP_M
+        if best is None:
+            continue
+        new = at(best)
+        trial = _with_cable(s, new)
+        harm = [f for f in structure.faults(trial) if f not in was_faults]
+        _TRYING.append(True)  # the trial's own look offers nothing again
+        try:
+            after = [n for n in check(trial, book, folder)[1] if n["about"] == [cable["id"]]]
+        except Exception as e:  # noqa: BLE001 - the trial itself fails: not offered
+            harm.append(f"the reach check cannot read it then ({e})")
+            after = []
+        finally:
+            _TRYING.pop()
+        still = heights[1 - k] > limit + 1e-9  # its other end is out of reach too: this move brings down one end, and says so
+        if span and not harm:  # a span moved can run into a timber: the room check's spans, before and after
+            from . import room
+
+            def span_nos(x):
+                return {tuple(n["about"]) for n in room.check(x, folder, tried=False, cures=False)[1] if n["check"] == room.SPANS and n["says"] == "no" and cable["id"] in n["about"]}
+            if span_nos(trial) - span_nos(s):
+                harm.append(f"{cable['id']} would then run through a timber or a stem")
+        if harm or (any(n["says"] == "no" for n in after) and not still):
+            continue
+        new_h = high(best)
+        band_after = band(new_h, figs)
+        moved = abs(best - here)
+        if span:
+            command = f"python -m bower.table restring {folder} {cable['id']} --{'from' if k == 0 else 'to'}={cable['ends'][k]['line']}@{best:.4f}"
+            how = f"Move {cable['id']}'s end on {cable['ends'][k]['line']} from {here:.2f} m to {best:.2f} m along it"
+        else:
+            command = f"python -m bower.table restring {folder} {cable['id']} --{'from' if k == 0 else 'to'}={best:g}"
+            how = f"Shorten {cable['id']} at its {'start' if k == 0 else 'end'} along {cable['line']}, from {here:.2f} m to {best:.2f} m along it ({moved * 1000:.0f} mm)"
+        left = "" if span else f", leaving {abs(best - other):.2f} m of its {abs(here - other):.2f} m run for the plant to climb"
+        copies = sorted(c.get("id") for c in trial.cables if isinstance(c, dict) and c not in s.cables and c.get("id") != cable["id"])
+        words = (f"{how}: its fixing there is {new_h:.2f} m up, within the {limit:g} m planned limit ({figs['reach.planned_limit_m'].status}), "
+                 f"{SHORT[band_after]}{', its copies ' + ', '.join(copies) + ' with it' if copies else ''}{left}.{' Its other end is still out of reach: bring that down too.' if still else ''} Tried with this check and the table's own rules. {command}")
+        out.append({"_moved": moved, "do": "restring", "cable": cable["id"], ("from" if k == 0 else "to") + ("_end" if span else "_m"): ({"line": cable["ends"][k]["line"], "at_m": best} if span else best),
+                    "height_m": round(new_h, 3), "command": command, "words": words})
+    if not out:
+        return None
+    best = min(out, key=lambda mv: mv["_moved"])
+    best.pop("_moved")
+    return best
+
+
 def _paint(run: float, marks: list) -> dict:
     """A member painted along its length: at each step, the answer of its nearest tended place."""
     count = max(1, math.ceil(run / STEP_M * (1 - 1e-6)))
@@ -500,7 +626,10 @@ def check(s: Structure, book: Book | None, folder=None) -> tuple[list, list, dic
             else:
                 text = f"{cid}'s ends are fixed " + " and ".join(f"{p['height_m']:.2f} m up ({SHORT[p['band']]})" for p in own) + ": a climber is tied to it there."
         moves = []
-        if figs is not None and says == "no":
+        lower = _lower_fixing(s, folder, next(c for c in s.cables if isinstance(c, dict) and c.get("id") == cid), figs, book) if figs is not None and says == "no" and not _TRYING else None
+        if lower is not None:
+            moves.append(lower)
+        elif figs is not None and says == "no":
             moves.append({"words": f"Fix {cid} lower, within {figs['reach.planned_limit_m'].value:g} m of the ground (its end on its timber moved down: span --at or restring), or let the plant stop short of its top end."})
         note = N.note(CHECK, [cid], says, text, {"heights_m": [p["height_m"] for p in own], "bands": [p["band"] for p in own], "band": own[0]["band"]}, rests_on=rests, moves=moves)
         note["at"] = own[0]["at"]

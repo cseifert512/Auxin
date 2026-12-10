@@ -443,7 +443,7 @@ def test_an_offered_move_is_taken_by_its_number_or_its_command():
         assert note["check"] == "timber.meet" and any(m.get("n") == joined["n"] for m in note["moves"])
         words = table.in_words(found, folder=working)
         many = "moves are" if len(offers) != 1 else "move is"  # however many the checks offer
-        assert f"could [{joined['n']}]: " in words and words.splitlines()[-1] == f"{len(offers)} {many} offered: python -m bower.table take {working} <n>"
+        assert (f"could [{joined['n']}]: " in words or f"could [{joined['n']}]{table.UNJUDGED_SAID}: " in words) and words.splitlines()[-1] == f"{len(offers)} {many} offered: python -m bower.table take {working} <n>"
         offered = joined["command"].split()[5]  # the meeting the offer names, by its pair: two offers taken one after the other can never restate each other's
         assert offered.startswith("MT.") and all(line in offered for line in note["about"] if line in {m.id for m in table.read(working).lines}), (offered, note["about"])
         assert table.take(working, joined["n"]) == [offered] and [(m["id"], m["what"]) for m in table.read(working).meetings] == [(offered, "lap")]
@@ -779,12 +779,187 @@ def test_two_offers_that_begin_with_one_command_have_two_numbers_and_a_move_of_s
         kept["offers"] = table._numbered(kept["notes"])
         (working / N.NOTES_FILE).write_text(json.dumps(kept), encoding="utf-8")
         before = _files(working)
+        rows = len(table.journal(working))
         table.take(working, next(o["n"] for o in kept["offers"] if o.get("commands")), keep=True)
         lines = _lines(working)
         assert (lines["P.1"].width, lines["P.1"].depth) == (lines["P.2"].width, lines["P.2"].depth) == (0.06, 0.16), (lines["P.1"].depth, lines["P.2"].depth)
-        table.back(working)
+        row = table.journal(working)[-1]
+        assert len(table.journal(working)) == rows + 1 and [s["thing"] for s in row["steps"]] == ["P.1", "P.2"], row["did"]  # one change: one row
+        assert table.did_words(row).startswith("2 moves, made as one change"), table.did_words(row)
+        table.back(working)  # and one back takes both back
+        assert _files(working) == before and len(table.journal(working)) == rows
+
+
+def test_an_offer_that_says_it_breaks_a_want_is_refused_unless_kept_and_a_want_broken_late_leads_the_look():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        one = f"python -m bower.table reshape {working} P.1 --section=60x160"
+        notes = [N.note("plants.cover", ["P.1"], "no", "Too much of it.", moves=[{"do": "reshape", "command": one, "words": "P.1 deeper; so cov-P1 cannot hold.", "stop": {"breaks": ["cov-P1"]}}])]
+        found = table.look(working, a_book(), registry={})
+        N.write(working, found["checks"], notes, found["paint"], 0.0)
+        kept = json.loads((working / N.NOTES_FILE).read_text(encoding="utf-8"))
+        kept["offers"] = table._numbered(kept["notes"])
+        assert kept["offers"][0]["breaks_wants"] == ["cov-P1"]
+        (working / N.NOTES_FILE).write_text(json.dumps(kept), encoding="utf-8")
+        before = _files(working)
+        _refused(lambda: table.take(working, 1), "breaks cov-P1 (the offer says so)", "--keep")
+        assert _files(working) == before, "nothing was made"
+        table.take(working, 1, keep=True)
+        assert "it breaks cov-P1 (the offer said so): kept because it was taken saying keep; back undoes it" in table.did_words(table.journal(working)[-1])
+        rows = table.journal(working, everything=True)  # a want that held before the change, and says no once a voice answers late
+        rows[-1]["wants_before"] = {"cov-P1": "fine"}
+        (working / table.JOURNAL_FILE).write_text("".join(json.dumps(r) + chr(10) for r in rows), encoding="utf-8")
+        late = table._late_broken_wants(working, {"notes": [N.note(table.WANTS_CHECK, ["cov-P1"], "no", "Only 40% of P.1 is covered by year 5.")]})
+        assert len(late) == 1 and "cov-P1 no longer holds: Only 40% of P.1 is covered by year 5." in late[0] and "Before it, it held." in late[0] and f"back {working}" in late[0], late
+        assert table._late_broken_wants(working, {"notes": [N.note(table.WANTS_CHECK, ["cov-P1"], "fine", "Held.")]}) == []
+
+
+def test_an_older_offer_of_a_command_and_one_to_make_then_is_two_moves_said_and_numbered_as_one():
+    one, two = "python -m bower.table reshape F P.1 --section=60x160", "python -m bower.table reshape F P.2 --section=60x160"
+    notes = [N.note("timber.meet", ["P.1"], "no", "a", moves=[{"do": "reshape", "command": one, "and_then": two, "words": "Deepen both."}])]
+    offers = [o for o in table._numbered(notes) if o.get("n")]
+    assert offers[0]["commands"] == [one, two] and table.offer_commands(notes[0]["moves"][0]) == [one, two]
+    assert offers[0]["words"].startswith("2 moves, made as one change and judged once at the end: reshape P.1, then reshape P.2."), offers[0]["words"]
+    notes = [N.note("timber.meet", ["P.1"], "no", "a", moves=[{"do": "reshape", "command": one, "commands": [one, two], "words": "Two moves, made as one change and judged once at the end: deepen both."}])]
+    assert table._numbered(notes)[0]["words"].startswith("Two moves, made as one"), "the check that offered it said so already: not said twice"
+
+
+def test_commands_given_in_quotes_to_take_are_one_change_and_one_back():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        table.look(working, a_book(), registry={})
+        before, rows = _files(working), len(table.journal(working))
+        commands = [f"python -m bower.table reshape {working} P.1 --section=60x160", f"python -m bower.table reshape {working} P.2 --section=60x160"]
+        table.take_offer(working, commands, keep=True, book=a_book())
+        assert len(table.journal(working)) == rows + 1 and _lines(working)["P.2"].depth == 0.16
         table.back(working)
         assert _files(working) == before
+        _refused(lambda: table.take_offer(working, commands[:1] + [commands[1].replace("P.2", "NO.SUCH")], keep=True, book=a_book()), "2 moves, as one change", "none of them is made")
+        assert _files(working) == before and len(table.journal(working)) == rows
+
+
+def test_an_offer_take_would_take_back_says_so_and_comes_after_the_clean_ones():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        found = table.look(working, a_book(), registry={})
+        tight = f"python -m bower.table nudge {working} P.1 1 0 0 -1"  # a bend the laminate check says no of
+        clean = f"python -m bower.table sense {working} SN.9 P.1 --reads=movement"
+        notes = found["notes"] + [N.note("c.one", ["P.1"], "costs", "a cost", moves=[{"do": "nudge", "command": tight, "words": "Bend it."}, {"do": "sense", "command": clean, "words": "Watch it."}])]
+        table._refused_offers(working, notes, a_book(), judge=True)
+        table._sorted_offers(notes)
+        moves = notes[-1]["moves"]
+        assert [m["words"] for m in moves][0] == "Watch it." and moves[1]["words"].startswith("This stays a no, and it makes a new no: ") or moves[1]["words"].startswith("Cures this; makes a new no: "), moves
+        assert moves[1]["makes_noes"] and not moves[0].get("makes_noes") and any("P.1" in x["about"] for x in moves[1]["makes_noes"])
+        offers = table._numbered(notes)
+        assert next(o for o in offers if o["command"] == tight).get("makes_noes")
+        assert (working / table.OFFERS_KEPT_FILE).exists()  # judged once for this state: a second look does not make them again
+
+
+def test_a_look_judges_no_offer_before_it_answers_and_the_judging_apart_is_picked_up_and_kept():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        asked, was = [], table.judge_apart
+        table.judge_apart = lambda folder, of: asked.append(of) or True  # no process started from a test: what it would do is done below, in this one
+        try:
+            count = table.JUDGED["offers"]
+            found = table.look(working, a_book(), registry={}, judge="apart")
+            assert table.JUDGED["offers"] == count, "a look of a fresh state judges nothing before it answers"
+            assert found.get("unjudged") and asked == [N.state(working)], (found.get("unjudged"), asked)
+            n = found["unjudged"][0]
+            assert "could [%d] (not yet tried against the other checks)" % n in table.in_words(found), "an offer not yet judged says so"
+            numbers = [(o["n"], o["command"]) for o in found["offers"]]
+            done = table.judge_offers(working, a_book())
+            assert done == len({tuple(o.get("commands") or [o["command"]]) for o in found["offers"]}) and table.JUDGED["offers"] == count + done
+            again = N.read(working)
+            assert not again.get("unjudged") and [(o["n"], o["command"]) for o in again["offers"]] == numbers, "the answers are in the notes, every offer keeping its number"
+            table.look(working, a_book(), registry={}, judge="apart")
+            assert table.JUDGED["offers"] == count + done and len(asked) == 1, "judged once for a state: kept, and used again"
+        finally:
+            table.judge_apart = was
+
+
+def test_a_cost_accepted_is_not_open_and_lapses_when_its_figures_change():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        found = table.look(working, a_book(), registry={})
+        cost = next(n for n in found["notes"] if n["check"] == making.LAMINATE and "P.1" in n["about"])
+        assert cost["says"] == "costs" and cost.get("accept_n")
+        open_before = sum(len(v) for k, v in table.stops(found).items() if k not in ("accepted", "unanswered", "echoes"))
+        _refused(lambda: table.accept(working, note="make.travel:how_travels_cannot_said:P,Q"), "unknown, not a cost", "nothing yet says what it costs")
+        _refused(lambda: table.accept(working, 99), "no cost is numbered 99")
+        before, state, asked = _files(working), N.state(working), dict(table.JUDGED)
+        table.accept(working, cost["accept_n"], why="the line can make it.")
+        (kept,) = table.accepted_of(working)
+        assert table._key_of(kept["note"]) == table.note_key(cost) and kept["why"] == "the line can make it." and "accepted the cost of P.1" in table.journal(working)[-1]["words"]
+        assert table.did_words(table.journal(working)[-1]).endswith("Why: the line can make it.")
+        assert N.state(working) == state and N.fresh(working) and table.JUDGED == asked  # a yes is not a fact of the building: no answer goes stale, nothing is asked again
+        others = sorted({n["accept_n"] for n in found["notes"] if n.get("accept_n")} - {cost["accept_n"]})
+        assert others, "another cost to accept"
+        _refused(lambda: table.accept(working, [others[0], 99]), "none was accepted", "99: no cost is numbered 99")  # the lot refused, naming which
+        assert len(table.accepted_of(working)) == 1
+        table.accept(working, others[:2])  # the last look's numbers still take: several as one change
+        assert len(table.accepted_of(working)) == 1 + len(others[:2]) and table.journal(working)[-1]["words"].startswith(f"accepted {len(others[:2])} costs as one change")
+        table.back(working)  # one back takes the several back
+        assert len(table.accepted_of(working)) == 1
+        found = table.look(working, a_book(), registry={})
+        groups = table.stops(found)
+        assert [x["about"] for x in groups["accepted"]] == [cost["about"]] and not any(x["about"] == cost["about"] and x["check"] == making.LAMINATE for x in groups["costs"])
+        assert sum(len(v) for k, v in groups.items() if k not in ("accepted", "unanswered", "echoes")) == open_before - 1
+        words = table.stops_words(found, working)
+        assert "1 cost accepted is not counted" in words and "Costs accepted, not counted as open (1):" in words and "(accepted 1, by agent: the line can make it.)" in words, words
+        table.back(working)
+        assert _files(working) == before
+        table.look(working, a_book(), registry={})
+        table.accept(working, note=f"{making.LAMINATE}:{cost['kind']}:{','.join(cost['about'])}")  # by its name: check, kind, about
+        table.reshape(working, "P.1", section="60x160")  # a deeper section: the same cost, its figures changed
+        found = table.look(working, a_book(), registry={})
+        now = next(n for n in found["notes"] if table.note_key(n) == table.note_key(cost))
+        assert now["says"] == "costs" and not now.get("accepted") and "accept again?" in now.get("accepted_lapsed", ""), now
+        assert "140 mm" in now["accepted_lapsed"] and "160 mm" in now["accepted_lapsed"], now["accepted_lapsed"]
+        assert any(x.get("lapsed") for x in table.stops(found)["costs"])
+        table.unaccept(working, 1)
+        assert table.accepted_of(working) == []
+        _refused(lambda: table.unaccept(working, 1), "no cost has been accepted")
+
+
+def test_who_made_a_move_is_written_with_its_row():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        table._move(["sense", str(working), "SN.1", "P.1", "--reads=movement", "--at=0.5"])
+        assert table.journal(working)[-1]["by"] == "hand"  # the move's own default
+        table._move(["sense", str(working), "SN.2", "P.1", "--reads=movement", "--at=0.6"], by="agent")
+        assert table.journal(working)[-1]["by"] == "agent"
+        _refused(lambda: table._move(["sense", str(working), "SN.3", "P.1", "--reads=movement", "--at=0.7"], by="elbow"), "by hand or by an agent")
+        table.take_offer(working, [f"python -m bower.table reshape {working} P.1 --section=60x160", f"python -m bower.table reshape {working} P.2 --section=60x160"], keep=True, by="hand", book=a_book())
+        row = table.journal(working)[-1]
+        assert row["by"] == "hand" and {s["by"] for s in row["steps"]} == {"hand"}, row["by"]
+        result = subprocess.run([sys.executable, "-m", "bower.table", "unsense", str(working), "SN.2", "--by=agent"], capture_output=True, text=True, cwd=Path(__file__).resolve().parents[1])
+        assert result.returncode == 0 and table.journal(working)[-1]["by"] == "agent", result.stdout + result.stderr
+
+
+def test_a_move_made_while_offers_are_judged_is_not_held_up_and_the_judging_stops():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        found = table.look(working, a_book(), registry={}, judge="kept")
+        offers = len({tuple(o.get("commands") or [o["command"]]) for o in found["offers"]})
+        assert offers >= 2, offers
+        made, was = [], table._counted_against
+
+        def meanwhile(*args):  # while the first offer is judged, a person makes a move in the folder
+            if not made:
+                table.sense(working, "SN.8", "P.1", at_m=0.5, reads="movement")  # refused, in words, if the judge held the folder's lock
+                made.append(True)
+            return was(*args)
+        table._counted_against = meanwhile
+        try:
+            count = table.JUDGED["offers"]
+            table.judge_offers(working, a_book())
+        finally:
+            table._counted_against = was
+        assert made and any(x.get("id") == "SN.8" for x in table.read(working).sensors), "the move was made while the judge worked"
+        assert table.JUDGED["offers"] - count == 1, "the judge stopped once the folder had moved on"
+        assert not N.fresh(working, N.read(working)), "and did not make the notes again for a state that is gone"
+        assert table.look(working, a_book(), registry={}).get("unjudged") and table.JUDGED["offers"] - count == 1, "a look in a test judges nothing, and starts no judging, unless asked"
 
 
 def test_take_is_refused_after_a_move_and_a_move_that_leaves_a_fault_or_a_new_no_is_taken_back():

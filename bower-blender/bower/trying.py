@@ -25,6 +25,7 @@ import contextlib
 import io
 import hashlib
 import json
+import re
 import shlex
 import shutil
 import tempfile
@@ -40,6 +41,8 @@ from . import voices
 QUICK = ("meetings", "room", "making")  # once these have said, the move may be taken
 VOICE_MOST_S = 600.0  # how long a voice may take in a try before it is stopped and said not to have answered
 SHOWN_MOST = 6  # notes that came or went, said by name in each stage; the rest counted
+CURES_MOST = 3  # the cures shown under one row that came
+CURED = ("no", "unknown")  # the rows that came whose cures are shown, and tried with the move
 STAGES = (  # (check, title, the voices it waits for)
     ("meetings", "Where timbers meet", ()),
     ("room", "Room", ()),
@@ -89,12 +92,50 @@ def _made_on(folder, scratch, what) -> None:
             T._move([args[0], str(scratch)] + list(args[2:]))
 
 
-GONE_TINT = [0.85, 0.35, 0.3]  # what a move would take away, drawn faint in this tint beside the blue of what it makes
+GONE_TINT = [0.85, 0.35, 0.3]  # what a move would take away, drawn faint in this tint beside the violet of what it makes
 
 
 def _body_key(b: dict) -> str:
     """A body told apart by where it is: its positions and faces, hashed (two bodies of one id that differ by a micron differ)."""
     return hashlib.sha1(json.dumps([[round(float(v), 6) for v in b.get("positions") or []], list(b.get("indices") or [])], separators=(",", ":")).encode()).hexdigest()
+
+
+BED_MARKER_M = (0.15, 0.15)  # a bed with no plant yet, drawn as the model draws a plant's marker at its bed: across, up
+
+
+def bed_body(bed: dict, bid: str | None = None) -> dict | None:
+    """A bed's marker as a body of bower.model/1, of kind "plant" and of the bed (as the model draws a planted bed's), for a bed the model draws nothing at."""
+    at = bed.get("at_m") if isinstance(bed, dict) else None
+    if not isinstance(at, (list, tuple)) or len(at) < 3:
+        return None
+    x, y, z = (float(v) for v in at[:3])
+    a, h = BED_MARKER_M
+    x0, y0, x1, y1, z1 = x - a / 2, y - a / 2, x + a / 2, y + a / 2, z + h
+    return {"id": bid or f"{bed['id']}:bed", "kind": "plant", "of": bed["id"], "color": [0.55, 0.42, 0.3],
+            "positions": [x0, y0, z, x1, y0, z, x1, y1, z, x0, y1, z, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1],
+            "indices": [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7]}
+
+
+def _planted(before, after, now: list, made: list) -> dict:
+    """Each plant a move plants or changes ({"id", "bed", "climbs"}), and the bodies that show where it goes: its bed's marker and what it climbs, as they are
+    after the move, of no one year (marked "context"), those already in the ghost left out. The plant's own leaves come from the plants' check, not drawn here."""
+    was = {p.get("id"): p for p in before.plants if isinstance(p, dict)}
+    plants = [p for p in after.plants if isinstance(p, dict) and was.get(p.get("id")) != p]
+    have = {b.get("id") for b in made}
+    out, seen = [], set()
+    beds = {b.get("id"): b for b in after.beds if isinstance(b, dict)}
+
+    def put(body):
+        if body is None or body.get("id") in have or body.get("id") in seen:
+            return
+        seen.add(body["id"])
+        out.append({k: v for k, v in body.items() if k not in ("year", "from", "until")} | {"context": True})
+    for p in plants:
+        marker = next((b for b in now if b.get("kind") == "plant" and b.get("of") == p.get("bed")), None)
+        put({**marker, "id": f"{p.get('bed')}:bed"} if marker else bed_body(beds[p["bed"]]) if p.get("bed") in beds else None)
+        for c in p.get("climbs") or []:
+            put(next((b for b in now if b.get("id") == c), None))
+    return {"plants": [{k: p[k] for k in ("id", "taxon", "bed", "climbs") if k in p} for p in plants], "bodies": out}
 
 
 def ghost_of(folder, what, before_model: dict | None = None) -> dict:
@@ -125,9 +166,11 @@ def ghost_of(folder, what, before_model: dict | None = None) -> dict:
         made = [b for b in now if (b.get("id"), _body_key(b)) not in keys]
         gone = [{**b, "gone": True, "color": GONE_TINT} for b in was if b.get("id") not in here]
         record = model.as_json([])
-        record["bodies"] = made + gone
+        planted = _planted(s, T.read(scratch), now, made)  # a plant new or changed draws nothing of its own until the plants' check answers: its bed and what it climbs are drawn
+        record["bodies"] = made + gone + planted["bodies"]
         record["lines"] = [b["id"] for b in made if b.get("kind") == "timber"]
         record["gone"] = [b["id"] for b in gone]
+        record["plants"] = planted["plants"]
         record["made_s"] = round(time.perf_counter() - began, 3)
         return record
     finally:
@@ -177,7 +220,37 @@ def _paired(before: list, after: list) -> tuple[list, list, list]:
         else:
             still.append(n)
     paired = {id(a) for a, _ in changed}
-    return still, [n for n in went if id(n) not in paired], changed
+    went = [n for n in went if id(n) not in paired]
+    # a note asked by newer checks carries a kind of its own where the folder's older note had only its short name: table.note_key keys one by its kind and the
+    # other by its short, so the same note would be listed as came and went. Matched here by its short name (its check, about and year the same), never by its words
+    loose: dict = {}
+    for n in went:
+        if _loose_key(n):
+            loose.setdefault(_loose_key(n), []).append(n)
+    came = []
+    for n in still:
+        mine = loose.get(_loose_key(n)) if _loose_key(n) else None
+        if mine:
+            old = mine.pop(0)
+            paired.add(id(old))
+            if old.get("says") != n.get("says") or _figures_of(old) != _figures_of(n):
+                changed.append((old, n))
+        else:
+            came.append(n)
+    return came, [n for n in went if id(n) not in paired], changed
+
+
+def _loose_key(n: dict) -> tuple | None:
+    """A note by its check, what it is about, its year and its short name, its own kind and group set aside (an older look gave neither): None where it has no short name."""
+    short = n.get("short")
+    if not isinstance(short, str) or not short:
+        return None
+    return (n.get("check"), tuple(sorted(str(a) for a in n.get("about") or [])), n.get("phase"), short.strip().lower())
+
+
+def _has_cure(n: dict) -> bool:
+    """Whether a note offers a move to take (a command), not only words."""
+    return any(isinstance(m, dict) and (m.get("command") or m.get("commands")) for m in n.get("moves") or [])
 
 
 RANK = {"fine": 0, "costs": 1, "unknown": 2, "no": 3}  # how pressing an answer is: a note moving up is worse, down better
@@ -187,16 +260,37 @@ def _changed_words(old: dict, new: dict) -> str:
     """A matched note that moved, in the table's words for a standing note (table._how_changed): "stays: [no] S11, B1, P2: 24 mm where it was 27 mm"."""
     about = ", ".join(new.get("about") or [])
     head = f"[{new.get('says')}] " + (f"{about}: " if about else "")
-    if old.get("says") == new.get("says"):
-        return f"stays: {head}{T._how_changed(old.get('text', ''), new.get('text', ''))}"
-    way = "worse" if RANK.get(new.get("says"), 0) > RANK.get(old.get("says"), 0) else "better"
     how = T._how_changed(old.get("text", ""), new.get("text", ""))
-    return f"{way}: now {new.get('says')}, was {old.get('says')}: " + (f"{about}: " if about else "") + (how[len("now: "):] if how.startswith("now: ") else how if how != "its words the same" else T._first_sentence(new.get("text", "")))
+    if how.startswith("now: "):
+        how = "now: " + unnamed(how[len("now: "):], new.get("about"))
+    if old.get("says") == new.get("says"):
+        return f"stays: {head}{how}"
+    way = "worse" if RANK.get(new.get("says"), 0) > RANK.get(old.get("says"), 0) else "better"
+    return f"{way}: now {new.get('says')}, was {old.get('says')}: " + (f"{about}: " if about else "") + (how[len("now: "):] if how.startswith("now: ") else how if how != "its words the same" else unnamed(T._first_sentence(new.get("text", "")), new.get("about")))
+
+
+def unnamed(text: str, about) -> str:
+    """A note's words without the names the row already gives at their head: "S12: its fixing is not stated" under "S12:" reads "its fixing is not stated"."""
+    names = sorted({str(a) for a in about or [] if a}, key=len, reverse=True)
+    text = str(text)
+    if names:  # "P3.c1, B2.c1 and S11: each has..." under "P3.c1, B2.c1, S11:" reads "each has..."
+        one = "(?:" + "|".join(re.escape(a) for a in names) + ")"
+        listed = re.match(rf"{one}(?:(?:, and |, | and ){one})+: (?=\S)", text)
+        if listed:
+            text = text[listed.end():]
+    while names:
+        cut = next((len(a) + 2 for a in names if text.startswith(a) and text[len(a) + 2:].strip()
+                    and (text[len(a):len(a) + 2] == ": " or (text[len(a):len(a) + 2] == ", " and text[len(a) + 2:len(a) + 3].islower()))), None)  # "S12, spanned..." loses its name; "P3, P4 and B2 cross" keeps it
+        if cut is None:
+            break
+        text = text[cut:]
+    return text
 
 
 def _words(n: dict) -> str:
     about = ", ".join(n.get("about") or [])
-    return f"[{n.get('says')}] " + (f"{about}: " if about else "") + T._first_sentence(str(n.get("text", "")))
+    sentence = T._first_sentence(str(n.get("text", "")))
+    return f"[{n.get('says')}] " + (f"{about}: {unnamed(sentence, n.get('about'))}" if about else sentence)
 
 
 def _listed(notes: list) -> list:
@@ -237,6 +331,10 @@ class Try:
         self.jobs: dict = {}  # the voices it started, as voices.start gives them
         self.harvest: dict = {}  # the kept answers of the copy (file name -> bytes), for take
         self.touched: set = set()
+        self.cures: list = []  # each cure the try found, as the card numbers it: {"moves": [the table's moves, short], "words"}; /try {"try", "cure"} tries the move with one
+        self.came_of: dict = {}  # each stage's came notes, as listed: the cures stage lays its cures under them
+        self.went_of: dict = {}
+        self.looking_in: set = set()  # the stages whose cures are looked for later, in the cures stage
         found = N.read(self.folder) or {"notes": []}
         self.before = [n for n in found.get("notes") or [] if isinstance(n, dict)]
         self.before_fresh = bool(found.get("of")) and N.fresh(self.folder, found)
@@ -303,6 +401,14 @@ class Try:
                 extra["aside"] = f"and {len(aside)} more about what the move did not touch, likely the checks' change since the last look"
         if unasked:
             extra["not_asked"] = self.shown(f"{len(unasked)} rest on a check a try does not ask: " + ", ".join(sorted({a for n in unasked for a in n.get("about") or []})))
+        if check == "cures":  # meetings and room said again with their cures: what the rows above already list is not listed twice, its cures go under them
+            above = {_key(n) for c in ("meetings", "room") for n in self.came_of.get(c, []) + self.went_of.get(c, [])}
+            came = [n for n in came if _key(n) not in above]
+            went = [n for n in went if _key(n) not in above]
+        listed = came[:SHOWN_MOST]
+        self.came_of[check], self.went_of[check] = listed, went[:SHOWN_MOST]
+        extra["came_cures"] = [self._cures_for(n) for n in listed]
+        extra["came_looking"] = [check in self.looking_in and n.get("says") in CURED and not _has_cure(n) for n in listed]
         self._set(check, state="said", before=_counts(before), after=_counts(notes_), came=[self.shown(x) for x in _listed(came)], went=[self.shown(x) for x in _listed(went)],
                   changed=[self.shown(_changed_words(a, b)) for a, b in changed[:SHOWN_MOST]] + ([f"and {len(changed) - SHOWN_MOST} more"] if len(changed) > SHOWN_MOST else []), **extra, **more)
         if older:
@@ -315,6 +421,33 @@ class Try:
                 self.would_keep = False
                 self.answer = self.shown(f"`take` would take it back: after it, {len(theirs)} new no of what it touched ({check}): " + " ".join(_listed(theirs)[:3]))
             self.changed()
+
+    def _cures_for(self, n: dict) -> list:
+        """The cures a note that came with a no or an unknown offers, each numbered on this try ({"k", "words", "moves"}): its moves as the table takes them, short
+        (the copy's folder word left out), so /try can try the move with one. A cure the table would not read as one of its moves is left out."""
+        if n.get("says") not in CURED:
+            return []
+        out = []
+        for m in (n.get("moves") or [])[:CURES_MOST]:
+            if not isinstance(m, dict):
+                continue
+            commands = [c for c in (m.get("commands") or [m.get("command")]) if isinstance(c, str) and c]
+            try:
+                moves = []
+                for c in commands:
+                    args = T._command_args(self.folder, self.shown(c), offered=True)
+                    moves.append(" ".join(shlex.quote(a) for a in [args[0]] + list(args[2:])))
+            except T.TableError:
+                continue
+            if not moves:
+                continue
+            words = str(m.get("words") or "; ".join(moves))
+            words = self.shown(re.sub(r"[\s:]*python -m bower\.table .*$", "", words, flags=re.S).strip() or "; ".join(moves))  # the command is in "moves", not in its words
+            with self.lock:
+                self.cures.append({"moves": moves, "words": words})
+                k = len(self.cures) - 1
+            out.append({"k": k, "words": words, "moves": moves})
+        return out
 
     def cancel(self) -> None:
         """Stop before the next check; the thread stops its voices and removes its copy as it leaves."""
@@ -364,6 +497,8 @@ class Try:
                 for stage in self.stages:
                     if stage["state"] != "said":
                         stage["state"] = "not asked"
+                    if any(stage.get("came_looking") or []):  # stopped before the cures stage: no way out is coming
+                        stage["came_looking"] = [False] * len(stage["came_looking"])
             self.changed()
 
     def _stages(self, scratch: Path, told: dict) -> None:
@@ -413,6 +548,7 @@ class Try:
             return kept("making", lambda: T.making.check(s, book, folder=scratch), extra=book_key)[:2]
 
         room_apart = apart and _takes(T.room.check, "cures")
+        self.looking_in = ({"meetings"} | ({"room"} if room_apart else set())) if apart else set()  # their cures come later, in the cures stage: their rows say a way out is being looked for
         met_now: dict = {}
 
         def _with_blocks(answer):  # the neighbours, as the look asks them, with room: what a want of distance reads
@@ -446,18 +582,24 @@ class Try:
         if apart:  # in this process, while the voices answer apart: the cures, each tried, as a stage of its own
             def cures():
                 met = kept("meetings", lambda: T.meetings.at_table(s, scratch))
-                rm = kept("room", lambda: T.room.check(s, scratch, tried=False), extra=False) if room_apart else ([], said.get("room", []), {})
+                rm = kept("room", lambda: T.room.check(s, scratch, tried=True), extra=True) if room_apart else ([], said.get("room", []), {})  # each cure tried, as a look tries it: a cure that is a move to take
                 neighbours = [n for n in said.get("room", []) if str(n.get("check", "")).startswith("site.")]  # the neighbours, asked with room: kept for the wants
                 said["meetings"], said["room"] = met[1], rm[1] + [n for n in neighbours if n not in rm[1]]
                 return met[0] + rm[0], met[1] + rm[1]
             if not run("cures", cures, into="cures"):
                 return
             said.pop("cures", None)
-            cured = sum(1 for n in said["meetings"] + said["room"] if n.get("says") == "no" and n.get("moves"))
+            cured = sum(1 for n in said["meetings"] + said["room"] if n.get("says") == "no" and _has_cure(n))  # a move to take, not words saying a look would offer one
             noes = sum(1 for n in said["meetings"] + said["room"] if n.get("says") == "no")
             self._set("cures", cured=f"{cured} of {noes} no have a cure to offer" if noes else "no no to cure")
-            for check in ("meetings", "room"):
-                self._set(check, pending=None)
+            cured_by_key = {}
+            for n in said["meetings"] + said["room"]:
+                if _has_cure(n):
+                    cured_by_key.setdefault(_key(n), n)
+            self.looking_in = set()
+            for check in ("meetings", "room"):  # each row that came there, its cures under it now
+                rows = self.came_of.get(check, [])
+                self._set(check, pending=None, came_cures=[self._cures_for(cured_by_key.get(_key(n), n)) for n in rows], came_looking=[False] * len(rows))
         if book is not None and T.MORE_MAKING and callable(T.MORE_MAKING[0]):  # in this process, while the voices answer apart
             def send_and_travel():  # with how each module travels, as the look asks it: what a want of the largest piece reads
                 send = kept("making.send", lambda: T.MORE_MAKING[0](s, book, scratch), extra=book_key)
@@ -538,6 +680,24 @@ class Tries:
         words = " ".join(shlex.quote(a) for a in [args[0]] + list(args[2:]))
         return [words], words
 
+    def with_cure(self, try_id, k, move_args) -> tuple[list, str]:
+        """(the moves, the words) of the try on the card with one of its cures after it, in order, on one copy: {"try": <id>, "cure": <its number on the card>}.
+        Each of the cure's moves goes through `move_args`, the same guard a typed move does. Refused, in words, where that try is gone or the folder has changed."""
+        current = self.current
+        if current is None or current.id != try_id:
+            raise TryError(f"there is no try {try_id} now: a newer one, or none, is on the card")
+        if isinstance(k, str) and k.strip().isdigit():
+            k = int(k)
+        if not isinstance(k, int) or isinstance(k, bool) or not 0 <= k < len(current.cures):
+            raise TryError("a cure is tried by its number on the card: {\"try\": \"try-3\", \"cure\": 0}")
+        if N.state(self.folder) != current.of:
+            raise TryError("the folder has changed since this was tried: try the move again")
+        moves = []
+        for m in current.cures[k]["moves"]:
+            args = move_args(str(self.folder), m)
+            moves.append(" ".join(shlex.quote(a) for a in [args[0]] + list(args[2:])))
+        return list(current.what) + moves, " then ".join([current.words] + moves)
+
     def start(self, what: list, words: str) -> Try:
         T._commands_for(self.folder, what)  # refused, in words, before any thread is begun
         with self.lock:
@@ -561,7 +721,7 @@ class Tries:
         current = self.current
         return None if current is None else current.record()
 
-    def take(self, try_id, by: str = "hand") -> str:
+    def take(self, try_id, by: str = "hand", keep: bool = False) -> str:
         """Make the tried move in the folder itself, as /move or /take makes it, and give back what was said.
         Refused, in words, before its quick stages have said, or where the folder has changed since it was tried."""
         current = self.current
@@ -590,23 +750,36 @@ class Tries:
             structure._put_in_place(part, path)
         folder = str(self.folder)
         printed = io.StringIO()
+        made: list = []  # the moves made so far, in order: where a later one is refused, the words say which were made
+
+        def every():  # each tried move made in order, as one move of the table's: one report after the last
+            last = None
+            for item in current.what:
+                if isinstance(item, int):
+                    last = ("take", T.take_offers(folder, [item], by=by, keep=keep))
+                else:
+                    args = T._command_args(folder, T._whole_command(folder, item))
+                    last = (args[0], T._move(args, by=by))
+                made.append(f"offer {item}" if isinstance(item, int) else str(item))
+            return last
         try:
             with contextlib.redirect_stdout(printed):
-                n = current.what[0]
-                if isinstance(n, int):
-                    T._made(folder, lambda: ("take", T.take_offers(folder, [n], by=by)), False, 0.0)
-                else:
-                    args = T._command_args(folder, T._whole_command(folder, n))
-                    T._made(folder, lambda: (args[0], T._move(args)), False, 0.0)
-        except (T.TableError, structure.StructureError):
+                T._made(folder, every, False, 0.0)
+        except (T.TableError, structure.StructureError) as error:
             for name, data in kept.items():
                 path = self.folder / name
                 if data is None:
                     path.unlink(missing_ok=True)
                 else:
                     path.write_bytes(data)
+            if made:  # some were made: said exactly which, and which not
+                left = [f"offer {x}" if isinstance(x, int) else str(x) for x in current.what[len(made):]]
+                raise TryError(f"Made {len(made)} of {len(current.what)}: {'; '.join(made)}. Not made: {'; '.join(left)}, because {left[0]} was refused: {error} "
+                               "What was made stands (Back takes back the last of it); Look again to see what the checks say of it.") from None
             raise
         words = printed.getvalue().rstrip("\n")
+        if len(made) > 1:  # the table's words say the last change; which were made, in order, first
+            words = f"Made {len(made)} moves, in order: {'; then '.join(made)}.\n" + words
         if waiting:
             words = f"Taken before these had answered: {', '.join(waiting)}.\n" + words
         return words

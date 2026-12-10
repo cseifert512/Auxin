@@ -225,14 +225,19 @@ test('sun.light: the copy of the library\'s rule agrees with the library\'s own 
   assert.ok(new Set(report.map((p) => p.light)).size >= 3, 'the cases reach more than one verdict');
 });
 
-test('sun.light: answers inside a few seconds on 24 timber lines and more, run as the table runs it', () => {
-  const folder = placed((s, t) => cage(t, 0.2));
-  const began = performance.now();
-  const out = run(folder);
-  const took = (performance.now() - began) / 1000;
-  assert.ok(json(join(folder, 'centrelines.json')).members.length >= 24);
-  assert.ok(took < 5, `took ${took} s`);
-  process.stderr.write(`sun voice: ${json(join(folder, 'centrelines.json')).members.length} lines in ${took.toFixed(2)} s (its own took_s ${out.took_s})\n`);
+test('sun.light: on 24 timber lines and more, the work is counted, not timed: one geometry for every plant, each place and bed read once however many plants share it', needs, () => {
+  const lines = (folder) => json(join(folder, 'centrelines.json')).members.length;
+  const once = placed((s, t) => cage(t, 0.2));
+  const out = run(once);
+  assert.ok(lines(once) >= 24);
+  const s = json(join(once, 'structure.json'));
+  const placesAlong = Object.values(out.paint).reduce((n, p) => n + p.says.length, 0); // one letter a place read
+  const beds = new Set(s.plants.map((p) => p.bed)).size;
+  assert.deepEqual({ g: out.work.plant_geometries, r: out.work.plant_readings }, { g: 1, r: placesAlong + beds });
+  // the same supports given to twice the plants: not one more geometry, not one more reading
+  const twice = placed((st, t) => { cage(t, 0.2); st.plants = [...st.plants, ...st.plants.map((p) => ({ ...p, id: `${p.id}.2` }))]; });
+  const out2 = run(twice);
+  assert.deepEqual(out2.work, out.work);
 });
 
 test('sun.light: its answer is one the table can gather (bower/voices.py)', (t) => {
