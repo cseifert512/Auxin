@@ -123,6 +123,7 @@ test('gives: carbon for the willows is unknown, naming the relative whose densit
   assert.match(n.text, /share of dry wood that is carbon/);
   assert.equal(n.waits_on, 'library');
   assert.equal(noteOf(out, WILDLIFE)[0].waits_on, 'library');
+  assert.equal(noteOf(out, WILDLIFE)[0].short, 'no figure for who else lives on it');
 });
 
 test('gives: with nothing trained, carbon is a measure (nothing was asked), never unknown; every open note says who answers it', () => {
@@ -136,6 +137,7 @@ test('gives: with nothing trained, carbon is a measure (nothing was asked), neve
   assert.equal(out.checks.find((c) => c.id === CARBON).plants.unknown, 0, 'not counted as unknown');
   for (const o of [out, run(folderWith()), run(folderWith(asTaxon('no-such-plant', ['PL.B'])))]) {
     for (const x of o.notes) if (x.says === 'no' || x.says === 'unknown') assert.ok(['growth', 'library', 'designer', 'site', 'engineer'].includes(x.waits_on), `${x.check} says who answers it`);
+    for (const x of o.notes) if (['no', 'costs', 'unknown'].includes(x.says)) assert.ok(typeof x.short === 'string' && x.short.split(/\s+/).length <= 8 && !/\d/.test(x.short), `${x.check} says its kind in at most eight words`);
   }
 });
 

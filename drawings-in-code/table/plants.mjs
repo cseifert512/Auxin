@@ -111,11 +111,41 @@ export const STANDING = {
 // waits on a growth run first, its guessed figures named in rests_on); a grown note waits on a growth run; a takeable command is the designer's;
 // a figure missing from the library or resting on its provisional assumptions is the library's; else the designer's.
 export const WAITS_ON = ['growth', 'library', 'designer', 'site', 'engineer'];
+export const OPEN = ['no', 'costs', 'unknown'];
+
+// The kind of trouble an open note is, in at most eight plain words, no ids and no figures: the same words for
+// every note of that kind from that check, so the table and the report page group by it. A note's own `short` wins;
+// otherwise it is read from the check, the word and who must answer it.
+const SHORTS = {
+  [TAXON]: { no: 'a name the library does not hold', unknown: 'no taxon given for it' },
+  [HOLD]: { no: 'cannot hold on to this support', costs: 'holds on only if tied in', 'unknown/library': 'no figure for what it can grasp', unknown: "the support's size or finish not given" },
+  [REACH]: { no: 'a route longer than its stems grow', 'unknown/library': 'no figure for how long its stems get', unknown: 'its route cannot be measured' },
+  [LEAD]: { no: 'a free stem too long to hold itself', unknown: 'no figure for how far a shoot stands' },
+  [COVER]: { 'fine/growth': 'cover not shown without a growth run', unknown: "no figure for a year's growth" },
+  [HIDES]: { unknown: 'nothing grown yet says what is hidden' },
+  [SHADE]: { unknown: 'nothing grown yet says what is shaded' },
+  [HELD]: { 'costs/designer': 'how often it is tied not given', costs: 'tied in, ties let out as it thickens', no: 'a trained stem not held', unknown: 'nothing says how it is held' },
+  [LREACH]: { no: 'a trained stem late to fill its run', 'unknown/library': 'no figure for how fast a leader grows', unknown: "the stock's length or a phase not given" },
+  [BEND]: { no: 'a bend tighter than its stems take', 'unknown/library': 'no figure for how tightly it bends', unknown: "the stock's diameter not given" },
+  [THICK]: { no: 'a stem short of the thickness asked', 'unknown/library': 'no figure for how thick its stems grow', unknown: 'no thickness or phase given to reach' },
+  [CARRIES]: { unknown: 'nothing says what a living stem carries' },
+  [JOIN]: { no: 'a join not seen to take', costs: 'a join that takes some of the wood', 'unknown/library': 'nothing says whether this join takes', unknown: 'a join that cannot be asked' },
+  [WOOD]: { unknown: 'no measured stiffness or weight of its wood' },
+  [RSTEMS]: { no: 'a measured stem behind its plan', 'unknown/site': 'no planting date to set the record against', unknown: 'the record cannot be set against a plan' },
+  [RBONDS]: { no: 'a join behind its plan or parted', 'unknown/site': 'no planting date to set the record against', unknown: 'the record cannot be set against a plan' },
+};
+export function shortOf(check, found, waits = waitsOn(check, found)) {
+  if (typeof found.short === 'string' && found.short) return found.short;
+  const kinds = SHORTS[check];
+  if (!kinds) return undefined;
+  if (!OPEN.includes(found.says)) return kinds[`${found.says}/${waits}`]; // a measure has a kind only where it waits on someone
+  return kinds[`${found.says}/${waits}`] ?? kinds[found.says];
+}
 const LIBRARY_WORDS = /plant library|\bthe library\b|observations\.json|\bmeasured\b|grown and recorded/i;
 export function waitsOn(check, found) {
   if (WAITS_ON.includes(found.waits_on)) return found.waits_on;
   if (String(check).startsWith('grown.')) return 'growth';
-  if (found.says !== 'no' && found.says !== 'unknown') return undefined;
+  if (!OPEN.includes(found.says)) return undefined;
   const moves = Array.isArray(found.moves) ? found.moves : [];
   if (moves.some((mv) => typeof mv?.command === 'string' && !mv.command.includes('<'))) return 'designer';
   const guessed = (found.rests_on ?? []).some((r) => r?.their_status && STANDING[r.their_status] === 'guess');
@@ -1355,7 +1385,8 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
       for (const f of found.rests_on) if (!note.rests_on.some((g) => g.id === f.id)) note.rests_on.push(f);
     } else {
       const waits = waitsOn(check, found);
-      grouped.set(key, { check, about: [...about], says: found.says, ...(found.measure ? { measure: true } : {}), ...(waits ? { waits_on: waits } : {}), text: found.text, ...(found.phase ? { phase: found.phase } : {}), ...(found.more?.length ? { more: [...found.more] } : {}), figures: found.figures, rests_on: [...found.rests_on], moves: found.moves });
+      const short = shortOf(check, found, waits);
+      grouped.set(key, { check, about: [...about], says: found.says, ...(found.measure ? { measure: true } : {}), ...(waits ? { waits_on: waits } : {}), ...(short ? { short } : {}), text: found.text, ...(found.phase ? { phase: found.phase } : {}), ...(found.more?.length ? { more: [...found.more] } : {}), figures: found.figures, rests_on: [...found.rests_on], moves: found.moves });
     }
   };
   const mark = (s, words) => {
@@ -1382,7 +1413,7 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
       const given = climbs.map((id) => ({ id, s: things.get(id) ?? null }));
 
       if (t.missing) {
-        const found = { says: 'unknown', waits_on: 'designer', text: t.missing, figures: { taxon: taxonId ?? null }, rests_on: [], moves: [{ words: 'Name a taxon the plant library holds, or add this one to it.' }] };
+        const found = { says: 'unknown', waits_on: 'designer', short: 'no taxon given for it', text: t.missing, figures: { taxon: taxonId ?? null }, rests_on: [], moves: [{ words: 'Name a taxon the plant library holds, or add this one to it.' }] };
         tell(HOLD, [plant.id, ...climbs], found);
         tell(REACH, [plant.id, ...climbs], found);
         counts[HOLD].unknown += 1;
@@ -1405,14 +1436,14 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
       // hold: one answer for each thing it is given, the plant counted by the most pressing of them
       const holdWords = [];
       if (!given.length) {
-        const found = { says: 'unknown', text: `${label}: it is given nothing to climb.`, figures: {}, rests_on: [], moves: [{ words: 'Give it a cable or a line to climb.' }] };
+        const found = { says: 'unknown', short: 'a climber given nothing to climb', text: `${label}: it is given nothing to climb.`, figures: {}, rests_on: [], moves: [{ words: 'Give it a cable or a line to climb.' }] };
         tell(HOLD, [plant.id], found);
         holdWords.push(found.says);
       }
       for (const { id, s } of given) {
         const found = s
           ? holdOne(lib, t, s, cableSizes)
-          : { says: 'unknown', text: `${label}: it is given "${id}" to climb, and the structure has no cable or line of that name.`, figures: {}, rests_on: [], moves: [{ words: 'Name a cable or a line of the structure.' }] };
+          : { says: 'unknown', short: 'climbs a support that is not there', text: `${label}: it is given "${id}" to climb, and the structure has no cable or line of that name.`, figures: {}, rests_on: [], moves: [{ words: 'Name a cable or a line of the structure.' }] };
         tell(HOLD, [plant.id, id], found);
         holdWords.push(found.says);
         if (s) mark(s, s.points?.map(() => found.says) ?? []);
@@ -1423,7 +1454,7 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
       let found;
       const route = routeOf(plant, beds.get(plant.bed), given, step);
       if (!climbs_at_all) {
-        found = { says: 'no', text: `${label}: it does not climb, so it gets no further than its bed.`, figures: {}, rests_on: [], moves: [{ words: 'Give this route to a climber.' }] };
+        found = { says: 'no', short: 'a non-climber given a route to climb', text: `${label}: it does not climb, so it gets no further than its bed.`, figures: {}, rests_on: [], moves: [{ words: 'Give this route to a climber.' }] };
       } else if (route.missing) {
         found = { says: 'unknown', text: `${label}: its route cannot be measured: ${list(route.missing)}.`, figures: {}, rests_on: [], moves: [{ words: 'Give it a bed and supports the structure has, each with its points.' }] };
       } else if (!t.model) {
@@ -1753,13 +1784,13 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
       const H = grownRun(grownFile, of);
       // the table's own grow move (python -m bower.table grow), so the offer is one the table can take
       const command = `python -m bower.table grow ${shownAs}`;
-      const notYet = (why) => {
-        const found = { says: 'unknown', text: `${why} Grow it: ${command}.`, figures: {}, rests_on: [], moves: [{ do: 'grow', command, words: `Grow it (a heavy job of some minutes; nothing in the design changes): ${command}.` }] };
+      const notYet = (why, short = null) => {
+        const found = { says: 'unknown', ...(short ? { short } : {}), text: `${why} Grow it: ${command}.`, figures: {}, rests_on: [], moves: [{ do: 'grow', command, words: `Grow it (a heavy job of some minutes; nothing in the design changes): ${command}.` }] };
         if (wantHides) { tell(HIDES, blocksHere.map((b) => b.id), found); hideCounts.unknown += 1; }
         if (wantShade) { tell(SHADE, placesHere.map((x) => x.id), found); shadeCounts.unknown += 1; }
       };
-      if (!H.run) notYet(H.other ? `The folder has changed since it was last grown, so that run's figures are stale and none is given. ${H.other}` : 'No grown run for this folder, so nothing says what the grown planting hides or shades.');
-      else if (!H.run.hides) notYet('The grown run for this folder was made before what a run hides was kept.');
+      if (!H.run) H.other ? notYet(`The folder has changed since it was last grown, so that run's figures are stale and none is given. ${H.other}`, 'the grown run is of an earlier design') : notYet('No grown run for this folder, so nothing says what the grown planting hides or shades.');
+      else if (!H.run.hides) notYet('The grown run for this folder was made before what a run hides was kept.', 'the grown run predates what is hidden');
       else {
         const h = H.run.hides;
         let when = 'on a day not said';
@@ -1795,7 +1826,7 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
           tell(SHADE, [row.place], found);
           shadeCounts.fine += 1;
         }
-        if (wantShade && !(h.shade ?? []).length) notYet('The grown run has no afternoon shade: the site gave no latitude when it was grown.');
+        if (wantShade && !(h.shade ?? []).length) notYet('The grown run has no afternoon shade: the site gave no latitude when it was grown.', "grown without the site's latitude");
       }
     }
   }

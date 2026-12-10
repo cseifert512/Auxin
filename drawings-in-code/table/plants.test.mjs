@@ -400,7 +400,12 @@ test('a plant that does not climb, is given nothing and has nothing trained is a
 });
 
 test('every open note the plants write says who must answer it, in look --stops\' words', async () => {
-  const { waitsOn, WAITS_ON } = await import(pathToFileURL(voice).href);
+  const { waitsOn, WAITS_ON, OPEN, shortOf } = await import(pathToFileURL(voice).href);
+  // the same words for every note of a kind from a check
+  assert.equal(shortOf('plants.lead', { says: 'no', text: 'one', waits_on: 'designer' }), shortOf('plants.lead', { says: 'no', text: 'another', waits_on: 'designer' }));
+  assert.equal(shortOf('plants.lead', { says: 'no', text: 'x' }), 'a free stem too long to hold itself');
+  assert.equal(shortOf('grown.hides', { says: 'unknown', text: 'No grown run.' }), 'nothing grown yet says what is hidden');
+  assert.equal(shortOf('plants.hold', { says: 'fine', text: 'x' }), undefined, 'nothing open, no kind');
   const stops = readFileSync(join(here, '..', '..', 'bower-blender', 'bower', 'table.py'), 'utf8');
   for (const w of WAITS_ON) assert.ok(stops.includes(`("${w}", `), `${w} is one of look --stops' groups`);
   assert.equal(waitsOn('grown.hides', { says: 'unknown', text: 'No grown run.' }), 'growth');
@@ -413,12 +418,21 @@ test('every open note the plants write says who must answer it, in look --stops\
   const folders = [copyOfRelease((s) => s), copyOfRelease((s) => ({ ...s, living_members: [], bonds: [] }))];
   made.push(...folders);
   const all = folders.map(run);
+  const shorts = new Set();
   for (const o of all) {
     for (const n of o.notes) {
       if (n.says === 'no' || n.says === 'unknown') assert.ok(WAITS_ON.includes(n.waits_on), `${n.check} (${n.about.join(', ')}) says who answers it`);
+      if (OPEN.includes(n.says)) {
+        assert.equal(typeof n.short, 'string', `${n.check} (${n.about.join(', ')}) says its kind of trouble`);
+        assert.ok(n.short.split(/\s+/).length <= 8, `at most eight words: ${n.short}`);
+        assert.doesNotMatch(n.short, /\d/, 'no figures');
+        for (const id of n.about) assert.ok(!n.short.includes(id), `no ids: ${n.short}`);
+        shorts.add(`${n.check} ${n.says} ${n.waits_on} ${n.short}`);
+      }
       if (n.check === 'plants.cover' && n.measure) {
         assert.equal(n.waits_on, 'growth', 'cover by a year waits on a growth run first');
         assert.ok(n.rests_on.length, 'and keeps its guessed figures named');
+        assert.equal(n.short, 'cover not shown without a growth run');
       }
     }
   }
