@@ -531,6 +531,7 @@ python -m bower.table details work/screen                   # the hardware the b
 python -m bower.table restring work/screen S9 --from=P2@2.45   # a span changed in place: its ends, --diameter=, --fixing=; all else and its plants kept
 python -m bower.table restring work/screen S8 --through=B5   # a span meant to pass through a timber (a hole drilled there); --through=none clears it
 python -m bower.table tie work/screen T1 P4@2.4 --to=wall   # hold a timber at a station to a neighbour (a block); --at=x,y,z --holds=pin|stiff --why=; untie <folder> <id>
+python -m bower.table extend work/screen B5 --start=0.32   # run a timber on at an end, straight along its way; what is stated along it keeps its place in space (a negative figure cuts it back)
 python -m bower.table unjoin work/grove MT.1
 python -m bower.table site work/grove --latitude=51.5 --north=0   # where it stands: north in degrees clockwise from +Y
 python -m bower.table bed work/grove C.bed --at=1.2,0 --radius=0.3   # a bed (unbed takes it away, refused while a plant is in it)
@@ -938,11 +939,29 @@ which way the other lies ("52 mm clear, below it and to the north-east"). `try` 
 move whole or short and quoted (`'reshape R4 --turn=30'`), several in order each on top
 of the last, or with `--each` each alone with a line each.
 
+**Run a timber on.** `extend <folder> <line> --start=<m> | --end=<m>` lengthens a timber
+straight along its own way at that end, the rest of its curve unchanged to the digit.
+Everything stated along it keeps its place in space: at the start every station grows by
+the added length, at the end none moves ("B5 runs on 320 mm at its start, now 2.10 m; 4
+things along it keep their place"). A negative figure cuts it back, refused where
+something stated would fall off the end, naming it, unless `--with`. This is what lets a
+branch that only butts a post be run on past it and lapped. (`reshape`, where the curve
+itself changes, still carries stations by their share of the length.)
+
+**One trouble, one line.** Every open note carries `short`, the kind of trouble in at
+most eight plain words, and `look --stops` gives notes of one kind from one check as one
+line with a count ("4: a hole too near a timber's end (B2.c1, B3.c1 and 2 more)"), its
+offered moves under it by number; `--all` prints each in full. A note that repeats a
+fact another check owns carries `echo_of` and is left out of the counts where the
+owner's note is there ("N notes repeat one above and are not counted").
+
 **A move that breaks what the design is for says so first.** After any move, take or
 try, the answer leads with the wants that no longer hold, then those that got better,
 then the rest. Where a want of cover stated in metres broke only because its cable got
 shorter, it says how long the cable was and is, and gives the command that restates the
-want as a share of the cable.
+want as a share of the cable, always with what restating accepts ("98.2% of a cable
+0.39 m shorter: 0.38 m less cover than was asked"); where the cable lost more than 5% of
+its length (this tool's own figure) taking the move back is offered first.
 
 **A near miss is asked about.** Where two timbers pass within the deeper one's section
 depth of each other and do not touch (a limit of this tool's own choosing, and it says

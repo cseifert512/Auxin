@@ -63,6 +63,7 @@ Pure Python (no bpy).
     python -m bower.table place <working folder> <id> --at=<x,y> --size=<w>x<d> [--turned=<deg>] [--headroom=<m>] [--note=]   what the design is for: a box on the ground; and unplace <folder> <id>
     python -m bower.table block <working folder> <id> --at=<x,y> --size=<w>x<d> --height=<m> [--turned=<deg>] [--base=<m>] [--note=]   a neighbour, not ours (a wall, a building); and unblock <folder> <id> [--with] (--with takes the ties to it too)
     python -m bower.table tie <working folder> <tie id> <line>@<m> --to=<block id> [--at=<x,y,z>] [--holds=pin|stiff] [--why=<words>]   a line held to a block at a station (--at left out: the nearest point of the block's faces); its copies get their own; and untie <folder> <tie id>
+    python -m bower.table extend <working folder> <line> --start=<m> | --end=<m> [--with]   run a timber on at one end, straight along its way there (below nothing cuts it back); everything stated along it keeps its place in space (--with takes what would fall off a cut)
     python -m bower.table want <working folder> <id> <what> <of> [--by=<phase>] [--least=<n>] [--most=<n>] [--note=]   (a percent on cover is a share of what is to be covered, 100% to its end)   what it is for, as a figure a measure gives (bower/wants.py says which); and unwant <folder> <id>
     python -m bower.table try <working folder> <n> [<n> ...] | '<command>' ['<command>' ...] [--each] [--wait=]   a command whole or short ('reshape R4 --turn=30'); several are made in order, each on top of the last, or with --each each alone, a line each: what moves would do, made on a scratch copy and thrown away: the folder is not touched
     python -m bower.table foot <working folder> <foot> --holds=stiff|pin [--what=<words>] [--shoe=<id>] [--why=<words>] | --unstated   what holds a foot (its copies follow)
@@ -1193,10 +1194,15 @@ def stops(found: dict) -> dict:
     def voice_of(check):
         return next((v for v, u in unanswered.items() if check in u["checks"] or (not u["checks"] and str(check).split(".")[0] == v.split(".")[0])), None)
 
+    out["echoes"] = []  # notes that repeat a fact another check owns, where the owner's note of the same thing is there: not counted
+    owned = {(m.get("check"), a) for m in notes if m.get("says") in ("no", "unknown") for a in m.get("about") or []}
     for i, n in enumerate(notes):
         if n.get("says") not in ("no", "unknown") or n.get("check") == SOUND and n.get("says") != "no":
             continue
         if str(n.get("check", "")).startswith("voice.") and (n.get("voice") or str(n["check"])[len("voice."):]) in unanswered:
+            continue
+        if isinstance(n.get("echo_of"), str) and n.get("about") and any((n["echo_of"], a) in owned for a in n["about"]):
+            out["echoes"].append({"about": list(n["about"]), "check": n.get("check"), "echo_of": n["echo_of"]})
             continue
         if n.get("check") == WANTS_CHECK and not n.get("waits_on") and not numbers.get(i):
             source = _want_from(n)
@@ -1206,7 +1212,7 @@ def stops(found: dict) -> dict:
                 unanswered[v]["wants"].append(next(iter(n.get("about") or []), "a want"))
                 continue
         group = _waits_on(n, numbers.get(i, []), notes)
-        item = {"n": numbers.get(i, []), "about": list(n.get("about") or []), "check": n.get("check"), "says": n.get("says"), "text": n.get("text", "")}
+        item = {"n": numbers.get(i, []), "about": list(n.get("about") or []), "check": n.get("check"), "says": n.get("says"), "text": n.get("text", ""), "short": n.get("short") if isinstance(n.get("short"), str) and n.get("short").strip() else None}
         if group == "library":
             missing = n.get("missing")
             figures = [m if isinstance(m, str) else str(m.get("figure") or m.get("id") or m) for m in (missing if isinstance(missing, list) else [missing] if missing else [])]
@@ -1224,6 +1230,7 @@ def stops_words(found: dict, folder=None, everything: bool = False) -> str:
     """`look --stops`: one sentence of the whole, then one line a group with its count and up to STOPS_SHOWN items in each note's own first sentence (every one with `everything`); the library and the fabricator name each missing figure once, with how many notes wait on it; what no rule sorts is listed whole."""
     groups = stops(found)
     unanswered = groups.pop("unanswered", [])
+    echoes = groups.pop("echoes", [])
     total = sum(len(v) for v in groups.values())
     late = []
     quiet = [u for u in unanswered if u["how"] == "waiting" and u["left_out"] == 0 and not u["wants"]]
@@ -1238,9 +1245,11 @@ def stops_words(found: dict, folder=None, everything: bool = False) -> str:
     if quiet:
         again = f" (python -m bower.table said {folder} once they have)" if folder is not None else ""
         late.append(f"The {', '.join(u['voice'] for u in quiet[:-1])} and {quiet[-1]['voice']} voices have not answered since the last change; they had nothing open before{again}.")
+    echoed = [f"{len(echoes)} note{'s' if len(echoes) != 1 else ''} repeat{'s' if len(echoes) == 1 else ''} one above and {'is' if len(echoes) == 1 else 'are'} not counted ({', '.join(sorted({e['check'] + ' of ' + e['echo_of'] for e in echoes}))})."] if echoes else []
     if not total:
-        return "\n".join((["Nothing else is open."] if late else ["Nothing is open: no check says no or unknown, and every want is held."]) + late)
-    tails = {"growth": "a growth run", "library": "the plant library", "maker": "the fabricator", "engineer": "an engineer", "site": "the site or client"}
+        return "\n".join((["Nothing else is open."] if late or echoed else ["Nothing is open: no check says no or unknown, and every want is held."]) + late + echoed)
+    offer_words = {o["n"]: o.get("words", "") for o in found.get("offers") or [] if o.get("n")}
+    tails ={"growth": "a growth run", "library": "the plant library", "maker": "the fabricator", "engineer": "an engineer", "site": "the site or client"}
     count = lambda key: len(groups[key])
     are = lambda k: "is" if k == 1 else "are"
     parts_ = []
@@ -1268,16 +1277,32 @@ def stops_words(found: dict, folder=None, everything: bool = False) -> str:
             out += [f"  {figure}: {k} note{'s' if k != 1 else ''} wait{'s' if k == 1 else ''} on it" for figure, k in counted.items()]
             if not everything:
                 continue
-        shown = items if everything or key == "unsorted" else items[:STOPS_SHOWN]
-        for x in shown:
+        rows = []  # notes with one short name from one check are one row, unless every one is asked for
+        for x in items:
+            same = None if everything or not x.get("short") else next((r for r in rows if isinstance(r, list) and r[0]["short"] == x["short"] and r[0]["check"] == x["check"]), None)
+            if same is not None:
+                same.append(x)
+            else:
+                rows.append([x] if x.get("short") and not everything else x)
+        rows = [r[0] if isinstance(r, list) and len(r) == 1 else r for r in rows]
+        shown = rows if everything or key == "unsorted" else rows[:STOPS_SHOWN]
+        for r in shown:
+            if isinstance(r, list):
+                names = list(dict.fromkeys(next(iter(x["about"]), "?") for x in r))
+                named = ", ".join(names[:2]) + (f" and {len(names) - 2} more" if len(names) > 2 else "") if len(names) > 1 else names[0]
+                out.append(f"  {len(r)}: {r[0]['short']} ({named})  [{r[0]['check']}]")
+                for n in sorted({n for x in r for n in x["n"]}):
+                    out.append(f"    could [{n}]: {_first_sentence(offer_words.get(n, ''))}")
+                continue
+            x = r
             mark = f"[{', '.join(str(n) for n in x['n'])}] " if x["n"] else ""
             about = f"{', '.join(x['about'][:3])}{' ...' if len(x['about']) > 3 else ''}: " if x["about"] else ""
             out.append(f"  {mark}[{x['says']}] {about}{x['text'] if key == 'unsorted' else _first_sentence(x['text'])}  [{x['check']}]")
-        if len(items) > len(shown):
-            out.append(f"  and {len(items) - len(shown)} more (--all lists every one)")
+        if len(rows) > len(shown):
+            out.append(f"  and {len(rows) - len(shown)} more (--all lists every one)")
     if groups["designer"] and folder is not None:
         out.append(f"Moves are taken by number: python -m bower.table take {folder} <n>.")
-    return "\n".join(out)
+    return "\n".join(out + echoed)
 
 
 def needs_words(found: dict, folder=None) -> str:
@@ -3232,6 +3257,121 @@ def untie(folder, tie_id: str, by: str = "agent") -> list:
     return _put(folder, s, {}, {"by": by, "did": "untie", "thing": tie_id}, {i: ("ties", None, None) for i in gone}, pairs)
 
 
+def _run_on(path: BezierPath, at_start: bool, by_m: float) -> BezierPath:
+    """A path run on at one end by `by_m` (its end tangent carried straight, as one more anchor), or cut back where `by_m` is below nothing; the rest of the curve as it was, to the digit."""
+    if at_start:
+        return _run_on(path.reversed(), False, by_m).reversed()
+    anchors = list(path.anchors)
+    if by_m >= 0:
+        end = anchors[-1]
+        way = unit(path.velocity(path.segment_count - 1, 1.0))
+        tip = tuple(c + w * by_m for c, w in zip(end.co, way))
+        anchors[-1] = Anchor(end.co, end.handle_left, tuple(c + w * by_m / 3.0 for c, w in zip(end.co, way)), end.depth_axis)
+        anchors.append(Anchor(tip, tuple(c + w * 2.0 * by_m / 3.0 for c, w in zip(end.co, way)), tuple(c + w * (by_m + by_m / 3.0) for c, w in zip(end.co, way)), end.depth_axis))
+        return structure.path_of(anchors)
+    keep = path.length + by_m
+    seg, t = path._locate(keep)
+    p0, p1, p2, p3 = path._controls(seg)
+    lerp = lambda a, b: tuple(x + (y - x) * t for x, y in zip(a, b))
+    a, b, c = lerp(p0, p1), lerp(p1, p2), lerp(p2, p3)
+    d, e = lerp(a, b), lerp(b, c)
+    f = lerp(d, e)
+    head = anchors[:seg + 1]
+    first = head[-1]
+    head[-1] = Anchor(first.co, first.handle_left, a, first.depth_axis)
+    cut = path.station_at(keep)
+    head.append(Anchor(f, d, tuple(2 * x - y for x, y in zip(f, d)), cut.depth_axis))
+    return structure.path_of(head)
+
+
+def _held_in_place(s: Structure, shifts: dict) -> tuple[dict, list, list]:
+    """Everything stated along lines whose ends run on or are cut back, kept where it is in space: `shifts` is {line id: (how far each station moves, the line's new length)}.
+    Gives (the things changed, for `_put`; the ids kept in place; [(id, line, where it would be)] for each that would fall off the piece)."""
+    things, kept, fallen = {}, [], []
+
+    def at(line_id, value, who):
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
+            return value
+        moved, length, _ = shifts[line_id]
+        new = round(value + moved, 6)
+        if new < -1e-3 or new > length + 1e-3:
+            fallen.append((who, line_id, new))
+        return min(max(new, 0.0), length)
+
+    for kind in ("cables", "living_members", "bonds", "meetings", "sensors", "ties"):
+        for x in getattr(s, kind):
+            if not isinstance(x, dict):
+                continue
+            y = copy.deepcopy(x)
+            line_key = "line" if kind in ("cables", "ties") else "along" if kind == "living_members" else "on" if kind == "sensors" else None
+            line_id = y.get(line_key) if line_key else None
+            if line_id in shifts and (kind != "cables" or y.get("kind") == "along"):
+                if kind in ("cables", "living_members"):
+                    old_length = shifts[line_id][2]
+                    y["from_m"] = at(line_id, y.get("from_m") or 0.0, y["id"])
+                    y["to_m"] = at(line_id, old_length if y.get("to_m") is None else y["to_m"], y["id"])  # "to its end" is said as where its end was, so that it stays
+                    for fix in y.get("fixings") or []:
+                        if isinstance(fix, dict):
+                            fix["at_m"] = at(line_id, fix.get("at_m"), y["id"])
+                else:
+                    y["at_m"] = at(line_id, y.get("at_m"), y["id"])
+            for end in (y.get("ends") if kind == "cables" else y.get("joins") if kind in ("bonds", "meetings") else None) or []:
+                if isinstance(end, dict) and end.get("line") in shifts:
+                    end["at_m"] = at(end["line"], end.get("at_m"), y["id"])
+            if y != x:
+                things[y["id"]] = (kind, y, None)
+                kept.append(y["id"])
+    return things, kept, fallen
+
+
+@_locked
+def extend(folder, line_id: str, start_m: float | None = None, end_m: float | None = None, take_with: bool = False, by: str = "agent") -> list:
+    """Run a timber on at one end, along its own way there (the end's tangent carried straight), or cut it back where the figure is below nothing; its copies follow.
+    Everything stated along it keeps its place in space: run on at its start, every station grows by what was added; at its end, none moves. Refused, naming them, where cutting back would leave something stated off the piece, unless `take_with`, which takes those away."""
+    s = read(folder)
+    lines = {m.id: m for m in s.lines}
+    if line_id not in lines:
+        raise TableError(f"{line_id!r} is not a line of {s.name}")
+    if (start_m is None) == (end_m is None):
+        raise TableError("extend is given --start=<m> or --end=<m>: how far to run it on at that end (below nothing cuts it back)")
+    at_start, by_m = (True, float(start_m)) if start_m is not None else (False, float(end_m))
+    old = structure.as_filed(lines[line_id]).path
+    if by_m <= -old.length + 0.05:
+        raise TableError(f"{line_id} is {old.length:.3f} m long, so it cannot be cut back {-by_m:.3f} m")
+    if abs(by_m) < 1e-6:
+        raise TableError("extend is given a length other than nothing")
+    pairs, homes = _pairs(s), structure.home(s)
+    new, shifts = {}, {}
+    new[line_id] = _run_on(old, at_start, by_m)
+    shifts[line_id] = (by_m if at_start else 0.0, new[line_id].length, old.length)
+    for other, sense in pairs.get(line_id, ()):
+        if other in lines and line_id in homes and other in homes:
+            there = structure.as_filed(lines[other]).path
+            there_start = at_start if sense > 0 else not at_start  # a copy drawn from its other end runs on at its other end
+            new[other] = _run_on(there, there_start, by_m)
+            shifts[other] = (by_m if there_start else 0.0, new[other].length, there.length)
+    things, kept, fallen = _held_in_place(s, shifts)
+    if fallen and not take_with:
+        raise TableError(f"{line_id} cut back {-by_m:.3f} m at its {'start' if at_start else 'end'} would leave off the piece: " + ", ".join(f"{who} (at {where:.3f} m of {line})" for who, line, where in dict.fromkeys(fallen)) + ". Take them away first, or extend with --with to take them with it")
+    gone = sorted({who for who, _, _ in fallen})
+    for who in gone:
+        kind = things.get(who, (structure.things(s).get(who, ("",))[0],))[0]
+        things[who] = (kind, None, None)
+        kept = [k for k in kept if k != who]
+    for p in s.plants:  # a cable taken with it is no longer climbed
+        if isinstance(p, dict) and any(step in gone for step in p.get("climbs") or []):
+            things[p["id"]] = ("plants", {**p, "climbs": [step for step in p["climbs"] if step not in gone]}, None)
+    end = "start" if at_start else "end"
+    did = "runs on" if by_m > 0 else "is cut back"
+    words = (f"{line_id} {did} {abs(by_m) * 1000:.0f} mm at its {end}" + (", straight along its way there" if by_m > 0 else "") + f", now {new[line_id].length:.2f} m"
+             + (f" (and its cop{'y' if len(new) == 2 else 'ies'} {', '.join(i for i in new if i != line_id)})" if len(new) > 1 else "")
+             + (f"; {len(kept)} thing{'s' if len(kept) != 1 else ''} along it keep{'s' if len(kept) == 1 else ''} their place ({', '.join(kept[:8])}{' ...' if len(kept) > 8 else ''})" if kept else "; nothing stated along it moves")
+             + (f"; taken with it: {', '.join(gone)}" if gone else ""))
+    hangs = _hanging(s, set(new))
+    own = set(new) | {i for kind in ("cables", "members", "bonds", "meetings", "sensors", "ties") for i in hangs[kind]}
+    return _put(folder, s, new, {"by": by, "did": "extend", "thing": line_id, "words": words}, things, own=own - set(gone))
+
+
 LAP_CUTS = {"half": 0.5, "first": 1.0, "second": 0.0}  # how a lap's pass is shared: always a notch in both or one, never one timber laid on the other
 
 
@@ -4300,7 +4440,7 @@ def _line_words(line: dict) -> list:
     return [first, f"    faces: {faces}{turns}"]
 
 
-MOVES = ("planted", "nudge", "string", "unstring", "unplant", "plant", "phase", "train", "bond", "untrain", "unbond", "unphase", "record", "draw", "remove", "join", "unjoin", "site", "stays", "sense", "unsense", "span", "restring", "reshape", "retrain", "place", "unplace", "block", "unblock", "want", "unwant", "unmodule", "foot", "bed", "unbed", "view", "unview", "module", "branch", "tie", "untie", "back")  # what changes the folder, from the command line or taken as an offer
+MOVES = ("planted", "nudge", "string", "unstring", "unplant", "plant", "phase", "train", "bond", "untrain", "unbond", "unphase", "record", "draw", "remove", "join", "unjoin", "site", "stays", "sense", "unsense", "span", "restring", "reshape", "retrain", "place", "unplace", "block", "unblock", "want", "unwant", "unmodule", "foot", "bed", "unbed", "view", "unview", "module", "branch", "tie", "untie", "extend", "back")  # what changes the folder, from the command line or taken as an offer
 
 
 def _move(args: list):
@@ -4391,6 +4531,10 @@ def _move(args: list):
         return tie(args[1], args[2], line_id, at_m, given["to"], at=given.get("at"), holds=given.get("holds") or "pin", why=given.get("why"))
     if len(args) == 3 and name == "untie":
         return untie(args[1], args[2])
+    if len(args) >= 4 and name == "extend":
+        take_with = "--with" in args[3:]
+        given = _options([a for a in args[3:] if a != "--with"], {"start": "start", "end": "end"})
+        return extend(args[1], args[2], start_m=_number_or_none(given["start"]) if "start" in given else None, end_m=_number_or_none(given["end"]) if "end" in given else None, take_with=take_with)
     if len(args) >= 5 and name == "want":
         given = _options(args[5:], {"by": "by_phase", "least": "least", "most": "most", "note": "note"})
         return want(args[1], args[2], args[3], args[4], by_phase=given.get("by_phase"), least=_share_or_number(given["least"]) if "least" in given else None,
@@ -4554,7 +4698,7 @@ def did_words(entry: dict, everything: bool = False) -> str:
     if gone or gone_feet:
         said.append(f"took away {', '.join(gone) or 'feet'}" + (f", with {'its foot' if len(gone_feet) == 1 else 'their feet'} ({', '.join(gone_feet)})" if gone and gone_feet else f" ({', '.join(gone_feet)})" if gone_feet else ""))
     listed = len(said)  # the clauses thing by thing, so far
-    if entry.get("did") in ("module", "unmodule", "foot", "resection", "branch", "tie") and entry.get("words"):
+    if entry.get("did") in ("module", "unmodule", "foot", "resection", "branch", "tie", "extend") and entry.get("words"):
         said = [entry["words"]]
         told = {}
     if entry.get("faces"):
@@ -4567,7 +4711,7 @@ def did_words(entry: dict, everything: bool = False) -> str:
     moved = list(entry.get("lines", {}))
     if moved and entry.get("did") == "reshape" and entry.get("faces"):  # what was done leads; its copies, then anything listed thing by thing (only with --all where it kept its place along it), after
         said = said[listed:] + ([f"on its cop{'y' if len(moved) == 2 else 'ies'} {', '.join(moved[1:])} too"] if len(moved) > 1 else []) + said[:listed]
-    elif moved:
+    elif moved and entry.get("did") != "extend":  # extend's own words say what moved
         said.insert(0, f"moved {moved[0]}" + (f", and its cop{'y' if len(moved) == 2 else 'ies'} {', '.join(moved[1:])}" if len(moved) > 1 else ""))
     for name, value in entry.get("fields", {}).items():
         if name == "line_phases":  # said by the move itself, in words, where it was the point of it
@@ -4592,6 +4736,9 @@ def _key(n: dict) -> tuple:
 
 
 CHANGED_LINES = 8  # how many notes that came, went or changed a move prints, before "and n more"
+
+
+SHARE_LOST_MOST = 0.05  # where what a cover want is of lost more than this share of its length, taking the move back is offered before restating the want as a share. A choice of this tool
 
 
 def _with_want_facts(found: dict | None, s) -> dict | None:
@@ -4644,7 +4791,12 @@ def wants_moved_words(before: dict | None, after: dict, folder=None) -> list:
         more = (f" --by={asked['by']}" if asked.get("by") else "") + (f" --most={asked['most'] / old * 100.0:.1f}%" if isinstance(asked.get("most"), (int, float)) else "")
         note = (after.get("_want_notes") or {}).get(w)  # given again, a want is changed whole: its note goes with it
         command = f"python -m bower.table want {folder} {w} cover {of} --least={share:g}%{more}" + (f" --note={shlex.quote(note)}" if note else "")
-        return f"    {w} asked {least:g} m of {of}, which is now {new:.2f} m long (it was {old:.2f} m): as a share it would still be what it was, {share:g}%: {command}"
+        lost, less = old - new, least - share / 100.0 * new
+        gives_up = f"{share:g}% of a cable {lost:.2f} m shorter: {less:.2f} m less cover than was asked"
+        if lost / old > SHARE_LOST_MOST:  # too much given up to restate quietly: taking the move back leads
+            return (f"    {w} asked {least:g} m of {of}, which is now {new:.2f} m long (it was {old:.2f} m): it lost {lost / old:.0%} of its length, more than {SHARE_LOST_MOST:.0%} (this tool's own figure), so take the move back first (python -m bower.table back {folder}). "
+                    f"Or restate it as a share, which accepts {gives_up}: {command}")
+        return f"    {w} asked {least:g} m of {of}, which is now {new:.2f} m long (it was {old:.2f} m): as a share it would still be what it was, {gives_up}: {command}"
 
     if broke:
         k = len(broke)

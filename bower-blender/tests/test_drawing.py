@@ -1612,14 +1612,13 @@ def test_a_move_that_breaks_a_want_says_so_first():
     before["notes"][1]["figures"] = {"want": {**asked, "of": "P2.c1", "least": 2.75}, "high": 2.8}
     after["notes"][1]["figures"] = {"want": {**asked, "of": "P2.c1", "least": 2.75}, "high": 2.0}  # the cover fell more than the cable: no offer
     words = table.wants_moved_words({**before, "_lengths": {"P1.c1": 3.099, "P2.c1": 2.8}}, {**after, "_lengths": {"P1.c1": 3.01, "P2.c1": 2.71}, "_want_notes": {"covP1": "the hedge face"}}, "F")
-    assert words[2] == "    covP1 asked 3.05 m of P1.c1, which is now 3.01 m long (it was 3.10 m): as a share it would still be what it was, 98.4%: python -m bower.table want F covP1 cover P1.c1 --least=98.4% --by=y3 --note='the hedge face'", words[2]
+    assert words[2] == "    covP1 asked 3.05 m of P1.c1, which is now 3.01 m long (it was 3.10 m): as a share it would still be what it was, 98.4% of a cable 0.09 m shorter: 0.09 m less cover than was asked: python -m bower.table want F covP1 cover P1.c1 --least=98.4% --by=y3 --note='the hedge face'", words[2]
     assert words[3].startswith("  covP2 ") and not any("covP2 asked" in w for w in words)
-
-
-if __name__ == "__main__":  # at the end, so that every test above is run
-    from test_structure import run_all
-
-    run_all(globals())
+    # a cable that lost more than 5% of its length: taking the move back leads, and what restating gives up is said
+    after["notes"][1]["figures"]["high"] = 2.41
+    words = table.wants_moved_words({**before, "_lengths": {"P1.c1": 3.099, "P2.c1": 2.8}}, {**after, "_lengths": {"P1.c1": 3.01, "P2.c1": 2.41}}, "F")
+    said = next(w for w in words if "covP2 asked" in w)
+    assert "it lost 14% of its length, more than 5% (this tool's own figure), so take the move back first (python -m bower.table back F). Or restate it as a share, which accepts 98.2% of a cable 0.39 m shorter: 0.38 m less cover than was asked: python -m bower.table want F covP2 cover P2.c1 --least=98.2%" in said, said
 
 
 def test_a_tie_holds_a_line_to_a_block_and_is_kept_through_every_move():
@@ -1667,3 +1666,85 @@ def test_a_tie_holds_a_line_to_a_block_and_is_kept_through_every_move():
         x = {"id": "T9", "line": "P.1", "at_m": 1.0, "to": "nowhere", "point": [0, 0], "holds": "glued", "colour": "red"}
         faults = structure.tie_faults(x, {m.id: structure.as_filed(m) for m in table.read(working).lines}, set())
         assert len(faults) == 4 and "not a block" in faults[0] and "x, y, z" in faults[1] and "holds is one of" in faults[2] and "'colour'" in faults[3], faults
+
+
+def test_a_timber_run_on_at_either_end_leaves_everything_stated_along_it_where_it_was():
+    def placed(folder):
+        """Where every stated thing is in space: each cable's points, each meeting's, tie's and sensor's station."""
+        s = table.read(folder)
+        lines = {m.id: structure.as_filed(m) for m in s.lines}
+        out = {}
+        for c in s.cables:
+            out[c["id"]] = structure.cable_points(s, c, 0.05)
+        for m in s.meetings:
+            out[m["id"]] = [lines[e["line"]].path.station_at(e["at_m"]).point for e in m["joins"]]
+        for t in s.ties:
+            out[t["id"]] = [lines[t["line"]].path.station_at(t["at_m"]).point, tuple(t["point"])]
+        for x in s.sensors:
+            out[x["id"]] = [lines[x["on"]].path.station_at(x["at_m"]).point]
+        return out
+
+    def same(a, b):
+        assert set(a) == set(b), (set(a), set(b))
+        for k in a:
+            assert len(a[k]) == len(b[k]) and max(math.dist(p, q) for p, q in zip(a[k], b[k])) < 1e-4, (k, max(math.dist(p, q) for p, q in zip(a[k], b[k])))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        table.string(working, "P.1", side="depth+", from_m=0.5)  # to its end: it must not grow with the timber
+        table.span(working, "P.1", 2.0, "P.2", 1.5, cable_id="SP", diameter_mm=5.0)
+        table.sense(working, "SN.1", "P.1", at_m=1.0, reads="movement")
+        table.block(working, "WALL", "4,0", "10x0.3", 3.0, turned=90.0)
+        table.tie(working, "T1", "P.1", 2.4, "WALL")
+        before, files = placed(working), _files(working)
+        length = structure.as_filed(_lines(working)["P.1"]).path.length
+        table.extend(working, "P.1", start_m=0.32)
+        said = table.did_words(table.journal(working)[-1])
+        assert said.startswith(f"P.1 runs on 320 mm at its start, straight along its way there, now {length + 0.32:.2f} m") and "keep their place (" in said and "SP" in said and "T1" in said, said
+        assert abs(structure.as_filed(_lines(working)["P.1"]).path.length - (length + 0.32)) < 1e-6
+        same(before, placed(working))
+        table.back(working)
+        assert _files(working) == files  # back takes it back to the byte
+        table.extend(working, "P.1", end_m=0.2)
+        same(before, placed(working))
+        table.back(working)
+        # cut back: what would fall off is named, and taken only with --with
+        _refused(lambda: table.extend(working, "P.1", end_m=-(length - 2.2)), "would leave off the piece", "T1")
+        table.extend(working, "P.1", end_m=-(length - 2.2), take_with=True)
+        assert "T1" not in {t["id"] for t in table.read(working).ties}
+        table.back(working)
+        assert _files(working) == files
+        # through try, the folder untouched
+        said = table.try_moves(working, ["extend P.1 --start=0.3"], wait_s=0.0, book=a_book())
+        assert "P.1 runs on 300 mm at its start" in said and _files(working) == files, said
+        _refused(lambda: table.extend(working, "P.1"), "--start=<m> or --end=<m>")
+
+
+def test_stops_groups_notes_by_their_short_name_and_counts_an_echo_once():
+    def note(check, about, text, short=None, *commands, **more):
+        n = N.note(check, about, "no", text, moves=[{"do": "x", "command": c, "words": f"Move {c.split()[-1]}. More."} for c in commands])
+        return {**n, **({"short": short} if short else {}), **more}
+    hole = "a hole too near a timber's end"
+    notes = [note("making.send", [c], f"{c}: the hole is 0 mm from its end. More.", hole, f"python -m bower.table restring F {c} --from=0.044") for c in ("B2.c1", "B3.c1", "P1.c1", "P2.c1")]
+    notes += [note("making.send", ["S9"], "S9: the hole is 2 mm from a notch.", "a hole too near a notch"),
+              note("timber.meet", ["MT.1"], "MT.1 is stated bound, but they are apart."),
+              note("making.send", ["MT.1"], "MT.1: no room for the bolt.", "no room for a bolt", echo_of="timber.meet"),  # the meetings check owns it, and says it: not counted
+              note("making.send", ["MT.9"], "MT.9: no room for the bolt.", "no room for a bolt", echo_of="timber.meet")]  # its owner says nothing of MT.9: it counts as itself
+    found = {"checks": [], "notes": notes}
+    found["offers"] = table._numbered(notes)
+    words = table.stops_words(found, "F").splitlines()
+    assert words[0] == "Of 7 things open, 4 are yours with a move, and 3 are not sorted.", words[0]  # the echo of MT.1 is not counted
+    assert "  4: a hole too near a timber's end (B2.c1, B3.c1 and 2 more)  [making.send]" in words, words
+    assert words[words.index("  4: a hole too near a timber's end (B2.c1, B3.c1 and 2 more)  [making.send]") + 1] == "    could [1]: Move --from=0.044."
+    assert sum(1 for w in words if w.startswith("    could [")) == 4
+    assert "  [no] S9: S9: the hole is 2 mm from a notch.  [making.send]" in words  # one of its kind: as today
+    assert words[-1] == "1 note repeats one above and is not counted (making.send of timber.meet).", words[-1]
+    assert any("MT.9: no room for the bolt." in w for w in words) and not any("MT.1: no room" in w for w in words)
+    every = table.stops_words(found, "F", everything=True).splitlines()
+    assert sum(1 for w in every if "the hole is 0 mm from its end" in w) == 4  # --all prints each in full
+
+
+if __name__ == "__main__":  # at the end, so that every test above is run
+    from test_structure import run_all
+
+    run_all(globals())

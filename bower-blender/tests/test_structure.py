@@ -628,6 +628,12 @@ def run_all(names: dict, after=None) -> None:
 
     tests = [fn for name, fn in sorted(names.items()) if name.startswith("test_") and callable(fn)]
     failed = []
+    import re as _re
+
+    written = set(_re.findall(r"^def (test_\w+)\(", Path(names["__file__"]).read_text(encoding="utf-8"), _re.M)) if names.get("__file__") else set()
+    unrun = sorted(written - {fn.__name__ for fn in tests})
+    if unrun:  # tests written below the runner would never run
+        failed.append(f"FAILED  the runner: {len(unrun)} tests are written below `if __name__ == \"__main__\"` and are not run: {', '.join(unrun[:5])}")
     for fn in tests:
         try:
             fn()
@@ -642,7 +648,7 @@ def run_all(names: dict, after=None) -> None:
         print(f"ok  {fn.__name__}")
     if after is not None:
         after()
-    print(f"{len(tests) - len(failed)} passed, {len(failed)} failed")
+    print(f"{len(tests) - len(failed) + bool(unrun)} passed, {len(failed)} failed")
     for line in failed:
         print(line[:2000])
     if failed:
