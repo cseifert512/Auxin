@@ -689,7 +689,12 @@ the journal and by `back`) and not in it: accepting changes no state, asks no ch
 and leaves the last look's numbers good.
 
 **Whose hand made a move.** Any move or take can carry `--by=hand|agent`; the journal row
-says which, and the page passes "hand" for what a person does there.
+says which, and the page passes "hand" for what a person does there. `--by=` is read as
+who made the move only where its value is one of those two: any other value is the move's
+own (`want ... --by=y3` is the want's year, and `want ... --by=y3 --by=agent` gives both),
+and a phase cannot be called hand or agent. For a day (from the commit that added the
+maker's `--by=`) every `--by=` was taken as the maker, so a want with a year was refused
+at the command line; a designer's trial found it, no test did, and one holds it now.
 
 **Stating a thing again keeps what is not given again.** `join`, `tie`, `container`, `want`,
 `train`, `bond`, `route`, `block`, `place`, `foot`, `view`, `sense` and `stays`, given for a
@@ -698,10 +703,14 @@ as it was: cut half and half, bolts 2 x M12 (give one as --<name>=- to take it a
 value is dropped only by giving it as `-`. Before this the table's own offer to state the
 joints stiff dropped the cut a designer had stated on five laps.
 
-**What a try says.** It leads with what the move cures, in the designer's terms ("It cures
-the no on MT.2 (timber.meet): it becomes a cost, a lap to cut. No new no."), speaks of each
-move by its offer's own number, and where a set of moves fails names the move after which
-the new no first comes. Every note whose verdict or figures changed is printed with before
+**What a try says.** It says first what happens to the very note the offer hangs on, in
+the designer's terms ("What it hangs on: [costs] P.2 (making.laminate): it stays costs,
+and ..."; or that the no becomes a cost, a lap to cut), then what new noes it makes; it
+never prints "It cures no no". It speaks of each move by its offer's own number, and
+where a set of moves fails names the move after which the new no first comes; `--each`
+gives each move its own lines ("Move 1 (reshape P.1) alone: ..." and under it "If made:
+..."). What a move did names what it moved and its copies ("Moved P.1 (its anchor 2 of 3,
+1.00 m down), and its copy Q.1."). Every note whose verdict or figures changed is printed with before
 and after and never folded away; only what did not change is folded. `try`, `take` and
 `sketch --try` all take offer numbers, short moves ('restring S11 --through=B1,P2') and
 whole moves, several at once; one `take` is one change, one row in the journal and one
@@ -855,6 +864,35 @@ such figure are gathered unranked and said to be; where nothing offered helps it
 Nothing ever offers changing the want. A want of cover given as a percent (`"as":
 "share"`) is judged against the cable's own length, so 100% is to its end.
 
+For the figures the table can measure again in a moment (`wants.TRIED`: glue lines, the
+largest piece, headroom, room from a neighbour, a foot's hold-down) an offer is listed
+under a want only once it has been made on a copy and the want's own figure read again:
+"T3 tied to the house 2 m along it from its foot: hold-down of T3.start.foot at most
+8.816 kN to 0.040 kN, held". Only offers that move the figure the right way are listed,
+best first, each with its figure; where one is not enough, up to four of one kind are
+made together and offered as one change ("commands"); an offer says what it would newly
+leave open. At most 30 trials a want in one look (a cap of this tool's own, said where it
+is reached), each kept in `wants.kept.json` by the state it was made on. Trials cost a
+look seconds, so a look's first answer makes none (`wants.check(..., cures=False)` marks
+each want not held `"cures": "not looked for yet"`); they are made in the pass apart, as
+the maker's cures are, and a try reads the wants and never trials them.
+
+The rule is the same for every want: under it, only moves tried against it are listed,
+each with its figure. The table measures its own figures again on a copy; for a figure
+that is another check's (cover and flowering from the plants, sun and shade, how it
+moves and hums from the standing check) the want lists the moves that check itself tried
+against this very want (`"would": {"against": <want id>, ...}` on the move), in the
+order given. A move that would break another want says so first, with both figures, and
+comes last. Where none was tried it says "No move has been tried against this want
+yet." and lists nothing; where the check tried and nothing moved the figure, it says
+what was tried. Nothing is gathered untried any more: a cover want once listed a move
+that by its own words changed nothing. Known gaps: no move is tried against a want of
+sun, shade or what is hidden (the first two are moved only by timber and cables, the
+last only by growing it again), nor against `moves` and `hums`: the standing check's
+older figures for those are of another case (every joint stiff, no year, no bound), not
+the want's, so they are no longer listed. A want waiting for a check carries
+`"waits_for_check"`, and every want note names its readable figures in `figures_said`.
+
 `hidden` is what a screen is for: "hidden of wall, at least 60% by year 5". It is judged
 from a grown run (`grown.hides`, the plants' voice) across every place or view the
 neighbour is seen from and in June and in January, the worst deciding, and the words give
@@ -874,6 +912,14 @@ been made. The least and the most are of the runs, not of slow and fast growth: 
 screen the slow run covered more of some cables than the fast one. The words say that the figure is from one grown run and rests on the
 growth figures' guesses. With no run of this state, or one made before cover was
 measured, the library's estimate stands as before and the want says how to grow it.
+
+A grown figure judges nothing where the grown run could not lead a stem onto the support
+at all (`not_led_onto` on the plants' note): the simulator joins two supports only where
+they touch, and a designer's successive cables pass a hand's width apart, so the second
+cable of a route reads 0 m grown. That is the simulator's thinness and not a finding
+about the design: such a want stays on the library's estimate and says which stem could
+not be led on from which support. A want held even without those stems stays held and
+says so, since a stem left out only takes cover away.
 
 **Trying before making.** `try <folder> <n> [<n> ...]` (or quoted commands) makes the moves
 on a scratch copy, looks, prints what would change in what the checks say and then the
@@ -924,10 +970,34 @@ note saying something is not given or not there waits on the site or the client;
 moves are words only is yours with no move, a gap of the tool's own. What no rule sorts is
 listed whole under "not sorted", never dropped: it shrinks as the checks stamp their notes.
 
-**Waiting for a voice.** At the command line `look`, `take` and every move wait two seconds
-for the voices (`--wait=<seconds>`; `0` never waits, `all` waits for each). A voice still
-working is named in one line and left running in a process of its own; its answer is there
-at the next `said` or `look`. The standing sieve takes about five seconds on a full grove.
+Since 10 December: every offer's number is printed under the row it belongs to, with its
+first sentence ("could [5]: ..."; a later row with the same offer says "could [5], as
+above"), and an offer's words begin with the move itself, the verdict of its trial after
+it ("could [9]: B2b.bound: Make it in the shop instead, glued flank to flank ...: cures
+this; makes a new no: ..."); two offers under one row never read the same. A count made
+while a check has not finished says so ("Yours: at least 3 (3 with a move, 0 with none);
+not yet counted: what the planting gives through the year; ... (these checks have not
+finished for this change)"). Costs are listed by row and accepted by row ("accept 1:
+[costs] facade: As stated ..., the structure travels as 5 pieces"; a span of rows reads
+"accept 1 to 22"). Headings carry no commands; each command is its own line. Two
+groups are the designer's and not the tool's gaps: "a blank to fill" (a move with a
+figure only the designer can give, such as `--diameter=<mm>`) and "a decision between
+two things asked for" (a note carrying `decision`: the cure of one thing would break a
+want). A folded row prints a range only for a figure its note names in `figures_said`
+(`{key: {"words", "unit"}}`), in those words ("how far off square it is drilled: 10.6 to
+51.3 degrees"); a figure with no name is never printed, where rows once read "0.6 to
+0.8 least; 0.674 to 1 high". "Also offered" folds to one row a thing. The rule under all
+of it: a fact is a field its check gives; where the table still learns one from a note's
+words (who must answer, which figure a book lacks) it counts it by check
+(`table.how_sorted_words`) so the check's builder can stamp the field and the reading of
+words can go. Known gaps: an offer that would break a want names the want without its
+figures; a note waiting on the tool itself (`waits_on` "tool") is listed as not sorted.
+
+**Waiting for a voice.** At the command line `look`, `take` and every move wait for the
+checks that run as processes of their own (`--wait=<seconds>` shortens it; `0` never
+waits, `all` waits for each and for the trials that look for cures). A check still
+working is named in one line and left running; its answer is there at the next `said` or
+`look`. The standing sieve takes about five seconds on a full grove.
 A voice that has answered this very state, with the same code and run the same way, is not
 asked again, by `--wait=all` either (`--fresh` asks every one); a try carries the maker's
 kept answers to its scratch copy for the same reason. On a quiet machine each plants' voice
@@ -1079,6 +1149,45 @@ What it holds a design to:
 - A span's hole has its axis, the face it enters by and its angle from square, from the
   span's own direction.
 
+A note that waits on a choice from the book's catalogue offers the choice as moves, one
+command for each entry that fits, in words saying what each is: the bolts that fit a
+meeting whose bolts are not stated (`join ... --with=M12 --count=2`), a cable's fixing, a
+foot's shoe, a container's face. With an empty catalogue it says the book holds none and
+waits on the maker. A binding that is not stated as made in the shop offers the bolts
+that fit, or making it in the shop. Where bolts go is this tool's own layout, so it lays
+them clear of everything already on both timbers (notches, the holes of cables, ties and
+hangers, the ends), judged by the same rule that says two features are too near
+(`pieces.clashes`): the even spread first, then each bolt at the nearest clear
+millimetre, then packed from the start of the stretch, the catalogue's edge, end and
+spacing distances holding on every one. Before this an offered pair of M10 put a bolt 44
+mm from a cable's eye-bolt hole where 50 mm is asked, and taking the offer made a new
+no. Each bolt offer is now made on a copy and the maker asked again before it is listed.
+Where the move that would cure a note would break a
+want (a cable's fixings moved clear of a timber's end, leaving the cable shorter than a
+cover want asks), nothing offers changing the want: the move is offered alone and says
+what it breaks and by how much, and the note says it is the designer's to decide whether
+the cable shortens or the want gives. It carries `"decision": {"between", "want",
+"least_m", "would_m"}` so the table can list it as a decision between two things asked
+for and never among the tool's own gaps. Two holes too near each other on one piece offer
+the move that parts them as a command, each made on a copy first and offered only where
+the clash goes and the maker finds no new fault: a cable's or span's end moved along the
+piece (`restring`), or a meeting whose timbers run together restated a little along both
+(`join`); a crossing is never moved, and the note says so. Known gaps: how a splice is
+cut cannot be stated, and its note says so plainly and names the three ways a fabricator
+would make one (a glued scarf, a halved splice, plates bolted through, on the faces or
+one in a slot), a choice about how it looks as much as how it is made; nothing states
+the order pieces go up in; and three putting-together noes (a shop piece no lay-up order
+fits, a post that arrives sideways, one lift that makes several laps) have no move yet:
+neither design taken end to end shows one.
+
+Nothing the table's own process loads may need scipy: Blender's Python has numpy and the
+standard library and no more, and the table could not start inside Blender when a search
+for an eased curve reached for it. That search is skipped where scipy is absent and the
+note says so once ("An eased curve was not looked for: this Python has no scipy
+(Blender's has none); the table run outside Blender looks for it."); whatever truly
+needs it (how it stands, the order of putting up) runs as a check apart. A test runs a
+look with scipy hidden.
+
 **The model as solids, to turn in 3D.** `python -m bower.pieces <folder>
 --model=<out.glb>` writes the design as bodies from the same source as the pieces
 output: each timber's section swept along its centre line with its true faces and turn,
@@ -1180,9 +1289,11 @@ on one line which they waited for and how long each took; `--wait=<seconds>` sho
 it and `--wait=0` does not wait. Each such check is named by the question it answers
 (`voices.NAMES`): whether it stands up (its weight and a steady wind), what would help
 it stand, whether it can be put together and in what order, what the plants can climb
-and how far they get, sun and shade, what the planting gives through the year. Known
-gaps, being built: a try's own words still speak mostly of noes, and the count after a
-move does not yet say which checks it leaves uncounted.
+and how far they get, sun and shade, what the planting gives through the year. A try
+no longer calls an old no "new" when its check had not finished for the design as it
+stands: it says it cannot yet tell. A command that is refused prints only the refusal;
+a refused take says nothing was made and why, and where two offers cannot both stand
+names them and says take one.
 
 **The years on one sheet.** `python -m bower.sketch <folder> --years --sheet` draws one
 picture per phase from one camera and one framing, with the year under each and what the
@@ -1387,17 +1498,35 @@ in hand and leaves no process and no folder behind (`POST /try/cancel`). The sta
 is in `bower/trying.py`; `tests/test_trying.py` and `tests/test_serve.py` hold it, the
 second by feeding the server's real answers to the page's own functions.
 
-**One thing at a time inside the page's server.** The table's computing code keeps what
-it has worked out in memory that is shared across the process, so two threads inside it
-at once gave a blank model and words about the tool's own insides. The server now lets
-one thread at a time into that code (`serve.Work`, a lock a thread may take again):
-making the model, a ghost, a try's stages, and every move a person makes. What a person
-is looking at goes first: a move they made, then the model of their change, then a try,
-then looking for cures. Reading kept files and serving the page stay outside it, so the
-page never freezes; where something waits, the page says behind what and for how long
-("Your move first (9 s so far), then drawing the model of your change, then this try.").
-Known gap: a ghost asked for while a long look is running still waits for it; if that
-wait stays long once the look is faster, a move's look becomes its own process.
+**Long work is a process of its own, and can be stopped.** The table's computing code
+keeps what it has worked out in memory shared across a process, so two threads inside it
+at once gave a blank model and words about the tool's own insides; and one thread at a
+time meant a ghost waited half a minute behind a move's look. So the server's own process
+now does only what answers in about a second (`serve.Work`, one thread at a time: the
+model, a ghost, a try's copy and what is said of each stage), and everything long is a
+child process the server starts, watches and can stop (`serve.Live`'s second queue, one
+child at a time, in the order of what the person did): a move and the look after it,
+`/look`, the hunt for cures (`python -m bower.serve --child`), and a try's checks
+(`python -m bower.trying <copy> <answers> <spec>`, each stage's answer one line as it
+comes). A try that is left, or overtaken by a move, has its child killed at once and its
+copy removed. Moves made one after another wait their turn; a fourth while three are
+being made or waiting is refused as busy (`MOVES_MOST`). The model and the ghost read the
+folder while a child may be writing it, so they read again where the two files of a
+structure do not yet match (`trying.steady`, forty times a fortieth of a second apart, a
+cap of this tool's own, after which the ghost says the folder is being written). Reading
+kept files and serving the page stay outside all of it; where something waits, the page
+says behind what and for how long. A try asks the maker twice: without cures first, so
+"take it" can be pressed, and once whole in the cures stage. A move waiting behind one
+that was refused, failed or was stopped is not made, and the page says so ("Not made: ...,
+because the move before it was refused ... Make it again if you still want it."): the
+person who made it was looking at a state that never came. While a move runs only take,
+make, accept, back and look are greyed: a try can be typed or dragged, and left. The
+list of what is open follows `look --stops` group by group, from the table's own
+headings, counts and rows (`table.stops`, `headline`, `now_fields`), with a box to type
+a figure only the designer can give, and a row of costs accepted with one button.
+Measured on a ten-piece screen and on a facade with 22 meetings and 21 ties: a ghost asked for while a
+move's look runs came in 1.1 to 1.5 seconds, where it had waited 23 to 45 seconds behind
+the look; the model, in about a tenth of a second.
 
 **Where a design stands, as a page.** `python -m bower.report <folder> --out=<dir>`
 writes one HTML page for a person with two minutes: the design as it stands, large; one
@@ -1520,13 +1649,21 @@ Two kinds of check answer. The checks here ask:
   join, tip and foot of a trained stem, by its height above the ground, against the heights
   a person tends from the ground, from steps and from a tower or lift. It offers the `train`
   and `bond` commands that would bring a place lower. The heights are stand-in guesses.
+  Where shortening a cable would leave a plant's stop past the cable's new end, the offer
+  is two moves made as one change (the plant's stop set to the new end, then the
+  restring), so two offers that could not both stand are never listed side by side; every
+  length says along what and from where.
 - **Can each module travel to site on a lorry** (`bower/travel.py`; also run by itself with
   `python -m bower.travel <folder>`): the smallest box each
   piece lies in, turned any way it could be laid, and its weight, against a lorry bed, the
   widths and lengths at which a load must be notified, and a lift. A piece is only what the
   structure says is held together: timbers that meet with nothing stated between them are
   not taken to be held, so the answer is unknown, with the figure for the module assembled
-  whole and for its largest loose timber both given. It never says fine. Its book
+  whole and for its largest loose timber both given. It never says fine. The note leads
+  with the design as stated: the largest piece by every timber in it, its three sizes,
+  its weight and what the travel book says it needs (`figures.stated`); the other
+  readings follow, each labelled (`figures.readings`: bolted and bound joints opened;
+  what is not stated made on site). A want of the largest piece reads the first. Its book
   (`book/travel.json`) has two figures read from National Highways' page on abnormal loads
   and one from the Construction and Use regulations; the rest are labelled guesses, and no
   height limit was found in what was read.
@@ -1590,6 +1727,27 @@ and which way, and take in turning, with the case that gives each; the force alo
 across a stated join and the moment through it. A foot that must be held DOWN is said
 first, since that is what changes a footing. Under the structure's own weight and the
 sideways share alone, so a floor under the real figure and never the figure.
+
+A foot's figures are kept by case, every case with the same fields
+(`standing.FOOT_FIELDS`: its kind, "own weight" or "wind", the case, and what it must be
+held down by, bear and hold sideways), and every sentence about a foot reads those and
+nothing else. A summary figure with no case was once read as an own-weight case, so a
+hold-down in a wind as a solid sheet was said as the foot's own weight and a want answered
+no where it is unknown. Where a foot is past a `hold-down` want, the check tries a tie
+from that foot's own timber to the nearest neighbour within 1.5 m, at 0.5, 1 and 2 m
+along the timber from its foot (`hold_offers`; the distances and the cap of nine trials
+an answer are this tool's own choices, and it says so), each the wind check's own solve
+on a copy, and offers only the ties that bring the foot within the want, with the figure
+and what the tie itself carries. What the tie puts on the neighbour, and whether the
+neighbour can take it, is not this tool's to say, and the offer says that too. No foot
+detail is offered: the details book gives no figure for how hard a shoe holds a foot
+down.
+
+A figure a standing note weighs carries its limit and which way is worse in one shape
+(`figures["weighed"]`, a list of `{"of", "what", "value", "limit", "worse", "unit"}`), on
+the wind and feet notes and on a hold offer's `"would"`, so that a try can set before
+against after ("123% to 152% of its strength: worse"). The people, containers and timber
+checks carry none yet.
 
 **Which timbers could come out, and when** (`standing.spare`). The brief's idea is timber
 first and the trees taking over part of the job, so some timber can go. The sieve takes
@@ -1676,6 +1834,11 @@ and the note says "no nudge clears this without bending the rib tighter than it 
 made" with what a person would do. A promise in an offer ("it would be a bound
 meeting") is measured again as the table makes it. Where the largest piece is too long
 to travel, the offer is the joint to make on site that brings it inside the lorry, tried.
+Asking the maker is the slow part of a look, so nothing is asked that its own figures
+already answer: where the maker's no to a bolt says not even one of that bolt fits across
+the timber (`figures.would.count` is none), fewer of that bolt are not asked; the answer
+is the same to the byte with and without the skip, and a first look of a finished screen
+asks the maker 13 times where it asked 17.
 
 **Someone hangs from it, or leans on it.** (`standing.people`, in `--part=is`) A Bower
 stands where people are. One person's weight is hung, at one place at a time, about
@@ -1961,6 +2124,64 @@ does it reach the end of its run, can it be bent to its rib, is it thick enough 
 can these two join here, and what can it carry. It asks the plant library and holds no
 plant figure itself. On the crossed willows today every answer but the first is unknown,
 each saying what has been measured and what has not.
+
+What a client asks of a planting is read off it too. `python -m bower.table taxa
+evergreen` lists the kinds the library holds that keep their leaves. Cover is kept for
+every year to the last phase's, on each support (`figures.by_year`, `way_on`), so a year
+that is not a phase can be answered (being built at the command line: `look
+--year=<n>`). Where two beds or more have
+measured plants, one note says the cover at each bed, least first, placing each bed in
+words ("bed4 (east end, at 10.2, -0.4): 5.9 to 10.3 m covered of 18.7 m of support"): by
+thirds of its length where the plan is at least twice as long as wide, by compass side
+otherwise (a reading choice of the plants' check). A plant led from one support onto the
+next is checked ahead of any growth run: each gap between successive supports is set
+against that kind's own searching reach from the library, and a gap past it is said with
+both figures and the moves that would close it. A growth run keeps what the simulator
+itself said of a stem that found no way on (`simulator_said` in `bonds.json`), so a plant
+given none of a support says why ("already full of stems") instead of a bare 0 m.
+
+A cover want that the library's pace does not meet gets a note of its own on its support
+with the planting moves that would raise it, each made on a copy first and listed only
+where it moves the want's own figure, best first, three at most: a stop taken off,
+another plant of a kind already there from a bed by another way, a plant routed another
+way, another kind the library holds that climbs the same way (with what changes in its
+winter leaves, and never ranked above a same-kind move that meets the want). Each carries
+`"would": {"against": <want>, "cover_m_before", "cover_m_after", "least_m", "meets"}` and
+what it would newly leave open, and one that would break another cover want comes last
+and says so ("Another Akebia quinata in bed4, to climb T4.c1 then S4 then S3: 3.00 to
+3.94 m of S3 by year 5 becomes all 3.94 m, meeting cov-S3's 3.15 m at both ends."). Every
+kind that can hold the support is tried from every bed; until this was built only kinds
+already planted were tried and the one with the longest stems was offered nearly
+everywhere, whatever its pace, so a plant covering 0.0 m by the last year was offered as
+the cure for a bare cable. A longer plant at planting is never offered: the library gives
+one nursery length a kind and no book says what lengths a nursery sells. Where nothing
+moves the figure the note says what was tried, and that it is the designer's to say
+whether the year or the figure gives. A want of months with nothing in flower is treated
+the same way (`plants.flower`: every kind that climbs and flowers in the bare months,
+planted as a new plant in a bed already there where a cable has room, never in place of
+a plant the design has). A want of sun or shade is moved only by timber and cables, and a
+want of what is hidden only by growing it again, so no planting move is tried for those.
+
+A cable with more plants than the library lets share it is said ahead of any growth run
+("p3, q2, q6 and n3 all come onto P3.c1 ...: 4 plants, 8 stems the day they are planted
+... the library gives at most 3 stems for Clematis armandi (a provisional assumption, so
+a guess) ... The limit is the library's choice, not a finding"). A growth run of a real
+screen confirmed the reading before the check was switched on: the fourth plant got none
+of that cable in every run, and the simulator said "no way on (already full of stems)".
+
+What stands and what is put in new each year are kept apart. The cover a want is judged
+by is what stands at the year's end, which is also what a grown run measures (on 31
+December). A kind the library's record says is replanted each year (`ukCultivation`; one
+kind of 28 today) adds nothing to that figure in any year; its one summer's growth is
+said beside it, never in it. Such a kind is never offered in place of a plant the design
+has, never under a cover want, and on a bare support only after every kind that stands,
+its words leading with what it is. Before this the estimate grew every kind on from year
+to year, and an annual was offered in place of a perennial as the cure for a five-year
+cover want. Every offer of a new kind, or of one kind for another, carries the library's
+hardiness rating in one clause ("hardiness H4 (RHS rating, from the library's record);
+this site's winter is not stated"), and says where the new kind is rated less hardy than
+the one it replaces; nothing is ranked or dropped by it, since the site states no winter
+to set it against.
 
 **In the window.** Each trained stem is drawn as a tube lying on its face (`LM_<id>`, in
 `59_STEMS`) and each bond as a band where its two stems meet (`BD_<id>`, in `59_BONDS`).

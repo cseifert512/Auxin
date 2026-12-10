@@ -19,7 +19,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { speak } from './plants.mjs';
+import { gapSentence, gapWords, speak } from './plants.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
@@ -109,8 +109,18 @@ const lineName = (id) => String(id).replace(/^cable\./, '');
  * A refusal of the simulator's (planting.plantingOn, or reading the plan) in the designer's terms: which plant, which
  * support, what is wrong, and what to do. A refusal it does not know is given in the simulator's own words.
  */
-export function refusalWords(message) {
+export function refusalWords(message, horti = process.env.HORTI_DIR ?? resolve(here, '../../Horti-code-ture')) {
   const raw = String(message ?? '').trim();
+  // a gap in a plant's chain of supports wider than a shoot of its kind reaches, or a kind with no such figure: said in
+  // the very sentence plants.reach says ahead of it (gapWords), with the design's own names (no "cable." prefix)
+  let g;
+  if ((g = /plant "([^"]+)" \(([^)]+)\): (?:cable\.)?(\S+) and (?:cable\.)?(\S+) of its (?:train\.along|lead \d+) are ([\d.]+) m apart at their nearest, (?:beyond its mechanics\.searcherReachM of ([\d.]+) m|and \S+ has no mechanics\.searcherReachM)/.exec(raw))) {
+    let label = g[2];
+    let status = null;
+    try { label = JSON.parse(readFileSync(join(horti, 'species', g[2], 'taxon.json'), 'utf8')).names?.label ?? g[2]; } catch { /* the id, where the library cannot be read */ }
+    try { status = JSON.parse(readFileSync(join(horti, 'species', g[2], 'model.json'), 'utf8')).params?.['mechanics.searcherReachM']?.status ?? null; } catch { /* not said */ }
+    return gapSentence(gapWords({ plant: g[1], after: g[3], onto: g[4], gap_m: Number(g[5]), label, reach: g[6] ? { value: Number(g[6]), status } : null }).words);
+  }
   const m = /^planting plan ".*?"(?:, plant "([^"]+)")?:\s*([\s\S]*)$/.exec(raw);
   const plant = m?.[1] ?? null;
   const said = (m ? m[2] : raw).replace(/\bcable\.([^\s,:]+?)(?=[\s,:]|\.?$|\.\s)/g, '$1');

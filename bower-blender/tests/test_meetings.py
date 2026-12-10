@@ -628,6 +628,40 @@ def test_once_the_table_can_run_a_timber_on_the_lap_offer_is_two_commands_tried_
         T.MOVES, M._maker_nos = was
 
 
+def test_fewer_of_a_bolt_the_maker_says_not_one_of_fits_are_not_asked_and_the_answer_is_the_same():
+    from bower import pieces
+    from bower import table as T
+    s = butted(reverse=True)
+    s.lines.append(straight("Z", (0.0, -0.6, 1.0), (2.0, -0.6, 1.0), (0.0, 0.0, 1.0)))
+    s.meetings.append({"id": "MT.2", "joins": [{"line": "Y", "at_m": round(s.lines[1].path.length - 0.6 + SIDE / 2.0, 4)}, {"line": "Z", "at_m": 1.0}], "what": "lap"})
+    s.meetings[0].update({"with": "M12", "count": 2})
+    was = T.MOVES, M._maker_nos, pieces.details_book
+    T.MOVES = tuple(T.MOVES) + ("extend",)
+    pieces.details_book = lambda: {"bolts": {"M10": {}, "M12": {}}}  # a catalogue of two, so that the test needs no book of details
+    answers, asks = [], []
+    try:
+        for none_fits in (False, True):  # the same maker, its no on M12 saying (or not) that not even one M12 fits
+            asked = []
+
+            def maker(s_, mid, cures=False, none_fits=none_fits, asked=asked):
+                st = next(x for x in s_.meetings if x.get("id") == mid)
+                asked.append((st.get("with"), st.get("count")))
+                if st.get("with") == "M10":
+                    return []
+                return [{**_maker_no(mid, "MT.1: an M12 wants more wood across than the timber has"), **({"no_count_fits": True} if none_fits else {})}]
+            M._FACES_SEEN.clear()  # a new fake maker: nothing it did not say is served
+            M._maker_nos = maker
+            (note,) = [n for n in M.check(s, folder="here")[1] if "MT.1" in n["about"]]
+            answers.append(note["moves"])
+            asks.append(asked)
+        assert asks[0] and asks[0][:3] == [("M12", 2), ("M12", 1), ("M10", 2)], asks[0]
+        assert ("M12", 1) not in asks[1] and asks[1][:2] == [("M12", 2), ("M10", 2)] and len(asks[1]) == len(asks[0]) - 1, asks[1]  # one ask less, counted
+        assert answers[0] == answers[1] and answers[0][0]["and_then"].endswith("--with=M10 --count=2"), answers  # the same offer, to the byte
+    finally:
+        T.MOVES, M._maker_nos, pieces.details_book = was
+        M._FACES_SEEN.clear()
+
+
 def test_a_check_never_crashes_on_an_odd_design_it_says_it_cannot_work_out_a_cure():
     s = butted()
     def broken(*_a, **_k):

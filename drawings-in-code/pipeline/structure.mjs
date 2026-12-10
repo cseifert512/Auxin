@@ -29,7 +29,8 @@
 // plants go in is a stated assumption, given by whoever calls this (`plantingYear`), and every output says so.
 
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const round = (v, places = 4) => Number(v.toFixed(places));
 /**
@@ -401,7 +402,82 @@ export async function simulatorInputs(folder, options = {}) {
   const bower = bowerOf(read);
   const entryLines = options.description ? entryLinesOf(options.description, bower) : null;
   const { plan, notes } = await plantingOf(read, { ...options, entryLines });
-  return { read, bower, plan, notes: [...sectionNotes(read), ...notes], bonds: bondsOf(read.structure) };
+  // where the simulator will not lead a climber on from one support of its chain to the next: a note each, and the
+  // figures, by plant, for the growth step to carry into bonds.json's cover
+  const slack = joinSlackOf(bower, options.horti);
+  const unled = {};
+  for (const p of read.structure.plants ?? []) {
+    const gaps = chainGaps(read.structure, read.centrelines, p, slack).filter((g) => g.not_led);
+    if (!gaps.length) continue;
+    unled[p.id] = gaps.map(({ after, onto, gap_m, joins_within_m }) => ({ after, onto, gap_m, joins_within_m }));
+    for (const g of gaps) notes.push(`${p.id} is given ${g.onto} after ${g.after}, ${mmOf(g.gap_m)} apart at their nearest: the simulator joins supports only where they touch (${mmOf(g.joins_within_m)} for these two, ${slack.words}), so it leads ${p.id} no further than ${g.after}; a gardener ties across such a gap`);
+  }
+  return { read, bower, plan, notes: [...sectionNotes(read), ...notes], bonds: bondsOf(read.structure), ...(Object.keys(unled).length ? { unled } : {}) };
+}
+
+const mmOf = (m) => `${Math.round(m * 1000)} mm`;
+const here = dirname(fileURLToPath(import.meta.url));
+
+/**
+ * The slack the simulator adds when it joins two elements of a structure where their bodies touch: the description's
+ * own joinToleranceM where the conversion gives one, else the default written in the simulator's own reader
+ * (Horti-code-ture packages/core/src/bower/description.ts, `joinToleranceM ?? <m>`), read from that file, not typed
+ * here. { value, words }; value null where neither can be read.
+ */
+export function joinSlackOf(bower, horti = process.env.HORTI_DIR ?? resolve(here, '../../Horti-code-ture')) {
+  if (typeof bower?.joinToleranceM === 'number') return { value: bower.joinToleranceM, words: `the ${bower.joinToleranceM} m slack the conversion gives it` };
+  try {
+    const src = readFileSync(join(horti, 'packages', 'core', 'src', 'bower', 'description.ts'), 'utf8');
+    const v = Number(/joinToleranceM\s*\?\?\s*([0-9.]+)/.exec(src)?.[1]);
+    if (Number.isFinite(v)) return { value: v, words: `each one's half thickness and the simulator's own slack of ${v} m, bower/description.ts` };
+  } catch { /* no library beside this one */ }
+  return { value: null, words: "the simulator's slack not read" };
+}
+
+/** The nearest two points of segments ab and cd, as their distance (clamped to both segments). */
+function segGap(a, b, c, d) {
+  const sub = (x, y) => x.map((v, k) => v - y[k]);
+  const dot = (x, y) => x.reduce((s, v, k) => s + v * y[k], 0);
+  const u = sub(b, a);
+  const v = sub(d, c);
+  const w = sub(a, c);
+  const [A, B, C, D, E] = [dot(u, u), dot(u, v), dot(v, v), dot(u, w), dot(v, w)];
+  const den = A * C - B * B;
+  let s = den > 1e-12 ? Math.min(Math.max((B * E - C * D) / den, 0), 1) : 0;
+  let t = C > 1e-12 ? Math.min(Math.max((B * s + E) / C, 0), 1) : 0;
+  s = A > 1e-12 ? Math.min(Math.max((B * t - D) / A, 0), 1) : 0;
+  const p = a.map((x, k) => x + u[k] * s);
+  const q = c.map((x, k) => x + v[k] * t);
+  return Math.hypot(...sub(p, q));
+}
+
+/**
+ * Each step of a climber's chain (`climbs`, in order) from one support to the next: how far apart the two pass at their
+ * nearest (centre line to centre line, m), and within what distance the simulator joins them (each one's half thickness,
+ * a cable's half diameter or half a line's larger side, and its slack: bower/description.ts). `not_led` where they pass
+ * farther apart than that: the simulator's way along a chain goes only through supports it has joined (engine.ts
+ * wayAlong), so it leads the plant no further than `after`. [{ after, onto, gap_m, joins_within_m, not_led }].
+ */
+export function chainGaps(structure, centrelines, plant, slack) {
+  const climbs = Array.isArray(plant?.climbs) ? plant.climbs : [];
+  const cables = new Map((structure.cables ?? []).map((c) => [c.id, c]));
+  const lines = new Map((centrelines?.members ?? []).map((m) => [m.id, m]));
+  const shape = (id) => {
+    const c = cables.get(id);
+    if (c) return Array.isArray(c.points_m) && typeof c.diameter_mm === 'number' ? { points: c.points_m, half: c.diameter_mm / 2000 } : null;
+    const l = lines.get(id);
+    return l && Array.isArray(l.points_m) && typeof l.width_m === 'number' && typeof l.depth_m === 'number' ? { points: l.points_m, half: Math.max(l.width_m, l.depth_m) / 2 } : null;
+  };
+  const out = [];
+  for (let i = 1; i < climbs.length; i++) {
+    const [a, b] = [shape(climbs[i - 1]), shape(climbs[i])];
+    if (!a || !b || a.points.length < 2 || b.points.length < 2 || typeof slack?.value !== 'number') continue;
+    let gap = Infinity;
+    for (let j = 1; j < a.points.length; j++) for (let k = 1; k < b.points.length; k++) gap = Math.min(gap, segGap(a.points[j - 1], a.points[j], b.points[k - 1], b.points[k]));
+    const within = a.half + b.half + slack.value;
+    out.push({ after: climbs[i - 1], onto: climbs[i], gap_m: round(gap, 3), joins_within_m: round(within, 3), not_led: gap > within + 1e-9 });
+  }
+  return out;
 }
 
 /**

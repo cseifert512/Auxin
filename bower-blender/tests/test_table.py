@@ -559,7 +559,7 @@ def test_an_offer_taken_by_number_is_made_in_the_folder_its_notes_were_read_from
         original = [(working / name).read_bytes() for name in (structure.STRUCTURE_FILE, structure.TIMBER_FILE, table.JOURNAL_FILE) if (working / name).exists()]
         before = (copied / structure.STRUCTURE_FILE).read_bytes()
         relative = Path(os.path.relpath(copied)) if not Path(os.path.relpath(copied)).is_absolute() else copied  # the same folder, named another way
-        assert table.try_moves(relative, [offer["n"]], wait_s=0.0).splitlines()[1].startswith("Tried on a copy")
+        assert any(line.startswith("Tried on a copy") for line in table.try_moves(relative, [offer["n"]], wait_s=0.0).splitlines())
         table.take_offers(copied, [offer["n"]], book=a_book())
         assert (copied / structure.STRUCTURE_FILE).read_bytes() != before or len(table.journal(copied)) > 0
         assert table.journal(copied)[-1]["did"] != "start"
@@ -1052,7 +1052,7 @@ def test_a_first_look_asks_the_maker_with_no_trial_and_the_pass_apart_gives_what
 
 def test_notes_of_one_kind_print_as_one_row_counted_once_with_what_they_wait_for_and_their_range():
     drilled = [{"check": making.SEND, "kind": "drilled", "short": "a hole far off square or long", "waits_on": "maker", "says": "unknown", "about": [f"S{i}", "P1"], "moves": [],
-                "figures": {"drilled": {"off_square_deg": deg, "length_mm": 120.0 + i, "book": {}}},
+                "figures": {"drilled": {"off_square_deg": deg, "length_mm": 120.0 + i, "book": {}}}, "figures_said": {"drilled.off_square_deg": {"words": "off square", "unit": "degrees"}},  # length_mm is not named: never printed
                 "text": f"P1: the hole for S{i} is drilled {deg:g} degrees off square: the making book holds no figure for how far off square a hole may be drilled (drill.most_off_square_deg), nor how long (drill.longest_mm)"}
                for i, deg in zip(range(1, 22), [7.0] + [30.0] * 19 + [62.0])]
     ties = [{"check": making.SEND, "kind": "tie_fixing", "short": "a tie's fixing not stated", "waits_on": "maker", "says": "unknown", "about": [f"TY{i}"], "moves": [], "figures": {},
@@ -1064,7 +1064,11 @@ def test_notes_of_one_kind_print_as_one_row_counted_once_with_what_they_wait_for
     said = table.stops_words(found)
     maker = [line for line in said.splitlines() if "[making.send]" in line and ("hole far off square" in line or "tie's fixing" in line)]
     assert len(maker) == 2, said  # 21 holes and 20 ties: two rows, not 41 lines
-    assert maker[0].startswith("  21: a hole far off square or long (S1, S2 and 19 more); the book lacks drill.most_off_square_deg, drill.longest_mm; 7 to 62 degrees off square"), maker[0]
+    assert maker[0].startswith("  21: a hole far off square or long (S1, S2 and 19 more); the book lacks drill.most_off_square_deg, drill.longest_mm; off square: 7 to 62 degrees  [making.send]"), maker[0]  # only a figure its check names, in its words and unit
+    shares = [{"check": "wants.held", "kind": "cover", "short": "cover not shown", "says": "unknown", "about": [f"cov{i}"], "moves": [], "text": "x", "waits_on": "growth",
+               "figures": {"least": 0.6 + i / 10, "high": 0.674}, "figures_said": {"high": {"words": "the most the stems can cover by then", "unit": "share"}}} for i in range(3)]
+    row = next(line for line in table.stops_words({"notes": shares, "offers": []}).splitlines() if "cover not shown" in line)
+    assert "the most the stems can cover by then: 67%" in row and "least" not in row, row  # one figure where they agree; a share as a percent; an unnamed figure not at all
     assert maker[1].startswith("  20: a tie's fixing not stated (TY1, TY2 and 18 more)"), maker[1]  # by number, not as text: TY2 follows TY1
     assert said.count("waits on it") == 0 and "The fabricator (the book of making figures) (2):" in said, said
     told = table.headline(found)

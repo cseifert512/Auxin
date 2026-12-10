@@ -471,6 +471,69 @@ def _over(box: dict, limits: tuple) -> list:
     return [f"{name} {_m(v)}, {_m(v - lim)} over the {_m(lim)}" for name, v, lim in zip(("length", "width", "height"), (box["length_m"], box["width_m"], box["height_m"]), limits) if v > lim + 1e-9]
 
 
+def _takes(l: float, w: float, h: float, fig: dict) -> list:
+    """What a load over a standard bed and within the largest load takes, by the book's figures: each as a few words with the figure it passes."""
+    bed = (fig["lorry.bed_length_m"], fig["lorry.bed_width_m"], fig["lorry.load_height_m"])
+    takes = []
+    if w > fig["load.escort_width_m"]:
+        takes.append(f"an escort, being wider than {_m(fig['load.escort_width_m'])}")
+    elif w > fig["load.notice_width_m"]:
+        takes.append(f"notice given before it travels, being wider than {_m(fig['load.notice_width_m'])}")
+    if l > fig["load.notice_length_m"]:
+        takes.append(f"notice for a long load, being longer than {_m(fig['load.notice_length_m'])}")
+    if h > bed[2]:
+        takes.append(f"a low-loader, being higher than the {_m(bed[2])} a standard bed takes")
+    if w > bed[1] and w <= fig["load.notice_width_m"]:
+        takes.append(f"a load wider than the {_m(bed[1])} bed, overhanging it")
+    if l > bed[0] and l <= fig["load.notice_length_m"]:
+        takes.append(f"an extending trailer, being longer than the {_m(bed[0])} bed")
+    return takes
+
+
+def _needs(word: str, vfig: dict, fig) -> str:
+    """What one measured piece needs to travel, by the travel book, as words that follow "it": the lorry it needs, or what is over the largest load the book allows."""
+    if fig is None:
+        return "needs a lorry that is unknown without the travel figures"
+    l, w, h = vfig["box_m"]
+    if word == "no" and "over_largest" not in vfig:
+        return f"weighs more than the {fig['lorry.payload_kg']:g} kg a lorry carries, by the travel book"
+    if word == "no":
+        return f"fits no lorry in the travel book: {' and '.join(vfig['over_largest'])} of the largest load it allows"
+    if "over_bed" in vfig:
+        return f"needs a wide, long or high load, by the travel book: {'; '.join(_takes(l, w, h, fig))}"
+    return f"needs one standard lorry, by the travel book's bed ({_m(fig['lorry.bed_length_m'])} by {_m(fig['lorry.bed_width_m'])}, loaded to {_m(fig['lorry.load_height_m'])} high)"
+
+
+def _piece_words(lines: list) -> str:
+    """A piece by every timber in it: "the timber T2 alone", or "16 timbers joined in the shop (T2, T3, ...)"."""
+    return f"the timber {lines[0]} alone" if len(lines) == 1 else f"{len(lines)} timbers joined in the shop ({', '.join(lines)})"
+
+
+def _largest_figures(word: str, vfig: dict, piece: dict, fig) -> dict:
+    """The largest piece of a reading as figures another check reads without working anything out: its timbers, its box (long, wide, high as it travels), how it is laid, its weight where the book gives a density, its word and what it needs."""
+    out = {"lines": list(piece["lines"]), "box_m": list(vfig["box_m"]), "laid": vfig.get("laid"), "says": word, "needs": _needs(word, vfig, fig)}
+    if fig is not None:
+        out["kg"] = round(piece["volume_m3"] * fig["timber.density_kg_m3"])  # whole kilograms, as every sentence says it
+    return out
+
+
+def _largest_said(big: dict) -> str:
+    """The largest piece of a reading in words: which timbers, its three sizes, its weight, what it needs."""
+    l, w, h = big["box_m"]
+    kg = f", about {big['kg']} kg" if "kg" in big else ""
+    return f"{_piece_words(big['lines'])}, {l:.2f} m long, {w:.2f} m wide and {h:.2f} m high as it travels, {big['laid']}{kg}; it {big['needs']}"
+
+
+def _reading_said(n: int, big: dict) -> str:
+    """A reading in brief: how many pieces, and its largest by name."""
+    return f"{'one piece' if n == 1 else f'{n} pieces'}, the largest {_largest_said(big)}"
+
+
+def _reading_brief(n: int, big: dict) -> str:
+    """Another reading, shorter, to follow the reading as stated in a note's text: how many pieces, the largest by its timbers and its length, and the lorry it needs."""
+    return f"{'one piece' if n == 1 else f'{n} pieces'}, the largest {', '.join(big['lines'])}, {big['box_m'][0]:.2f} m long; it {big['needs'].split(', by the travel book')[0]}"
+
+
 def _verdict(u: dict, fig) -> tuple[str, str, dict]:
     """What travelling takes for one measured unit: the word, the words, the figures."""
     box = u["box"]
@@ -499,21 +562,8 @@ def _verdict(u: dict, fig) -> tuple[str, str, dict]:
         return "costs", (f"{size}, and weighs {weight}. It goes on one standard lorry; {many} to a load, side by side on the bed and not stacked "
                          f"({'the bed' if many == side else 'the weight a lorry carries'} is what limits it). {lift}"), figures
     if l <= largest[0] and w <= largest[1] and h <= largest[2]:
-        takes = []
-        if w > fig["load.escort_width_m"]:
-            takes.append(f"an escort, being wider than {_m(fig['load.escort_width_m'])}")
-        elif w > fig["load.notice_width_m"]:
-            takes.append(f"notice given before it travels, being wider than {_m(fig['load.notice_width_m'])}")
-        if l > fig["load.notice_length_m"]:
-            takes.append(f"notice for a long load, being longer than {_m(fig['load.notice_length_m'])}")
-        if h > bed[2]:
-            takes.append(f"a low-loader, being higher than the {_m(bed[2])} a standard bed takes")
-        if w > bed[1] and w <= fig["load.notice_width_m"]:
-            takes.append(f"a load wider than the {_m(bed[1])} bed, overhanging it")
-        if l > bed[0] and l <= fig["load.notice_length_m"]:
-            takes.append(f"an extending trailer, being longer than the {_m(bed[0])} bed")
         figures["over_bed"] = _over(box, bed)
-        return "costs", f"{size}, and weighs {weight}. It is over a standard lorry bed ({'; '.join(_over(box, bed))}), so it goes as a wide, long or high load: it takes {'; '.join(takes)}. {lift}", figures
+        return "costs", f"{size}, and weighs {weight}. It is over a standard lorry bed ({'; '.join(_over(box, bed))}), so it goes as a wide, long or high load: it takes {'; '.join(_takes(l, w, h, fig))}. {lift}", figures
     figures["over_largest"] = _over(box, largest)
     return "no", (f"{size}, and weighs {weight}. It fits no lorry in the book: {'; '.join(_over(box, largest))} of the largest load the book allows "
                   f"(its height a bridge clearance less a low-loader's deck: no height limit is set in what was read)."), figures
@@ -591,51 +641,64 @@ def _module(s: Structure, unit: dict, fig, found: list) -> tuple[str, str, dict,
     unmade = hold["unmade"]
     alt_hold = held(s, unit, found, unstated="site") if unmade else None
     if alt_hold is None or alt_hold["shut"] == hold["shut"]:
-        word, text, extra, more_here, _ = _pieces(s, unit, hold, fig, count, measure, more)
+        word, text, extra, more_here, _, _ = _pieces(s, unit, hold, fig, count, measure, more)
         figures.update(extra)
         if unmade:
             more_here.append(f"{len(unmade)} of its stated meetings ({_names(unmade)}) do not say whether they are made in the shop or on site; either way it travels as said.")
         return word, text, figures, more_here
-    word, text, extra, more_here, head = _pieces(s, unit, hold, fig, count, measure, list(more))
-    alt_word, alt_text, alt_extra, alt_more, alt_head = _pieces(s, unit, alt_hold, fig, count, measure, [])
+    taken = f" ({_names(unmade)} not saying where {'it is' if len(unmade) == 1 else 'they are'} made, taken as made in the shop)"
+    word, text, extra, more_here, head, brief = _pieces(s, unit, hold, fig, count, measure, list(more), taken)
+    alt_word, alt_text, alt_extra, alt_more, alt_head, alt_brief = _pieces(s, unit, alt_hold, fig, count, measure, [])
     figures.update(extra)
+    figures["stated"]["taken_as_shop"] = unmade
     figures["unmade"] = unmade
-    figures["if_made_on_site"] = {"says": alt_word, **alt_extra}
-    told = [f"{len(unmade)} of its stated meetings ({_names(unmade)}) do not say whether they are made in the shop or on site (join --made=shop or --made=site), and what travels turns on it.",
-            "Taken as made in the shop, as above."] + more_here + ["Taken as made on site: " + alt_text.replace("{WHO}", "it")[0].lower() + alt_text.replace("{WHO}", "it")[1:]] + alt_more
+    figures["if_made_on_site"] = {"says": alt_word, **{k: v for k, v in alt_extra.items() if k not in ("stated", "readings")}}
+    figures.setdefault("readings", []).append({"reading": "unsaid made on site", "words": f"{_names(unmade)} made on site instead of in the shop", "pieces": alt_extra["stated"]["pieces"], "largest": alt_extra["stated"]["largest"]})
+    where = f"{len(unmade)} of its stated meetings ({_names(unmade)}) do not say whether they are made in the shop or on site (join --made=shop or --made=site says which), and what travels turns on it."
     if word == alt_word:
+        told = more_here + [where, f"If they were made on site instead, it would travel as {alt_brief}; given because where they are made is not stated."]
         return word, text, figures, told
+    told = [where, f"Taken as made in the shop, it travels as {brief}."] + more_here + [f"Taken as made on site, it travels as {alt_brief}."] + alt_more
     return "unknown", (f"Where {len(unmade)} of the stated meetings of {{OF}} are made is not said, and what travels turns on it. "
                        f"Made in the shop the largest piece is {head}; made on site it is {alt_head}."), figures, told
 
 
-def _pieces(s: Structure, unit: dict, hold: dict, fig, count: int, measure, more: list) -> tuple:
-    """How a module travels as the meetings that hold it on the lorry make its pieces: the word, the text ({WHO} for its name), figures to add, the short sentences, and the largest piece's headline."""
+def _pieces(s: Structure, unit: dict, hold: dict, fig, count: int, measure, more: list, taken: str = "") -> tuple:
+    """How a module travels as the meetings that hold it on the lorry make its pieces: the word, the text ({WHO} for its name), figures to add, the short sentences, the largest piece's
+    headline, and the reading in brief (how many pieces, the largest by name). The text leads with the reading as stated, its largest piece named; `taken` is said after "As stated"
+    (which meetings are taken as made where); a reading that brings the pieces onto a lorry follows it, labelled."""
     figures = {}
     shut = [measure(piece) for piece in hold["shut"]]
     said = [(_verdict(p, fig), p) for p in shut]
     if len(shut) == 1 and count > 1 and more and more[0].startswith("Assembled whole"):
         more.pop(0)  # the one stated piece is the whole, said below
     figures["pieces"] = [{"lines": p["lines"], "says": v[0], "box_m": v[2].get("box_m")} for v, p in said]
-    biggest = lambda pairs: max(pairs, key=lambda vp: _hardest(vp[1], fig))  # noqa: E731  the hardest to carry: a long thin trunk before a squat crossing that fills more box
+    biggest = lambda pairs: max(pairs, key=lambda vp: _hardest(vp[1], fig))  # noqa: E731  the largest is the hardest to carry: a long thin trunk before a squat crossing that fills more box
+    n = len(shut)
+    (word, text, vfig), piece = biggest(said)
+    big = _largest_figures(word, vfig, piece, fig)
+    figures["stated"] = {"pieces": n, "largest": big}  # the design as stated: each meeting where it is stated to be made (one that does not say, taken as made in the shop)
+    head = f"As stated{taken}, {{WHO}} travels as {'one piece' if n == 1 else f'{n} pieces'}"
     if all(v[0] != "no" for v, _ in said):
-        (word, text, vfig), piece = biggest(said)
         more.insert(0, f"The largest piece ({_names(piece['lines'])}) {text[0].lower() + text[1:]}")
-        n = len(shut)
-        return word, f"As stated, {{WHO}} travels as {'one piece' if n == 1 else f'{n} pieces'}, held by its stated meetings. The hardest to carry is {_headline(word, vfig, fig)}.", figures, more, _headline(word, vfig, fig)
+        return word, f"{head}{', ' if n == 1 else '; the largest is '}{_largest_said(big)}.", figures, more, _headline(word, vfig, fig), _reading_said(n, big)
     opened = [measure(piece) for piece in hold["opened"]]
     said_open = [(_verdict(p, fig), p) for p in opened]
     figures["opened"] = [{"lines": p["lines"], "says": v[0], "box_m": v[2].get("box_m")} for v, p in said_open]
     over = [(v, p) for v, p in said if v[0] == "no"]
     more.insert(0, f"With every stated meeting kept shut, the piece {_names(over[0][1]['lines'])} {over[0][0][1][0].lower() + over[0][0][1][1:]}")
+    which = "" if n == 1 else f", {len(over)} of which {'fits' if len(over) == 1 else 'fit'} no lorry in the book"
+    stated_said = f"{head}{which}{', ' if n == 1 else '; the largest is '}{_largest_said(big)}"
     if len(opened) > len(shut) and all(v[0] != "no" for v, _ in said_open):
-        (word, text, vfig), piece = biggest(said_open)
-        more.insert(1, f"Opened, the largest piece ({_names(piece['lines'])}) {text[0].lower() + text[1:]}")
-        return word, (f"As stated, {len(over)} of its pieces fit{'s' if len(over) == 1 else ''} no lorry in the book; with its bolted and bound meetings opened for the road, {{WHO}} travels as {len(opened)} pieces. "
-                      f"The hardest to carry is {_headline(word, vfig, fig)}."), figures, more, _headline(word, vfig, fig)
+        (o_word, o_text, o_vfig), o_piece = biggest(said_open)
+        o_big = _largest_figures(o_word, o_vfig, o_piece, fig)
+        figures["readings"] = [{"reading": "bolted and bound opened", "words": "every bolted and bound meeting opened for the road, made on site instead", "pieces": len(opened), "largest": o_big}]
+        more.insert(1, f"If every bolted and bound meeting were opened for the road, made on site instead, the largest piece ({_names(o_piece['lines'])}) {o_text[0].lower() + o_text[1:]}")
+        return o_word, (f"{stated_said}. It goes only with every bolted and bound meeting opened for the road, made on site instead: "
+                        f"{_reading_brief(len(opened), o_big)}."), figures, more, _headline(o_word, o_vfig, fig), _reading_said(n, big)
     if any(m.get("what") in OPENED for m in (getattr(s, "meetings", None) or []) if isinstance(m, dict)):
         more.append("Opening its stated bolted and bound meetings does not part it enough.")
-    return "no", f"As stated, {len(over)} of its {len(shut)} piece{'s' if len(shut) != 1 else ''} fit{'s' if len(over) == 1 else ''} no lorry in the book. The piece {_names(over[0][1]['lines'])} is {_headline('no', over[0][0][2], fig)}.", figures, more, _headline("no", over[0][0][2], fig)
+    return "no", f"{stated_said}.", figures, more, _headline("no", over[0][0][2], fig), _reading_said(n, big)
 
 
 def _names(lines: list) -> str:

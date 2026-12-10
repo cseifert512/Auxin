@@ -155,10 +155,10 @@ def answers(found) -> str:
     return hashlib.sha256(json.dumps(found, sort_keys=True).encode()).hexdigest()[:16]
 
 
-WAS = {  # reach.check's checks, notes and paint with the real book of care, taken before lines could come and go; retaken when the check came to say the heights it used (its more only), and when each note came to say who it waits on and the short name of its trouble, and the tally came to be a measure, and each cable's high fixings came to be told
-    REPO.parent / "releases" / "crossed-willows-v1": "0afd29017456149c",
+WAS = {  # reach.check's checks, notes and paint with the real book of care, taken before lines could come and go; retaken when the check came to say the heights it used (its more only), and when each note came to say who it waits on and the short name of its trouble, and the tally came to be a measure, and each cable's high fixings came to be told; retaken when each length along a stem came to name the stem and say it is from its start (words only)
+    REPO.parent / "releases" / "crossed-willows-v1": "79f4eb8bf4b172a3",
     REPO.parent / "releases" / "trial-grove-stop1": "f8898481b7116f14",
-    REPO / "work" / "room-slow" / "grove-trees-1": "e50fd12e0df815e1",  # a working folder, not in git, passed over where absent
+    REPO / "work" / "room-slow" / "grove-trees-1": "199be6c12bbca14c",  # a working folder, not in git, passed over where absent
 }
 
 
@@ -280,13 +280,61 @@ def test_a_cable_fixed_out_of_reach_is_offered_its_end_moved_down_as_a_restring_
     assert note["says"] == "no"
     (move,) = note["moves"]
     assert move["command"] == f"python -m bower.table restring work/posts C1 --to={move['to_m']:g}" and 3.398 <= move["to_m"] <= 3.4, move["command"]
-    assert "within the 3.4 m planned limit" in move["words"] and "leaving 2.90 m of its 3.40 m run" in move["words"], move["words"]
+    assert "within the 3.4 m planned limit" in move["words"] and "leaving 2.90 m of cable C1, of its 3.40 m," in move["words"], move["words"]
+    assert f"from 3.90 m to {move['to_m']:.2f} m along the timber P0, measured from P0's start" in move["words"], move["words"]  # every length says what it is along and from where
     taken = structure.Structure(**{**s.__dict__, "cables": [{**cable, "to_m": move["to_m"]}]})
     (after,) = [n for n in reach.check(taken, care, "work/posts")[1] if n["about"] == ["C1"]]
     assert after["says"] != "no", after["text"]
     cable_low = {**cable, "to_m": 3.0}  # within reach already: no move
     (note,) = [n for n in reach.check(post(cables=[cable_low], climbs=["C1"]), care, "work/posts")[1] if n["about"] == ["C1"]]
     assert note["says"] != "no" and not note["moves"]
+
+
+def _high_cable(**more) -> dict:
+    return {"id": "C1", "kind": "along", "line": "P0", "from_m": 0.5, "to_m": 3.9, "side": "width+", "off_m": 0.08, "diameter_mm": 4, "standing": {"status": "guess", "source": MADE_UP}, **more}
+
+
+def _offer(s, care) -> dict:
+    (note,) = [n for n in reach.check(s, care, "work/posts")[1] if n["about"] == ["C1"]]
+    (move,) = note["moves"]
+    return move
+
+
+def test_a_shortening_that_leaves_a_route_s_stop_past_the_cable_s_end_carries_the_move_that_sets_it_to_the_new_end():
+    from bower import table as T
+
+    s, care = post(cables=[_high_cable()], climbs=["C1"]), book(limit=3.4, tower=3.4)
+    s.plants[0]["stop_m"] = 3.2  # told to stop 3.2 m along C1, which is to be cut to about 2.9 m
+    move = _offer(s, care)
+    plant, restring = move["commands"]
+    assert move["command"] == plant and plant.startswith("python -m bower.table plant work/posts PL0 salix-alba bed0 C1 --stop=") and restring.startswith("python -m bower.table restring work/posts C1 --to=")
+    assert move["words"].startswith("2 moves, made as one change: the plant's stop first, then the cable.") and "PL0's route is told to stop 3.20 m along C1, from C1's start, past the cable's new end" in move["words"]
+    stop = float(plant.split("--stop=")[1])
+    taken = structure.Structure(**{**s.__dict__, "cables": [{**_high_cable(), "to_m": move["to_m"]}], "plants": [{**s.plants[0], "stop_m": stop}] + s.plants[1:]})
+    assert 0.0 < T._climb_length(taken, "C1") - stop < 0.001  # taken together, the stop is at the cable's new end, never past it
+    s.plants[0]["stop_m"] = 1.0  # a stop the shortened cable still holds: the cable alone, and the words say the stop stays
+    move = _offer(s, care)
+    assert "commands" not in move and "PL0's route stops 1.00 m along C1, from C1's start: still on the cable" in move["words"], move["words"]
+
+
+def test_a_shortening_at_the_start_keeps_a_route_s_stop_where_it_is_on_the_timber():
+    s, care = post(cables=[_high_cable(from_m=0.1, to_m=3.5)], climbs=["C1"]), book(limit=3.4, tower=3.4)
+    s.lines = [_straight("P0", (0.0, 0.0, 4.0), (0.0, 0.0, 0.0))]  # the post drawn downwards: the cable's start, 0.1 m along it, is its high end
+    s.feet = structure.ground_ends(s.lines)
+    s.plants[0]["stop_m"] = 2.0
+    move = _offer(s, care)
+    plant, _ = move["commands"]
+    assert abs(float(plant.split("--stop=")[1]) - (2.0 - 0.5)) < 0.02 and "the same place on the timber" in move["words"], move["words"]
+
+
+def test_a_shortening_says_what_a_want_of_cover_on_the_cable_asks_and_that_no_least_length_is_given():
+    s, care = post(cables=[_high_cable()], climbs=["C1"]), book(limit=3.4, tower=3.4)
+    s.wants = [{"id": "cov-C1", "what": "cover", "of": "C1", "by": "y0", "least": 0.6, "most": None, "as": "share"}, {"id": "cov-m", "what": "cover", "of": "C1", "by": "y0", "least": 3.0, "most": None}]
+    words = _offer(s, care)["words"]
+    assert "cov-C1 asks 60% of C1's length covered by y0: 2.04 m of 3.40 m now, 1.74 m of 2.90 m after." in words, words
+    assert "cov-m asks 3.00 m of C1 covered by y0; 2.90 m of cable would be left, less than it asks." in words, words
+    assert "PL0's route ends on C1, climbing it to its end: 2.90 m of cable after this, of 3.40 m." in words
+    assert "no note of the plants' gives the least length of cable a plant can use, so this does not judge" in words and "unstring" in words
 
 
 if __name__ == "__main__":

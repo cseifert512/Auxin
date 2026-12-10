@@ -154,6 +154,60 @@ export function nearestTaxa(name, taxa) {
   return scored.filter(([, d]) => d <= Math.max(2, Math.ceil(w.length / 3))).sort((a, b) => a[1] - b[1] || (a[0] < b[0] ? -1 : 1)).slice(0, 3).map(([id]) => id);
 }
 
+// whether it keeps its leaves in winter, in a designer's words, for each of the library's leaf habits (vocab.ts
+// LEAF_HABIT, read in taxon.json leafHabit); the library's own word follows in brackets so a search for it finds it
+export const LEAVES = {
+  evergreen: 'keeps its leaves in winter',
+  semi_evergreen: 'keeps some of its leaves in a mild winter, few or none in a cold one',
+  deciduous: 'bare in winter',
+};
+export const LEAVES_UNSAID = 'the library does not say whether it keeps its leaves in winter';
+
+/** Whether a kind keeps its leaves in winter, as words: the library's leafHabit, its word and standing, and its own note where it gives one. */
+export function leavesOf(profile) {
+  const h = profile?.leafHabit;
+  const v = h?.value;
+  if (!v || !LEAVES[v]) return `leaves: ${LEAVES_UNSAID}${v ? ` (it gives "${v}", a word this list does not know)` : ''}`;
+  return `leaves: ${LEAVES[v]} (${v.replace(/_/g, '-')}, ${STATUS[h.status] ?? h.status ?? 'standing not given'}${h.basis ? `; the library's note: ${h.basis}` : ''})`;
+}
+
+/**
+ * Whether a kind stands through the years outdoors in the UK or is put in new each year, as the library's record says:
+ * ukCultivation ('perennial' | 'annual_replant', vocab.ts UK_CULTIVATION, the one field the simulator acts on), read
+ * with palette.standing and the management calendar's annual_replant event. { replanted: true | false | null, months,
+ * words }: null where the record's fields do not settle it (no ukCultivation, or the fields disagree), and the words
+ * then say the library does not say. `months` is when its calendar puts it in (the record's months, else []).
+ */
+export function replantedOf(profile) {
+  const uk = profile?.ukCultivation;
+  const event = (profile?.management?.calendar ?? []).find((e) => e?.event === 'annual_replant') ?? null;
+  const months = Array.isArray(event?.months) ? event.months.filter((x) => Number.isInteger(x) && x >= 1 && x <= 12) : [];
+  const paletteAnnual = profile?.palette?.standing === 'annual';
+  const when = months.length ? `every ${months.map((x) => MONTHS[x - 1]).join(' or ')}` : 'every year';
+  if (uk === 'annual_replant') return { replanted: true, months, words: `replanted ${when}: an annual in the UK by the library's record (ukCultivation annual_replant)`, short: `an annual here, replanted ${months.length ? `each ${months.map((x) => MONTHS[x - 1]).join(' or ')}` : 'each year'}` };
+  if (uk === 'perennial' && !event && !paletteAnnual) return { replanted: false, months: [], words: 'stands from year to year (ukCultivation perennial)', short: null };
+  const why = uk === 'perennial' ? 'its record says perennial (ukCultivation) but also has it replanted each year' : 'its record gives no ukCultivation';
+  return { replanted: null, months, words: `the library does not say whether it stands through the winter or is replanted each year: ${why}`, short: 'the library does not say whether it stands through the winter' };
+}
+/** A kind's hardiness rating straight from its record (taxon.json hardiness): { value, status, source }, or null where it gives none. */
+export function hardinessOf(profile) {
+  const h = profile?.hardiness;
+  return h && typeof h.value === 'string' && h.value ? { value: h.value, status: h.status ?? null, source: h.source ?? null } : null;
+}
+/** The one short clause an offer of a kind carries: its rating as the record gives it, and that the site's winter is not stated. */
+export const hardinessWords = (profile) => { const h = hardinessOf(profile); return h ? `hardiness ${h.value} (RHS rating, from the library's record); this site's winter is not stated` : "no hardiness rating in the library's record"; };
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+/**
+ * The leaves clause of a kind's line: for a kind put in new each year, that in place of its leaf habit (a habit that
+ * never shows through a UK winter outdoors); where the record does not settle whether it stands, that, then its leaves.
+ */
+export function leavesClause(profile) {
+  const stands = replantedOf(profile);
+  if (stands.replanted) return `${stands.short} (ukCultivation annual_replant${profile?.palette?.standing === 'annual' ? ', palette.standing annual' : ''}), so its leaves are not there in winter whatever its habit`;
+  return stands.replanted === null ? `${leavesOf(profile)}; ${stands.words}` : leavesOf(profile);
+}
+
 const figure = (p, unit) => {
   if (!p || p.value === null || p.value === undefined) return null;
   const v = Array.isArray(p.value) ? (p.value[0] === p.value[1] ? `${p.value[0]}` : `${p.value[0]} to ${p.value[1]}`) : `${p.value}`;
@@ -179,13 +233,17 @@ export function lineOf(t) {
     parts.push(`a tree: ${model ? 'can be led and tied along the structure' : 'stays in its bed (no growth model)'}; ${seen ? `seen joined (${seen} observation${seen === 1 ? '' : 's'})` : 'never seen joined in what the library holds'}`);
   }
   parts.push(`stem length ${figure(model?.['architecture.maxStemLengthM'], 'm') ?? 'not known'}`);
+  parts.push(leavesClause(t.profile));
+  const hard = hardinessOf(t.profile);
+  parts.push(hard ? `hardiness ${hard.value}` : 'no hardiness rating');
   parts.push(model ? 'growth model: yes' : 'growth model: none, so the simulator cannot grow it');
   return `${t.id}  ${label}${others.length ? ` (${others.join(', ')})` : ''}: ${parts.join('; ')}.`;
 }
 
 /** The lines, sorted by how each holds on and then by id, kept to those holding `word` where one is given. */
 export function taxaLines(word = null, dir = LIBRARY) {
-  const taxa = heldTaxa(dir).filter((t) => !word || holdsWord(t, word));
+  // a word is looked for in the names, and in the leaf words too, so `taxa evergreen` lists the kinds the library calls so
+  const taxa = heldTaxa(dir).filter((t) => !word || holdsWord(t, word) || fold(leavesClause(t.profile).split(';')[0].split(' (')[0]).includes(fold(word)) || (!replantedOf(t.profile).replanted && fold(leavesOf(t.profile).split(';')[0]).includes(fold(word))));
   taxa.sort((a, b) => ORDER.indexOf(a.profile?.attachment?.mechanism ?? 'none') - ORDER.indexOf(b.profile?.attachment?.mechanism ?? 'none') || (a.id < b.id ? -1 : 1));
   return taxa.map(lineOf);
 }

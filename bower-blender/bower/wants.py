@@ -33,12 +33,13 @@ which the table can call when the want is put in; `check` says unknown of it, wi
 The structure does not yet read wants (the table is to add the kind); until it does, `of_` reads
 them from the folder's structure.json where a folder is given, as bower/blocks.py does.
 
-A want that says no or unknown gathers, from the notes it is handed, the offered moves that would move
-its figure the right way: those whose move carries `"would": {"<what>": <change if made, for the whole
-structure>}` with the want's own `what` as the key, ranked by how far, the best three carried as its
-own moves (the same command, so the table numbers each once), with what the first alone, or the first
-few together, would bring the figure to (a sum, not tried together). Until an offer carries `would`,
-the offers of the checks that feed the figure are gathered unranked, and said to be. A want is never
+A want that says no or unknown lists, under it, only offered moves tried against it, each with its
+figure, the best three carried as its own moves (the same command, so the table numbers each once):
+for the figures measured again here (TRIED), each offer made on a copy (`_tried`); for the rest, the
+offers whose `would.against` names this want, with the figure before and after as the offering check
+tried it (`_against`; for cover `cover_m_before`, `cover_m_after`, `meets`). An offer that would take
+another want from held to not held says so first, with both figures, and comes after every offer
+that breaks none. Where no offer was tried against it, it says so and lists none. A want is never
 offered changed.
 
 Answers in the form every check speaks (bower/notes.py): (checks, notes, paint), with no paint.
@@ -51,6 +52,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from pathlib import Path
 
 from . import notes as N
@@ -373,7 +375,16 @@ def _grown_cover(s, want: dict, notes: list, estimate) -> dict | None:
     if note is None:
         return None
     f, b = note["figures"], note["figures"]["by_phase"][by]
-    length = f.get("length_m") if _num(f.get("length_m")) else (estimate.get("length") if isinstance(estimate, dict) else None)
+    unled = f.get("not_led_onto")
+    if unled:  # the simulator could not lead a stem onto this support (it joins supports only where they touch): the grown figure does not judge it, the estimate stands
+        if isinstance(unled, dict):  # {plant: {after, gap_m, joins_within_m}}: led no further than `after`, so not onto this support
+            said = " or ".join(f"{p} onto {thing}" + (f" from {v['after']}" if isinstance(v, dict) and v.get("after") else "") for p, v in unled.items())
+        elif isinstance(unled, list):
+            said = ", ".join(f"{x.get('plant', '?')} onto {x.get('support') or x.get('onto') or thing}" if isinstance(x, dict) else f"{x} onto {thing}" for x in unled)
+        else:
+            said = f"a stem onto {thing}"
+        unled_words = f"the grown run could not lead {said} (the simulator joins supports only where they touch)"
+    length =f.get("length_m") if _num(f.get("length_m")) else (estimate.get("length") if isinstance(estimate, dict) else None)
     share = want.get("as") == "share"
     if share and (not _num(length) or length <= 0):
         return None
@@ -409,6 +420,12 @@ def _grown_cover(s, want: dict, notes: list, estimate) -> dict | None:
         lo_v, hi_v = lo, hi
         words = (f"{year.strip()} the grown run of this state covers {_fmt(lo, unit)} to {_fmt(hi, unit)} of {thing}{long}" if hi - lo > 0.0005
                  else f"{year.strip()} the grown run of this state covers {_fmt(lo, unit)} of {thing}{long}")
+    if unled:  # a stem the run could not lead onto it only takes cover away: held without it is held; anything else is not this run's to judge
+        if says != "fine" or want.get("most") is not None:
+            return {"not_judged": f"{unled_words}, so it does not judge this"}
+        verdict += f". Held even without the stems the grown run could not lead on ({said}: the simulator joins supports only where they touch)"
+    if says == "no" and _num(hi) and hi < 0.0005:  # nothing grown on it: never a plain no without the plants' own words for it
+        verdict += f". The grown run's own words for {thing}: {_first(note.get('text')) or 'none given'}"
     if says == "unknown":
         verdict += f". What would narrow it: {NARROWS}" + (f" ({', '.join(taxa)})" if taxa else "") + ", not another run"
     on = list(estimate.get("on") or []) if isinstance(estimate, dict) else []
@@ -458,7 +475,7 @@ def _sun(s, want, mine, shade: bool):
     else:
         gone = _gone_by(s, by)
         if gone:
-            return f"sun.place gives no figure for that year, and counts every line drawn, while {', '.join(gone)} {'is' if len(gone) == 1 else 'are'} not there{_year(s, by)}; wait for the sun voice to answer for the years"
+            return f"sun.place gives no figure for that year, and counts every line drawn, while {', '.join(gone)} {'is' if len(gone) == 1 else 'are'} not there{_year(s, by)}; wait for the check of sun and shade to answer for each year"
     at = (list(top["at"][:2]) + [top.get("sit_m") or 0.0]) if isinstance(top.get("at"), list) and len(top["at"]) >= 2 else note.get("at")
     neighbours = top.get("blocks_counted") or []
     off = ((f"the neighbour {neighbours[0]} is counted" if len(neighbours) == 1 else f"the neighbours {', '.join(map(str, neighbours))} are counted") + " and nothing else off the structure is"
@@ -523,7 +540,7 @@ def _living(s, want, mine, hums: bool):
         lo, hi = min(values.values()), max(values.values())
         words = "; ".join(f"{_fmt(v, 'Hz')} {name[k]}" for k, v in values.items())
         band = (lo, hi) if len(values) > 1 and hi - lo > EPS else None
-        return {"lo": lo, "hi": hi, "band": band, "words": f"{_year(s, by).strip()} its first frequency is {words}", "caveat": "from lumped masses, as the standing voice models it" + trees + hope, "at": note.get("at")}
+        return {"lo": lo, "hi": hi, "band": band, "words": f"{_year(s, by).strip()} its first frequency is {words}", "caveat": "from lumped masses, as the standing check models it" + trees + hope, "at": note.get("at")}
     lo = min(values.values())
     if math.isinf(lo):
         return {"lo": math.inf, "hi": math.inf, "words": f"{_year(s, by).strip()} it falls in every case {' and '.join(name[k] for k in values)}", "caveat": "", "at": note.get("at")}
@@ -539,7 +556,7 @@ def _piece_words(lines: list) -> str:
 
 
 def _travel(s, want, mine):
-    whole, least_end, pieces, biggest, unmade = 0.0, 0.0, True, None, []
+    whole, least_end, pieces, biggest, unmade, hardest = 0.0, 0.0, True, None, [], None
     for n in mine:
         f = n.get("figures") or {}
         if isinstance(f.get("pieces"), list) and f["pieces"]:
@@ -549,7 +566,10 @@ def _travel(s, want, mine):
             if biggest is None or longest > max(biggest.get("box_m") or [0.0]):
                 biggest = top
             whole, least_end = max(whole, longest), max(least_end, longest)
-            unmade += [str(x) for x in f.get("unmade") or [] if str(x) not in unmade]
+            stated = f.get("stated") if isinstance(f.get("stated"), dict) else {}
+            unmade += [str(x) for x in (stated.get("taken_as_shop") if "taken_as_shop" in stated else f.get("unmade")) or [] if str(x) not in unmade]
+            if isinstance(stated.get("largest"), dict):
+                hardest = stated["largest"]  # travel's own largest: the hardest to carry (load class first, then box)
         else:
             pieces = False
             w = max((f.get("whole") or {}).get("box_m") or [0.0])
@@ -561,6 +581,9 @@ def _travel(s, want, mine):
         lines = list((biggest or {}).get("lines") or [])
         named = f", {_piece_words(lines)}," if lines else ""
         caveat = "make.travel's reading as stated, with every stated meeting kept shut, not opened for the road"
+        other = list((hardest or {}).get("lines") or [])
+        if other and set(other) != set(lines) and isinstance(hardest.get("box_m"), list) and hardest["box_m"]:
+            caveat += f"; the piece make.travel calls hardest to carry is another, {_piece_words(other)}: {_fmt(hardest['box_m'][0], 'm')} long"
         if unmade:
             caveat += f"; {', '.join(unmade)} {'does' if len(unmade) == 1 else 'do'} not say where {'it is' if len(unmade) == 1 else 'they are'} made, and {'is' if len(unmade) == 1 else 'are'} taken as made in the shop"
         return {"lo": whole, "hi": whole, "words": f"as stated, its largest piece{named} is {_fmt(whole, 'm')} along its longest side", "caveat": caveat, "at": None, "lines": lines}
@@ -613,18 +636,17 @@ def _feet(s, want, mine):
     if note is None:
         return f"standing.feet said nothing of {thing}"
     years = structure.phase_years(s)
-    cases = {k: v for k, v in (note.get("figures") or {}).items() if isinstance(v, dict) and _num(v.get("down_kn")) and k not in FEET_SUMMARY}  # each case; the foot's summary of the worst is not a case of its own
+    cases = {k: v for k, v in (note.get("figures") or {}).items() if isinstance(v, dict) and v.get("kind") in FOOT_KINDS and _num(v.get("held_down_kn"))}  # each case by its kind (standing.FOOT_FIELDS); a dict with no kind is never a case
     if by is not None:
         starts = {k: k.split(".", 1)[0] for k in cases}
         held = [years[p] for p in starts.values() if p in years and years[p] <= years[by]]
         cases = {k: v for k, v in cases.items() if held and years.get(starts[k]) == max(held)}
     if not cases:
         return f"standing.feet gives no figure for {thing}" + _year(s, by)
-    # down_kn is the push down the foot gives, negative where it must hold the structure down: the pull to hold is its opposite
-    def pull(c):
-        return max(-float(c["down_kn"]), 0.0)
-    wind = {b: {k: c for k, c in cases.items() if k.split(".", 1)[-1] == f"wind {w}"} for b, w in WIND_CASES.items()}
-    own = {k: c for k, c in cases.items() if not any(k in w for w in wind.values())}
+    def pull(c):  # what holds the foot down in that case, never below nothing
+        return max(float(c["held_down_kn"]), 0.0)
+    wind = {b: {k: c for k, c in cases.items() if c["kind"] == FOOT_KINDS[1] and c.get("bound") == b} for b in WIND_CASES}
+    own = {k: c for k, c in cases.items() if c["kind"] == FOOT_KINDS[0]}
     k_own = max(own, key=lambda k: pull(own[k]), default=None)
     own_v = pull(own[k_own]) if k_own else 0.0
     when = f"{_year(s, by).strip()} " if by else ""
@@ -632,8 +654,8 @@ def _feet(s, want, mine):
     def said(v, k, c):
         if not v:
             return "never pulled up"
-        case = f"own weight and wind {WIND_CASES.get(next((b for b, w in wind.items() if k in w), ''), '')} from the {c.get('up_from')}" if any(k in w for w in wind.values()) else f"own weight ({k})"
-        return f"held down by {_fmt(v, 'kN')} under {case}"
+        case = str(c.get("case") or k) + (f", the wind from the {c['up_from']}" if c.get("kind") == FOOT_KINDS[1] and c.get("up_from") else "")  # the foot's own words for its case
+        return f"held down by {_fmt(v, 'kN')} {case}"
     if not wind["bare"] and not wind["sheet"]:
         words = f"{thing} must be {said(own_v, k_own, own.get(k_own) or {})}" if own_v > 0 else f"{thing} is never pulled up under its own weight"
         return {"lo": own_v, "hi": math.inf, "words": f"{when}{words}", "caveat": "no wind, snow or people, so a floor", "at": note.get("at"), "floor": True}
@@ -654,7 +676,7 @@ def _feet(s, want, mine):
     return {"lo": lo, "hi": hi, "band": (lo, hi), "words": f"{when}{words}", "caveat": "a steady wind (standing.wind), no snow or people; in leaf it is between the two", "at": note.get("at")}
 
 
-FEET_SUMMARY = ("hold_down",)  # standing.feet's own summary of a foot's worst case ({"down_kn", "by"}), beside the cases: read as a case, it was said as "own weight (hold_down)"
+FOOT_KINDS = ("own weight", "wind")  # the kinds of case standing.feet keeps a foot's figures under (standing.FOOT_OWN, FOOT_WIND); a summary without one was once misread as an own-weight case
 WIND_CASES = {"bare": "bare", "sheet": "as a sheet"}  # the wind's cases standing.feet carries for each foot, by the words ending their keys (standing's WIND_BOUND_WORDS)
 
 
@@ -685,7 +707,394 @@ def _month_names(months: list) -> str:
 
 # --- offered moves that would bring a figure back ------------------------------------------
 
-TRIED = ()  # the figures measured again here with an offer made on a copy (filled in below, once trials are whole)
+CURES_KEY, CURES_NOT_YET = "cures", "not looked for yet"  # on a want's note from a first pass (cures=False): its offers were not tried yet, as the meetings and making checks mark theirs
+LOOKED_FOR = "Moves that would move it are being looked for: each offer of the checks that feed it is tried against it in the look's second pass."
+TRIED = ("glue-lines", "largest-piece", "clear-height", "apart", "hold-down")  # the figures measured again here with an offer made on a copy: the table's own quick measures (meetings._want_readings) and a foot's hold-down (standing's feet and wind alone)
+TRIALS_MOST = 30  # trials one want may take in one look, its own figure as it stands counted, whether worked out or kept: a count of work, said where it is reached
+TOGETHER_MOST = 4  # moves of one kind made together, at most, where one is not enough
+WORK = {"tried": 0, "kept": 0, "brought": 0, "others": 0}  # trials worked out afresh, trials served from what the folder keeps, offers asked what they leave unstated, and the other wants read again with an offer made: read by the tests, which count work
+KEPT_FILE = "wants.kept.json"  # each trial's figure, by the state it was made on: a look of the same state asks none again
+FIGURE_CODE = ("wants", "travel", "standing", "meetings", "making", "pieces", "places", "blocks", "structure", "notes")  # the code a trial's figure turns on: kept figures go when it changes
+BOOK_VARIABLES = ("BOWER_MAKING_BOOK_DIR", "BOWER_CARE_BOOK_DIR", "BOWER_TRAVEL_BOOK_DIR", "BOWER_DETAILS_BOOK_DIR", "BOWER_STANDING_BOOK_DIR")
+NOUN = {"largest-piece": "largest piece", "glue-lines": "glue lines", "clear-height": "headroom over {of}", "apart": "room from {of}", "hold-down": "hold-down of {of}"}  # a tried figure, named
+COUNTS = {2: "two", 3: "three", 4: "four"}
+_MISSING, _OVER = object(), object()
+
+
+class _Kept:
+    """The figures trials found on one state of a folder (KEPT_FILE), by the want and the commands tried: read once, written once."""
+
+    def __init__(self, folder, s):
+        import hashlib
+        import os
+
+        self.path, self.mem, self.dirty = None, {}, False
+        try:
+            here = Path(folder)
+            parts = [(here / name).read_bytes() for name in (structure.STRUCTURE_FILE, structure.TIMBER_FILE)]
+        except (OSError, TypeError):
+            return
+        code = Path(__file__).parent
+        digest = hashlib.sha256()
+        for part in parts + [(code / f"{m}.py").read_bytes() for m in FIGURE_CODE if (code / f"{m}.py").exists()] + [str(os.environ.get(v)).encode() for v in BOOK_VARIABLES]:
+            digest.update(hashlib.sha256(part).digest())
+        self.state, self.path = digest.hexdigest(), here / KEPT_FILE
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            if data.get("state") == self.state and isinstance(data.get("trials"), dict):
+                self.mem = data["trials"]
+        except (OSError, ValueError):
+            pass
+
+    def get(self, key: str):
+        return self.mem.get(key, _MISSING)
+
+    def put(self, key: str, value) -> None:
+        self.mem[key] = value
+        self.dirty = True
+
+    def save(self) -> None:
+        if self.path is None or not self.dirty:
+            return
+        try:
+            part = self.path.with_name(KEPT_FILE + ".part")
+            part.write_text(json.dumps({"state": self.state, "trials": self.mem}), encoding="utf-8")
+            part.replace(self.path)
+        except OSError:
+            pass
+
+
+def _in_memory(s: Structure, commands: list):
+    """The structure with these moves made in memory, as the meetings check makes its own offers' moves (join, nudge, extend, restring); None where any is another kind."""
+    from . import meetings as M
+
+    t = s
+    for c in commands:
+        t = M._apply(t, c) if t is not None else None
+    return t
+
+
+def _made(s: Structure, folder, commands: list, scratch_too: bool = False):
+    """Run `use(structure, scratch folder or None)` on the design with these moves made: in memory where it can be, else on the table's own scratch copy of the folder."""
+    import contextlib
+
+    @contextlib.contextmanager
+    def made():
+        t = None if scratch_too else (_in_memory(s, commands) if commands else s)
+        if t is not None:
+            yield t, None
+            return
+        from . import table as T
+
+        told = {}
+        with T.trying(folder, list(commands), told) as scratch:
+            yield (None, None) if told.get("refused") else (T.read(scratch), scratch)
+    return made()
+
+
+def _measure(s: Structure, folder, want: dict, commands: list):
+    """The want's own reading with these moves made on a copy: asked only of what the want reads, with no cure looked for. None where it cannot be made or read."""
+    try:
+        if want["what"] == "hold-down":
+            from . import standing
+
+            with _made(s, folder, commands, scratch_too=True) as (t, scratch):
+                if scratch is None:
+                    return None
+                said = standing.answer(scratch, part="is", only=f"{standing.FEET},{standing.WIND}")  # the feet with the wind put in: nothing else of the standing voice
+                mine = [n for n in said.get("notes") or [] if n.get("check") == WHAT["hold-down"]["check"]]
+                got = _feet(t, want, mine) if mine else None
+        else:
+            from . import meetings as M
+
+            with _made(s, folder, commands) as (t, _):
+                got = None if t is None else M._want_readings(t, [want], folder).get(want["id"])  # the travel, making, places and blocks checks with cures off
+    except Exception:  # noqa: BLE001 - a trial that cannot be made or read: not tried, and counted so
+        return None
+    return got if isinstance(got, dict) else None
+
+
+def _brings(s: Structure, folder, commands: list, notes: list) -> list:
+    """What the moves leave unstated that was not so before: each new no or unknown of the maker's verdict (making.send, first pass), in its own words."""
+    from . import making
+    from . import meetings as M
+
+    WORK["brought"] += 1
+    key = lambda n: (n.get("check"), n.get("kind") or "", tuple(str(a) for a in n.get("about") or []))  # noqa: E731 - by identity, never by words
+    try:
+        book = M._making_book()
+        before = [n for n in notes if isinstance(n, dict) and n.get("check") == "making.send"] or making.send_check(s, book, None, cures=False)[1]
+        was = {key(n) for n in before}
+        with _made(s, folder, commands) as (t, _):
+            after = [] if t is None else making.send_check(t, book, None, cures=False)[1]
+    except Exception:  # noqa: BLE001 - what it would leave cannot be asked here: nothing claimed
+        return []
+    return [str(n.get("text") or "").rstrip(".") for n in after if n.get("says") in ("no", "unknown") and key(n) not in was]
+
+
+def _gap(want: dict, r: dict) -> float:
+    """How far a reading is from being held: past the most at its high end, short of the least at its low end; 0 where held."""
+    least, most = want.get("least"), want.get("most")
+    return (max(r["hi"] - most, 0.0) if most is not None else 0.0) + (max(least - r["lo"], 0.0) if least is not None else 0.0)
+
+
+def _end(want: dict, r: dict, way: int) -> float:
+    return r["hi"] if way < 0 else r["lo"]
+
+
+def _toward(want: dict, was: dict, now: dict, way: int, unit: str) -> bool:
+    """Whether a reading moves toward held from another: nearer it, by more than the figure is said to (a change too small to print is no move)."""
+    return _gap(want, now) < _gap(want, was) - EPS and _fmt(_end(want, now, way), unit) != _fmt(_end(want, was, way), unit)
+
+
+def _figure(want: dict, was: dict, now: dict, way: int, unit: str) -> str:
+    """A tried figure in words: "largest piece 9.52 m to 9.14 m, still over 9.00 m" or "...: 8.62 m, held"."""
+    noun = NOUN[want["what"]].format(of=want["of"]) + (" at most" if was.get("band") and way < 0 else " at least" if was.get("band") else "")
+    limit = want.get("most") if way < 0 else want.get("least")
+    tail = "held" if _judge(now["lo"], now["hi"], want) == "fine" else f"still {'over' if way < 0 else 'under'} {_fmt(limit, unit)}"
+    return f"{noun} {_fmt(_end(want, was, way), unit)} to {_fmt(_end(want, now, way), unit)}, {tail}"
+
+
+def _verb_of(command: str) -> tuple:
+    """A move's kind, for making several together: its table move, and whether it makes a meeting on site."""
+    parts = str(command).split()
+    return (parts[3] if len(parts) > 3 else "", "--made=site" in parts)
+
+
+def _id_of(command: str) -> str:
+    parts = str(command).split()
+    return parts[5] if len(parts) > 5 else ""
+
+
+def _named(command: str, move: dict | None, about: list) -> str:
+    """A tried move in a few words: a meeting made on site by its id, else the offer's own words, else its move and what it is of."""
+    verb, site = _verb_of(command)
+    if verb == "join" and site:
+        return f"make {_id_of(command)} on site"
+    if move:
+        return _short(move, about)
+    return f"{verb} {_id_of(command)}".strip()
+
+
+def _site_joins(s: Structure, folder, lines: list, chosen: set) -> list:
+    """Each other stated meeting inside the largest piece, made on site, as the travel check states its own split: the rest of that kind, to make together."""
+    from . import meetings as M
+
+    inside, out = set(lines or []), []
+    for m in s.meetings:
+        ends = M._ends_of(m) if isinstance(m, dict) else None
+        if not ends or m.get("id") in chosen or m.get("made") == "site" or not all(line in inside for line, _ in ends):
+            continue
+        (la, at_a), (lb, at_b) = ends
+        keep = "".join(f" --{flag}={m[key]:g}" if isinstance(m.get(key), (int, float)) else f" --{flag}={m[key]}" for flag, key in (("over", "over_m"), ("with", "with"), ("count", "count"), ("holds", "holds")) if m.get(key) is not None)
+        if m.get("cut_share") is not None:
+            keep += f" --cut={m['cut_share']:g}"
+        out.append(f"python -m bower.table join {folder} {m['id']} {la}@{at_a:g} {lb}@{at_b:g} --what={m.get('what')}{keep} --made=site")
+    return out
+
+
+def _leaves(left_open: list, said_before: list) -> str:
+    """What an offer leaves open that was not before, each in its first sentence; said once, and "the same" for an offer after that leaves the same."""
+    if not left_open:
+        return ""
+    if left_open == said_before[-1:][0] if said_before else False:
+        return "; it leaves the same as the one before"
+    said_before.append(left_open)
+    firsts = [_first(x) for x in left_open]
+    return f"; it leaves what was not open before: {'; '.join(firsts[:3])}" + (f"; and {len(firsts) - 3} more" if len(firsts) > 3 else "")
+
+
+def _measure_others(s: Structure, folder, wants_list: list, commands: list) -> dict:
+    """Other wants' own readings with these moves made on a copy, {want id: reading}: the table's quick measures in one asking, the feet in one standing answer. Those that cannot be read are left out."""
+    out = {}
+    quick = [w for w in wants_list if w["what"] != "hold-down"]
+    feet = [w for w in wants_list if w["what"] == "hold-down"]
+    try:
+        if quick:
+            from . import meetings as M
+
+            with _made(s, folder, commands) as (t, _):
+                if t is not None:
+                    out.update({k: v for k, v in M._want_readings(t, quick, folder).items() if isinstance(v, dict)})
+        if feet:
+            from . import standing
+
+            with _made(s, folder, commands, scratch_too=True) as (t, scratch):
+                if scratch is not None:
+                    said = standing.answer(scratch, part="is", only=f"{standing.FEET},{standing.WIND}")
+                    mine = [n for n in said.get("notes") or [] if n.get("check") == WHAT["hold-down"]["check"]]
+                    for w in feet:
+                        r = _feet(t, w, mine) if mine else None
+                        if isinstance(r, dict):
+                            out[w["id"]] = r
+    except Exception:  # noqa: BLE001 - what cannot be read with the move made: nothing claimed of it
+        pass
+    return out
+
+
+def _judged_breaks(mv, wid: str, named: set) -> list:
+    """The wants the table's own judging of a move found it leaves not held (its `makes_noes`), other than this one and those already said with figures, in words."""
+    return [f"it breaks {x['about'][0]}" + (f" ({x['short']})" if x.get("short") else "") + ", as the table's own trial of it found"
+            for x in ((mv or {}).get("makes_noes") or []) if isinstance(x, dict) and x.get("check") == CHECK and x.get("about") and x["about"][0] not in named | {wid}]
+
+
+def _tried(want: dict, reading: dict, notes: list, s: Structure, folder, wants_all: list | None = None) -> tuple[str, list]:
+    """Under a want, only what moves it, with the figure: each offered move of the checks that feed it made on a copy and the want's own reading taken again; listed only
+    where the figure moves toward held, best first. Where the best leaves it unheld and others of its kind remain, several of that kind are made together, greedily, one
+    offer of several moves. Every trial is counted, and they stop at TRIALS_MOST a want."""
+    what, unit = want["what"], WHAT[want["what"]]["unit"]
+    way = _way(want, reading)
+    kept = _Kept(folder, s)
+    left = [TRIALS_MOST]
+
+    def trial(commands):
+        if left[0] <= 0:
+            return _OVER
+        left[0] -= 1
+        key = json.dumps(["r", want, list(commands)], sort_keys=True)
+        got = kept.get(key)
+        if got is _MISSING:
+            WORK["tried"] += 1
+            got = _measure(s, folder, want, commands)
+            kept.put(key, got)
+        else:
+            WORK["kept"] += 1
+        return got
+
+    def brings(commands):
+        key = json.dumps(["b", list(commands)])
+        got = kept.get(key)
+        if got is _MISSING:
+            got = _brings(s, folder, commands, notes)
+            kept.put(key, got)
+        return got
+
+    feeds = FEEDS.get(what, ())
+    cands, seen, engineer = [], set(), None
+    for n in notes:
+        if not isinstance(n, dict) or n.get("check") == CHECK or not any(str(n.get("check", "")).startswith(f) for f in feeds):
+            continue
+        for mv in n.get("moves") or []:
+            if not isinstance(mv, dict) or mv.get("do") == "want":
+                continue
+            commands = [c for c in mv.get("commands") or [] if isinstance(c, str)] or ([mv["command"]] if isinstance(mv.get("command"), str) else [])
+            if not commands:
+                if engineer is None and "engineer" in str(mv.get("words") or "").lower():
+                    engineer = n.get("check")
+                continue
+            if tuple(commands) not in seen:
+                seen.add(tuple(commands))
+                cands.append((commands, mv, n))
+    cands.sort(key=lambda c: c[2].get("check") != WHAT[what]["check"])  # the measure's own check first
+    base = trial([])
+    base = base if isinstance(base, dict) else reading
+    score = lambda r: (_gap(want, r), -way * _end(want, r, way))  # noqa: E731 - nearest held first, then furthest the right way
+    moved, failed, over = [], 0, False
+    for commands, mv, n in cands:
+        r = trial(commands)
+        if r is _OVER:
+            over = True
+            break
+        if r is None:
+            failed += 1
+        elif _toward(want, base, r, way, unit):
+            moved.append((commands, mv, n, r))
+    moved.sort(key=lambda m: score(m[3]))
+    together = None
+    if moved and _judge(moved[0][3]["lo"], moved[0][3]["hi"], want) != "fine" and not over:
+        first, mv0, n0, cur = moved[0]
+        kind = _verb_of(first[-1])
+        chosen = list(first)
+        while len(chosen) < TOGETHER_MOST:
+            ids = {_id_of(c) for c in chosen}
+            pool = [c[0] for c, _, _ in cands if len(c) == 1 and _verb_of(c[0]) == kind and c[0] not in chosen and not (kind[1] and _id_of(c[0]) in ids)]
+            if kind == ("join", True):
+                pool += [c for c in _site_joins(s, folder, cur.get("lines") or [], ids) if _id_of(c) not in {_id_of(p) for p in pool}]
+            best = None
+            for c in pool:
+                r = trial(chosen + [c])
+                if r is _OVER:
+                    over = True
+                    break
+                if isinstance(r, dict) and _toward(want, cur, r, way, unit) and (best is None or score(r) < score(best[1])):
+                    best = (c, r)
+            if best is None:
+                break
+            chosen.append(best[0])
+            cur = best[1]
+            if _judge(cur["lo"], cur["hi"], want) == "fine" or over:
+                break
+        if len(chosen) > len(first):
+            together = (chosen, cur, mv0, n0)
+    tried = TRIALS_MOST - left[0]
+    cost = f"{tried} {'trial' if tried == 1 else 'trials'}, at most {TRIALS_MOST} a want" + ("; stopped there, so not every offer, or every one together, was tried" if over else "")
+    others = [w for w in (wants_all or []) if isinstance(w, dict) and w.get("id") != want["id"] and w.get("what") in TRIED and not _faults(s, w)
+              and (w["what"] != "hold-down" or what == "hold-down")]  # the other wants a trial can read again; a foot's only where this want's trials make the scratch copy standing asks of anyway
+
+    def readings(commands):
+        if not others:
+            return {}
+        key = json.dumps(["o", others, list(commands)], sort_keys=True)
+        got = kept.get(key)
+        if got is _MISSING:
+            WORK["others"] += 1
+            got = _measure_others(s, folder, others, commands)
+            kept.put(key, got)
+        return got if isinstance(got, dict) else {}
+
+    def breaks_of(commands, mv):
+        """Each other want the move takes from held to not held, in words with both figures; and any the table's own judging of it found."""
+        was, now, out = readings([]), readings(commands), []
+        for w in others:
+            b, a = was.get(w["id"]), now.get(w["id"])
+            if isinstance(b, dict) and isinstance(a, dict) and _judge(b["lo"], b["hi"], w) == "fine" and _judge(a["lo"], a["hi"], w) != "fine":
+                u, w_way = WHAT[w["what"]]["unit"], _way(w, a)
+                limit = w.get("most") if w_way < 0 else w.get("least")
+                out.append(f"it breaks {w['id']} ({NOUN[w['what']].format(of=w['of'])} {_fmt(_end(w, b, w_way), u)} to {_fmt(_end(w, a, w_way), u)}, "
+                           f"{'over the' if w_way < 0 else 'under the'} {_fmt(limit, u)} {'allowed' if w_way < 0 else 'asked'})")
+        return out + _judged_breaks(mv, want["id"], {w["id"] for w in others})
+
+    entries = []  # (commands, name, figure, tail, carried without words, how its words begin, its own words)
+    if together:
+        chosen, cur, mv0, n0 = together
+        site = _verb_of(chosen[0]) == ("join", True) and all(_verb_of(c) == ("join", True) for c in chosen)
+        ids = [_id_of(c) for c in chosen]
+        offered_as = {c[0]: (mv, n) for c, mv, n in cands if len(c) == 1}
+        name = (f"Make {', '.join(ids[:-1])} and {ids[-1]} on site" if site else
+                ", then ".join(_named(c, *((offered_as[c][0], offered_as[c][1].get("about") or []) if c in offered_as else (None, []))) for c in chosen))
+        name = name[:1].upper() + name[1:]
+        tail = f" ({COUNTS.get(len(chosen), len(chosen))} moves, made as one change and judged once at the end)"
+        entries.append((chosen, name, _figure(want, base, cur, way, unit), tail, None,
+                        {"do": _verb_of(chosen[0])[0], "command": chosen[0], "commands": chosen, "from_check": n0.get("check"), "tried_against": want["id"]}))
+    for commands, mv, n, r in moved[:OFFERED - len(entries)]:
+        name = _named(commands[0], mv, n.get("about") or []) if len(commands) == 1 else _short(mv, n.get("about") or [])
+        entries.append((commands, name[:1].upper() + name[1:], _figure(want, base, r, way, unit), "", mv,
+                        {**{x: y for x, y in mv.items() if x not in ("n", "copy_of", "copies")}, "from_check": n.get("check"), "tried_against": want["id"]}))
+    entries = [(e, breaks_of(e[0], e[4])) for e in entries]
+    entries.sort(key=lambda eb: bool(eb[1]))  # an offer that breaks another want after every one that breaks none
+    shown, carried, said_before = [], [], []
+    for (commands, name, figure, tail, mv, move), broken in entries:
+        leaves = _leaves(brings(commands), said_before)
+        first = "; ".join(broken) + "; " if broken else ""
+        shown.append(f"{name}: {first}{figure}{tail}{leaves}")
+        move["words"] = (f"{name}{tail}, tried against {want['id']}: {first}{figure}{leaves}." if mv is None
+                         else f"{name}, tried against {want['id']}: {first}{figure}{leaves}. {mv.get('words') or ''}".strip())
+        carried.append(move)
+    kept.save()
+    if shown:
+        more = len(moved) - (len(carried) - (1 if together else 0))
+        text = f"Offered moves that move it, each tried against it ({cost}), best first: " + "; ".join(shown) + "." + (f" {more} more move it less." if more > 0 else "")
+    elif cands:
+        text = (f"No offered move was found to move it: {'the one offered move' if len(cands) == 1 else f'each of the {len(cands)} offered moves'} of the checks that feed it "
+                f"({', '.join(sorted({n.get('check') for _, _, n in cands}))}) {'was' if len(cands) == 1 else 'were'} tried against it ({cost}), and none brings it nearer what is wanted"
+                + (f"; {failed} could not be made or measured here" if failed else "") + ".")
+    else:
+        text = "No offered move was found to move it: no check that feeds it offers a move to try."
+    if engineer:
+        text += f" An engineer's check, which {engineer} asks for, is not a move of the design: it holds nothing by itself."
+    return text, carried
+
+
 OFFERED = 3  # how many offered moves a want carries as its own, best first
 FEEDS = {"glue-lines": ("making.",), "moves": ("standing.",), "hums": ("standing.",), "largest-piece": ("make.", "making."), "hold-down": ("standing.",),
          "cover": ("plants.", "living."), "sun": ("sun.",), "shade": ("sun.",), "clear-height": ("place.",), "apart": ("site.",), "flowerless-months": ("gives.",)}  # the checks whose offers feed each figure, by the start of their ids
@@ -718,49 +1127,163 @@ def _change(v: float, unit: str) -> str:
     return f"{_fmt(abs(v), unit)} {word}"
 
 
-def offered(want: dict, reading, notes: list, s: Structure | None = None, folder=None) -> tuple[str, list]:
-    """The offered moves that would move a want's figure the right way, as words and as moves to carry (each a copy of the offer, its command unchanged).
-    Where the figure can be measured again here (TRIED) and the folder is given, each offer is tried against it (`_tried`): only those that move it are said.
-    Else ranked by how far, where offers carry `would`; else the feeding checks' offers, unranked; else words saying nothing offered moves it."""
-    if isinstance(reading, str) or not isinstance(want, dict):
+def _span(v):
+    """A figure an offer gives, as (low, high): a number, {"slow", "fast"} or {"low", "high"}; None where it is none of these."""
+    if _num(v):
+        return float(v), float(v)
+    if isinstance(v, dict):
+        for a, b in (("slow", "fast"), ("low", "high")):
+            if _num(v.get(a)) and _num(v.get(b)):
+                return tuple(sorted((float(v[a]), float(v[b]))))
+    return None
+
+
+def _span_words(span, unit: str) -> str:
+    """(low, high) in words: "1.90 to 2.60 m", or one figure where they are the same."""
+    lo, hi = span
+    if abs(hi - lo) < 0.0005:
+        return _fmt(lo, unit)
+    a = _fmt(lo, unit)
+    return f"{a.split(' ')[0] if unit != 'share' else a} to {_fmt(hi, unit)}"
+
+
+MEETS = {"at both ends": "meeting the {asked} asked at both ends", "at the fast end": "meeting the {asked} asked at the fast end only", "no": "nearer, still short of the {asked} asked"}  # the plants' words for where a tried move leaves a cover want
+
+
+def _tail(want: dict, span, unit: str, meets=None) -> str:
+    """Where a figure leaves a want, in words: the offering check's own `meets` for a cover want, else judged here."""
+    least, most = want.get("least"), want.get("most")
+    if isinstance(meets, str) and least is not None and most is None:
+        word = next((k for k in MEETS if meets.startswith(k)), None)
+        if word:
+            return MEETS[word].format(asked=_fmt(least, unit))
+    says = _judge(span[0], span[1], want)
+    if says == "fine":
+        return f"meeting the {_fmt(least, unit)} asked" if most is None else f"within the {_fmt(most, unit)} allowed" if least is None else f"within the {_wanted(want, unit)} asked"
+    if says == "unknown":
+        return f"one end {_wanted(want, unit)}, the other not"
+    return f"short of the {_fmt(least, unit)} asked" if least is not None and span[1] < least - EPS else f"over the {_fmt(most, unit)} allowed"
+
+
+def _move_name(mv: dict) -> str:
+    """An offered move named by its own first clause, its brackets left out: "Take P10's stop off", "Plant a star jasmine in bed4 ..."."""
+    words = re.sub(r" \([^()]*\)", "", str(mv.get("words") or mv.get("do") or "a move").strip())
+    cut = min([k for k in (words.find(":"), words.find(". ")) if k > 0] or [len(words)])
+    name = words[:cut].strip().rstrip(".")
+    return name[:1].upper() + name[1:]
+
+
+NONE_TRIED = "No move has been tried against this want yet."
+
+
+def _against(want: dict, reading: dict, notes: list, s: Structure | None, wants_all: list | None = None) -> tuple[str, list]:
+    """Under a want whose figure this cannot measure again (cover, sun, shade, hidden, flowerless months, movement, frequency): only the offers whose `would.against`
+    names it, with the figure before and after as the offering check tried it, in the order given (best first), any that breaks another want last. None other is listed."""
+    wid, what = want["id"], want["what"]
+    length = reading.get("length")
+    share = want.get("as") == "share" and _num(length) and length > 0
+    unit = "share" if share else WHAT[what]["unit"]
+    cover = what == "cover"
+    year = _year(s, want.get("by")) if s is not None else ""
+    scaled = lambda sp: None if sp is None else (tuple(min(x / length, 1.0) for x in sp) if share else sp)  # noqa: E731 - metres as a share of the support's own length
+    by_id = {w.get("id"): w for w in wants_all or [] if isinstance(w, dict)}
+    listed, seen, tried_words, checks = [], set(), None, []
+    for n in notes:
+        if not isinstance(n, dict) or n.get("check") == CHECK:
+            continue
+        wt = n.get("wants_tried")
+        if tried_words is None and isinstance(wt, dict) and isinstance(wt.get(wid), dict) and wt[wid].get("words"):
+            tried_words = str(wt[wid]["words"]).strip()
+        for mv in n.get("moves") or []:
+            w = mv.get("would") if isinstance(mv, dict) else None
+            if not isinstance(w, dict) or w.get("against") != wid:
+                continue
+            commands = tuple(c for c in mv.get("commands") or [] if isinstance(c, str)) or ((mv["command"],) if isinstance(mv.get("command"), str) else ())
+            before, after = (scaled(_span(w.get(k))) for k in (("cover_m_before", "cover_m_after") if cover else ("before", "after")))
+            if not commands or commands in seen or before is None or after is None:
+                continue
+            seen.add(commands)
+            broken = []
+            for b in w.get("breaks") or []:
+                ow = by_id.get(b.get("want") if isinstance(b, dict) else b)
+                if not isinstance(ow, dict):
+                    continue
+                bb, ba = (_span(b.get(k) if isinstance(b, dict) else None) for k in (("cover_m_before", "cover_m_after") if ow.get("what") == "cover" else ("before", "after")))
+                uo = "m" if ow.get("as") == "share" else WHAT.get(ow.get("what"), {}).get("unit", "")
+                figs = (f" ({_span_words(bb, uo)}{_year(s, ow.get('by')) if s is not None else ''} becomes {_span_words(ba, uo)}" + ("" if ow.get("as") == "share" else f", {_tail(ow, ba, uo)}") + ")"
+                        if bb and ba else "")
+                broken.append(f"it breaks {ow['id']}{figs}")
+            broken += _judged_breaks(mv, wid, {x.split(" ")[2] for x in broken})
+            leaves = w.get("leaves")
+            leaves = [str(x) for x in leaves] if isinstance(leaves, list) else [str(leaves)] if isinstance(leaves, str) and leaves else []
+            figure = f"{_span_words(before, unit)}{year} becomes {_span_words(after, unit)}, {_tail(want, after, unit, w.get('meets') if cover else None)}"
+            listed.append((mv, n, figure, broken, leaves))
+            if n.get("check") not in checks:
+                checks.append(n.get("check"))
+    listed.sort(key=lambda x: bool(x[3]))  # one that breaks another want after every one that breaks none, else in the order the check gave
+    shown, carried, said_before = [], [], []
+    for mv, n, figure, broken, leaves in listed[:OFFERED]:
+        first = "; ".join(broken) + "; " if broken else ""
+        tail = _leaves(leaves, said_before)
+        shown.append(f"{_move_name(mv)}: {first}{figure}{tail}")
+        carried.append({**{x: y for x, y in mv.items() if x not in ("n", "copy_of", "copies")}, "from_check": n.get("check"), "tried_against": wid,
+                        "words": f"{_move_name(mv)}, tried against {wid}: {first}{figure}{tail}. {mv.get('words') or ''}".strip()})
+    head = "Tried against the library's estimate, not a grown run: " if reading.get("grown") else ""
+    if shown:
+        more = len(listed) - len(shown)
+        text = f"{head}{'m' if head else 'M'}oves the {' and '.join(map(str, checks))} check{'s' if len(checks) > 1 else ''} tried against it, best first: " + "; ".join(shown) + "." + (f" {more} more move it less." if more > 0 else "")
+        return text, carried
+    if tried_words:
+        return f"None of the moves tried against it moves it: {tried_words.rstrip('.')}.", []
+    band, least = reading.get("band"), want.get("least")
+    reaches = cover and not reading.get("grown") and band and least is not None and want.get("most") is None and band[0] >= least - EPS  # even the slow end reaches it: no move is wanting, only a growth run settles it
+    text = "" if reaches else NONE_TRIED
+    rests = reading.get("rests") or []
+    if rests:
+        by_kind = {}
+        for r in rests:
+            kind_of, cut, figure = str(r["id"]).partition(".model.")
+            kind_of = kind_of if cut else ""
+            said = f"{figure or r['id']} {_fmt(r['value'], str(r.get('unit') or ''))}" if _num(r.get("value")) else (figure or r["id"])
+            if said not in by_kind.setdefault(kind_of, []):
+                by_kind[kind_of].append(said)
+        text += " It rests on these guessed figures, as the plants' notes give them: " + "; ".join(f"{k}: {', '.join(v)}" if k else ", ".join(v) for k, v in by_kind.items()) + "."
+    elif cover and "guesses" in str(reading.get("caveat") or ""):
+        text += f" It rests on guesses, and {WHAT[what]['check']} names no figure: the plants' check is to say which."
+    return text.strip(), []
+
+
+def offered(want: dict, reading, notes: list, s: Structure | None = None, folder=None, wants_all: list | None = None) -> tuple[str, list]:
+    """The offered moves tried against a want, as words and as moves to carry (each a copy of the offer, its command unchanged): only those that move its figure, each with the figure.
+    Where the figure can be measured again here (TRIED) and the folder is given, each offer is tried against it (`_tried`). Where it cannot (the plants', sun, gives and standing checks'
+    figures), the offers the offering check tried against this want (`_against`). With no folder, a TRIED figure's offers that carry their change of it (`would`), ranked by how far."""
+    if isinstance(reading, str) or not isinstance(want, dict) or not _way(want, reading):
         return "", []
-    if want.get("what") in TRIED and s is not None and folder is not None and _way(want, reading):
-        return _tried(want, reading, notes, s, folder)
+    if want.get("what") in TRIED and s is not None and folder is not None:
+        return _tried(want, reading, notes, s, folder, wants_all)
+    if want.get("what") not in TRIED:
+        return _against(want, reading, notes, s, wants_all)
     what, kind = want["what"], WHAT[want["what"]]
-    unit, way = kind["unit"], _way(want, reading)
-    scale = 1.0
-    if want.get("as") == "share" and _num(reading.get("length")) and reading["length"] > 0:  # a change in metres, said and summed as a share of the length
-        unit, scale = "share", 1.0 / reading["length"]
-    if not way:
-        return "", []
-    own = set(reading.get("on") or [])  # where a reading names what it rests on, only offers about those are its own; else (a figure of the whole) every feeding check's
-    ranked, plain, seen, against = [], [], set(), 0
+    unit, way, scale = kind["unit"], _way(want, reading), 1.0
+    ranked, seen, against = [], set(), 0
     for n in notes:
         if not isinstance(n, dict) or n.get("check") == CHECK:
             continue
         for move in n.get("moves") or []:
             if not isinstance(move, dict) or move.get("do") == "want" or " want " in str(move.get("command") or ""):
                 continue
-            subject = {str(x) for x in (n.get("about") or [])[:1]} | {str(move.get(x)) for x in ("line", "thing", "cable") if move.get(x)}  # what the note or move is of: its first about
-            if own and not own & subject:
-                continue
             key = move.get("command") or move.get("words")
-            said = (move.get("words"), tuple(sorted(subject)))  # the same words of the same thing are said once, whichever note offers them
-            if not key or key in seen or (move.get("words") and said in seen):
+            if not key or key in seen:
                 continue
             seen.add(key)
-            seen.add(said)
             would = move.get("would") if isinstance(move.get("would"), dict) else {}
             v = would.get(what)
             if _num(v):
                 v = v * scale
-                seen.add(key)
                 if v * way > EPS:
                     ranked.append((abs(v), v, move, n))
                 else:
                     against += 1
-            elif any(str(n.get("check", "")).startswith(f) for f in FEEDS.get(what, ())):
-                plain.append((move, n))
     ranked.sort(key=lambda r: -r[0])
     down = "bring it down" if way < 0 else "bring it up"
     if ranked:
@@ -790,30 +1313,10 @@ def offered(want: dict, reading, notes: list, s: Structure | None = None, folder
         if bare:
             text += f" {'None of them has' if bare == len(carried) else f'{bare} of them ' + ('has' if bare == 1 else 'have')} a command yet: words only, until the table can make {'them' if bare != 1 else 'it'}."
         return text, carried
-    if plain:
-        best = plain[:OFFERED]
-        listed = "; ".join(_short(m, n.get("about") or []) for m, n in best)
-        text = f"Offered moves of the checks that feed it, not ranked, since none says what it would do to {what}: {listed}."
-        return text, [{**{x: y for x, y in m.items() if x not in ("n", "copy_of", "copies")}, "from_check": n.get("check")} for m, n in best]
-    if own:
-        text = f"No offered move is about {want['of']} or what is on it ({', '.join(x for x in reading['on'] if x != want['of'])})."
-        rests = reading.get("rests") or []
-        if rests:
-            by_kind = {}
-            for r in rests:
-                kind_of, cut, figure = str(r["id"]).partition(".model.")
-                kind_of = kind_of if cut else ""
-                said = f"{figure or r['id']} {_fmt(r['value'], str(r.get('unit') or ''))}" if _num(r.get("value")) else (figure or r["id"])
-                if said not in by_kind.setdefault(kind_of, []):
-                    by_kind[kind_of].append(said)
-            text += " It rests on these guessed figures, as the plants' notes give them: " + "; ".join(f"{k}: {', '.join(v)}" if k else ", ".join(v) for k, v in by_kind.items()) + "."
-        elif "guesses" in str(reading.get("caveat") or ""):
-            text += f" It rests on guesses, and {WHAT[what]['check']} names no figure: ask the plants' voice note for which."
-        return text, []
     if against:
         said = "the one offered move that says what it would do to {w} moves it" if against == 1 else f"the {against} offered moves that say what they would do to {{w}} all move it"
         return f"Nothing offered would {down}: {said.format(w=what)} the wrong way.", []
-    return f"Nothing offered would {down}.", []
+    return NONE_TRIED, []
 
 
 # --- what one grown run says: a floor that may settle it, a guess that may only say no -----------
@@ -850,7 +1353,7 @@ def _hidden(s, want, mine):
     rows = [n for n in mine if isinstance(n.get("figures"), dict) and (n["figures"].get("block") == thing)]
     if not rows:
         said = _grown_unknown(mine, "grown.hides", thing)
-        return f"the plants' voice says: {said}" if said else f"grown.hides said nothing of {thing}"
+        return f"the plants' check says: {said}" if said else f"grown.hides said nothing of {thing}"
     floors, guesses, words = [], [], []
     for n in rows:
         f = n["figures"]
@@ -900,13 +1403,16 @@ READ = {"cover": _cover, "sun": lambda s, w, m: _sun(s, w, m, False), "shade": l
 
 
 def _waiting(kind: dict, notes: list) -> str:
-    """Why a measure has given nothing: the voice to wait for, in its own first words, or that the measure has not answered."""
+    """Why a measure has given nothing: the check that runs apart to wait for, named by its question as the table names it (voices.NAMES), in its own first words; or that the measure has not answered."""
     voice = kind["voice"]
     if voice:
+        from . import voices
+
+        name = voices.named(voice)
         said = next((n for n in notes if n.get("check") == f"voice.{voice}"), None)
         if said is not None:
-            return f"waiting for the {voice} voice: {_first(said.get('text'))}"
-        return f"the {voice} voice has given no {kind['check']} for this state of the folder: wait for it, or look again"
+            return f"waiting for the check of {name}, which has not finished: {_first(said.get('text'))}"
+        return f"the check of {name} has given no {kind['check']} for this state of the folder: wait for it, or look again"
     return f"{kind['check']} has given nothing for this state of the folder"
 
 
@@ -916,6 +1422,25 @@ MEASURE_WORDS = {"cover": "cover", "sun": "sun", "shade": "shade", "glue-lines":
                  "hums": "a safe frequency", "largest-piece": "pieces that travel", "clear-height": "headroom", "apart": "room from neighbours",
                  "hold-down": "feet held down", "hidden": "a neighbour hidden", "flowerless-months": "something in flower"}  # what a want asks for, in plain words
 WAITERS = ("designer", "growth", "library", "maker", "engineer", "site")
+COVER_SHORT = {"estimate": "cover asked for, not grown yet", "no": "cover short even growing fastest", "grown no": "cover grown, and short",
+               "grown band": "cover grown, the runs either side of it", "grown one": "cover grown, one run only", "not led": "cover grown, a stem not led onto it"}  # a cover want's trouble, by what judged it
+
+
+def figures_said(want: dict, reading: dict, unit: str, figures: dict) -> dict:
+    """The figures of a want's note a folded row may give the range of, each with its plain name and unit (a share printed as a percent): low and high where they are figures,
+    never the end a floor or a ceiling leaves open; never the want's own least or most."""
+    if want.get("what") == "cover" and not reading.get("grown") and reading.get("ceiling"):
+        words = {"high": "the most the stems can cover by then"}  # its low end is nothing by construction
+    elif reading.get("grown"):
+        words = ({"low": "least of the grown runs", "high": "most of the grown runs"} if reading.get("band")
+                 else {"low": "covered in the one grown run, as modelled"})
+    else:
+        words = {"low": "least it can be", "high": "most it can be"}
+        if reading.get("floor"):
+            words.pop("high")
+        if reading.get("ceiling"):
+            words.pop("low")
+    return {k: {"words": w, "unit": unit} for k, w in words.items() if _num(figures.get(k))}
 
 
 def short_of(want: dict, says: str, waits: str | None) -> str | None:
@@ -923,6 +1448,8 @@ def short_of(want: dict, says: str, waits: str | None) -> str | None:
     if says not in ("no", "unknown"):
         return None
     words = MEASURE_WORDS.get(want.get("what"), str(want.get("what") or "it"))
+    if want.get("what") == "cover":  # the plants' figures are the most a stem can do: short of it is short at the fastest; reaching it waits on a growth run
+        return COVER_SHORT["no"] if says == "no" else COVER_SHORT["estimate"]
     if says == "no":
         return f"{words} wanted and not held"
     if waits == "growth":
@@ -953,8 +1480,12 @@ def waits_on(want: dict, says: str, mine: list, waiting: str | None) -> str | No
 
 # --- the check -----------------------------------------------------------------------------
 
-def check(s: Structure, notes: list, folder=None) -> tuple[list, list, dict]:
-    """Each want held against the figures in `notes` (every other check's and voice's notes for this state): the check run, its notes, no paint."""
+def check(s: Structure, notes: list, folder=None, cures: bool = True) -> tuple[list, list, dict]:
+    """Each want held against the figures in `notes` (every other check's and voice's notes for this state): the check run, its notes, no paint.
+
+    With `cures` False it is a first pass, as the meetings and making checks give one: no offer is tried against a want. Each want that is not held and whose figure would be
+    tried (TRIED, a folder given) says that moves that would move it are being looked for, and carries CURES_KEY: CURES_NOT_YET, so the table's pass apart asks again with cures on.
+    Every verdict is the same either way. The same call with `cures` True gives the whole answer."""
     wants = of_(s, folder)
     if not wants:
         return [], [], {}
@@ -975,6 +1506,11 @@ def check(s: Structure, notes: list, folder=None) -> tuple[list, list, dict]:
         reading = READ[want["what"]](s, want, mine) if mine else _waiting(kind, notes)
         unit = kind["unit"]
         grown = _grown_cover(s, want, notes, reading) if want["what"] == "cover" else None  # a grown run of this very state settles what the library's pace cannot
+        unled = isinstance(grown, dict) and bool(grown.get("not_judged"))
+        if unled:  # the run could not lead a stem onto it: the estimate stands, and says why in one clause
+            if isinstance(reading, dict):
+                reading = {**reading, "caveat": "; ".join(x for x in (grown["not_judged"], reading.get("caveat")) if x)}
+            grown = None
         if grown is not None:
             reading, unit = grown, grown["unit"]
         elif want.get("as") == "share":  # cover as a share of its own length
@@ -982,7 +1518,7 @@ def check(s: Structure, notes: list, folder=None) -> tuple[list, list, dict]:
         if want["what"] == "shade":
             reading = _with_leaves(s, want, reading, notes)
         head = f"{wid} ({want['what']} of {want['of']}, {_wanted(want, unit)}{' of its length' if want.get('as') == 'share' else ''}{_year(s, want.get('by'))})"
-        carried = []
+        carried, said_as = [], {}
         if isinstance(reading, str):
             says, text, figures, at = "unknown", f"{head}: not known, {reading}.", {}, None
         else:
@@ -1014,11 +1550,22 @@ def check(s: Structure, notes: list, folder=None) -> tuple[list, list, dict]:
                 figures["guess_low"] = round(reading["guess_low"], 6)
             if want.get("as") == "share" and _num(reading.get("length")):
                 figures["length_m"] = round(reading["length"], 4)
+            said_as = figures_said(want, reading, unit, figures)
             at = reading.get("at")
+            pending = False
             if says in ("no", "unknown"):
-                said, carried = offered(want, reading, notes, s, folder)
+                if not cures and want["what"] in TRIED and folder is not None and _way(want, reading):
+                    said, pending = LOOKED_FOR, True  # a first pass: no trial made
+                else:
+                    said, carried = offered(want, reading, notes, s, folder, wants)
                 text += f" {said}" if said else ""
         note = N.note(CHECK, about, says, text, figures, phase=want.get("by"), moves=carried)
+        if isinstance(reading, dict) and said_as:
+            note["figures_said"] = said_as
+        if isinstance(reading, str) and kind["voice"] and (not mine or "wait for the check of" in reading):
+            note["waits_for_check"] = kind["voice"]  # the check that runs apart it waits for, as voices knows it: the table reads this, never the words
+        if isinstance(reading, dict) and says in ("no", "unknown") and pending:
+            note[CURES_KEY] = CURES_NOT_YET
         grown_here = isinstance(reading, dict) and reading.get("grown")
         who = waits_on(want, says, mine, reading if isinstance(reading, str) else None)
         if grown_here:  # judged by a grown run: never waits on a growth run; a no is the designer's; a band either side waits on the library's range for a year's growth
@@ -1030,7 +1577,11 @@ def check(s: Structure, notes: list, folder=None) -> tuple[list, list, dict]:
             guessed = [str(r["id"]) for r in reading.get("rests") or [] if r.get("id")]
             if guessed:  # what would narrow it, listed with the plant library's other figures to find
                 note["missing"] = guessed
-            note["short"] = "cover wanted, grown band either side of it" if reading.get("band") else "cover wanted, one grown figure only"
+            note["short"] = COVER_SHORT["grown band"] if reading.get("band") else COVER_SHORT["grown one"]
+        elif grown_here and says == "no":
+            note["short"] = COVER_SHORT["grown no"]
+        elif unled and says in ("no", "unknown"):
+            note["short"] = COVER_SHORT["not led"]
         elif short_of(want, says, who):
             note["short"] = short_of(want, says, who)
         if at is not None:

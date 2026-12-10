@@ -201,6 +201,7 @@ STATE = {"schema": "bower.live/1", "name": "stub", "state": "s1", "version": "v1
                    "unanswered": [{"voice": "plants", "how": "", "left_out": []}]},
          "offers": {"1": {"words": "move the hole 44 mm in from the end", "commands": ["nudge P1 ..."], "check": "making.send"}, "2": {"words": HOSTILE, "commands": [], "check": "timber.meet"}},
          "wants": [{"id": "glue", "words": "at most 500 glue lines", "answer": "fine", "why": "held"}, {"id": "covP1", "words": "cover of P1.c1", "answer": "no", "why": HOSTILE}],
+         "unled": [{"support": "B2.c1", "plants": ["q6"], "said": [f"The simulator did not lead q6 onto B2.c1: it joins supports only where they touch. {HOSTILE}"]}],
          "journal": [{"did": "restring", "words": "restring S8", "by": "agent"}], "answer": "covP1 no longer holds.\nglue holds.\n\nThe rest of the table's words.",
          "now": {"line": STUB_LINE, "offers": [{"n": 1, "words": "move the hole 44 mm in from the end", "about": ["P1.c1"], "unjudged": False}], "more_offers": 1, "costs": None, "untried": None, "numbered": True},
          "order": {"head": "2 steps; on the feet as stated none needs a prop.", "fresh": True, "steps": [{"n": 1, "words": f"1. P1 on its foot: stands. {HOSTILE}", "pieces": ["P1"]}, {"n": 2, "words": "2. P2 on its foot: stands.", "pieces": ["P2"]}]},
@@ -233,7 +234,7 @@ def _trying_now(tried: dict, now: float | None = None) -> dict:
         said = i < k and not tried["cancelled"]
         stages.append({"check": check, "title": title, "state": "said" if said else "asking" if i == k else "waiting",
                        "before": {"no": 0, "costs": 1, "unknown": 0, "fine": 3} if said else None, "after": ({"no": 1, "costs": 1, "unknown": 0, "fine": 2} if check == "meetings" else {"no": 0, "costs": 1, "unknown": 0, "fine": 3}) if said else None,
-                       "came": ["[no] B1: " + HOSTILE] if said and check == "meetings" else [], "went": []})
+                       "came": ["[no] B1: " + HOSTILE] if said and check == "meetings" else [], "went": [], "came_open": 1 if said and check == "meetings" else 0, "went_open": 0})
     done = k >= len(STUB_STAGES)
     record = {"id": f"try-{tried['n']}", "what": tried["what"], "since_s": round(time.time() - tried["at"], 1), "stages": stages, "quick_done": k >= 3, "done": done, "would_keep": (False if done else None), "answer": "`take` would take it back: a new no of B1." if done else ""}
     if tried["cancelled"]:

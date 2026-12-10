@@ -57,8 +57,15 @@ import sys
 from pathlib import Path
 
 from . import notes as N
-from . import standing as S
 from . import structure
+
+try:
+    from . import standing as S
+except ImportError as _no_standing:  # Blender's own Python has no scipy: the order's solves cannot run there, but the bench order the cut reads (numpy alone) can
+    S = None
+    STANDING_MISSING = _no_standing
+else:
+    STANDING_MISSING = None
 from .book import Book, BookError
 from .structure import Structure, StructureError
 
@@ -833,6 +840,8 @@ def together(s: Structure, found: dict | None = None) -> list:
     if not any(v >= 2 for v in count.values()):
         return out
     if found is None:
+        if S is None:  # which laps one lift makes together on site is read off the order's solves: said where it is asked, never guessed as each alone
+            raise RuntimeError(f"which laps are made in one motion on site is read off the order, whose solves need scipy, and this Python has none ({STANDING_MISSING})")
         if not S.BOOK_PATH.exists():
             return out
         book = S.read_book(S.BOOK_PATH)
@@ -1164,8 +1173,8 @@ def main(argv, as_voice: bool = False) -> int:
         if len(argv) != 1:
             print("python bower/assembly.py <working folder>", file=sys.stderr)
             return 2
-        if S.MISSING is not None:
-            print(f"The order needs numpy and scipy, and the Python that ran it lacks one: {S.MISSING}", file=sys.stderr)
+        if S is None or S.MISSING is not None:
+            print(f"The order needs numpy and scipy, and the Python that ran it lacks one: {STANDING_MISSING if S is None else S.MISSING}", file=sys.stderr)
             return 1
         print(json.dumps(answer(argv[0])))
         return 0

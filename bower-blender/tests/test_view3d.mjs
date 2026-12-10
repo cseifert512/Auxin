@@ -124,7 +124,8 @@ test("the live page carries the view as it stands, in one script with the server
 test("the live page's rows, lines and the order of the wants", async () => {
   const L = await liveBlock();
   assert.equal(L.rowWords({ short: "a hole too near a timber's end", count: 7, about: ["B2.c1", "B3.c1", "P1.c1", "P2.c1", "P3.c1", "P4.c1", "P5.c1"] }), "7: a hole too near a timber's end (B2.c1, B3.c1 and 5 more)");
-  assert.equal(L.rowWords({ word: "no", text: "P3 is stated bolted", count: 1, about: ["P3"] }), "[no] P3 is stated bolted");
+  assert.equal(L.rowWords({ word: "no", text: "P3 is stated bolted", count: 1, about: ["P3"] }), "[no] P3: P3 is stated bolted");  // as look --stops prints a row alone: its word, what it is about, its first sentence
+  assert.equal(L.rowWords({ short: "a place to tend from steps", count: 2, about: ["S1", "S5"], accept_words: "3 to 4" }), "accept 3 to 4: 2: a place to tend from steps (S1 and S5)");
   assert.equal(L.whoLine({ by: "agent", words: "restring S8" }, 12), "agent: restring S8, 12 s ago");
   assert.equal(L.whoLine({ by: "hand", words: "back" }, null), "hand: back");
   assert.equal(L.backTitle({ by: "agent", words: "TY20: C2 held to house." }), "Takes back the last change made: agent: TY20: C2 held to house");
@@ -169,7 +170,8 @@ test("the live page's rows, lines and the order of the wants", async () => {
   assert.equal(L.thingOf({ id: "R1:1:groove", kind: "channel" }), "R1");
   assert.equal(L.thingOf({ id: "C1", kind: "container", of: "P2" }), "C1");
   assert.deepEqual(L.modelFrom({ model: { bodies: [] }, handles: [], along: { P1: { length: 1, points: [] } } }).along, { P1: { length: 1, points: [] } });
-  assert.equal(L.busyLine({ busy: true, stops: { unanswered: [{ voice: "plants" }, { voice: "sun" }] } }), "Still working: plants, sun have not answered yet.");
+  assert.equal(L.busyLine({ busy: true, stops: { unanswered: [{ voice: "plants", named: "what the plants can climb and how far they get" }, { voice: "sun", named: "sun and shade" }] } }),
+    "Still working: these checks have not finished yet: what the plants can climb and how far they get; sun and shade.");  // each check by the question it answers, never its id
   assert.equal(L.busyLine({ busy: false }), "");
   assert.deepEqual(L.splitAnswer("covP1 no longer holds.\nglue holds.\n\nthe rest"), ["covP1 no longer holds.\nglue holds.", "the rest"]);
   assert.deepEqual(L.wantsInOrder([{ answer: "fine" }, { answer: "not known" }, { answer: "no" }]).map((w) => w.answer), ["no", "not known", "fine"]);
@@ -456,10 +458,11 @@ test("a try's card says each check as it stands, which way it went, and when the
   const L = await liveBlock();
   assert.equal(L.countWords({ no: 1, costs: 2, unknown: 0, fine: 4 }), "1 no, 2 costs");
   assert.equal(L.countWords({ no: 0, costs: 0, unknown: 0, fine: 3 }), "nothing open");
-  const said = { check: "meetings", title: "Where timbers meet", state: "said", before: { no: 0, costs: 1, unknown: 0, fine: 2 }, after: { no: 1, costs: 1, unknown: 0, fine: 1 }, came: ["[no] B5: too near"], went: [] };
+  const said = { check: "meetings", title: "Where timbers meet", state: "said", before: { no: 0, costs: 1, unknown: 0, fine: 2 }, after: { no: 1, costs: 1, unknown: 0, fine: 1 }, came: ["[no] B5: too near"], went: [], came_open: 1, went_open: 0 };
   assert.equal(L.stageLine(said), "Where timbers meet: 1 costs before, 1 no, 1 costs after");
   assert.equal(L.stageMood(said), "worse");
-  assert.equal(L.stageMood({ ...said, came: [], went: ["[costs] B5: glued"] }), "better");
+  assert.equal(L.stageMood({ ...said, came: [], went: ["[costs] B5: glued"], came_open: 0, went_open: 1 }), "better");
+  assert.equal(L.stageMood({ ...said, came: ["[no] B5: too near"], came_open: 0, went_open: 0 }), "said");  // the counts are the fact, never a row's words
   assert.equal(L.stageLine({ ...said, after: said.before }), "Where timbers meet: 1 costs, as before");
   assert.equal(L.stageLine({ title: "Sun", state: "asking" }), "Sun: asking");
   assert.equal(L.stageLine({ title: "Sun", state: "said", failed: "the sun voice did not answer", before: null, after: null }), "Sun: the sun voice did not answer");

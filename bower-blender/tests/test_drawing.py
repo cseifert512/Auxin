@@ -654,8 +654,8 @@ def test_the_command_line_waits_a_little_for_a_slow_voice_and_leaves_it_answerin
         found = table.look(working, registry=registry, wait_s=0.3)
         print(f"    a look that waits 0.3 s for a voice that takes 2 s came back in {time.perf_counter() - began:.2f} s")  # how long is printed, never asserted: a busy laptop is slower
         assert not found["voices"]["plants"]["answered"] and found["voices"]["plants"]["why"].startswith("still working")
-        assert any("is still working" in n["text"] for n in found["notes"] if n["check"] == "voice.plants")
-        assert "Still working: the plants voice. Its answer will be in the next said" in table.changes_in_words(None, found, working)
+        assert any("has not finished" in n["text"] for n in found["notes"] if n["check"] == "voice.plants")
+        assert "Not finished: the check of what the plants can climb and how far they get. Its answer will be in the next said" in table.changes_in_words(None, found, working)
         table.look(working, registry=registry, wait_s=0.0)  # asked again while it works: not started twice
         deadline = time.perf_counter() + 600  # until it has answered, however long a busy laptop takes; a bound only so that a broken voice cannot hang the run
         while ((voices.answer_of(working, "plants") or {}).get("of") != N.state(working) or (working / "voice.plants.asking").exists()) and time.perf_counter() < deadline:
@@ -800,7 +800,7 @@ def test_an_offer_that_says_it_breaks_a_want_is_refused_unless_kept_and_a_want_b
         assert kept["offers"][0]["breaks_wants"] == ["cov-P1"]
         (working / N.NOTES_FILE).write_text(json.dumps(kept), encoding="utf-8")
         before = _files(working)
-        _refused(lambda: table.take(working, 1), "breaks cov-P1 (the offer says so)", "--keep")
+        _refused(lambda: table.take(working, 1), "Nothing was made: none of 1. Move 1 would break cov-P1, as the offer says: so cov-P1 cannot hold.", "--keep")  # the sentence that says so, and what was made
         assert _files(working) == before, "nothing was made"
         table.take(working, 1, keep=True)
         assert "it breaks cov-P1 (the offer said so): kept because it was taken saying keep; back undoes it" in table.did_words(table.journal(working)[-1])
@@ -851,11 +851,16 @@ def test_an_offer_take_would_take_back_says_so_and_comes_after_the_clean_ones():
         found = table.look(working, a_book(), registry={})
         tight = f"python -m bower.table nudge {working} P.1 1 0 0 -1"  # a bend the laminate check says no of
         clean = f"python -m bower.table sense {working} SN.9 P.1 --reads=movement --at=1.0"
-        notes = found["notes"] + [N.note("c.one", ["P.1"], "costs", "a cost", moves=[{"do": "nudge", "command": tight, "words": "Bend it."}, {"do": "sense", "command": clean, "words": "Watch it."}])]
+        notes = found["notes"] + [N.note("c.one", ["P.1"], "costs", "a cost", moves=[{"do": "nudge", "command": tight, "words": "Bend it."}, {"do": "sense", "command": clean, "words": "Watch it."},
+                                                                                     {"do": "nudge", "command": tight.replace("-1", "-1.2"), "words": "Bend it further."}])]
         table._refused_offers(working, notes, a_book(), judge=True)
         table._sorted_offers(notes)
         moves = notes[-1]["moves"]
-        assert [m["words"] for m in moves][0] == "Watch it." and re.match(r"(This stays a no, and it|Cures this;) makes (a new no|\d+ new noes): ", moves[1]["words"]), moves  # P.1 and its copy Q.1: a no each
+        printed = [table._first_sentence(m["words"]) for m in moves]
+        assert len(set(printed)) == len(printed) == 3, printed  # no two offers under one row read the same
+        assert all(table._first_sentence(m["words"]).startswith(m["words_before_judging"].rstrip(".")) for m in moves), moves  # each begins with its own words as its check gave them
+        moves = [m for m in moves if m["words_before_judging"] != "Bend it further."]
+        assert [m["words"] for m in moves][0] == "Watch it." and re.match(r"Bend it: (this stays a no, and it|cures this;) makes (a new no|\d+ new noes): ", moves[1]["words"]), moves  # the move in its own words leads, its verdict follows; P.1 and its copy Q.1: a no each
         assert moves[1]["makes_noes"] and not moves[0].get("makes_noes") and any("P.1" in x["about"] for x in moves[1]["makes_noes"])
         offers = table._numbered(notes)
         assert next(o for o in offers if o["command"] == tight).get("makes_noes")
@@ -898,7 +903,7 @@ def test_a_cost_accepted_is_not_open_and_lapses_when_its_figures_change():
         table.accept(working, cost["accept_n"], why="the line can make it.")
         (kept,) = table.accepted_of(working)
         assert table._key_of(kept["note"]) == table.note_key(cost) and kept["why"] == "the line can make it." and "accepted the cost of P.1" in table.journal(working)[-1]["words"]
-        assert table.did_words(table.journal(working)[-1]).endswith("Why: the line can make it.")
+        assert table.did_words(table.journal(working)[-1]).endswith(f"Why: the line can make it. To take the yes back: python -m bower.table unaccept {working} 1.")
         assert N.state(working) == state and N.fresh(working) and table.JUDGED == asked  # a yes is not a fact of the building: no answer goes stale, nothing is asked again
         others = sorted({n["accept_n"] for n in found["notes"] if n.get("accept_n")} - {cost["accept_n"]})
         assert others, "another cost to accept"
@@ -1019,7 +1024,7 @@ def test_a_take_leaves_the_notes_numbered_for_the_next_take_or_accept_with_no_lo
         assert [o["n"] for o in after["offers"]] == list(range(1, len(after["offers"]) + 1))
         assert all(o.get("unjudged") for o in after["offers"] if o["n"] in after.get("unjudged", [])), "an offer not yet judged is marked as after a look"
         line = table.headline(after)["line"]
-        again = table.look(working, a_book(), registry={}, ask=False)
+        again = table.look(working, a_book(), ask=False)  # the same checks apart, none asked: those the take left unfinished are unfinished here too
         assert table.headline(again)["line"] == line and [o["command"] for o in again["offers"]] == [o["command"] for o in after["offers"]], "a look straight after says what the take left"
         _kept_take(working, after["offers"], a_book())  # by a number the first take's notes carry, with no look between
         cost = next((n for n in N.read(working)["notes"] if n.get("accept_n")), None)
@@ -1084,7 +1089,7 @@ def test_a_take_from_code_says_no_command_line_and_gives_its_tail_as_fields():
             assert text.rstrip().splitlines()[-1].startswith("Now: "), text  # it ends at the headline
             now = said["now"]
             assert now["line"] == table.headline(N.read(working))["line"] and now["numbered"], now
-            assert set(now) == {"line", "offers", "more_offers", "costs", "untried", "numbered"}, now
+            assert set(now) == {"line", "unfinished", "offers", "more_offers", "costs", "cost_rows", "more_cost_rows", "untried", "numbered"}, now
             listed = {o["n"] for o in N.read(working)["offers"]}
             assert all(set(o) == {"n", "words", "about", "unjudged", "tried_before"} and o["n"] in listed and "python -m" not in o["words"] for o in now["offers"]), now
             assert now["costs"] is None or now["costs"][0] <= now["costs"][1], now
@@ -1228,7 +1233,7 @@ def test_a_voice_whose_code_has_changed_since_it_answered_is_asked_again():
         (working / "voice.plain.json").write_text(json.dumps({"of": N.state(working), "made_by": "0" * voices.MADE_BY_CHARS, "checks": [], "notes": []}))
         found = table.look(working, a_book(), registry=registry, wait_s=0.0)
         assert "changed since it answered: asked again" in found["voices"]["plain"]["why"], found["voices"]
-        assert "The plain voice has changed since it answered: asked again." in table.changes_in_words({"checks": [], "notes": []}, found, working)
+        assert "The check of plain has changed since it finished: asked again." in table.changes_in_words({"checks": [], "notes": []}, found, working)
 
 
 # --- round 8: try, neighbours, wants, untried offers after a move, unmodule, taxa -------------------------------------
@@ -1248,12 +1253,14 @@ def test_a_try_says_what_moves_would_do_and_leaves_the_folder_to_the_byte():
         said = table.try_moves(working, [turn["n"], f"python -m bower.table nudge {working} P.1 1 0 0 -1"], wait_s=0.0, book=a_book())
         assert _bytes(working) == before and len(table.journal(working, everything=True)) == entries  # untouched, nothing journalled
         lines = said.splitlines()
-        assert lines[0].startswith("It cures ") and lines[1].startswith("Tried on a copy; the folder is as it was. The 2 moves were made in order, each on top of the last. If made: P.2: its section turned") and "Moved P.1" in lines[1], said
+        k = next(i for i, line in enumerate(lines) if line.startswith("Tried on a copy"))
+        assert lines[0] == "What it hangs on:" and lines[1].startswith("  [costs] P.2 (making.laminate): it stays costs") and "where it was" not in lines[1], said  # each note it hangs on on its own line; no figure without its name
+        assert "new noes: P.1 (making.laminate); Q.1 (making.laminate)" in lines[k - 1] and lines[k].startswith("Tried on a copy; the folder is as it was. The 2 moves were made in order, each on top of the last. If made: P.2: its section turned") and "Moved P.1" in lines[k], said
         assert any(line.startswith("`take` would take these 2 moves back, as one change: the new no first comes after move 2 (nudge P.1):") and "[no] P.1" in line for line in lines), said  # the tight bend, laid at the move that made it
         told = {}
         with table.trying(working, [f"python -m bower.table nudge {working} P.1 1 0 0 -1"], told) as scratch:  # what the sketch draws a tried move from
             assert scratch.name == "posts" and scratch != working and math.dist(_lines(scratch)["P.1"].path.anchors[1].co, _lines(working)["P.1"].path.anchors[1].co) > 0.99
-        assert not scratch.exists() and told["did"] == ["Moved P.1, and its copy Q.1."] and _bytes(working) == before
+        assert not scratch.exists() and told["did"] == ["Moved P.1 (its anchor 2 of 3, 1.00 m down), and its copy Q.1."] and _bytes(working) == before
         assert "What it would weigh, before -> after:" in lines and any("glue lines" in line and " -> " in line for line in lines), said
         assert str(working) not in said.replace(f"nudge {working}", "") or "bower-try-" not in said
         table.take(working, turn["n"], keep=True, book=a_book())  # the numbers are still good after a try
@@ -1298,6 +1305,34 @@ def test_a_want_is_refused_where_it_wants_what_is_not_there_and_its_answer_is_sa
         assert words[0] == "What it is for:" and "W.glue" in words[1]
         assert "W.glue  glue-lines of structure, at most 400; a budget" in run("parts", str(working))[1]
         assert table.unwant(working, "W.glue") and table.read(working).wants == []
+
+
+def test_a_first_look_and_the_judging_of_offers_make_no_trial_of_a_want_and_a_whole_look_does():
+    if table.wants_module is None:
+        print("    skipped: bower/wants.py is not in this checkout")
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        table.want(working, "W.glue", "glue-lines", "structure", most=1)  # not held
+        asked, real = [], table.wants_module.check
+
+        def counted(s, notes, folder=None, cures=True):
+            asked.append(cures)
+            return real(s, notes, folder, cures=cures)
+        table.wants_module.check = counted
+        try:
+            table.look(working, a_book(), registry={}, judge="apart")  # the command line's first look
+            assert asked and not any(asked), asked  # asked, and never with its trials
+            del asked[:]
+            found = table.look(working, a_book(), registry={}, ask=False, numbered=True, judge="kept", send_cures=False)  # a move's own look
+            assert asked and not any(asked), asked
+            del asked[:]
+            table._refused_offers(working, found["notes"], a_book(), judge=True)  # each offer judged on a scratch copy
+            assert not any(asked), asked
+            table.look(working, a_book(), registry={}, judge="now")  # --wait=all: the whole look, trials and all
+            assert asked.count(True) == 1, asked  # its own wants trialled once; the scratch looks that judge its offers (after it) never trial them
+        finally:
+            table.wants_module.check = real
 
 
 def test_without_the_wants_module_a_want_is_said_unjudged():
@@ -1618,7 +1653,7 @@ def test_try_takes_a_short_move_each_alone_and_waits_for_all_as_long_as_each_tak
         said = table.try_moves(working, ["reshape P.1 --turn=10", "reshape P.2 --turn=10"], wait_s=0.0, book=a_book())
         assert said.splitlines()[1].startswith("Tried on a copy; the folder is as it was. The 2 moves were made in order, each on top of the last. If made: P.1: its section turned"), said
         each = table.try_moves(working, ["reshape P.1 --turn=10", "reshape P.2 --turn=10"], wait_s=0.0, book=a_book(), each=True).splitlines()
-        assert each[0] == "Tried each alone, on a copy of its own; the folder is as it was." and each[1].startswith("Move 1 (reshape P.1) alone: It cures") and "If made: P.1: its section turned" in each[1] and each[2].startswith("Move 2 (reshape P.2) alone: "), each
+        assert each[0] == "Tried each alone, on a copy of its own; the folder is as it was." and each[1].startswith("Move 1 (reshape P.1) alone: ") and "It cures no no" not in each[1] and each[2].startswith("  If made: P.1: its section turned") and each[4].startswith("Move 2 (reshape P.2) alone: "), each  # each move its own lines
         table.nudge(working, "P.2", -1, (0.3, 0.0, 0.0))
         found = table.look(working, a_book(), registry={})
         n = max(o["n"] for o in found["offers"] if o.get("n"))
@@ -1748,7 +1783,7 @@ def test_grow_check_asks_the_simulator_and_grows_nothing_and_asks_no_voice():
         finally:
             _shutil.which, table.GROW_SCRIPT, table.PLANT_LIBRARY, table.voices.ask = real
             os.environ.pop("STAND_IN_EXIT", None)
-    assert "--check" in table.__doc__ and "--check says in a second" in dict(table.STOPS)["growth"]
+    assert "--check" in table.__doc__ and "python -m" not in dict(table.STOPS)["growth"]  # a heading says whose; stops_words prints grow --check on a line of its own
 
 
 def test_the_making_check_kept_answers_go_with_a_try_and_are_cleared_by_start():
@@ -1916,7 +1951,8 @@ def test_stops_sorts_what_is_open_under_who_must_answer_it():
     words = table.stops_words(found, "F").splitlines()
     assert words[0] == "Yours: 2 (1 with a move, 1 with none). Waiting on others: 8 (3 the plant library, 2 the site or client, 1 a growth run, 1 the fabricator, 1 an engineer). Not sorted: 1.", words[0]  # yours first, then the largest first; never a group of none
     assert [w for w in words if not w.startswith(" ")][1:5] == ["Yours, with a move (1):", "Yours, with no move the table can make (the tool's own gaps) (1):", "The plant library (3):", "The site or the client (2):"]
-    assert "  how tightly a stem of this kind bends: 2 notes wait on it" in words and "  mechanics.tendril_reach_mm: 1 note waits on it" in words
+    assert "  how tightly a stem of this kind bends: 2 notes wait on it" in words and "  [unknown] p1: Cover is not said.  [plants.cover]" in words, words  # a figure one note waits on is printed as that note
+    assert not any("note waits on it" in w for w in words), words
     assert "  [1] [no] MT.1: MT.1 is stated bound, but they are apart.  [timber.meet]" in words
     assert "  [unknown] LM.5: What then holds it up is not this check's to say.  [room.stems]" in words  # never dropped
     assert table.stops_words({"checks": [], "notes": [notes[-1]]}) == "Nothing is open: no check says no or unknown, and every want is held."
@@ -1951,12 +1987,20 @@ def test_a_want_goes_where_what_it_rests_on_goes_and_a_voice_not_answered_is_sai
     assert not any(x["check"].startswith("voice.") for g in groups.values() if g and isinstance(g[0], dict) and "check" in g[0] for x in g)
     assert [(u["voice"], u["left_out"], u["wants"]) for u in groups["unanswered"]] == [("standing", 4, ["covS"]), ("sun", 0, []), ("gives", 0, [])]
     words = table.stops_words(found, "F").splitlines()
-    assert words[0] == "Yours: 1 (1 with a move, 0 with none). Waiting on others: 4 (2 a growth run, 2 the fabricator). Not sorted: 1.", words[0]
-    assert words[1] == "The standing voice has not answered since the last change: 4 notes from before are left out, and 1 want that rests on it (covS) waits with it (python -m bower.table said F once it has).", words[1]
-    assert words[2] == "The sun and gives voices have not answered since the last change; they had nothing open before (python -m bower.table said F once they have).", words[2]
+    assert words[0] == ("Yours: at least 1 (1 with a move, 0 with none); not yet counted: whether it stands up (its weight and a steady wind); sun and shade; what the planting gives through the year"
+                        " (these checks have not finished for this change). Waiting on others: 4 (2 a growth run, 2 the fabricator). Not sorted: 1."), words[0]  # never a bare count where a check has not finished
+    assert words[1] == "The check of whether it stands up (its weight and a steady wind) has not finished for this change: 4 notes from before are left out, and 1 want that rests on it (covS) waits with it.", words[1]
+    assert words[2] == "The checks of sun and shade and of what the planting gives through the year have not finished for this change; they had nothing open before.", words[2]
+    assert words[3:5] == ["What they say, once they have finished:", "  python -m bower.table said F"], words[3:5]  # a command on its own line
+    assert not any("voice" in w for w in words), words
     # with nothing of yours open, the largest leads and says what they do
     only = {"checks": [], "notes": notes[:4] + notes[9:10]}
-    assert table.stops_words(only).splitlines()[0] == "Nothing here is yours to do. Waiting on others: 2 (2 a growth run)."
+    assert table.stops_words(only).splitlines()[0] == "Nothing counted yet is yours to do; not yet counted: whether it stands up (its weight and a steady wind) (this check has not finished for this change). Waiting on others: 2 (2 a growth run)."
+    told = table.headline({**found, "not_finished": ["standing", "sun", "gives"]})
+    assert told["unfinished"] == ["standing", "sun", "gives"] and "at least" in told["line"] and not re.search(r"Yours: \d", told["line"]), told
+    now = table.now_fields({**found, "not_finished": ["standing"]}, None)
+    assert now["unfinished"] == ["standing"] and now["line"].startswith("Yours: at least 1 ") and "whether it stands up" in now["line"], now
+    assert table.headline({"checks": [], "notes": notes[:4], "not_finished": ["standing"]})["line"].startswith("Nothing counted yet is yours to do; not yet counted: whether it stands up")
     assert table.stops_words({"checks": [], "notes": [notes[9]]}).splitlines()[0] == "Nothing else is open."
 
 
@@ -1991,7 +2035,102 @@ def test_a_move_that_breaks_a_want_says_so_first():
     # a want whose voice has not answered for this state is judged once it has: not yet known, never flipped and flipped back within one move
     waiting = {**after, "notes": after["notes"] + [{"check": "voice.plants", "about": [], "says": "unknown", "text": "still working", "voice": "plants", "unanswered": "waiting", "left_out": 3, "left_out_checks": ["plants.cover"]}]}
     words = table.wants_moved_words(before, waiting, "F")
-    assert not any("covP1" in w and "no longer hold" in w for w in words) and words[-1].startswith("Not yet known, until the voice that feeds it has answered for this state: covP1"), words
+    assert not any("covP1" in w and "no longer hold" in w for w in words) and words[-1].startswith("Not yet known, until the check that feeds it has finished for the design as it stands: covP1"), words
+
+
+def test_costs_fold_into_rows_to_accept_from_and_no_heading_carries_a_command():
+    def note(check, about, says, text, *commands, **more):
+        return {**N.note(check, about, says, text, moves=[{"do": "x", "command": c, "words": f"Do {c.split()[-1]}. More."} for c in commands]), **more}
+    notes = [note("make.travel", [f"MT.{k}"], "costs", f"MT.{k} is made on site.", short="a meeting made on site") for k in range(1, 23)]
+    notes += [note("make.travel", ["facade"], "costs", "1 of its pieces fits no lorry. More."),
+              note("grown.hides", ["house"], "unknown", "No grown run for this folder, so nothing says what it hides."),
+              note("making.send", ["B2a"], "unknown", "B2a.bound: what to cut for it is not stated.", "python -m bower.table join F B2a.bound --with=M12 --count=2", waits_on="designer"),  # carries a move: never "no move"
+              note("making.send", ["B2b"], "unknown", "B2b.bound: what to cut for it is not stated.", waits_on="designer"),  # carries none: the tool's own gap
+              note("making.send", ["R1"], "unknown", "R1: its diameter is not stated.", "python -m bower.table route F R1 --diameter=<mm>", waits_on="designer")]  # a blank only the designer can fill
+    found = {"checks": [], "notes": notes}
+    found["offers"] = table._numbered(notes)
+    for n in notes:
+        n.update({"accept_n": k for k, m in enumerate([m for m in notes if m["says"] == "costs"], 1) if m is n})
+    groups = table.stops(found)
+    assert [x["about"] for x in groups["designer_no_move"]] == [["B2b"]] and ["B2a"] in [x["about"] for x in groups["designer"]], groups
+    unnumbered = {**found, "offers": []}  # numbered or not, a note that carries a move is not filed as having none
+    assert [x["about"] for x in table.stops(unnumbered)["designer_no_move"]] == [["B2b"]]
+    assert [x["about"] for x in groups["designer_blank"]] == [["R1"]] and table.headline(found)["yours_blank"] == 1, groups["designer_blank"]
+    assert "      python -m bower.table route F R1 --diameter=<mm>" in table.stops_words(found, "F").splitlines()
+    rows = table.cost_rows(groups)
+    assert rows, groups["costs"]
+    assert rows[0]["line"] == "accept 1 to 22: 22: a meeting made on site (MT.1, MT.2 and 20 more)  [make.travel]" and rows[0]["accept"] == list(range(1, 23)), rows[0]
+    assert rows[1]["accept"] == [23] and rows[1]["line"] == "accept 23: facade: 1 of its pieces fits no lorry.  [make.travel]", rows[1]
+    now = table.now_fields(found, "F")
+    assert now["cost_rows"] == rows and now["more_cost_rows"] == 0, now
+    words = table.stops_words(found, "F")
+    assert "  accept 1 to 22: 22: a meeting made on site (MT.1, MT.2 and 20 more)  [make.travel]" in words.splitlines(), words
+    headings = [w for w in words.splitlines() if w and not w.startswith(" ")]
+    assert headings and not any("python -m" in w for w in headings), headings  # a command only on its own line
+    assert all(w.strip().startswith("python -m bower.table ") for w in words.splitlines() if "python -m" in w), words
+
+
+def test_a_cure_that_would_break_a_want_is_a_decision_of_yours_read_off_its_field():
+    restring = "python -m bower.table restring F P1.c1 --from=0.3"
+    n = {**N.note("making.send", ["P1.c1"], "no", "P1.c1's fixings are too near P1's ends.", moves=[{"do": "x", "command": restring, "words": "Restring P1.c1 from 0.3 m: it breaks covP1."}]),
+         "decision": {"between": ["P1.c1", "covP1"], "want": "covP1", "least_m": 3.05, "would_m": 3.01}}
+    plain = N.note("making.send", ["P2.c1"], "no", "P2.c1's fixings are too near P2's ends.", moves=[{"do": "x", "command": restring.replace("P1", "P2"), "words": "Restring P2.c1."}])
+    found = {"checks": [], "notes": [n, plain]}
+    found["offers"] = table._numbered(found["notes"])
+    groups = table.stops(found)
+    assert [x["about"] for x in groups["designer_decision"]] == [["P1.c1"]] and [x["about"] for x in groups["designer"]] == [["P2.c1"]], groups
+    assert groups["designer_decision"][0]["n"], "its one offer keeps its number"
+    told = table.headline(found)
+    assert told["yours"] == 2 and told["yours_decision"] == 1 and "1 a decision between two things asked for" in told["line"], told["line"]
+    words = table.stops_words(found, "F").splitlines()
+    assert "Yours, a decision between two things asked for (1):" in words and "    A decision: P1.c1 as it asks, or covP1 keeps its 3.05 m: 3.01 m would be left." in words, words
+    assert not any("no move the table can make" in w for w in words), words
+
+
+def test_offers_where_nothing_is_open_fold_one_row_a_thing_and_say_why_once():
+    plant = "python -m bower.table plant F P{k} {kind} --bed=bed1 --climbs=T1.c1"
+    fine = N.note("plants.cover", ["T1.c1"], "fine", "T1.c1: 2.8 m of its 5.2 m is on no plant's route. More.",
+                  moves=[{"do": "plant", "command": plant.format(k=k, kind=kind), "words": f"Plant {kind} in bed1. Long words."} for k, kind in ((1, "a"), (2, "b"), (3, "c"))])
+    found = {"checks": [], "notes": [fine]}
+    found["offers"] = table._numbered(found["notes"])
+    assert len(found["offers"]) == 3
+    short = table.stops_words(found, "F").splitlines()
+    assert "  T1.c1: 3 moves, numbered 1 to 3: T1.c1: 2.8 m of its 5.2 m is on no plant's route.  [plants.cover] (--all says each)" in short, short
+    assert sum("on no plant's route" in w for w in short) == 1 and not any("Plant a" in w for w in short), short  # why once, the moves' words only with --all
+    every = table.stops_words(found, "F", everything=True).splitlines()
+    assert [w for w in every if w.startswith("    could [")] == ["    could [1]: Plant a in bed1.", "    could [2]: Plant b in bed1.", "    could [3]: Plant c in bed1."], every
+
+
+def test_a_fact_the_sorting_reads_off_words_is_counted_and_one_given_as_a_field_never_is():
+    by_field = [{**N.note("making.send", ["B1"], "unknown", "The book has no figure for drill.longest_mm."), "missing": ["drill.longest_mm"], "kind": "drilled"},
+                {**N.note("plants.cover", ["p1"], "unknown", "How far it reaches is not known."), "missing": ["mechanics.reach_mm"], "kind": "reach"},
+                {**N.note("wants.held", ["cov", "S1"], "unknown", "cov: not shown, waiting for the plants voice."), "waits_for_check": "plants", "figures": {"from": "plants.cover"}, "missing": []}]
+    by_words = [{**N.note("making.send", ["B2"], "unknown", "The book has no figure for drill.longest_mm."), "kind": "drilled"},
+                {**N.note("plants.cover", ["p2"], "unknown", "How far it reaches is not known."), "kind": "reach"}]
+    assert table.stops({"checks": [], "notes": by_field})["by_words"] == []  # each fact read off a field: nothing counted
+    counted = table.stops({"checks": [], "notes": by_words})["by_words"]
+    assert counted and {(x["check"], x["learnt"]) for x in counted} == {("making.send", "waits_on:maker"), ("making.send", "missing"), ("plants.cover", "waits_on:library"), ("plants.cover", "missing")}, counted
+    said = table.how_sorted_words({"checks": [], "notes": by_words})
+    assert "making.send  missing" in said and "by_words" not in table.stops_words({"checks": [], "notes": by_words}), said
+
+
+def test_every_offer_number_a_look_prints_has_its_words_in_the_same_text():
+    def note(check, about, says, text, *commands, **more):
+        return {**N.note(check, about, says, text, moves=[{"do": "x", "command": c, "words": f"Do {c.split()[-1]}. More."} for c in commands]), **more}
+    widen = "python -m bower.table reshape F B4c --section=120x100"
+    notes = [note("wants.held", ["hold", "T3.start.foot"], "no", "hold (hold-down of T3.start.foot): not held.", widen),
+             note("standing.wind", ["B4c"], "unknown", "Bent to 18% of the strength bare.", widen),  # the same offer on a second row
+             note("making.send", ["MT.2"], "costs", "MT.2: the curve leaves its slot loose.", "python -m bower.table join F MT.2 --fit=curve", short="a curve leaves its slot loose"),
+             note("making.send", ["MT.3"], "costs", "MT.3: the curve leaves its slot loose.", "python -m bower.table join F MT.3 --fit=curve", short="a curve leaves its slot loose")]
+    found = {"checks": [], "notes": notes}
+    found["offers"] = table._numbered(notes)
+    for everything in (False, True):
+        words = table.stops_words(found, "F", everything=everything)
+        named = sorted({int(k) for k in re.findall(r"\[(\d+)\]", words)})
+        assert named, words  # the list is not empty
+        for k in named:
+            assert f"could [{k}]: " in words or f"could [{k}]{table.UNJUDGED_SAID}: " in words, (k, words)
+        assert words.count(f"could [{named[0]}], as above") == (1 if "[no] hold" in words and "[unknown] B4c" in words else 0), words  # said once, then "as above"
 
 
 def test_a_tie_holds_a_line_to_a_block_and_is_kept_through_every_move():
@@ -2151,6 +2290,123 @@ def test_parts_of_one_line_says_what_plain_parts_says_of_two_that_run_together()
         assert one["measured"] == "search" and abs(one["gap_m"] * 1000.0 - plain["gap_mm"]) < 0.05, (one, plain)
         mine = plain["at_m"][plain["lines"].index("P.1")]
         assert abs(one["at_m"] - mine) < 1e-6, (one, plain)
+
+
+SLOW_VOICE = """import json, os, sys, time
+sys.path.insert(0, {repo!r})
+from bower import notes as N
+folder = sys.argv[-1]
+while os.path.exists(os.path.join(folder, "hold.flag")):  # held by the test: a check apart that has not finished for the folder as it stands
+    time.sleep(0.05)
+print(json.dumps({{"schema": "bower.voice/1", "voice": "slow", "of": N.state(folder), "checks": [{{"id": "slow.says", "asks": "Is P.1 slow?"}}], "paint": {{}},
+                  "notes": [{{"check": "slow.says", "about": ["P.1"], "says": "no", "text": "P.1 is too slow.", "kind": "slow"}}]}}))
+"""
+
+
+def test_a_try_after_a_take_never_calls_an_old_no_new_where_its_check_has_not_finished_for_the_folder():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        registry = {"slow": {"asks": "Is P.1 slow?", "run": [sys.executable, "-c", SLOW_VOICE.format(repo=str(REPO))], "when": lambda s: True}}
+        was = dict(voices.VOICES)
+        voices.VOICES.clear()
+        voices.VOICES.update(registry)
+        try:
+            found = table.look(working, a_book(), wait_s=None)
+            assert [n["text"] for n in found["notes"] if n["check"] == "slow.says"] == ["P.1 is too slow."]  # the old no, before any move
+            table.take_offer(working, "nudge P.2 1 0.01 0 0", book=a_book())  # the check apart has not answered for the state the take left: take's own look says so
+            (working / "hold.flag").write_text("held")
+            r = table._tried(working, ["nudge P.1 1 0 0 0.01"], 10.0, a_book(), ["move 1 (nudge P.1)"])  # on the copy the check answers at once; for the folder it is held
+            assert r["untold"], r  # the list of noes that cannot yet be told new or old is not empty
+            assert [x["check"] for x in r["untold"]] == ["slow.says"]
+            words = " ".join(r["cannot"] + r["guard"] + [r["cures"]])
+            assert "Cannot yet tell whether [no] P.1 (slow.says) is new: the check of is P.1 slow has not finished for the design as it stands." in words, words
+            assert "where none did before" not in words and r["cures"] == "No new no." and "would keep it" in " ".join(r["guard"]), words
+            assert r["waited"] and "For the design as it stands, not finished (the wait ended after 10 s): the check of is P.1 slow." in r["waited"][0], r["waited"]
+        finally:
+            voices.VOICES.clear()
+            voices.VOICES.update(was)
+            (working / "hold.flag").unlink(missing_ok=True)
+            for _ in range(600):  # the check apart let go: its process ends before the folder goes (counted, not timed)
+                if not voices.asking(working, "slow", N.state(working)):
+                    break
+                time.sleep(0.05)
+
+
+def test_a_try_says_what_happens_to_each_note_an_offer_hangs_on_whatever_it_says():
+    want = {"check": "wants.held", "about": ["hold", "T3.start.foot"], "says": "unknown", "text": "hold (hold-down of T3.start.foot, at most 5.000 kN): not known.",
+            "figures": {"want": {"what": "hold-down", "of": "T3.start.foot", "least": None, "most": 5}, "low": 3.0, "high": 8.8}}
+    settled = dict(want, says="fine", text="hold (hold-down of T3.start.foot, at most 5.000 kN): held.", figures=dict(want["figures"], low=3.0, high=4.1))
+    answered = {"wants.held", "standing.wind", "make.trip"}
+    assert table._hung_words(want, [settled], answered) == "[unknown] hold, T3.start.foot (wants.held): it becomes fine: hold (hold-down of T3.start.foot, at most 5.000 kN): held"  # an unknown it settles
+    worse = dict(want, figures=dict(want["figures"], high=9.6))
+    assert table._hung_words(want, [worse], answered) == "[unknown] hold, T3.start.foot (wants.held): it stays unknown, and its figure moves 8.8 to 9.6 (at most 5): worse"
+    row = {"of": "T3", "what": "bending in the wind as a sheet", "limit": 1.0, "worse": "higher", "unit": "share"}
+    wind = {"check": "standing.wind", "about": ["structure"], "says": "unknown", "text": "Bent to 18% of the strength bare and 123% as a sheet.", "figures": {"weighed": [dict(row, value=1.23)]}}
+    windier = dict(wind, text="Bent to 18% of the strength bare and 152% as a sheet.", figures={"weighed": [dict(row, value=1.52)]})
+    assert table._hung_words(wind, [windier], answered) == "[unknown] structure (standing.wind): it stays unknown, and T3's bending in the wind as a sheet: 123% to 152% of its strength: worse, still past it"  # one it makes worse
+    calmer = dict(wind, text="Bent to 18% of the strength bare and 90% as a sheet.", figures={"weighed": [dict(row, value=0.9)]})
+    assert table._hung_words(wind, [calmer], answered).endswith("123% to 90% of its strength: better, now within it")
+    assert table._figure_moves({"figures": {"bare": {"share_of_strength": 0.2}}}, {"figures": {"bare": {"share_of_strength": 0.4}}}) == []  # a check that weighs nothing: never guessed at
+    cost = {"check": "make.trip", "about": ["P.1"], "says": "costs", "text": "It needs a van.", "figures": {"long_m": 3.1}}
+    assert table._hung_words(cost, [], answered) == "[costs] P.1 (make.trip): it goes"  # one hung on a cost
+    assert table._hung_words(cost, [dict(cost)], answered) == "[costs] P.1 (make.trip): it stays as it was"
+    assert table._hung_words(cost, [], {"wants.held"}) == "[costs] P.1 (make.trip): cannot yet tell: its check has not finished on the copy"
+    longer = dict(cost, text="It needs a lorry.", figures={"long_m": 4.0})
+    assert table._hung_words(cost, [longer], answered) == "[costs] P.1 (make.trip): it stays costs: now: It needs a lorry"  # a figure with no plain name never appears as a number
+    named = {"long_m": {"words": "its longest piece", "unit": "m", "worse": "higher", "limit": 3.5}}
+    assert table._hung_words(dict(cost, figures_said=named), [dict(longer, figures_said=named)], answered) == "[costs] P.1 (make.trip): it stays costs, and its longest piece: 3.1 to 4 m: worse, now past 3.5 m"
+    assert table._weighed({"want": {"what": "largest-piece", "of": "structure", "most": 9}, "low": 9.52, "high": 9.52}) == {"largest-piece of structure (a want)": 9.52}  # a want's figure is weighed: never "none moved" beside a want that holds after
+    assert table._weighed({"pieces": [{"box_m": [8.6, 1.5, 4.4]}, {"box_m": [3.0, 1.0, 1.0]}]}) == {"largest piece as it travels, m long": 8.6}
+    with tempfile.TemporaryDirectory() as tmp:  # a form refused: the refusal, and nothing above or below it
+        working = _posts(tmp)
+        said = table.try_moves(working, ["nudge NOPE 1 0 0 0"], wait_s=0.0, book=a_book())
+        assert len(said.splitlines()) == 1 and "was refused" in said and "No new no" not in said and "cures" not in said, said
+
+
+def test_a_want_by_a_phase_is_taken_at_the_command_line_and_who_made_it_too():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        code, said = run("phase", str(working), "y3", "3", "Year 3", "--wait=0")
+        assert code == 0, said
+        code, said = run("want", str(working), "W.c", "cover", "P.1", "--least=60%", "--by=y3", "--by=agent", "--wait=0")  # the want's year, and who made it
+        assert code == 0, said
+        assert next(w for w in table.read(working).wants if w.get("id") == "W.c").get("by") == "y3" and table.journal(working)[-1]["by"] == "agent"
+        code, said = run("phase", str(working), "hand", "4", "Year 4", "--wait=0")
+        assert code != 0 and "a phase cannot be called hand or agent" in said, said
+
+
+def test_forms_a_designer_guessed_are_taken_as_the_tool_prints_them():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        found = table.look(working, a_book(), registry={})
+        cost = N.note("make.trip", ["P.1"], "costs", "As stated, it travels as 2 pieces; the largest is 3.10 m long and needs a van. Nothing else is said.", figures={"largest_m": 3.1}) | {"short": "a long piece to carry"}
+        bare = N.note("make.trip", ["P.2"], "unknown", "Nothing says how P.2 travels.")
+        N.write(working, found["checks"], [cost, bare], found["paint"], 0.0)
+        kept = json.loads((working / N.NOTES_FILE).read_text(encoding="utf-8"))
+        kept["notes"][0]["accept_n"] = 1
+        (working / N.NOTES_FILE).write_text(json.dumps(kept), encoding="utf-8")
+        table.accept(working, 1, why="a van is at hand")
+        said = table.did_words(table.journal(working)[-1])
+        assert "As stated, it travels as 2 pieces; the largest is 3.10 m long and needs a van." in said and "Nothing else" not in said, said  # what was accepted, in the note's own first sentence
+        assert "Accepted the cost of P.1 (a long piece to carry): As stated" in said and "--note=" not in said and said.endswith(f"To take the yes back: python -m bower.table unaccept {working} 1."), said  # the thing in its own short words, its first sentence, the way back by number
+        table.unaccept(working, note="make.trip:costs:P.1")  # as it is printed: [costs] P.1: ... [make.trip]
+        assert table.accepted_of(working) == []
+        table.accept(working, note="make.trip:cost:P.1")
+        table.unaccept(working, note="make.trip:a_long_piece_to_carry:P.1")  # and by its own kind
+        assert table.accepted_of(working) == []
+        _refused(lambda: table.unaccept(working, note="make.trip:costs:P.9"), "no cost has been accepted here")
+        table.accept(working, note="make.trip:costs:P.1")
+        _refused(lambda: table.unaccept(working, note="make.trip:fine:P.1"), "there are --note=make.trip:a_long_piece_to_carry:P.1")
+        more = table.in_words(N.read(working), more=True, folder=working)
+        assert "Its figures: largest m 3.1." in more and "Its check gives no evidence for it beyond these words." in more, more  # --more gives evidence for every note, or says it has none
+    assert table._command_args("F", table._whole_command("F", "tie TY21 T3@1.0 --to=house --why=the foot; it holds"))[-1] == "--why=the foot; it holds"  # words, not a second command
+    assert table._command_args("F", table._whole_command("F", "join B2b.bound --note=lashed on site --made=site"))[-2:] == ["--note=lashed on site", "--made=site"]
+    _refused(lambda: table._options(["--why=a", "word"], {"why": "why"}), "words with spaces go in quotes")
+    assert table._nudged_words({"anchor": 1, "of": 3, "by_m": [0.12, 0.0, -0.03]}) == " (its anchor 2 of 3, 0.12 m towards +X and 0.03 m down)"
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        table.nudge(working, "P.1", -1, (0.0, 0.2, 0.0))
+        assert table.did_words(table.journal(working)[-1]).startswith("Moved P.1 (its end, 0.20 m towards +Y)"), table.did_words(table.journal(working)[-1])
 
 
 if __name__ == "__main__":  # at the end, so that every test above is run

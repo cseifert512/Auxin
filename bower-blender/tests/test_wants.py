@@ -65,6 +65,7 @@ def test_cover_a_band_either_side_is_unknown_a_ceiling_short_of_it_is_no_and_nev
     assert got["end"]["figures"]["band"] == [1.5, 4.0] and got["end"]["about"] == ["end", "B"] and got["end"]["phase"] == "y2"
     assert got["some"]["says"] == "unknown" and "not known: at the library's pace the stems can get to the end of B by year 2 (the most they can do, so not a promise); a growth run settles it" in got["some"]["text"], got["some"]["text"]  # the slow end gets there, but both are the furthest the figures allow
     assert "the furthest the plants' figures allow" in got["some"]["text"] and "rest on guesses" in got["some"]["text"]
+    assert "No move has been tried" not in got["some"]["text"] and "No move has been tried" in got["end"]["text"]  # even the slow end reaches it: no move is wanting, only a growth run
     assert got["first"]["says"] == "no" and "short even at the fastest pace: 0.00 m of 4.00 m by year 0" in got["first"]["text"], got["first"]["text"]  # by year 0 not a metre of B: even the furthest is short
     assert got["under"]["says"] == "fine"  # a ceiling can hold a most
     assert got["some"]["figures"]["verdict"].startswith("not known: at the library's pace") and "verdict" not in got["under"]["figures"]  # its own words carried for the page's short line; held needs none
@@ -133,13 +134,18 @@ def test_exact_figures_judge_both_ways():
 
 
 def test_a_measure_not_answered_names_the_voice_to_wait_for():
-    voice = {"check": "voice.sun", "about": [], "says": "unknown", "text": "The sun voice (Does each plant get the light?) has not yet answered for the structure as it now stands, so nothing is known. More.", "figures": {}}
-    s = frame(want("shady", "shade", "PL.1", least=0.5), want("few", "glue-lines", "structure", most=60))
+    voice = {"check": "voice.sun", "about": [], "says": "unknown", "text": "The check of sun and shade has not finished for this change, so nothing is known. More.", "figures": {}}
+    s = frame(want("shady", "shade", "PL.1", least=0.5), want("few", "glue-lines", "structure", most=60), want("end", "cover", "B", "y2", least=4.0))
     got = one(s, [voice])
-    assert got["shady"]["says"] == "unknown" and "waiting for the sun voice: The sun voice" in got["shady"]["text"]
+    assert got["shady"]["says"] == "unknown" and "waiting for the check of sun and shade, which has not finished: The check of sun and shade has not finished" in got["shady"]["text"], got["shady"]["text"]
+    assert got["shady"]["waits_for_check"] == "sun" and got["end"]["waits_for_check"] == "plants" and "waits_for_check" not in got["few"], got["few"]  # the field the table reads, never the words
     assert got["few"]["says"] == "unknown" and "making.count has given nothing" in got["few"]["text"]
     got = one(s, [])
-    assert "the sun voice has given no sun.place" in got["shady"]["text"]
+    assert "the check of sun and shade has given no sun.place" in got["shady"]["text"] and got["shady"]["waits_for_check"] == "sun"
+    assert "the check of what the plants can climb and how far they get has given no plants.cover" in got["end"]["text"], got["end"]["text"]
+    assert all("voice" not in str(n).lower() for n in got.values()), [n["text"] for n in got.values()]  # a designer never reads "voice"
+    held = one(s, [COVER, SUN, MAKING])
+    assert held and all("voice" not in str(n).lower() for n in held.values()), [n["text"] for n in held.values()]
 
 
 def test_a_want_of_something_not_there_is_refused_in_words():
@@ -197,32 +203,83 @@ def test_a_want_that_says_no_carries_the_offers_that_would_bring_it_back_best_fi
     assert "None of them has a command yet" in words
 
 
-def test_until_offers_say_what_they_would_do_the_feeding_check_s_are_gathered_unranked_and_nothing_is_said_so():
+def test_an_offer_that_says_nothing_of_what_it_would_do_is_never_listed_under_a_want():
     s = frame(want("glue", "glue-lines", "structure", most=800))
     bare = laminate("R1", None)
     bare["moves"][0].pop("would")
     got = one(s, [MAKING, bare])["glue"]
-    assert "not ranked, since none says what it would do to glue-lines: R1: turn its section" in got["text"] and len(got["moves"]) == 1, got["text"]
+    assert got["text"].endswith("No move has been tried against this want yet.") and got["moves"] == [] and "R1" not in got["text"] and "not ranked" not in got["text"], got["text"]
     got = one(s, [MAKING, laminate("R6", 12)])["glue"]
     assert got["text"].endswith("Nothing offered would bring it down: the one offered move that says what it would do to glue-lines moves it the wrong way.") and got["moves"] == [], got["text"]
-    assert one(s, [MAKING])["glue"]["text"].endswith("Nothing offered would bring it down.")
+    assert one(s, [MAKING])["glue"]["text"].endswith("No move has been tried against this want yet.")
     assert one(frame(want("glue", "glue-lines", "structure", most=1000)), [MAKING, laminate("R3", -281)])["glue"]["moves"] == []  # held: nothing gathered
 
 
-def test_a_want_of_cover_carries_only_offers_about_its_own_cable_and_what_is_on_it_each_once_else_names_what_it_rests_on():
+def test_a_want_of_cover_lists_no_offer_not_tried_against_it_and_names_what_it_rests_on():
     s = frame(want("end", "cover", "B", "y2", least=4.0))
     lead = lambda plant, on, words: {"check": "plants.lead", "about": [plant, on], "says": "unknown", "text": "Words.", "moves": [{"words": words}]}  # noqa: E731
     elsewhere = "A figure for how far a shoot of Lonicera henryi stands out unsupported would answer this."
-    other_cable = {"check": "plants.cover", "about": ["C.9", "P.1"], "says": "fine", "text": "Words.", "moves": [{"words": "Or end P.1's route on C.9."}]}
-    got = one(s, [COVER, lead("Q.1", "C.2", elsewhere), lead("Q.3", "C.4", elsewhere), other_cable])["end"]
-    assert "Lonicera" not in got["text"] and "C.9" not in got["text"] and got["moves"] == [], got["text"]  # another plant's, another cable's: not this want's
-    assert "No offered move is about B or what is on it (P.1)." in got["text"] and "It rests on these guessed figures, as the plants' notes give them: x." in got["text"], got["text"]
+    other_cable = {"check": "plants.cover", "about": ["C.9", "P.1"], "says": "fine", "text": "Words.", "moves": [{"words": "Or end P.1's route on C.9.", "command": "python -m bower.table plant work/frame P.1 --stop=off"}]}
     mine = "A figure for how far a shoot of the climber stands out unsupported would answer this."
-    got = one(s, [COVER, lead("P.1", "B", mine), lead("P.1", "B", mine), lead("Q.1", "C.2", elsewhere)])["end"]
-    assert len(got["moves"]) == 1 and got["moves"][0]["words"] == mine and got["text"].count("the climber") == 1, got["text"]  # its own plant's, said once
+    got = one(s, [COVER, lead("Q.1", "C.2", elsewhere), lead("P.1", "B", mine), other_cable])["end"]
+    assert "Lonicera" not in got["text"] and "C.9" not in got["text"] and "the climber" not in got["text"] and got["moves"] == [], got["text"]  # an answer from before offers were tried: none listed
+    assert "No move has been tried against this want yet." in got["text"] and "It rests on these guessed figures, as the plants' notes give them: x." in got["text"], got["text"]
+    assert got["short"] == "cover asked for, not grown yet", got["short"]
     bare = dict(COVER, rests_on=[])
     got = one(s, [dict(bare, guess=True)])["end"]
-    assert got["text"].endswith("It rests on guesses, and plants.cover names no figure: ask the plants' voice note for which."), got["text"]
+    assert got["text"].endswith("It rests on guesses, and plants.cover names no figure: the plants' check is to say which."), got["text"]
+
+
+def cover_offer(command, words, against, before, after, meets, **more):
+    return {"do": "plant", "command": command, "words": words,
+            "would": {"against": against, "cover_m_before": {"slow": before[0], "fast": before[1]}, "cover_m_after": {"slow": after[0], "fast": after[1]}, "least_m": 4.0, "meets": meets, **more}}
+
+
+def test_under_a_cover_want_only_the_moves_tried_against_it_in_the_order_given_with_the_figure_and_one_that_breaks_another_want_last():
+    s = frame(want("end", "cover", "B", "y2", least=4.0), want("late", "cover", "B", "y10", least=4.5))
+    unstop = cover_offer("python -m bower.table plant work/frame P.1 --stop=off", "Take P.1's stop off: it then climbs B to its end.", "end", (1.5, 4.0), (2.8, 4.0), "at the fast end")
+    jasmine = cover_offer("python -m bower.table plant work/frame P.2 jasmine bed1 B", "Plant a star jasmine (Trachelospermum jasminoides) in bed1 to climb B: 4.0 m by year 2.", "end", (1.5, 4.0), (4.0, 4.0), "at both ends",
+                          breaks=[{"want": "late", "cover_m_before": {"slow": 4.5, "fast": 4.5}, "cover_m_after": {"slow": 3.0, "fast": 3.5}}], leaves=["S5 would then be on no plant's route. More words."])
+    nearer = cover_offer("python -m bower.table plant work/frame P.1 --stop=B@3.9", "Stop P.1's route nearer the end of B.", "end", (1.5, 4.0), (1.9, 3.8), "no, nearer")
+    theirs = cover_offer("python -m bower.table plant work/frame P.3 ivy bed2 B", "Plant an ivy in bed2 to climb B.", "late", (4.5, 4.5), (4.5, 4.6), "at both ends")
+    old = {"words": "Lead P.1 up B sooner.", "command": "python -m bower.table plant work/frame P.1 x"}  # no figure against the want: never listed
+    tried = {**COVER, "moves": [jasmine, unstop, theirs, old, nearer]}
+    got = one(s, [tried])
+    end = got["end"]
+    assert end["says"] == "unknown" and [m["command"] for m in end["moves"]] == [unstop["command"], nearer["command"], jasmine["command"]], end["moves"]  # in the order given, the one that breaks a want last
+    assert end["moves"][0]["words"].startswith("Take P.1's stop off, tried against end: 1.50 to 4.00 m by year 2 becomes"), end["moves"][0]["words"]  # its name first: the table's line for it is its first sentence
+    assert all(m["tried_against"] == "end" for m in end["moves"]) and theirs["command"] not in [m["command"] for m in end["moves"]] and "Lead P.1" not in end["text"], end["text"]
+    assert "Take P.1's stop off: 1.50 to 4.00 m by year 2 becomes 2.80 to 4.00 m, meeting the 4.00 m asked at the fast end only" in end["text"], end["text"]
+    assert "Stop P.1's route nearer the end of B: 1.50 to 4.00 m by year 2 becomes 1.90 to 3.80 m, nearer, still short of the 4.00 m asked" in end["text"], end["text"]
+    assert ("Plant a star jasmine in bed1 to climb B: it breaks late (4.50 m by year 10 becomes 3.00 to 3.50 m, short of the 4.50 m asked); 1.50 to 4.00 m by year 2 becomes 4.00 m, "
+            "meeting the 4.00 m asked at both ends; it leaves what was not open before: S5 would then be on no plant's route") in end["text"], end["text"]
+    assert end["text"].index("Take P.1's") < end["text"].index("Stop P.1's") < end["text"].index("Plant a star jasmine"), end["text"]
+    assert [m["command"] for m in got["late"]["moves"]] == [theirs["command"]], got["late"]["moves"]
+    from bower import table
+    numbered = table._numbered([tried] + list(got.values()))
+    assert numbered and all(len(o["notes"]) == 2 for o in numbered if o["command"] in (unstop["command"], jasmine["command"], theirs["command"])), numbered  # one number, under the offering note and the want
+    grown = one(s, [tried, GROWN])["end"]  # judged by the grown run: the offers are the estimate's, said as such
+    assert "grown run of this state" in grown["text"] and "Tried against the library's estimate, not a grown run" in grown["text"] and len(grown["moves"]) == 3, grown["text"]
+    nothing = one(s, [{**COVER, "wants_tried": {"end": {"tried": 4, "words": "Four moves were tried against it and none moved its cover."}}}])["end"]
+    assert nothing["moves"] == [] and "None of the moves tried against it moves it: Four moves were tried against it and none moved its cover." in nothing["text"], nothing["text"]
+    short = one(frame(want("end", "cover", "B", "y0", least=4.0)), [COVER])["end"]
+    assert short["says"] == "no" and short["short"] == "cover short even growing fastest", short["short"]
+
+
+def test_a_want_of_movement_lists_only_offers_with_its_own_figure_and_never_standing_s_change_in_another_case():
+    s = frame(want("stiff", "moves", "timber-alone", "y10", most=10.0))
+    join = {"do": "join", "command": "python -m bower.table join work/frame MT.1 B@0 B@1", "words": "Join MT.1 where B meets itself: they meet.", "would": {"moves": -5.0, "hums": 0.4}}
+    joins = {"check": "standing.joins", "about": ["MT.1"], "says": "unknown", "text": "Words.", "figures": {}, "moves": [join]}
+    got = one(s, [living("y10", 11.7, 1.7, 9.0, 3.2), joins])["stiff"]
+    assert got["says"] == "no" and got["moves"] == [] and got["text"].endswith("No move has been tried against this want yet.") and "MT.1" not in got["text"], got["text"]
+    against = {**join, "would": {"against": "stiff", "before": 11.7, "after": {"low": 9.0, "high": 9.0}, "unit": "mm"}}
+    got = one(s, [living("y10", 11.7, 1.7, 9.0, 3.2), {**joins, "moves": [against]}])["stiff"]
+    assert [m["command"] for m in got["moves"]] == [join["command"]] and "Join MT.1 where B meets itself: 11.7 mm by year 10 becomes 9.0 mm, within the 10.0 mm allowed" in got["text"], got["text"]
+    for what, of, least in (("hums", "structure", 3.0), ("sun", "PL.1", 12.0)):
+        w = want("w", what, of, "y10" if what == "hums" else None, least=least)
+        old = {"check": "standing.joins" if what == "hums" else "sun.place", "about": ["MT.1"], "says": "unknown", "text": "Words.", "figures": {}, "moves": [dict(join, would={what: 1.0})]}
+        got = one(frame(w), [living("y10", 11.7, 1.7, 9.0, 3.2), SUN, old])["w"]
+        assert got["says"] in ("no", "unknown") and got["moves"] == [] and "No move has been tried against this want yet." in got["text"] and "unranked" not in got["text"], (what, got["text"])
 
 
 GROWN = {"check": "grown.cover", "about": ["B", "P.1"], "says": "fine", "measure": True, "waits_on": "growth", "text": "B (a line 4.00 m long), climbed by P.1: grown, ...",
@@ -245,14 +302,15 @@ def test_cover_judged_by_a_grown_run_of_this_state_held_no_either_side_bound_and
         assert any(r.get("id") == "lonicera-periclymenum.model.extension.leaderMPerSeason" for r in n["rests_on"]), (k, n["rests_on"])
     assert got["held"]["says"] == "fine" and "held by the grown run of this state: grown, 2.10 m to 3.00 m by year 2, the least to the most of the grown runs (2.60 m as modelled); the want is at least 2.00 m" in got["held"]["text"], got["held"]["text"]
     assert got["short"]["says"] == "no" and got["short"]["waits_on"] == "designer" and "not held by the grown run of this state" in got["short"]["text"], got["short"]["text"]
-    assert got["short"]["moves"] and got["short"]["moves"][0]["words"] == "Lead P.1 up B sooner.", got["short"]["moves"]  # the offers the estimate's no carries, where they still apply
+    assert got["short"]["moves"] == [] and "No move has been tried against this want yet." in got["short"]["text"], got["short"]["text"]  # an offer with no figure against the want is never listed
+    assert got["short"]["short"] == "cover grown, and short", got["short"]["short"]
     between = got["between"]
     assert between["says"] == "unknown" and "not known: grown, 2.10 m to 3.00 m by year 2, the least to the most of the grown runs (2.60 m as modelled); the want is at least 2.95 m" in between["text"], between["text"]
     assert "What would narrow it: the plant library's range for a year's growth (lonicera-periclymenum), not another run" in between["text"] and between["waits_on"] == "library"
-    assert between["missing"] == ["lonicera-periclymenum.model.extension.leaderMPerSeason"] and between["short"] == "cover wanted, grown band either side of it"
+    assert between["missing"] == ["lonicera-periclymenum.model.extension.leaderMPerSeason"] and between["short"] == "cover grown, the runs either side of it"
     bound = got["bound"]
     assert bound["says"] == "unknown" and "grown, 3.80 m by year 10 as modelled, from one run with no slow and fast ends (the stems are bound" in bound["text"], bound["text"]
-    assert bound["short"] == "cover wanted, one grown figure only" and bound["waits_on"] == "library"
+    assert bound["short"] == "cover grown, one run only" and bound["waits_on"] == "library"
     assert got["half"]["says"] == "fine" and "52% to 75% of its length by year 2" in got["half"]["text"], got["half"]["text"]  # a share: the grown metres over the support's length
     from bower import table as T
     groups = T.stops({"of": "s", "notes": list(got.values()), "offers": []})
@@ -279,25 +337,157 @@ def test_cover_by_grown_runs_judges_the_least_and_the_most_of_the_runs_whichever
     assert every["says"] == "fine" and "2.59 m by year 2 in every grown run" in every["text"], every["text"]
 
 
+def test_a_grown_zero_is_never_a_plain_no_and_a_stem_not_led_onto_its_support_leaves_the_estimate_standing():
+    s = frame(want("end", "cover", "B", "y2", least=2.0))
+    zero = {**GROWN, "text": "B: no stem of P.1 got onto it in the grown run.", "figures": {**GROWN["figures"], "by_phase": {"y2": {"year": 2, "low_m": 0.0, "as_modelled_m": 0.0, "high_m": 0.0}}}}
+    got = one(s, [COVER, zero])["end"]
+    assert got["says"] == "no" and "The grown run's own words for B: B: no stem of P.1 got onto it in the grown run" in got["text"], got["text"]
+    unled = {**zero, "figures": {**zero["figures"], "not_led_onto": {"P.1": {"after": "C.2", "gap_m": 0.086, "joins_within_m": 0.026}}}}
+    got = one(s, [COVER, unled])["end"]
+    estimate = one(s, [COVER])["end"]
+    assert got["says"] == estimate["says"] == "unknown" and "grown run of this state" not in got["text"], got["text"]  # the library's estimate, as before a run
+    assert "the grown run could not lead P.1 onto B from C.2 (the simulator joins supports only where they touch), so it does not judge this" in got["text"], got["text"]
+    assert got["short"] == "cover grown, a stem not led onto it" and estimate["short"] == "cover asked for, not grown yet", (got["short"], estimate["short"])
+    full = {**unled, "figures": {**unled["figures"], "not_led_onto": {"Q.9": {"after": "C.2", "gap_m": 0.09, "joins_within_m": 0.026}},
+                                 "by_phase": {"y2": {"year": 2, "low_m": 2.4, "as_modelled_m": 2.4, "high_m": 2.4, "least_m": 2.4, "most_m": 2.4}}}}
+    held = one(s, [COVER, full])["end"]  # a stem left out only takes cover away: held without it is held, and said so
+    assert held["says"] == "fine" and "Held even without the stems the grown run could not lead on (Q.9 onto B from C.2: the simulator joins supports only where they touch)" in held["text"], held["text"]
+
+
+def test_under_a_want_only_the_offers_that_move_it_tried_on_a_copy_with_the_figure_and_several_of_a_kind_where_one_is_not_enough():
+    import tempfile
+
+    from bower import places, structure
+    s = frame(want("room", "clear-height", "PL.1", least=3.2))
+    s.feet = []  # the frame's foot is drawn off its beam: not this test's
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = str(Path(tmp) / s.name)
+        structure.write(s, folder)
+        nudge = lambda k, dz: f"python -m bower.table nudge {folder} B {k} 0 0 {dz}"  # noqa: E731
+        offers = {"check": "place.lift", "about": ["PL.1"], "says": "no", "text": "Words.", "figures": {},
+                  "moves": [{"do": "nudge", "line": "B", "words": f"Lift B's {w}.", "command": c} for w, c in (("start down", nudge(0, -0.4)), ("start", nudge(0, 0.4)), ("end", nudge(1, 0.4)))]}
+        engineer = {"check": "place.lift", "about": ["PL.1"], "says": "no", "text": "Words.", "figures": {}, "moves": [{"words": "Have an engineer check it."}]}
+        notes = places.check(s, cures=False)[1] + [offers, engineer]  # a made-up check of place offers beside the real measure
+        assert notes and [n for n in notes if n.get("check") == "place.clear" and n.get("figures")], notes
+        before = dict(wants.WORK)
+        _, out, _ = wants.check(s, notes, folder)
+        got = next(n for n in out if n["about"][0] == "room")
+        tried = wants.WORK["tried"] - before["tried"]
+        assert got["says"] == "no" and "Offered moves that move it, each tried against it (" in got["text"] and f"at most {wants.TRIALS_MOST} a want" in got["text"], got["text"]
+        assert got["moves"], got["text"]
+        first = got["moves"][0]
+        assert first.get("commands") == [nudge(0, 0.4), nudge(1, 0.4)] or first.get("commands") == [nudge(1, 0.4), nudge(0, 0.4)], first  # one offer of two moves, as the table takes it
+        assert first["command"] == first["commands"][0] and "held" in first["words"] and "two moves, made as one change" in first["words"], first["words"]
+        assert "start down" not in got["text"] and nudge(0, -0.4) not in [m.get("command") for m in got["moves"]], got["text"]  # it moves the figure the wrong way: not listed here
+        assert "still under 3.20 m" in got["text"] and "headroom over PL.1 " in got["text"], got["text"]  # a single lift: the figure, short of it
+        assert got["text"].count("engineer") == 1 and "is not a move of the design" in got["text"], got["text"]
+        assert 0 < tried <= wants.TRIALS_MOST, tried  # counted work, capped
+        again = dict(wants.WORK)
+        _, out2, _ = wants.check(s, notes, folder)
+        assert wants.WORK["tried"] == again["tried"] and wants.WORK["kept"] - again["kept"] == tried, wants.WORK  # the same state again: every trial kept, none made
+        assert next(n for n in out2 if n["about"][0] == "room")["text"] == got["text"]
+        (Path(folder) / wants.KEPT_FILE).unlink()  # nothing kept: a first pass must make no trial of its own
+        first_pass = dict(wants.WORK)
+        _, out4, _ = wants.check(s, notes, folder, cures=False)
+        quick = next(n for n in out4 if n["about"][0] == "room")
+        assert wants.WORK == first_pass, wants.WORK  # cures off: no trial made, none kept read
+        assert quick["says"] == got["says"] and quick.get("cures") == "not looked for yet" and quick["moves"] == [] and wants.LOOKED_FOR in quick["text"], quick
+        from bower import table
+        assert table._cures_pending(quick)  # the table's own test of a note whose cures are to come
+        assert "cures" not in got, got  # cures on: the whole answer, unmarked
+        nothing = dict(offers, moves=offers["moves"][:1])
+        _, out3, _ = wants.check(s, places.check(s, cures=False)[1] + [nothing], folder)
+        text = next(n for n in out3 if n["about"][0] == "room")["text"]
+        assert "No offered move was found to move it: the one offered move of the checks that feed it (place.lift) was tried against it" in text and next(n for n in out3 if n["about"][0] == "room")["moves"] == [], text
+
+
+def test_a_tried_offer_that_breaks_another_want_says_so_first_with_both_figures_and_comes_after_those_that_break_none():
+    import tempfile
+
+    from bower import places, structure
+    s = frame(want("room", "clear-height", "PL.1", least=3.2), want("low", "clear-height", "PL.1", most=3.3))
+    s.feet = []
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = str(Path(tmp) / s.name)
+        structure.write(s, folder)
+        nudge = lambda k, dz: f"python -m bower.table nudge {folder} B {k} 0 0 {dz}"  # noqa: E731
+        offers = {"check": "place.lift", "about": ["PL.1"], "says": "no", "text": "Words.", "figures": {},
+                  "moves": [{"do": "nudge", "line": "B", "words": f"Lift B's {w}.", "command": c} for w, c in (("start", nudge(0, 0.4)), ("end", nudge(1, 0.4)))]}
+        notes = places.check(s, cures=False)[1] + [offers]
+        assert [n for n in notes if n.get("check") == "place.clear" and n.get("figures")], notes
+        before = dict(wants.WORK)
+        _, out, _ = wants.check(s, notes, folder)
+        room = next(n for n in out if n["about"][0] == "room")
+        assert room["moves"] and len(room["moves"]) == 3, room["text"]
+        assert [len(m.get("commands") or [m["command"]]) for m in room["moves"]] == [1, 1, 2], room["moves"]  # the two lifts together hold it and break "low": after the single lifts, which break nothing
+        assert "it breaks low (headroom over PL.1 2.95 m to 3.35 m, over the 3.30 m allowed)" in room["text"], room["text"]
+        assert room["text"].index("it breaks low") > room["text"].index("Lift B's end") and room["moves"][2]["words"].count("it breaks low") == 1, room["text"]
+        assert 0 < wants.WORK["others"] - before["others"], wants.WORK  # the other wants measured, counted
+
+
+def test_a_want_s_note_names_the_figures_a_folded_row_may_range_with_their_words_and_unit():
+    s = frame(want("end", "cover", "B", "y2", least=4.0), dict(want("half", "cover", "B", "y2", least=0.9), **{"as": "share"}), want("hd", "hold-down", "F.1", "y10", most=1.0))
+    got = one(s, [COVER, feet_note(**{"y10.timber alone": {"kind": "own weight", "case": "under its own weight", "held_down_kn": 2.0}})])
+    assert got["end"]["figures_said"] == {"high": {"words": "the most the stems can cover by then", "unit": "m"}}, got["end"]["figures_said"]  # the low end of an estimate is nothing by construction
+    assert got["half"]["figures_said"]["high"]["unit"] == "share", got["half"]["figures_said"]
+    assert got["hd"]["figures_said"] == {"low": {"words": "least it can be", "unit": "kN"}}, got["hd"]["figures_said"]  # a floor: no high end to range
+    grown = one(s, [COVER, GROWN])["end"]["figures_said"]
+    assert grown == {"low": {"words": "least of the grown runs", "unit": "m"}, "high": {"words": "most of the grown runs", "unit": "m"}}, grown
+    assert all(k in got["end"]["figures"] for k in got["end"]["figures_said"])
+
+
+def test_the_largest_piece_is_read_as_stated_named_by_its_timbers_and_says_where_travel_s_hardest_is_another():
+    s = frame(want("piece", "largest-piece", "structure", most=9.0))
+    lines = ["T2", "T3", "B3a"]
+    figures = {"pieces": [{"lines": ["T1", "B1a"], "box_m": [8.5, 2.0, 1.0]}, {"lines": lines, "box_m": [9.52, 6.8, 6.0]}],
+               "stated": {"pieces": 2, "largest": {"lines": ["T1", "B1a"], "box_m": [8.5, 2.0, 1.0]}, "taken_as_shop": ["MT.1"]},
+               "readings": [{"reading": "bolted and bound opened", "pieces": 17, "largest": {"lines": ["B2c"], "box_m": [3.4, 2.4, 1.0]}}]}
+    got = one(s, [{"check": "make.travel", "about": ["frame"], "says": "costs", "text": "Words that lead with the road.", "figures": figures}])["piece"]
+    assert got["says"] == "no" and "As stated, its largest piece, the piece of 3 timbers (T2, T3, B3a), is 9.52 m along its longest side" in got["text"], got["text"]
+    assert "with every stated meeting kept shut, not opened for the road" in got["text"] and "3.40" not in got["text"], got["text"]  # one reading: the design as stated
+    assert "the piece make.travel calls hardest to carry is another, the piece of 2 timbers (T1, B1a): 8.50 m long" in got["text"] and "MT.1 does not say where it is made" in got["text"], got["text"]
+
+
+def test_hold_down_reads_each_case_by_its_kind_in_the_foot_s_own_words_and_never_a_dict_without_a_kind():
+    own = {"kind": "own weight", "case": "under its own weight (Year 10, timber alone)", "when": "Year 10, timber alone", "held_down_kn": 0.0, "bears_kn": 0.15, "side_kn": 0.01, "side_way": "east"}
+    bare = {"kind": "wind", "case": "in a steady wind bare, with its own weight (Year 10, timber alone)", "when": "Year 10, timber alone", "bound": "bare", "up_from": "south-east", "side_from": "north-west",
+            "pressure": 1000, "held_down_kn": 1.282, "bears_kn": 0.0, "side_kn": 0.29, "side_way": "south-east"}
+    sheet = dict(bare, case="in a steady wind as a sheet, with its own weight (Year 10, timber alone)", bound="sheet", up_from="south", held_down_kn=8.816)
+    summary = {"down_kn": -8.816, "by": "own weight and wind as a sheet from the south"}  # an old summary: no kind, so never a case
+    s = frame(want("hold", "hold-down", "F.1", "y10", most=5.0), want("ok", "hold-down", "F.1", "y10", most=9.0))
+    got = one(s, [feet_note(**{"y10.timber alone": own, "y10.wind bare": bare, "y10.wind as a sheet": sheet, "hold_down": summary, "held_down_most": "y10.wind as a sheet"})])
+    hold = got["hold"]
+    assert hold["says"] == "unknown" and "1.282 kN and 8.816 kN, fall either side" in hold["text"], hold["text"]
+    assert "in a steady wind bare, with its own weight (Year 10, timber alone), the wind from the south-east" in hold["text"], hold["text"]
+    assert "in a steady wind as a sheet, with its own weight (Year 10, timber alone), the wind from the south" in hold["text"], hold["text"]
+    assert "under own weight and wind" not in hold["text"] and "hold_down" not in hold["text"], hold["text"]
+    assert got["ok"]["says"] == "fine", got["ok"]["text"]
+    calm = one(frame(want("hold", "hold-down", "F.1", "y10", most=5.0)), [feet_note(**{"y10.timber alone": own, "hold_down": summary})])["hold"]
+    assert calm["says"] == "unknown" and "never pulled up under its own weight" in calm["text"] and "8.816" not in calm["text"], calm["text"]  # only the case with a kind is read
+
+
 def feet_note(**cases):
     return {"check": "standing.feet", "about": ["F.1"], "says": "fine", "measure": True, "text": "Words.", "figures": cases}
 
 
 def test_hold_down_reads_a_pull_up_as_a_pull_and_the_worst_of_own_weight_and_wind_bare_a_floor_sheet_a_ceiling():
-    weight = {"up_kn": 1.0, "down_kn": -2.0, "side_kn": 0.1, "side_way": "west"}  # pulled up 2 kN under its own weight
+    when = "Year 10, timber alone"
+    own = lambda held: {"kind": "own weight", "case": f"under its own weight ({when})", "when": when, "held_down_kn": held, "bears_kn": 1.0, "side_kn": 0.1, "side_way": "west"}  # noqa: E731
+    wind = lambda bound, held, up: {"kind": "wind", "case": f"in a steady wind {bound}, with its own weight ({when})", "when": when, "bound": "sheet" if bound == "as a sheet" else bound, "up_from": up,  # noqa: E731
+                                    "held_down_kn": held, "bears_kn": 0.0, "side_kn": 0.5, "side_way": "east"}
     s = frame(want("hd", "hold-down", "F.1", "y10", most=1.0), want("ok", "hold-down", "F.1", "y10", most=3.0))
-    got = one(s, [feet_note(**{"y10.timber alone": weight})])
-    assert got["hd"]["says"] == "no" and "F.1 must be held down by 2.000 kN under own weight (y10.timber alone)" in got["hd"]["text"], got["hd"]["text"]
+    got = one(s, [feet_note(**{"y10.timber alone": own(2.0)})])  # pulled up 2 kN under its own weight
+    assert got["hd"]["says"] == "no" and f"F.1 must be held down by 2.000 kN under its own weight ({when})" in got["hd"]["text"], got["hd"]["text"]
     assert got["ok"]["says"] == "unknown"  # no wind in it: a floor only
-    calm = one(s, [feet_note(**{"y10.timber alone": {"up_kn": 1.0, "down_kn": 0.0}})])
+    calm = one(s, [feet_note(**{"y10.timber alone": own(0.0)})])
     assert calm["ok"]["says"] == "unknown" and "never pulled up under its own weight" in calm["ok"]["text"]
-    windy = {"y10.timber alone": dict(weight, down_kn=0.0), "y10.wind bare": {"down_kn": -2.0, "side_kn": 0.5, "side_way": "east", "up_from": "north"},
-             "y10.wind as a sheet": {"down_kn": -5.0, "side_kn": 1.5, "side_way": "east", "up_from": "north-east"}}
+    windy = {"y10.timber alone": own(0.0), "y10.wind bare": wind("bare", 2.0, "north"), "y10.wind as a sheet": wind("as a sheet", 5.0, "north-east")}
     s = frame(want("under", "hold-down", "F.1", "y10", most=1.0), want("between", "hold-down", "F.1", "y10", most=3.0), want("over", "hold-down", "F.1", "y10", most=6.0))
     got = one(s, [feet_note(**windy)])
     assert got["under"]["says"] == "no" and got["over"]["says"] == "fine", (got["under"]["text"], got["over"]["text"])  # the bare bound breaks it; the sheet holds it
     assert got["between"]["says"] == "unknown" and "2.000 kN and 5.000 kN, fall either side" in got["between"]["text"], got["between"]["text"]
-    assert "held down by 2.000 kN under own weight and wind bare from the north (bare timber, a floor) up to held down by 5.000 kN under own weight and wind as a sheet from the north-east" in got["between"]["text"]
+    assert (f"held down by 2.000 kN in a steady wind bare, with its own weight ({when}), the wind from the north (bare timber, a floor) up to held down by 5.000 kN "
+            f"in a steady wind as a sheet, with its own weight ({when}), the wind from the north-east") in got["between"]["text"], got["between"]["text"]
 
 
 def test_cover_as_a_share_is_held_against_the_cable_s_own_length():
@@ -341,7 +531,7 @@ def test_hidden_a_floor_reaching_it_is_fine_a_guess_short_is_no_a_guess_reaching
 def test_hidden_with_no_grown_run_says_the_plants_own_words_on_growing_it():
     said = {"check": "grown.hides", "about": ["WALL"], "says": "unknown", "text": "No grown run for this folder, so nothing says what the grown planting hides or shades. Grow it: node drawings-in-code/table/grow.mjs work/frame.", "figures": {}}
     got = one(walled(want("screen", "hidden", "WALL", "y2", least=0.6)), [said])["screen"]
-    assert got["says"] == "unknown" and "the plants' voice says: No grown run for this folder" in got["text"] and "Grow it: node drawings-in-code/table/grow.mjs" in got["text"], got["text"]
+    assert got["says"] == "unknown" and "the plants' check says: No grown run for this folder" in got["text"] and "Grow it: node drawings-in-code/table/grow.mjs" in got["text"], got["text"]
     assert any(p.startswith("x: hidden is a share of the neighbour's face") for p in wants.problems(walled(want("x", "hidden", "WALL", "y2", least=60))))
     assert "y: there is no block 'NOPE' in the structure" in wants.problems(walled(want("y", "hidden", "NOPE", "y2", least=0.6)))
 
@@ -364,8 +554,9 @@ def test_a_want_s_note_carries_the_kind_of_its_trouble_in_eight_plain_words_and_
     cover = {"what": "cover", "of": "P1.c1"}
     fed = [{"check": "plants.cover", "about": ["P1.c1"], "says": "fine", "waits_on": "growth", "text": "it climbs all of P1.c1"}]
     who = W.waits_on(cover, "unknown", fed, None)
-    assert who == "growth" and W.short_of(cover, "unknown", who) == "cover not shown without a growth run"
-    assert W.short_of(cover, "no", W.waits_on(cover, "no", [], None)) == "cover wanted and not held" and W.waits_on(cover, "no", [], None) == "designer"
+    assert who == "growth" and W.short_of(cover, "unknown", who) == "cover asked for, not grown yet"
+    assert W.short_of(cover, "no", W.waits_on(cover, "no", [], None)) == "cover short even growing fastest" and W.waits_on(cover, "no", [], None) == "designer"
+    assert W.short_of({"what": "glue-lines"}, "no", "designer") == "few glue lines wanted and not held"
     assert W.waits_on(cover, "unknown", [], "waiting for the plants voice: nothing until a growth run") == "growth"
     assert W.short_of(cover, "fine", None) is None and W.waits_on(cover, "fine", fed, None) is None
     hold = {"what": "hold-down", "of": "T3.start.foot"}

@@ -246,7 +246,7 @@ def _counted(tally: dict) -> str:
 
 def _said(p: dict) -> str:
     over = f", over {p['over']}" if p.get("over") else ""
-    along = f", {p['along_m']:.2f} m along it" if "along_m" in p else ""
+    along = f", {p['along_m']:.2f} m along {p['of']} from its start" if "along_m" in p else ""
     return f"{p['id']} ({WHAT[p['what']]}{along}): {p['height_m']:.2f} m up{over}, {FROM[p['band']]}."
 
 
@@ -315,7 +315,7 @@ def _lower_end(s: Structure, folder: str, member: dict, figs: dict, figure_id: s
     cut = [p for p in places if p.get("along_m", 0.0) > last + 1e-9 and p["what"] == "tie"]
     off = sorted(bid for bid, at in bonds_on.items() if at > last + 1e-9)
     reach = "the ground" if figure_id == "reach.ground_m" else "steps"
-    words = (f"End its run {last:.2f} m along it (to_m {to_m:g} along {member['along']}), the last point within reach {'from ' + reach} ({top:g} m, {figs[figure_id].status}): "
+    words = (f"End {member['id']}'s run {last:.2f} m along it from its start (to_m {to_m:g}, along {member['along']} measured from {member['along']}'s start), the last point within reach {'from ' + reach} ({top:g} m, {figs[figure_id].status}): "
              f"{len(cut)} of its ties and its present tip go, and its tip is then tended {FROM['ground' if figure_id == 'reach.ground_m' else 'steps']}.")
     if off:
         words += f" {', '.join(off)} would then be off the stem, and the move is refused until {'it is' if len(off) == 1 else 'they are'} moved or taken away."
@@ -377,6 +377,67 @@ def _with_cable(s: Structure, cable: dict) -> Structure:
     except Exception:  # noqa: BLE001 - copies that cannot be carried: the cable alone, and the trial says what it finds
         made = {cable["id"]: cable}
     return replace(s, cables=[made.get(c.get("id"), c) if isinstance(c, dict) else c for c in s.cables])
+
+
+LEAST_CABLE_WORDS = ("No book (care, details) and no note of the plants' gives the least length of cable a plant can use, so this does not judge whether what is left is enough; "
+                     "the other answers are to take the cable away (unstring, which takes it from every route on it too) or to tend it as it is, and the care book plans no way of tending above its {limit:g} m limit.")
+
+
+def _climb_m(s: Structure, cable_id: str) -> float | None:
+    """How long a cable is along itself, from its own start, as the table measures a climb (table._climb_length): the one measure a plant's stop is set against."""
+    from . import table as T  # imported here, since the table imports this module
+
+    return T._climb_length(s, cable_id)
+
+
+def _on_the_cable(s: Structure, trial: Structure, cable: dict, k: int, folder: str, limit: float) -> tuple[list, list]:
+    """What changing a cable's length does to the plants led up it and to the wants of cover that name it, read from the structure (never judged): sentences, and the table
+    commands to make before the restring so that no route is left stopping past the cable's end (a stop set again to the cable's new end, or kept where it is in space when its
+    start moves). The plant command gives each plant's taxon, bed and climbs again; the table keeps what is not given."""
+    cid = cable["id"]
+    was, now = _climb_m(s, cid), _climb_m(trial, cid)
+    if was is None or now is None:
+        return [], []
+    said, commands = [], []
+    climbing = [p for p in s.plants if isinstance(p, dict) and cid in (p.get("climbs") or [])]
+    span = cable.get("kind") == "span"
+    for p in climbing:
+        climbs = [str(c) for c in p["climbs"]]
+        if climbs[-1] != cid:
+            nxt = climbs[climbs.index(cid) + 1]
+            said.append(f"{p['id']} climbs {cid} on its way to {nxt}: {now:.2f} m of {cid} is left to it, of {was:.2f} m; the plants' check says whether it still gets across.")
+            continue
+        stop = p.get("stop_m")
+        if not isinstance(stop, (int, float)):
+            said.append(f"{p['id']}'s route ends on {cid}, climbing it to its end: {now:.2f} m of cable after this, of {was:.2f} m.")
+            continue
+        moves_start = k == 0 and not span
+        new_stop = stop - (was - now) if moves_start else stop  # a stop is measured from the cable's own start: where the start moves, the same place is that much nearer it
+        plant = f"python -m bower.table plant {folder} {p['id']} {p.get('taxon')} {p.get('bed')} {','.join(climbs)}"
+        if 0.0 <= new_stop <= now + 1e-6:
+            if moves_start and abs(new_stop - stop) > 0.005:
+                commands.append(f"{plant} --stop={round(new_stop, 2):g}")
+                said.append(f"{p['id']}'s route is told to stop {stop:.2f} m along {cid}, from {cid}'s start; the start moves, so the stop is set again to {round(new_stop, 2):.2f} m from the new start, the same place on the timber.")
+            else:
+                said.append(f"{p['id']}'s route stops {stop:.2f} m along {cid}, from {cid}'s start: still on the cable, {now - stop:.2f} m short of its new end.")
+        elif new_stop > now and not span:
+            to = math.floor(now * 1000.0) / 1000.0
+            commands.append(f"{plant} --stop={to:g}")
+            said.append(f"{p['id']}'s route is told to stop {stop:.2f} m along {cid}, from {cid}'s start, past the cable's new end ({now:.2f} m long): the stop is set to {to:.3f} m, its new end, as the first move of this offer.")
+        else:
+            where = "past the cable's end" if new_stop > now else "before the cable's new start"
+            said.append(f"{p['id']}'s route is told to stop {stop:.2f} m along {cid}, from {cid}'s start: after this the stop is {where}; set it again (plant {p['id']} ... --stop=<m>).")
+    for w in s.wants if isinstance(getattr(s, "wants", None), list) else []:
+        if not isinstance(w, dict) or w.get("what") != "cover" or w.get("of") != cid or not isinstance(w.get("least"), (int, float)):
+            continue
+        by = f" by {w['by']}" if w.get("by") else ""
+        if w.get("as") == "share":
+            said.append(f"{w.get('id')} asks {w['least'] * 100:.0f}% of {cid}'s length covered{by}: {w['least'] * was:.2f} m of {was:.2f} m now, {w['least'] * now:.2f} m of {now:.2f} m after.")
+        else:
+            said.append(f"{w.get('id')} asks {w['least']:.2f} m of {cid} covered{by}; {now:.2f} m of cable would be left{', less than it asks' if now < w['least'] - 1e-9 else ''}.")
+    if climbing and now < was - 1e-9:
+        said.append(LEAST_CABLE_WORDS.format(limit=limit))
+    return said, commands
 
 
 def _lower_fixing(s: Structure, folder: str, cable: dict, figs: dict, book: Book | None) -> dict | None:
@@ -466,17 +527,27 @@ def _lower_fixing(s: Structure, folder: str, cable: dict, figs: dict, book: Book
         band_after = band(new_h, figs)
         moved = abs(best - here)
         if span:
-            command = f"python -m bower.table restring {folder} {cable['id']} --{'from' if k == 0 else 'to'}={cable['ends'][k]['line']}@{best:.4f}"
-            how = f"Move {cable['id']}'s end on {cable['ends'][k]['line']} from {here:.2f} m to {best:.2f} m along it"
+            line_id = cable["ends"][k]["line"]
+            command = f"python -m bower.table restring {folder} {cable['id']} --{'from' if k == 0 else 'to'}={line_id}@{best:.4f}"
+            how = f"Move {cable['id']}'s {'start' if k == 0 else 'end'} along the timber {line_id}, from {here:.2f} m to {best:.2f} m measured from {line_id}'s start"
         else:
             command = f"python -m bower.table restring {folder} {cable['id']} --{'from' if k == 0 else 'to'}={best:g}"
-            how = f"Shorten {cable['id']} at its {'start' if k == 0 else 'end'} along {cable['line']}, from {here:.2f} m to {best:.2f} m along it ({moved * 1000:.0f} mm)"
-        left = "" if span else f", leaving {abs(best - other):.2f} m of its {abs(here - other):.2f} m run for the plant to climb"
+            how = (f"Shorten {cable['id']} at its {'start' if k == 0 else 'end'}: from {here:.2f} m to {best:.2f} m along the timber {cable['line']}, measured from {cable['line']}'s start "
+                   f"({moved * 1000:.0f} mm)")
+        was_m, now_m = _climb_m(s, cable["id"]), _climb_m(trial, cable["id"])
+        left = "" if was_m is None or now_m is None or abs(was_m - now_m) < 0.005 else f", leaving {now_m:.2f} m of cable {cable['id']}, of its {was_m:.2f} m, for the plants to climb"
         copies = sorted(c.get("id") for c in trial.cables if isinstance(c, dict) and c not in s.cables and c.get("id") != cable["id"])
-        words = (f"{how}: its fixing there is {new_h:.2f} m up, within the {limit:g} m planned limit ({figs['reach.planned_limit_m'].status}), "
-                 f"{SHORT[band_after]}{', its copies ' + ', '.join(copies) + ' with it' if copies else ''}{left}.{' Its other end is still out of reach: bring that down too.' if still else ''} Tried with this check and the table's own rules. {command}")
-        out.append({"_moved": moved, "do": "restring", "cable": cable["id"], ("from" if k == 0 else "to") + ("_end" if span else "_m"): ({"line": cable["ends"][k]["line"], "at_m": best} if span else best),
-                    "height_m": round(new_h, 3), "command": command, "words": words})
+        plants_said, first = _on_the_cable(s, trial, cable, k, folder, limit)
+        commands = first + [command]
+        two = f"{len(commands)} moves, made as one change: {"the plants' stops" if len(first) > 1 else "the plant's stop"} first, then the cable. " if first else ""
+        words = (f"{two}{how}: its fixing there is {new_h:.2f} m up, within the {limit:g} m planned limit ({figs['reach.planned_limit_m'].status}), "
+                 f"{SHORT[band_after]}{', its copies ' + ', '.join(copies) + ' with it' if copies else ''}{left}.{' Its other end is still out of reach: bring that down too.' if still else ''}"
+                 f"{''.join(' ' + x for x in plants_said)} Tried with this check and the table's own rules. {' then '.join(commands)}")
+        move = {"_moved": moved, "do": "restring", "cable": cable["id"], ("from" if k == 0 else "to") + ("_end" if span else "_m"): ({"line": cable["ends"][k]["line"], "at_m": best} if span else best),
+                "height_m": round(new_h, 3), "command": commands[0], "words": words}
+        if first:
+            move["commands"] = commands
+        out.append(move)
     if not out:
         return None
     best = min(out, key=lambda mv: mv["_moved"])

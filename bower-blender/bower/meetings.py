@@ -2354,7 +2354,11 @@ def _run_on_searched(s: Structure, folder, st: dict, m: dict, end_id: str, other
         # the maker is asked of the whole design, never of the two alone (the cut of a lap is the whole design's order's; a fixing or route in the notch is the maker's no too)
         maker, fits, count = None, None, None
         tries = [(bolt, n) for bolt in bolts for n in ([stated_count] + list(range(stated_count - 1, 0, -1)) if stated_count and bolt else [stated_count])]
+        none_fits = set()  # bolts the maker says not even one of fits here: fewer of them are not asked (they would give the same no, and the first refused is already kept)
         for bolt, n in tries:  # the stated bolts first, then fewer of them, then each other bolt in the catalogue: the first the maker's check says no to nothing of
+            if bolt in none_fits:
+                MAKER_SPARED.append((st["id"], bolt, n))
+                continue
             lap_now = {**base, **({"with": bolt} if bolt else {}), **({"count": n} if n else {})}
             lapped = lapped_of(lap_now)
             maker_key = (lap_now, _order_key(lapped), json.dumps([lapped.cables, lapped.ties, lapped.routes], sort_keys=True, default=repr), _details_key())
@@ -2363,6 +2367,8 @@ def _run_on_searched(s: Structure, folder, st: dict, m: dict, end_id: str, other
                 fits, count = bolt, n
                 break
             maker = maker or (lapped, maker_key, nos)
+            if bolt and any(e.get("no_count_fits") for e in nos):
+                none_fits.add(bolt)
         if fits is None and maker:
             lapped, maker_key, first = maker  # the words of the first refused, as the maker's whole answer says the same nos (by identity): asked only for the words shown
             said = _said_as(first, _kept_or("faces", _disk_key("maker-id", *maker_key), lambda: {"nos": _maker_nos(lapped, st["id"], cures=True)})["nos"])
@@ -2432,6 +2438,7 @@ def _table_has(move: str) -> bool:
     return move in getattr(T, "MOVES", ())
 
 
+MAKER_SPARED = []  # (meeting id, bolt, count) each try of fewer bolts not asked, since the maker said not even one of that bolt fits there: read by the tests, which count work
 MAKER_ASKED = []  # (meeting id, cures) each time `_maker_nos` asked the maker's check afresh: read by the tests, which count work, never time
 
 
@@ -2452,7 +2459,11 @@ def _maker_nos(s: Structure, meeting_id: str, cures: bool = False) -> list:
             continue
         base = (str(n.get("check")), str(n.get("kind") or kind_word(n)), tuple(sorted(str(a) for a in n.get("about") or [])))
         seen[base] = seen.get(base, 0) + 1
-        out.append({"identity": [base[0], base[1], list(base[2]), seen[base]], "text": n.get("text", "")})
+        entry = {"identity": [base[0], base[1], list(base[2]), seen[base]], "text": n.get("text", "")}
+        would = (n.get("figures") or {}).get("would")
+        if isinstance(would, dict) and "count" in would and would["count"] is None and isinstance(would.get("across"), dict):
+            entry["no_count_fits"] = True  # the maker's own figure: too narrow across, seen along the bolt, for even one of this bolt (pieces: `would` count None, `across`); fewer cannot cure it
+        out.append(entry)
     return out
 
 

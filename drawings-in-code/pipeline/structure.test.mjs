@@ -226,3 +226,18 @@ test('timber that is taken out is said: the simulator grows with it there to the
   const { notes } = await plantingOf(screenRead(), { entryLines: null });
   assert.ok(notes.includes("L1 is taken out after y10: the simulator's structure stands whole for the whole run, so L1 is there from planting to the end, and nothing is grown as if it had gone"));
 });
+
+test('a chain of two cables 0.09 m apart: the simulator would not lead a plant from one to the other, said with its own joining distance, and carried into the cover key', async () => {
+  const { chainGaps, joinSlackOf } = await import('./structure.mjs');
+  const { coverKey } = await import('./cover.mjs');
+  const slack = joinSlackOf(null);
+  assert.equal(typeof slack.value, 'number', "the simulator's slack is read from its own description.ts");
+  const structure = { cables: [{ id: 'a', diameter_mm: 6, points_m: [[0, 0, 0], [0, 0, 2]] }, { id: 'b', diameter_mm: 6, points_m: [[0, 0.09, 2], [0, 0.09, 4]] }] };
+  const gaps = chainGaps(structure, { members: [] }, { id: 'p', climbs: ['a', 'b'] }, slack);
+  assert.ok(gaps.length);
+  assert.deepEqual(gaps, [{ after: 'a', onto: 'b', gap_m: 0.09, joins_within_m: Number((0.006 + slack.value).toFixed(3)), not_led: true }]);
+  structure.cables[1].points_m = [[0, 0.01, 2], [0, 0.01, 4]];
+  assert.equal(chainGaps(structure, { members: [] }, { id: 'p', climbs: ['a', 'b'] }, slack)[0].not_led, false, 'touching: joined');
+  const key = coverKey({ supports: new Map([['b', { id: 'b', kind: 'cable', length_m: 2, plants: ['p'] }]]), phases: [], measured: {}, from: 'x', notGiven: [], falls: [], unled: { p: [{ after: 'a', onto: 'b', gap_m: 0.09, joins_within_m: 0.026 }] } });
+  assert.deepEqual(key.supports.b.not_led_onto, { p: { after: 'a', gap_m: 0.09, joins_within_m: 0.026 } });
+});

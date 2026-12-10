@@ -122,7 +122,7 @@ def test_the_piece_a_note_heads_with_is_the_largest_by_size_where_both_go_on_a_s
     s.lines.append(straight("LONG", (10.0, 0.0, 0.0), (13.4, 0.0, 0.0), (0.0, 0.0, 1.0)))  # a loose timber longer than the frame's sides, and far smaller than the frame
     (note,) = travel.check(s, a_book())[1]
     (big,) = [p for p in note["figures"]["pieces"] if len(p["lines"]) == 4]
-    assert "The hardest to carry is " + f"{big['box_m'][0]:.2f} m long" in note["text"] and "as it travels, " in note["text"], note["text"]
+    assert "the largest is 4 timbers joined in the shop (F0, F1, F2, F3), " + f"{big['box_m'][0]:.2f} m long" in note["text"] and "as it travels, " in note["text"], note["text"]
 
 
 def test_a_long_timber_that_needs_a_long_load_heads_the_note_before_a_bigger_box_on_a_standard_lorry():
@@ -131,7 +131,46 @@ def test_a_long_timber_that_needs_a_long_load_heads_the_note_before_a_bigger_box
         m["made"] = "shop"
     s.lines.append(straight("LONG", (10.0, 0.0, 0.0), (24.0, 0.0, 0.0), (0.0, 0.0, 1.0)))  # 14 m: longer than a standard bed, far smaller than the frame's box
     (note,) = travel.check(s, a_book())[1]
-    assert "0.10 m wide" in note["text"] and note["text"].endswith("a wide, long or high load."), note["text"]  # the long timber, laid as it best goes
+    assert "the largest is the timber LONG alone" in note["text"] and "0.10 m wide" in note["text"] and "a wide, long or high load" in note["text"], note["text"]  # the long timber, laid as it best goes
+    assert note["figures"]["stated"]["largest"]["lines"] == ["LONG"] and note["figures"]["stated"]["largest"]["needs"].startswith("needs a wide, long or high load, by the travel book: ")
+
+
+def test_the_reading_as_stated_leads_and_names_the_timbers_of_its_largest_piece():
+    """A frame too big for a lorry, bolted at its corners in the shop: the note leads with the design as stated (one piece, every timber named, its sizes, weight and what it
+    needs), then the reading with the bolts opened, labelled; the figures carry the stated reading's largest piece for another check to read."""
+    s = stated(frame(7.0), "bolted", made="shop")
+    (note,) = travel.check(s, a_book())[1]
+    assert note["text"].startswith("As stated, the structure travels as one piece, 4 timbers joined in the shop (F0, F1, F2, F3), "), note["text"]
+    assert note["text"].index("As stated") < note["text"].index("opened for the road") and "it fits no lorry in the travel book" in note["text"]
+    big = note["figures"]["stated"]["largest"]
+    assert note["figures"]["stated"]["pieces"] == 1 and big["lines"] == ["F0", "F1", "F2", "F3"] and len(big["box_m"]) == 3 and big["says"] == "no"
+    assert big["kg"] == round(4 * 7.1 * SIDE * SIDE * 500) and big["needs"].startswith("fits no lorry in the travel book: ")
+    (opened,) = note["figures"]["readings"]
+    assert opened["reading"] == "bolted and bound opened" and opened["pieces"] == 4 and len(opened["largest"]["lines"]) == 1
+
+
+def test_making_one_meeting_on_site_changes_the_reading_as_stated_and_the_piece_it_names():
+    lines = frame(3.0)
+    s = stated(lines, "lap", made="shop")
+    (note,) = travel.check(s, a_book())[1]
+    assert note["figures"]["stated"]["pieces"] == 1 and note["figures"]["stated"]["largest"]["lines"] == ["F0", "F1", "F2", "F3"]
+    s.meetings[0]["made"] = "site"  # F0 and F1 come apart at MT.0: the frame is one bent piece of four timbers still, held at its three other corners
+    (note,) = travel.check(s, a_book())[1]
+    assert note["figures"]["stated"]["pieces"] == 1 and len(note["figures"]["stated"]["largest"]["lines"]) == 4
+    s.meetings[2]["made"] = "site"  # one meeting more, MT.2: two pieces of two timbers each, and the largest named is one of them
+    (note,) = travel.check(s, a_book())[1]
+    assert note["figures"]["stated"]["pieces"] == 2 and len(note["figures"]["stated"]["largest"]["lines"]) == 2, note["figures"]["stated"]
+    named = note["figures"]["stated"]["largest"]["lines"]
+    assert note["text"].startswith("As stated, the structure travels as 2 pieces; the largest is 2 timbers joined in the shop (" + ", ".join(named) + "), "), note["text"]
+
+
+def test_where_unsaid_meetings_are_made_the_reading_as_stated_says_so_and_the_other_follows_labelled():
+    s = stated(frame(7.0), "bolted")  # nothing said of where: taken as made in the shop, and said so
+    (note,) = travel.check(s, a_book())[1]
+    assert note["text"].startswith("As stated (MT.0, MT.1, MT.2, MT.3 not saying where they are made, taken as made in the shop), the structure travels as one piece, 4 timbers"), note["text"]
+    assert note["figures"]["stated"]["taken_as_shop"] == ["MT.0", "MT.1", "MT.2", "MT.3"]
+    readings = {r["reading"]: r for r in note["figures"]["readings"]}
+    assert readings["unsaid made on site"]["pieces"] == 4 and any(line.startswith("If they were made on site instead, it would travel as 4 pieces") for line in note["more"]), note["more"]
 
 
 def test_timbers_that_meet_with_nothing_stated_are_not_taken_to_be_one_piece():
@@ -142,7 +181,7 @@ def test_timbers_that_meet_with_nothing_stated_are_not_taken_to_be_one_piece():
 
 def test_opening_stated_bolted_meetings_says_whether_the_pieces_fit():
     (note,) = travel.check(stated(frame(7.0), "bolted"), a_book())[1]
-    assert note["says"] == "costs" and "opened for the road, the structure travels as 4 pieces" in said(note), said(note)
+    assert note["says"] == "costs" and "opened for the road, made on site instead: 4 pieces" in note["text"], said(note)
     (note,) = travel.check(stated(frame(7.0), "lap", made="shop"), a_book())[1]  # laps glued in the shop stay together
     assert note["says"] == "no" and "opened" not in said(note)
 

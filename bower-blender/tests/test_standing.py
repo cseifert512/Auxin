@@ -1428,12 +1428,122 @@ def test_the_feet_hold_the_worst_of_weight_and_wind():
     feet = [n for n in a["notes"] if n["check"] == standing.FEET]
     assert wind and len(feet) == 2, [n["check"] for n in a["notes"]]
     for n in feet:
-        hold = n["figures"]["hold_down"]
         winds = {k: v for k, v in n["figures"].items() if ".wind " in k}
-        assert len(winds) == 2 and hold["down_kn"] == min(v["down_kn"] for v in winds.values()) < 0 and "wind" in hold["by"], n["figures"]
-        assert "With a steady wind of" in n["text"] and "The most it must be held down by" in n["text"] and "no wind" not in n["text"]
+        most = n["figures"]["held_down_most"]
+        assert len(winds) == 2 and most in winds and winds[most]["held_down_kn"] == max(v["held_down_kn"] for v in winds.values()) > 0, n["figures"]
+        assert "In a steady wind of" in n["text"] and "The most it must be held down by" in n["text"] and "no wind" not in n["text"]
+        assert not [k for k, v in n["figures"].items() if isinstance(v, dict) and "down_kn" in v and v.get("kind") not in (standing.FOOT_OWN, standing.FOOT_WIND)], n["figures"]  # every figure with a pull is one case's
     assert a["work"]["assembled"] >= 1
     print(f"    {feet[0]['text']}")
+
+
+def test_one_foot_has_one_set_of_figures_and_every_sentence_reads_them():
+    # a portal whose foot is never pulled up under its own weight and is in a wind as a sheet: the foot's note, the wind's note and a want of it give the same figure for the same case
+    from bower import wants
+    s = replace(_portal(False), wants=[{"id": "hd", "what": "hold-down", "of": "P1.foot", "by": None, "least": None, "most": 100.0}])
+    with tempfile.TemporaryDirectory() as tmp:
+        structure.write(s, Path(tmp) / "portal", replace=True, sound=False)
+        a = standing.answer(Path(tmp) / "portal", part="is")
+    feet = {n["about"][0]: n for n in a["notes"] if n["check"] == standing.FEET}
+    (wind,) = [n for n in a["notes"] if n["check"] == standing.WIND and not n["about"]]
+    lifted = [f for f, n in feet.items() if any(v["held_down_kn"] > 0 for v in standing._foot_cases(n["figures"], standing.FOOT_WIND).values())]
+    assert lifted, {f: n["text"] for f, n in feet.items()}
+    for f in lifted:
+        n = feet[f]
+        own, by_wind = standing._foot_cases(n["figures"], standing.FOOT_OWN), standing._foot_cases(n["figures"], standing.FOOT_WIND)
+        assert own and len(by_wind) == 2 and all(v["held_down_kn"] == 0 for v in own.values()), n["figures"]  # never pulled up under its own weight
+        for v in list(own.values()) + list(by_wind.values()):
+            assert set(standing.FOOT_FIELDS) <= set(v), v
+        first = n["text"].split(". ")[0]
+        assert first.startswith("Under its own weight") and "never pulled up" in first, n["text"]
+        for v in by_wind.values():
+            got = wind["figures"]["feet"][f][v["bound"]]
+            assert got["pulled_up_kn"] == v["held_down_kn"] and got["up_from"] == v["up_from"] and got["side_kn"] == v["side_kn"], (got, v)  # the wind's note and the foot's: one figure
+            if v["held_down_kn"] > 0:
+                said = f"held down by {standing._sig(v['held_down_kn'])} kN (the wind from the {v['up_from']})"
+                assert said in n["text"] and f"{standing._sig(v['held_down_kn'])} kN" not in first, n["text"]  # said in its wind case, never under its own weight
+            pulled = f"{n['figures'][standing.FOOT_SHORT]} is pulled up {standing._sig(v['held_down_kn'])} kN (the wind from the {v['up_from']})"
+            if f"{n['figures'][standing.FOOT_SHORT]} is pulled up" in wind["text"].split(standing.WIND_BOUND_WORDS[v["bound"]].capitalize() + ", ", 1)[-1].split(". ")[0]:
+                assert pulled in wind["text"], (pulled, wind["text"])
+        most = n["figures"]["held_down_most"]
+        assert most in by_wind and f"The most it must be held down by is {standing._sig(by_wind[most]['held_down_kn'])} kN, {by_wind[most]['case']}" in n["text"], n["text"]
+        assert not [k for k, v in n["figures"].items() if isinstance(v, dict) and "down_kn" in v and k not in own and k not in by_wind], n["figures"]  # no figure with a pull outside a case
+        # the want of it reads the same two figures, each with its wind, and never as its own weight
+        _, said_, _ = wants.check(replace(s, wants=[dict(s.wants[0], of=f)]), list(feet.values()))
+        text = said_[0]["text"]
+        sheet = next(v for v in by_wind.values() if v["bound"] == "sheet")
+        assert wants._fmt(sheet["held_down_kn"], "kN") in text and "under own weight (" not in text and "(hold_down)" not in text, text  # never the wind's figure said as its own weight
+    print(f"    {feet[lifted[0]]['text']}")
+
+
+def _portal_by_a_wall(most: float):
+    """The portal with a wall 0.5 m beside P1 and a want that P1's foot be held down by at most `most` kN."""
+    wall = {"id": "wall", "at": [-1.0, 0.0], "size": [1.0, 4.0], "turned": 0.0, "height_m": 4.0, "note": "a wall beside it"}
+    return replace(_portal(False), blocks=[wall], wants=[{"id": "hd", "what": "hold-down", "of": "P1.foot", "by": None, "least": None, "most": most}])
+
+
+def test_what_would_hold_a_foot_down_is_tried_and_offered_only_where_it_does():
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp) / "portal"
+        structure.write(_portal_by_a_wall(0.2), folder, replace=True, sound=False)
+        a = standing.answer(folder, part="is")
+        (n,) = [x for x in a["notes"] if x["check"] == standing.FEET and x["about"] == ["P1.foot"]]
+        sheet = next(v for v in standing._foot_cases(n["figures"], standing.FOOT_WIND).values() if v["bound"] == "sheet")
+        assert sheet["held_down_kn"] > 0.2, n["text"]  # past the want, in the wind as a sheet
+        moves = [m for m in n["moves"] if m["do"] == "tie"]
+        assert moves, n["text"]
+        assert 0 < n["figures"]["hold_tried"] <= standing.HOLD_TRIALS and len(moves) <= n["figures"]["hold_tried"], n["figures"]["hold_tried"]  # counted, and capped
+        for m in moves:
+            w = m["would"]
+            assert w["foot"] == "P1.foot" and w["want"] == "hd" and w["held_down_kn_after"]["sheet"] <= 0.2 < w["held_down_kn_before"]["sheet"], w
+            assert f"within the 0.2 kN the want hd allows" in m["words"] and "is not this tool's to say" in m["words"] and m["command"] in m["words"], m["words"]
+            assert all(set(standing.WEIGHED_FIELDS) <= set(x) for x in w["weighed"]), w["weighed"]
+        assert "this tool's own cap" in n["text"] and "this tool's own choice" in n["text"], n["text"]
+        # taken: the foot then needs what the offer said, within the want
+        m = moves[0]
+        s = structure.read(folder, sound=False)
+        tie = {"id": m["tie"], "line": m["line"], "at_m": m["at_m"], "to": m["to"], "point": None, "holds": "pin"}
+        structure.write(replace(s, ties=list(s.ties) + [tie]), folder, replace=True, sound=False)
+        b = standing.answer(folder, part="is")
+        (after,) = [x for x in b["notes"] if x["check"] == standing.FEET and x["about"] == ["P1.foot"]]
+        now = next(v for v in standing._foot_cases(after["figures"], standing.FOOT_WIND).values() if v["bound"] == "sheet")
+        assert abs(now["held_down_kn"] - m["would"]["held_down_kn_after"]["sheet"]) < 1e-3 and now["held_down_kn"] <= 0.2, (now, m["would"])
+        assert not [x for x in after["moves"] if x["do"] == "tie"], after["text"]  # within the want: nothing more offered
+        # braced, the brace pulls P1's foot up where it meets it, below every tie tried: no tie helps, none is offered, and that is said
+        by_wall = _portal_by_a_wall(0.5)
+        structure.write(replace(_portal(True), blocks=by_wall.blocks, wants=by_wall.wants), folder, replace=True, sound=False)
+        c = standing.answer(folder, part="is")
+        (none,) = [x for x in c["notes"] if x["check"] == standing.FEET and x["about"] == ["P1.foot"]]
+        assert not [x for x in none["moves"] if x["do"] == "tie"] and "No tie brings it within the want hd" in none["text"], none["text"]
+    print(f"    {moves[0]['words']}")
+
+
+def test_each_figure_a_try_weighs_has_its_limit_and_which_way_is_worse_in_the_same_fields():
+    # every timber bent in the wind, each bound, and every foot's hold-down: of, what, value, limit, worse, unit; named the same before and after a move
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp) / "portal"
+        structure.write(_portal_by_a_wall(0.2), folder, replace=True, sound=False)
+        a = standing.answer(folder, part="is")
+        s = structure.read(folder, sound=False)
+        structure.write(replace(s, lines=[replace(m, width=m.width * 1.5) if m.id == "B" else m for m in s.lines]), folder, replace=True, sound=False)
+        b = standing.answer(folder, part="is")
+
+    def weighed(ans):
+        out = {}
+        for n in ans["notes"]:
+            if n["check"] in (standing.WIND, standing.FEET):
+                for w in (n.get("figures") or {}).get("weighed") or []:
+                    out[n["check"], w["of"], w["what"]] = w
+        return out
+    before, after = weighed(a), weighed(b)
+    assert before, [n["check"] for n in a["notes"]]
+    for w in before.values():
+        assert set(standing.WEIGHED_FIELDS) <= set(w) and w["worse"] == "higher" and isinstance(w["value"], float), w
+    lines = {w["of"] for (c, _, _), w in before.items() if c == standing.WIND and w["unit"] == "share"}
+    assert lines == {"P1", "P2", "B"} and all(w["limit"] == 1.0 for w in before.values() if w["unit"] == "share"), lines
+    assert all(w["limit"] == 0.2 for (c, of, _), w in before.items() if of == "P1.foot"), before  # the want's most, wherever the foot is weighed
+    assert set(before) == set(after), set(before) ^ set(after)  # one figure, one name, before and after
+    print(f"    {len(before)} figures weighed, e.g. {next(iter(before.values()))}")
 
 
 def test_the_same_answer_under_two_hash_seeds():

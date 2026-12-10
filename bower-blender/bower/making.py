@@ -446,6 +446,37 @@ def join_takes_fit() -> bool:
     return "fit" in _JOIN_ARGS["args"]
 
 
+def join_takes_uncut() -> bool:
+    """Whether the table's join can state a binding with nothing cut (its `join` has an `uncut` argument, written as `"cut": "none"` on the meeting): read from table.py's
+    text, not imported. Until it can, that way is said in words, not offered as a move."""
+    join_takes_fit()  # reads join's arguments, kept by the file's size and time
+    return "uncut" in (_JOIN_ARGS.get("args") or ())
+
+
+def _binding_note(s: Structure, m: dict, details, joined, where: dict) -> tuple[str, dict, list]:
+    """The unknown of a binding not made in the shop (where it is glued flank to flank, nothing cut): (text, figures, moves). Glue is only for the shop, so what holds it is
+    not known, and so neither is what each timber is cut for. What can be stated: bolts through both flanks (the catalogue's that fit the wood, offered as commands), made in
+    the shop instead (glued: then the two travel joined), or bound as they lie with nothing cut (a strap or a lashing: offered once the table's join can state it)."""
+    mid = m.get("id")
+    a, b = (e["line"] for e in m["joins"])
+    on = ("made on site" if where["stated"] else "where it is made not stated, so taken as made on site, as it joins two pieces that travel apart" if where["made"] == "site"
+          else "where it is made not stated (a binding is glued only where the design says the shop)")
+    text = (f"{mid}: {a} and {b} are bound, {on}, and nothing is glued but in the shop: what holds them (bolts through both flanks, or a strap or lashing with nothing cut) is not stated, "
+            "so what each timber is cut for is not known")
+    fit = bolts_that_fit(s, m, details)
+    no_bolt = _bolt_words(fit)
+    if no_bolt:
+        text += f". {no_bolt}"
+    moves = _bolt_moves(fit, lambda bolt, n: joined(m, **{"with": bolt, "count": n}), tried=lambda bolt, n: _bolts_new_noes(s, m, details, bolt, n))
+    if join_takes_uncut():
+        moves.append({"do": "join", "words": f"Bind them as they lie, with nothing cut (a strap or a lashing): neither {a} nor {b} is cut for it. What binds them, and whether it holds, the book does not say.",
+                      "command": joined(m, uncut="yes")})
+    else:
+        text += ". Bound as they lie with nothing cut (a strap or a lashing) cannot be stated yet: the table's join has no way to say it"
+    moves.append({"do": "join", "words": f"Make it in the shop{' instead' if where['stated'] else ''}, glued flank to flank, with nothing cut: then {a} and {b} travel joined, as one piece.", "command": joined(m, made="shop")})
+    return text, {"bolts_fit": [{k: f[k] for k in ("bolt", "most")} for f in fit["fit"]]}, moves
+
+
 def reshape_takes_section() -> bool:
     """Whether the table's reshape takes --section yet (its `reshape` has a `section` argument): read from table.py's text, not imported."""
     return _reshape_takes("section")
@@ -637,6 +668,22 @@ def _at_shares(pts: np.ndarray, shares) -> np.ndarray:
     return np.stack([np.interp(at, run, flat[:, k]) for k in range(3)], axis=1)
 
 
+NO_SCIPY_WORDS = "An eased curve was not looked for: this Python has no scipy (Blender's has none); the table run outside Blender looks for it."
+
+
+def has_scipy() -> bool:
+    """Whether scipy can be imported here: the search for an eased curve needs it, and Blender's own Python has none. Asked each time, never kept, so a test can hide it."""
+    import importlib.util
+    import sys
+
+    if "scipy" in sys.modules or "scipy.optimize" in sys.modules:
+        return sys.modules.get("scipy") is not None and sys.modules.get("scipy.optimize", True) is not None
+    try:
+        return importlib.util.find_spec("scipy") is not None
+    except (ImportError, ValueError):
+        return False
+
+
 _EASED_KEPT: dict = {}  # each search's answer, by the line's exact anchors, section, the radii asked and what holds it: trial copies of a folder ask the same of every line they did not change
 
 
@@ -655,8 +702,12 @@ def _search_eased(line: Member, radii: dict, held: list):
     anchor's handles kept in one line through it (so the curve has no kink), and each station of `held` kept where it is in space as nearly as can be (held as the table's
     moves hold it: at its share of the line's length). The change is weighed as how far any point of the line moves from where it was, at the same share of its length, the
     furthest counted most; a held station moved counts EASE_HOLD_WEIGHT times as much. Each way is measured against the line's section as it faces now at the same place.
-    Gives {"anchors": [[point, left, right]], "moved_m": the furthest a point moves, "held_m": how far each held station moves} or None where no curve was found."""
-    from scipy.optimize import minimize
+    Gives {"anchors": [[point, left, right]], "moved_m": the furthest a point moves, "held_m": how far each held station moves} or None where no curve was found
+    (or where this Python has no scipy: `_ease_offer` asks has_scipy first and says so)."""
+    try:
+        from scipy.optimize import minimize
+    except ImportError:
+        return None
 
     path = line.path
     a = path.anchors
@@ -1055,6 +1106,8 @@ def _ease_offer(line: Member, found: dict, book: Book, folder, s: Structure | No
     radius = max(radii[w] for w in ways)
     sides = {w: s_ for w, s_, *_ in WAYS}
     to = " and ".join(f"{radii[w]:.2f} m in its {sides[w]}" for w in ways)  # what its own boards take, each way it bends too tight
+    if not has_scipy():  # Blender's own Python: the search needs scipy, which the table's own process must never need
+        return None, NO_SCIPY_WORDS
     held = _held(s, line.id, line.path.length)
     got = _eased(line, radii, held)
     if got is None:
@@ -1259,7 +1312,11 @@ def check(s: Structure, book: Book, step: float = STEP_M, folder=None, cures: bo
     def tell(check_id: str, line: Member, says: str, text: str, figures: dict, rests_on, moves=()) -> None:
         """One note a line, with its own figures, even where lines get the same words: a note is about one thing, so adding a line never changes another's note (the table folds same-kind notes when it prints)."""
         if (check_id, line.id) not in notes:
+            said = {}
+            if check_id == LAMINATE:
+                figures, said = _laminate_said(figures)
             notes[check_id, line.id] = N.note(check_id, line.id, says, text, figures, rests_on, moves) | {"waits_on": waits_on(check_id, says), "kind": KIND_CHECK.get((check_id, says), says)} | (
+                {"figures_said": said} if said else {}) | (
                 {"short": SHORT_CHECK.get((check_id, says)) or SHORT_UNKNOWN} if says in ("no", "costs", "unknown") else {}) | (
                 {CURES_KEY: CURES_NOT_YET} if not cures and check_id == LAMINATE and says != "fine" else {})  # a first pass: the easing that would be offered was not looked for
 
@@ -1296,8 +1353,35 @@ def check(s: Structure, book: Book, step: float = STEP_M, folder=None, cures: bo
     out = list(notes.values())
     if len(s.lines) > 1:
         checks.append({"id": COUNT, "asks": ASKS_COUNT, "book": book.name, "structures": {"fine": 1, "costs": 0, "no": 0, "unknown": 0}})
-        out.append(N.note(COUNT, [], "fine", *count(weighed), rules) | {"measure": True, "waits_on": None, "kind": "measure"})
+        out.append(N.note(COUNT, [], "fine", *count(weighed), rules) | {"measure": True, "waits_on": None, "kind": "measure",
+                                                                         "figures_said": {"glue_lines": {"words": "glue lines in all its ribs", "unit": "glue lines", "worse": "higher"}}})
     return checks, out, paint
+
+
+def _laminate_said(figures: dict) -> tuple[dict, dict]:
+    """A laminate note's figures a designer reads, named for the table to print a range or a try by (figures_said): the radius it bends to each way (worse lower,
+    weighed against the radius the book's fine rule takes for that size, bend.fine_ratio times it), where along it is tightest, its glue lines and its lamellae.
+    Gives (the figures with those keys added at the top, figures_said)."""
+    figures, said = dict(figures), {}
+    for way, name in (("deep", "in its depth"), ("wide", "across its width")):
+        w = figures.get(way)
+        if not isinstance(w, dict) or not isinstance(w.get("radius_m"), (int, float)):
+            continue
+        key = f"radius_{way}_m"
+        figures[key] = w["radius_m"]
+        said[key] = {"words": f"the radius it bends to {name}", "unit": "m", "worse": "lower"}
+        if isinstance(w.get("fine_from_radius_m"), (int, float)):
+            said[key].update(limit=w["fine_from_radius_m"], words=f"the radius it bends to {name} (weighed against the radius the book's fine rule, {w.get('by') or 'bend.fine_ratio'}, takes for its size)")
+    deep = figures.get("deep") if isinstance(figures.get("deep"), dict) else {}
+    if isinstance(deep.get("at_m"), (int, float)):
+        figures["tightest_at_m"] = deep["at_m"]
+        said["tightest_at_m"] = {"words": "where along it it bends tightest in its depth", "unit": "m"}
+    if isinstance(figures.get("glue_lines"), int):
+        said["glue_lines"] = {"words": "glue lines in it", "unit": "glue lines", "worse": "higher"}
+    if isinstance(deep.get("count"), int):
+        figures["lamellae"] = deep["count"]
+        said["lamellae"] = {"words": "lamellae through its depth", "unit": "lamellae", "worse": "higher"}
+    return figures, said
 
 
 KEPT_FILE = "making.kept.json"  # each line's answer, kept beside the voices' answers in the working folder, keyed by everything it reads
@@ -1318,7 +1402,7 @@ def _code_hash() -> str:
             path = here / name
             h.update(name.encode() + (path.read_bytes() if path.exists() else b""))
         _CODE = h.hexdigest()
-    return _CODE
+    return _CODE + ("" if has_scipy() else ":no scipy")  # an answer made where no eased curve could be looked for is never served where one can
 
 
 def _kept_path(folder):
@@ -1791,6 +1875,7 @@ def _cable_note(s: Structure, cable: dict, ends: dict, feats_of: dict, filed_len
     else:
         text = f"{cid}: " + "; ".join(f"its fixing at {lid}@{at:.3f} m: " + ", ".join(dict.fromkeys(x.get("short") or "in the way" for x in fs)) for (lid, at), fs in ends.items())
     figures = {"faults": [x["text"] for x in xs], "move_mm": max(x["move_mm"] for x in xs), "has_end": any(x.get("short") == P.SHORT["end"] for x in xs)}
+    decision = None  # where the cure breaks a want: a decision between two things asked for, the designer's
     moves = []
     if far(best) == math.inf:
         stuck = [(lid, at) for (lid, at), to in best.items() if to is None]
@@ -1809,10 +1894,17 @@ def _cable_note(s: Structure, cable: dict, ends: dict, feats_of: dict, filed_len
             words += f": {cid} would run {now:.2f} m, " + (f"{abs(change):.2f} m {'shorter' if change < 0 else 'longer'}" if abs(change) >= 0.005 else "the same length")
         short_of = [w for w in s.wants if isinstance(w, dict) and w.get("what") == "cover" and w.get("of") == cid and w.get("as") is None
                     and isinstance(w.get("least"), (int, float)) and now is not None and now < float(w["least"]) - 1e-6]
-        if short_of:  # a cable cut shorter than the cover a want asks of it: the cure would make a no of the want, so it is not offered
+        if short_of:  # a cable cut shorter than the cover a want asks of it: a decision between two things asked for. Nothing ever offers changing a want: the restring is offered alone, saying what it breaks
             w = short_of[0]
-            words += f". That is shorter than {w['id']} asks of it (cover of at least {float(w['least']):.2f} m), so it is not offered: move what is in its way instead, or restate {w['id']}"
-            command = None
+            by = f" by {w['by']}" if w.get("by") else ""
+            words += f": it breaks {w['id']}, which asks at least {float(w['least']):.2f} m{by}, by {float(w['least']) - now:.2f} m (the table refuses a take that breaks a want)"
+            decision = {"between": [cid, w["id"]], "want": w["id"], "least_m": float(w["least"]), "would_m": round(now, 3)}
+            moved_mm = max((abs(to - at) for (_, at), to in best.items() if to is not None), default=0.0) * 1000.0
+            text = (f"{text}. Moving its fixings {math.ceil(moved_mm - 1e-6):.0f} mm would clear them, and would leave {now:.2f} m of cable where {w['id']} asks at least {float(w['least']):.2f} m{by}: "
+                    f"it is yours to say whether the cable shortens or the want gives; this tool does not offer changing what the design is for. A designer who decides the want gives states it first with `want`")
+            if any("this tool's own figure" in str(x.get("text", "")) for x in xs):
+                text += (". How far a fixing's hole is kept from a timber's end is this tool's own figure: the maker can give the fixing's end_mm in the book of details, "
+                         "and a fixing that needs less may clear the ends where it is")
         if far(best) > RESTRING_FAR_M:
             between = [f"{f.get('for')}'s {f['kind']}" for (lid, at), to in best.items() if to is not None and abs(to - at) > RESTRING_FAR_M
                        for f in sorted(feats_of.get(lid, []), key=lambda f: f.get("at_m", 0.0)) if f.get("for") != cid and min(at, to) < f.get("at_m", -1.0) < max(at, to)]
@@ -1825,7 +1917,7 @@ def _cable_note(s: Structure, cable: dict, ends: dict, feats_of: dict, filed_len
         figures["moved_m"] = {f"{lid}@{at:.4f}": to for (lid, at), to in best.items()}
         if best_face:
             figures["side"] = best_face
-    add([cid] + sorted({x["with"] for x in xs if x.get("with")}), "no", text, figures, moves, waits_on="designer", short=short, kind="cable_in_way")
+    add([cid] + sorted({x["with"] for x in xs if x.get("with")}), "no", text, figures, moves, waits_on="designer", short=short, kind="cable_in_way", **({"decision": decision} if decision else {}))
 
 
 def _cable_first(cable: dict, ends: dict, filed_len: dict, add, pending: dict) -> None:
@@ -1921,6 +2013,7 @@ def _either_way(s: Structure, cable: dict, ends: dict, xs: list, short, feats_of
     figures = {"faults": [x["text"] for x in xs], "move_mm": max(x["move_mm"] for x in xs), "has_end": any(x.get("short") == P.SHORT["end"] for x in xs), "ends_only": False,
                "clear_m": {way: v[0] for way, v in found.items()}}
     moves = []
+    decision = None  # where a cure breaks a want: a decision between two things asked for, the designer's
     if not found:
         moves.append({"do": "move", "words": f"No place along {lid} within {cid}'s run clears its hole of every other feature and the ends ({lid}@{at:.3f} m), on any face: "
                       "move what is in its way instead, or the cable to another piece."})
@@ -1944,11 +2037,14 @@ def _either_way(s: Structure, cable: dict, ends: dict, xs: list, short, feats_of
                 words += f", so {_runs(climbers)} {'climbs' if len(climbers) == 1 else 'climb'} {abs(change):.2f} m less of it"
         short_of = [w for w in s.wants if isinstance(w, dict) and w.get("what") == "cover" and w.get("of") == cid and w.get("as") is None
                     and isinstance(w.get("least"), (int, float)) and now is not None and now < float(w["least"]) - 1e-6]
-        if short_of:  # a cable cut shorter than the cover a want asks of it: the cure would make a no of the want, so it is not offered
+        if short_of:  # a cable cut shorter than the cover a want asks of it: a decision between two things asked for. Nothing ever offers changing a want: the restring is offered, saying what it breaks
             w = short_of[0]
-            words += (f". That is {float(w['least']) - now:.2f} m shorter than {w['id']} asks of it (cover of at least {float(w['least']):.2f} m), so it is not offered: "
-                      f"move what is in its way instead, or restate {w['id']}")
-            command = None
+            by = f" by {w['by']}" if w.get("by") else ""
+            words += f". It breaks {w['id']}, which asks at least {float(w['least']):.2f} m{by}, by {float(w['least']) - now:.2f} m (the table refuses a take that breaks a want)"
+            if decision is None:
+                decision = {"between": [cid, w["id"]], "want": w["id"], "least_m": float(w["least"]), "would_m": round(now, 3)}
+                text = (f"{text}. Moving the fixing would leave {now:.2f} m of cable where {w['id']} asks at least {float(w['least']):.2f} m{by}: it is yours to say whether the cable shortens or the want gives; "
+                        "this tool does not offer changing what the design is for. A designer who decides the want gives states it first with `want`")
         if moved > RESTRING_FAR_M:
             words += f". That moves it more than {RESTRING_FAR_M * 1000.0:.0f} mm (this tool's own figure): a change to the design for a hole"
         moves.append({"do": "restring", "words": words + "."} | ({"command": command} if command else {}))
@@ -1958,7 +2054,7 @@ def _either_way(s: Structure, cable: dict, ends: dict, xs: list, short, feats_of
         figures["moved_m"] = {f"{lid}@{at:.4f}": x}
         if drawn not in clear:
             figures["side"] = face
-    add([cid] + sorted({x["with"] for x in xs if x.get("with")}), "no", text, figures, moves, waits_on="designer", short=short, kind="cable_in_way")
+    add([cid] + sorted({x["with"] for x in xs if x.get("with")}), "no", text, figures, moves, waits_on="designer", short=short, kind="cable_in_way", **({"decision": decision} if decision else {}))
 
 
 def _moved_cable(cable: dict, moved: dict, length: float | None = None) -> dict:
@@ -1987,7 +2083,7 @@ def _ends_together(s: Structure, notes: list, cables: dict, details, restrung) -
     from . import pieces as P
     from .structure import as_filed
 
-    group = [n for n in notes if n.get("kind") == "cable_in_way" and n["figures"].get("ends_only") and any(m.get("command") for m in n["moves"])]
+    group = [n for n in notes if n.get("kind") == "cable_in_way" and n["figures"].get("ends_only") and any(m.get("command") for m in n["moves"]) and not n.get("decision")]  # one whose cure breaks a want is the designer's decision: never folded into a cure of others
     if len(group) < 2:
         return
     ids = [n["about"][0] for n in group]
@@ -2009,8 +2105,8 @@ def _ends_together(s: Structure, notes: list, cables: dict, details, restrung) -
 
     def why_not(n) -> str:
         cid, words = n["about"][0], n["moves"][0]["words"] if n["moves"] else ""
-        if "so it is not offered" in words:
-            return f"{cid}, which would then be shorter than its cover wants (not offered)"
+        if n.get("decision"):
+            return f"{cid}, which would then be shorter than {n['decision']['want']} asks: yours to decide"
         if n["figures"].get("far_mm", 0) > RESTRING_FAR_M * 1000.0:
             return f"{cid}, whose end moves {n['figures']['far_mm']:.0f} mm, a change to the design: its own offer can be taken after this one"
         return f"{cid}, which is in another's way too: its own offer can be taken after this one"
@@ -2038,6 +2134,226 @@ def _echoed(s: Structure, meeting_id: str, about: list, kind: str) -> dict:
         if n.get("says") == "no" and meeting_id in (n.get("about") or []):
             return {"check": MEETINGS_CHECK, "kind": n.get("kind") or meetings.kind_word(n), "about": sorted(map(str, n["about"]))}
     return {"check": MEETINGS_CHECK, "kind": kind, "about": sorted(about)}
+
+
+BOLTS_TRIED_MOST = 6  # the most bolts of one size tried in one meeting when saying which fit: this tool's own cap
+BOLTS_GUESS = 2  # where two or more fit, two are offered: this tool's own guess at the fewest that keep two timbers from turning about one bolt
+BOLT_LOAD_WORDS = "It fits the wood at the catalogue's distances; whether it carries the load is an engineer's to say"
+
+
+def bolts_that_fit(s: Structure, meeting: dict, details, widen: bool = True) -> dict:
+    """Which of the catalogue's bolts fit the wood of one meeting, and how many of each, worked out by pieces.bolt_holes (the same edge, end and spacing distances its
+    holes are judged by), counts tried from one up to BOLTS_TRIED_MOST, stopping at the first that does not fit. Gives {"fit": [{"bolt", "most", "offer"}] smallest bolt
+    first, "unsaid": bolts whose catalogue entry gives no least edge distance, "why": why no bolt can be laid at all (or None), "short": words on what would make room
+    where none fits (or None), "widen": the sections tried that take one of the smallest bolt (only with `widen`; a trial), "widen_bolt"}. Says nothing of the load."""
+    from . import pieces as P
+
+    bolts = (details or {}).get("bolts") or {}
+    out = {"fit": [], "unsaid": [], "why": None, "short": None, "widen": [], "widen_bolt": None}
+    if not bolts:
+        out["why"] = "the book of details holds no bolt"
+        return out
+    first_miss = None
+    for bid, b in sorted(bolts.items(), key=lambda kv: (kv[1].get("hole_mm") or 0, kv[0])):
+        most = 0
+        for n in range(1, BOLTS_TRIED_MOST + 1):
+            h = P.bolt_holes(s, dict(meeting, **{"with": bid, "count": n}), details, trying=True)
+            if h["why"]:
+                out["why"] = h["why"]
+                return out
+            if h["fits"] is None:
+                out["unsaid"].append(bid)
+                break
+            if not h["fits"]:
+                if n == 1 and first_miss is None:
+                    first_miss = (bid, b, h)
+                break
+            if h.get("clear") is False:  # the wood takes them, but no layout of that count keeps clear of what else is on the two timbers: not a count that fits
+                if n == 1:
+                    out["in_way"] = sorted(set(out.get("in_way") or []) | set(h.get("in_way") or []))
+                break
+            most = n
+        if most:
+            out["fit"].append({"bolt": bid, "most": most, "offer": min(BOLTS_GUESS, most)})
+    if not out["fit"] and first_miss is None and out.get("in_way"):
+        out["short"] = (f"the wood takes a bolt, but no place for one along the stretch where the two meet keeps the catalogue's distances from {', '.join(out['in_way'])}: "
+                        "moving that, or a longer stretch, would make room")
+    if not out["fit"] and first_miss is not None:
+        bid, b, h = first_miss
+        would = h.get("would") or {}
+        x = would.get("across")
+        if x:
+            wide = ((P.bolt_holes(s, dict(meeting, **{"with": bid, "count": 1}), details, trying=False).get("would") or {}).get("across") or {}).get("widen") if widen else None  # the sections tried that take one: a trial, so not in a first pass
+            out["widen"] = [(w_["line"], f"{w_['section_mm'][0]:g}x{w_['section_mm'][1]:g}") for w_ in wide or []]
+            out["widen_bolt"] = bid
+            out["short"] = (f"{x['line']} is {x['band_mm']:.0f} mm across, seen along the bolt, and even the smallest bolt the book holds, {bid}, wants {x['wants_mm']:g} mm of wood each side of its middle: "
+                            f"a wider {x['line']} would make room")
+        elif would.get("face_mm"):
+            out["short"] = f"even one {bid}, the smallest bolt the book holds, wants the two to face each other over {would['face_mm']:.0f} mm, seen along the bolt: a longer overlap would make room"
+        else:
+            out["short"] = (f"even one {bid}, the smallest bolt the book holds, keeps only {h['edge_mm']:.0f} mm from an edge or end where the catalogue asks {b['edge_mm']:g} mm: "
+                            "a wider section, or a longer stretch where they meet, would make room")
+    return out
+
+
+BOLT_TRIAL_WORK = {"tried": 0}  # bolt offers made on a copy and the two timbers' features asked again before they are listed: counted, as the rest
+
+
+def _bolts_new_noes(s: Structure, meeting: dict, details, bolt: str, count: int) -> list:
+    """The maker's noes that bolting `meeting` with `count` of `bolt` would make on its two timbers, tried on a copy (machine_features of each, asked again): each as
+    (short, what it is about), none where the move makes no new no."""
+    import copy
+
+    from . import pieces as P
+
+    BOLT_TRIAL_WORK["tried"] += 1
+    s2 = copy.copy(s)
+    s2.meetings = [dict(x, **{"with": bolt, "count": count}) if isinstance(x, dict) and x.get("id") == meeting.get("id") else x for x in s.meetings]
+    new = []
+    for e in meeting.get("joins") or []:
+        pair = [next((m for m in st.lines if m.id == e.get("line")), None) for st in (s, s2)]
+        if None in pair:
+            continue
+        ids = [{(x.get("short"), x.get("for"), x.get("with")) for x in P.machine_features(st, line, details=details, cures=False)["faults"] if x.get("says") == "no"} for st, line in zip((s, s2), pair)]
+        new += [(sh, ", ".join(a for a in (f, w) if a)) for sh, f, w in sorted(ids[1] - ids[0], key=str) if (sh, ", ".join(a for a in (f, w) if a)) not in new]
+    return new
+
+
+def _bolt_moves(fit: dict, command_of, reshape_of=None, tried=None) -> list:
+    """One move a bolt that fits, each said as what it is: it fits the wood, and the load is an engineer's to say. `command_of(bolt, count)` gives its join command. Where none
+    fits and wider sections were tried that take the smallest bolt, the reshape to them (`reshape_of(line, section)` gives each command), the bolt still to be named after.
+    `tried(bolt, count)` gives the maker's new noes the bolts would make, asked on a copy: a bolt offer that makes one is not listed, and a line of words says so."""
+    moves, said = [], []
+    if tried is not None:
+        kept = []
+        for f in fit["fit"]:
+            new = tried(f["bolt"], f["offer"])
+            if new:
+                said.append(f"{f['offer']} {f['bolt']} ({new[0][0]}: {new[0][1]})")
+            else:
+                kept.append(f)
+        fit = dict(fit, fit=kept)
+    if not fit["fit"] and fit.get("widen") and reshape_of is not None:
+        secs, bid = fit["widen"], fit["widen_bolt"]
+        commands = [reshape_of(lid, sec) for lid, sec in secs] + [command_of(bid, 1)]
+        moves.append({"do": "reshape", "words": "Make " + " and ".join(f"{lid} {sec} mm" for lid, sec in secs) + f" and bolt it with 1 {bid}: tried, the bolt then has the wood it wants each side "
+                      f"(tried for the bolt, not for the rest of the design). {BOLT_LOAD_WORDS}.", "command": commands[0], "commands": commands})
+    for f in fit["fit"]:
+        room = f"room for up to {f['most']}" if f["most"] > f["offer"] else ("only one fits, so the two could turn about it unless the joint holds otherwise" if f["most"] == 1 else f"room for {f['most']}")
+        guess = "; two is this tool's own guess at the fewest that keep the two from turning about one bolt" if f["offer"] == BOLTS_GUESS else ""
+        moves.append({"do": "join", "words": f"Bolt it with {f['offer']} {f['bolt']}, which {'fits' if f['offer'] == 1 else 'fit'} the wood ({room}); whether {'it carries' if f['offer'] == 1 else 'they carry'} the load is an engineer's to say{guess}.", "command": command_of(f["bolt"], f["offer"])})
+    if said:
+        moves.append({"do": "join", "words": f"Tried, bolting it with {' or '.join(said)} would make a new no on its timbers, so {'that is' if len(said) == 1 else 'those are'} not offered."})
+    return moves
+
+
+def _bolt_words(fit: dict) -> str:
+    """What a note says where the book's bolts cannot be offered: why none can be laid, none fits and what would, or which bolts give no edge distance."""
+    if fit["why"]:
+        return f"No bolt can be offered: {fit['why']}"
+    if fit["fit"]:
+        return ""
+    said = [fit["short"]] if fit["short"] else []
+    if fit["unsaid"]:
+        said.append(f"{' and '.join(fit['unsaid'])} {'give' if len(fit['unsaid']) > 1 else 'gives'} no least edge distance in the book, so whether {'they fit' if len(fit['unsaid']) > 1 else 'it fits'} is not said")
+    return ("No bolt in the book of details fits here: " if fit["short"] else "No bolt can be offered: ") + "; ".join(said) if said else "No bolt in the book of details fits here"
+
+
+CLASH_WORK = {"tried": 0}  # moves for two features too near each other, made on a copy and the piece asked again before they are offered: counted, as the rest
+
+
+def _clash_moves(s: Structure, x: dict, cables: dict, meetings: dict, details, feats_of: dict, filed_len: dict, restrung, joined) -> list:
+    """The moves for two features of one piece too near each other (x, a clash fault of pieces.clashes): where one is a cable's end, that end moved along the piece away from the
+    other (a restring); where one is a meeting whose two timbers run together (bound, or bolted along a flank), the meeting restated with its place moved along both (a join).
+    Each is made on a copy and the piece's features asked again (and the other timber's, for a meeting): offered only where that clash goes and no new no of the maker's comes.
+    What neither covers stays words, saying the table has no move for it."""
+    import copy
+
+    from . import pieces as P
+    from . import structure
+
+    piece, mm = x["piece"], x["move_mm"]
+    lines = {m.id: m for m in s.lines}
+
+    def noes(st, lid):
+        line = next((m for m in st.lines if m.id == lid), None)
+        return set() if line is None else {(f.get("short"), f.get("for"), f.get("with")) for f in P.machine_features(st, line, details=details, cures=False)["faults"] if f.get("says") == "no"}
+
+    def cured(s2, on):
+        CLASH_WORK["tried"] += 1
+        pair = {x.get("for"), x.get("with")}
+        for lid in on:
+            before, after = noes(s, lid), noes(s2, lid)
+            if any({a, b} == pair for _, a, b in after) or after - before:
+                return False
+        return True
+
+    moves, said = [], []
+    for name in [n for n in (x.get("with"), x.get("for")) if n]:
+        other = x["for"] if name == x.get("with") else x.get("with")
+        mine = [f for f in feats_of.get(piece, []) if f.get("for") == name and f.get("kind") == "hole" and not f.get("threaded")]
+        here = [f for f in feats_of.get(piece, []) if f.get("for") == other]
+        if not mine or not here:
+            continue
+        f = min(mine, key=lambda g: abs(g["at_m"] - x["at_m"]) if name == x.get("for") else min(abs(g["at_m"] - h["at_m"]) for h in here))
+        near = min(here, key=lambda h: abs(h["at_m"] - f["at_m"]))
+        way = 1.0 if f["at_m"] >= near["at_m"] else -1.0  # away from the other
+        if name in cables:
+            c = cables[name]
+            ends = [(e.get("line"), float(e["at_m"])) for e in c.get("ends") or [] if isinstance(e, dict) and isinstance(e.get("at_m"), (int, float))] if c.get("kind") == "span" else \
+                   [(c.get("line"), float(c.get("from_m") or 0.0)), (c.get("line"), filed_len.get(c.get("line"), 0.0) if c.get("to_m") is None else float(c["to_m"]))]
+            end = min([e for e in ends if e[0] == piece], key=lambda e: abs(e[1] - f["at_m"]), default=None)
+            if end is None or abs(end[1] - f["at_m"]) > 0.002:
+                continue
+            to = round(end[1] + way * mm / 1000.0, 4)
+            if not 0.0 <= to <= filed_len.get(piece, 0.0):
+                continue
+            c2 = copy.deepcopy(c)
+            if c2.get("kind") == "span":
+                for e in c2["ends"]:
+                    if e.get("line") == piece and abs(float(e["at_m"]) - end[1]) < 1e-3:
+                        e["at_m"] = to
+            elif abs(float(c2.get("from_m") or 0.0) - end[1]) < 1e-3:
+                c2["from_m"] = to
+            else:
+                c2["to_m"] = to
+            s2 = copy.copy(s)
+            s2.cables = [c2 if isinstance(k, dict) and k.get("id") == name else k for k in s.cables]
+            command = restrung(c, {(piece, end[1]): to})
+            if command and cured(s2, [piece]):
+                words = f"Move {name}'s end on {piece} {mm:.0f} mm, from {end[1]:.3f} to {to:.3f} m, away from {other}: tried, the two then keep their distance and the maker finds no new fault on {piece}"
+                was, now = _cable_length(s, c, lines), _cable_length(s, c, lines, {(piece, end[1]): to})
+                short_of = [w for w in s.wants if isinstance(w, dict) and w.get("what") == "cover" and w.get("of") == name and w.get("as") is None
+                            and isinstance(w.get("least"), (int, float)) and now is not None and now < float(w["least"]) - 1e-6]
+                if short_of:  # nothing ever offers changing a want: the move is offered, saying what it breaks
+                    words += f"; it breaks {short_of[0]['id']}, which asks at least {float(short_of[0]['least']):.2f} m of {name}, and {name} would run {now:.2f} m (the table refuses a take that breaks a want)"
+                moves.append({"do": "restring", "words": words + ".", "command": command} | ({"breaks_wants": [short_of[0]["id"]]} if short_of else {}))
+            else:
+                said.append(f"moving {name}'s end {mm:.0f} mm was tried and does not clear it")
+        elif name in meetings and meetings[name].get("what") in ("bound", "bolted"):
+            m = meetings[name]
+            js = [e for e in m.get("joins") or [] if isinstance(e, dict)]
+            if len(js) != 2 or any(e.get("line") not in lines for e in js):
+                continue
+            st = {e["line"]: structure.as_filed(lines[e["line"]]).path.station_at(float(e["at_m"])) for e in js}
+            t_here = np.asarray(st[piece].tangent)
+            if np.linalg.norm(np.cross(t_here, np.asarray(st[[e["line"] for e in js if e["line"] != piece][0]].tangent))) >= math.sin(math.radians(P.M.RUNNING_DEG)):
+                said.append(f"{name} is where two timbers cross, so its place is not this tool's to move")
+                continue
+            moved = [dict(e, at_m=round(float(e["at_m"]) + way * mm / 1000.0 * (1.0 if e["line"] == piece else float(np.sign(np.dot(t_here, np.asarray(st[e["line"]].tangent))) or 1.0)), 4)) for e in js]
+            m2 = dict(m, joins=moved)
+            s2 = copy.copy(s)
+            s2.meetings = [m2 if isinstance(k, dict) and k.get("id") == name else k for k in s.meetings]
+            if structure.meeting_faults(m2, {k: structure.as_filed(v) for k, v in lines.items()}) or not cured(s2, [e["line"] for e in js]):
+                said.append(f"moving {name} {mm:.0f} mm along both its timbers was tried and does not clear it")
+                continue
+            moves.append({"do": "join", "words": f"Move {name} {mm:.0f} mm along {piece} (and {' and '.join(e['line'] for e in js if e['line'] != piece)} with it), away from {other}: "
+                                                 f"tried, its holes then keep their distance and the maker finds no new fault on either timber.",
+                          "command": joined(m2)})
+    if not moves:
+        moves.append({"do": "move", "words": f"Move {x['for']}" + (f" or {x['with']}" if x.get("with") else "") + f" {mm:.0f} mm along {piece}"
+                      + (f" ({'; '.join(said)})" if said else "") + ": the table has no move that states it for what is in the way here."})
+    return moves
 
 
 def _send(s: Structure, folder, details, cures: bool = True) -> tuple[list, list]:
@@ -2143,7 +2459,11 @@ def _send(s: Structure, folder, details, cures: bool = True) -> tuple[list, list
                 moves.append({"do": "restring", "words": f"Move {x['for']}'s ends so its straight line passes through {x['piece']}" + (" nearer its centre line" if kind_of(x) == "thread_edge" else "")
                               + f", or take {x['piece']} out of what it is threaded through.", **({"command": f"{table} restring {folder_word} {x['for']} --through={','.join(rest)}"} if rest and kind_of(x) == "thread_miss" else {})})
         elif x.get("clash"):
-            moves.append({"do": "move", "words": f"Move {x['for']}" + (f" or {x['with']}" if x.get("with") else "") + f" {x['move_mm']:.0f} mm along {x['piece']}."})
+            if cures:  # the move each way it can be stated, tried on a copy first; what has no move stays words
+                moves += _clash_moves(s, x, cables, meetings, details, feats_of, filed_len, restrung, joined)
+            else:
+                moves.append({"do": "move", "words": f"Move {x['for']}" + (f" or {x['with']}" if x.get("with") else "") + f" {x['move_mm']:.0f} mm along {x['piece']}."})
+                extra.update(pending)  # a first pass: the moves are not tried
         elif x.get("would") is not None and x["for"] in meetings:
             m, w = meetings[x["for"]], x["would"]
             if x.get("short") == P.SHORT["no_face"]:  # the meetings check owns this fact: said once, under it; this note says only what it adds, the bolts' wants
@@ -2190,7 +2510,18 @@ def _send(s: Structure, folder, details, cures: bool = True) -> tuple[list, list
                     moves.append(turn)
                 elif why:
                     x = dict(x, text=f"{x['text']}. {why.rstrip('.')}")
-        add(about, x["says"], x["text"], {k: x[k] for k in ("move_mm", "would", "drilled") if k in x}, moves, waits_on=x.get("waits_on", "designer"), short=x.get("short"), kind=kind_of(x), **extra)
+        fig = {k: x[k] for k in ("move_mm", "would", "drilled") if k in x}
+        if isinstance(x.get("drilled"), dict):  # a skew or long hole: its two figures a designer reads, named (figures_said)
+            d_, said = x["drilled"], {}
+            for k, words, book_key in (("off_square_deg", "how far off square it is drilled", P.DRILL_FIGURES[0]), ("length_mm", "how long the hole runs", P.DRILL_FIGURES[1])):
+                if isinstance(d_.get(k), (int, float)):
+                    fig[k] = d_[k]
+                    said[k] = {"words": words, "unit": "degrees" if k.endswith("deg") else "mm", "worse": "higher"}
+                    if isinstance((d_.get("book") or {}).get(book_key), (int, float)):
+                        said[k].update(limit=d_["book"][book_key], words=f"{words} (weighed against the making book's {book_key})")
+            if said:
+                extra = dict(extra, figures_said=said)
+        add(about, x["says"], x["text"], fig, moves, waits_on=x.get("waits_on", "designer"), short=x.get("short"), kind=kind_of(x), **extra)
     if cures:  # the cables moved together are a trial: a first pass leaves each its own note
         _ends_together(s, notes, cables, details, restrung)
     # what is not stated, of each meeting, cable and foot
@@ -2208,27 +2539,52 @@ def _send(s: Structure, folder, details, cures: bool = True) -> tuple[list, list
                 moves=[{"do": "join", "words": "State the lap's cut: half from each, or a share.", "command": joined(m, cut="half")}])
         elif m.get("what") == "bolted" or m.get("with") is not None:
             if m.get("with") is None or not isinstance(m.get("count"), int):
-                add([mid], "unknown", f"{mid}: which bolt and how many are not stated", short="a meeting's bolts not stated", kind="bolts_unstated",
-                    moves=[{"do": "join", "words": f"Name the bolt and how many: {table} join {folder_word} {mid} ... --with={one_of['bolts']} --count=<n>"}])
+                fit = bolts_that_fit(s, m, details, widen=cures)
+                no_bolt = _bolt_words(fit)
+                add([mid], "unknown", f"{mid}: which bolt and how many are not stated" + (f". {no_bolt}" if no_bolt else ""), short="a meeting's bolts not stated", kind="bolts_unstated",
+                    figures={"bolts_fit": [{k: f[k] for k in ("bolt", "most")} for f in fit["fit"]]},
+                    moves=_bolt_moves(fit, lambda b, n: joined(m, **{"with": b, "count": n}), lambda lid, sec: f"{table} reshape {folder_word} {lid} --section={sec}", tried=lambda b, n, m=m: _bolts_new_noes(s, m, details, b, n)),
+                    **(pending if not fit["fit"] and fit["short"] and fit["widen_bolt"] else {}))  # none fits: a wider section is tried only in the pass with cures
             elif m.get("with") not in (cat.get("bolts") or {}):
-                add([mid], "unknown", f"{mid}: the bolt {m.get('with')!r} is not in the book of details", short="a bolt the book does not hold", kind="bolt_unknown",
-                    moves=[{"do": "join", "words": f"Name a bolt the book holds: --with={one_of['bolts']}"}])
-        elif m.get("what") not in ("lap", "bolted") and not (m.get("what") == "bound" and P.made_where(s, m)["stated"] and P.made_where(s, m)["made"] == "shop"):
+                found = bolts_that_fit(s, m, details, widen=False)
+                n_ = m["count"]
+                fit = dict(found, fit=[dict(f, offer=n_) for f in found["fit"] if f["most"] >= n_])  # as many as the design says, of a bolt the book holds that fits that many
+                fewer = max(found["fit"], key=lambda f: (f["most"], -found["fit"].index(f)), default=None)
+                no_bolt = "" if fit["fit"] else (f"No bolt the book holds fits {n_} here: the most is {fewer['most']} {fewer['bolt']}" if fewer else _bolt_words(found))
+                if not fit["fit"] and fewer:
+                    fit["fit"] = [dict(fewer, offer=fewer["most"])]
+                add([mid], "unknown", f"{mid}: the bolt {m.get('with')!r} is not in the book of details" + (f". {no_bolt}" if no_bolt else ""), short="a bolt the book does not hold", kind="bolt_unknown",
+                    moves=_bolt_moves(fit, lambda b, n: joined(m, **{"with": b, "count": n}), tried=lambda b, n, m=m: _bolts_new_noes(s, m, details, b, n)), waits_on="designer" if fit["fit"] or details else "maker")
+        elif m.get("what") == "bound" and not (P.made_where(s, m)["stated"] and P.made_where(s, m)["made"] == "shop") and not P.bound_uncut(m):
+            add([mid], "unknown", *_binding_note(s, m, details, joined, P.made_where(s, m)), short="what holds a binding not stated", kind="binding_unstated")
+        elif m.get("what") == "splice":  # how a splice is cut cannot be stated at the table yet: a gap of this tool's own, which waits on nobody else
+            add([mid], "unknown", f"{mid}: a splice, end to end. This tool cannot state how a splice is cut yet, so nothing is cut for it. A fabricator would make it one of three ways: "
+                "a glued scarf (in the shop, the two ends cut to one long slope and glued), a halved splice (half of each end cut away and the two bolted through), "
+                "or plates bolted through (steel plates on the faces, or one plate in a slot in the timber). Which one is a choice about how it looks as much as how it is made",
+                waits_on="tool", short="a splice this tool cannot state yet", kind="splice_unstated")
+        elif m.get("what") not in ("lap", "bolted", "bound"):
             add([mid], "unknown", f"{mid}: a {m.get('what')} joint: what to cut for it is not stated", short="a joint with nothing stated to cut", kind="joint_unstated",
                 moves=[{"do": "join", "words": f"State it as a lap (--what=lap --cut=half) or bolted (--what=bolted --with={one_of['bolts']} --count=<n>)."}])
     for c in cables.values():
         if not c.get("fixing") or c["fixing"] not in (cat.get("fixings") or {}):
             what = "its fixing is not stated" if not c.get("fixing") else f"its fixing {c['fixing']!r} is not in the book of details"
-            add([c["id"]], "unknown", f"{c['id']}: {what}", short="a cable's fixing not stated" if not c.get("fixing") else "a fixing the book does not hold", kind="cable_fixing", moves=[{"do": "restring", "words": f"Name its fixing: {table} restring {folder_word} {c['id']} --fixing={one_of['fixings']}"}])
+            add([c["id"]], "unknown", f"{c['id']}: {what}" + ("" if ids["fixings"] else ": the book of details holds no fixing, which is the maker's to give"),
+                short="a cable's fixing not stated" if not c.get("fixing") else "a fixing the book does not hold", kind="cable_fixing", waits_on="designer" if ids["fixings"] else "maker",
+                moves=[{"do": "restring", "words": f"Fix it with {fx}: {(cat['fixings'][fx].get('what') or fx)}" + (", through the timber" if cat["fixings"][fx].get("through") else "") + ".",
+                        "command": f"{table} restring {folder_word} {c['id']} --fixing={fx}"} for fx in ids["fixings"]])
         if c.get("kind") == "along" and c.get("side") not in SIDES:
-            add([c["id"]], "unknown", f"{c['id']}: the face it runs on is not stated", short="a cable's face not stated", kind="cable_face", moves=[{"do": "restring", "words": f"Name its face: {table} restring {folder_word} {c['id']} --side=<{'|'.join(SIDES)}>"}])
+            add([c["id"]], "unknown", f"{c['id']}: the face it runs on is not stated", short="a cable's face not stated", kind="cable_face",
+                moves=[{"do": "restring", "words": f"Run it on its {side} face.", "command": f"{table} restring {folder_word} {c['id']} --side={side}"} for side in SIDES])
+    shoe_moves = lambda f: [{"do": "foot", "words": f"Stand it on {sh}: {cat['shoes'][sh].get('what') or sh}" + (f", holding {'as a pin' if cat['shoes'][sh]['holds'] == 'pin' else cat['shoes'][sh]['holds']}" if cat["shoes"][sh].get("holds") else "") + ".",  # noqa: E731
+                             "command": f"{table} foot {folder_word} {f.get('id')} --shoe={sh}"} for sh in ids["shoes"]]
+    no_shoe = "" if ids["shoes"] else ": the book of details holds no shoe, which is the maker's to give"
     for f in s.feet:
         if isinstance(f, dict) and not P.foot_stated(f, details):
-            add([f.get("id")], "unknown", f"{f.get('id')}: how the foot holds and what holds it are not stated", short="a foot's hold not stated", kind="foot_hold",
-                moves=[{"do": "foot", "words": f"Choose its shoe: {table} foot {folder_word} {f.get('id')} --shoe={one_of['shoes']}"}])
+            add([f.get("id")], "unknown", f"{f.get('id')}: how the foot holds and what holds it are not stated{no_shoe}", short="a foot's hold not stated", kind="foot_hold",
+                moves=shoe_moves(f), waits_on="designer" if ids["shoes"] else "maker")
         elif isinstance(f, dict) and isinstance(f.get("detail"), dict) and f["detail"].get("shoe") and f["detail"]["shoe"] not in (cat.get("shoes") or {}):
-            add([f.get("id")], "unknown", f"{f.get('id')}: the shoe {f['detail']['shoe']!r} is not in the book of details", short="a shoe the book does not hold", kind="shoe_unknown",
-                moves=[{"do": "foot", "words": f"Choose a shoe the book holds: {table} foot {folder_word} {f.get('id')} --shoe={one_of['shoes']}"}])
+            add([f.get("id")], "unknown", f"{f.get('id')}: the shoe {f['detail']['shoe']!r} is not in the book of details{no_shoe}", short="a shoe the book does not hold", kind="shoe_unknown",
+                moves=shoe_moves(f), waits_on="designer" if ids["shoes"] else "maker")
     ties = P.ties_of(s)
     anchors = sorted((cat.get("anchors") or {}).keys())
     bare = [str(t.get("id")) for t in ties if not P.tie_fixing(t)]
@@ -2256,7 +2612,9 @@ def _send(s: Structure, folder, details, cures: bool = True) -> tuple[list, list
     for c in heavy:
         if c["on"].get("side") not in SIDES:
             add([c.get("id")], "unknown", f"{c.get('id')}: the face it hangs on is not stated", short="a container's face not stated", kind="container_face",
-                moves=[{"do": "container", "words": f"Name its face: {table} container {folder_word} {c.get('id')} {c['on']['line']}@{float(c['on'].get('at_m') or 0.0):.4f} --volume={c.get('volume_l')} --side=<{'|'.join(SIDES)}>"}])
+                moves=[{"do": "container", "words": f"Hang it on {c['on']['line']}'s {side} face.",
+                        "command": f"{table} container {folder_word} {c.get('id')} {c['on']['line']}@{float(c['on'].get('at_m') or 0.0):.4f}" + (f" --volume={c['volume_l']:g}" if isinstance(c.get("volume_l"), (int, float)) else "") + f" --side={side}"}
+                       for side in SIDES])
     for r in routes.values():
         if not isinstance(r.get("diameter_mm"), (int, float)):
             add([r.get("id")], "unknown", f"{r.get('id')}: the pipe's diameter is not stated, so how wide a channel or bore it asks is not known", short="a route's diameter not stated", kind="route_diameter",

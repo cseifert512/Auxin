@@ -273,7 +273,7 @@ def test_where_meetings_can_leave_their_cures_out_they_are_a_stage_of_their_own(
             assert _until(lambda: (seen.append(tries.record()) or True) and one.done)
             rec = tries.record()
             checks = [st["check"] for st in rec["stages"]]
-            assert "cures" in checks and checks.index("cures") > checks.index("making") and checks[-1] == "making.send", checks
+            assert "cures" in checks and checks.index("cures") > checks.index("making.send") > checks.index("making") and checks[-1] == "cures", checks  # the maker's send first without its cures, then every cure once
             meet = [r["stages"][0] for r in seen if r["quick_done"] and r["stages"][checks.index("cures")]["state"] != "said"]
             if any(st["after"] and st["after"]["no"] for st in meet):
                 assert all(Y.UNLOOKED in (st.get("pending") or "") for st in meet if st["after"]["no"]), meet
@@ -382,6 +382,35 @@ def test_a_came_no_carries_its_cures_and_the_move_is_tried_and_taken_with_one():
         assert tries.record()["would_keep"] is False and "Move 2 was refused" in tries.record()["answer"]  # the card says so before any take
 
 
+def test_the_maker_is_asked_first_without_its_cures_and_whole_once_in_the_cures_stage():
+    """The maker's two checks (making, and could it be sent) are asked first with cures off, their rows marked that a cure has not been looked for yet; the cures stage asks each whole, once."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_table import a_book
+
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = _copy(tmp)
+        move = _move(folder)
+        T.want(folder, "w1", "largest-piece", "structure", most=1.0)  # two wants that cannot hold: a try reads them, and trials none of them for offers
+        T.want(folder, "w2", "glue-lines", "structure", most=1.0)
+        trials = dict(T.wants_module.WORK) if T.wants_module is not None and hasattr(T.wants_module, "WORK") else None
+        tries = Y.Tries(folder, registry={}, book=a_book())
+        one = tries.start([move], "a nudge")
+        one.thread.join(600)
+        if trials is not None:
+            assert T.wants_module.WORK["tried"] == trials["tried"], (trials, T.wants_module.WORK)  # 0 want trials in a try
+        wants = next((st for st in tries.record()["stages"] if st["check"] == "wants"), None)
+        assert wants and wants["state"] == "said" and not any("being looked for" in x for x in wants["came"] + wants["changed"]), wants
+        asks = [tuple(x) for x in one.maker_asks]
+        print(f"    the maker's asks in one try (check, cures on): {asks}")
+        rec = tries.record()
+        assert rec["done"] and not rec["answer"].startswith("the try stopped"), rec["answer"]
+        assert asks.count(("making", True)) <= 1 and asks.count(("making.send", True)) <= 1, asks  # whole once at most
+        if Y.cures_apart() and Y._takes(T.making.check, "cures"):
+            assert asks[:2] == [("making", False), ("making.send", False)] and set(asks[2:]) <= {("making", True), ("making.send", True)}, asks  # first without, then whole in the cures stage
+            stages = {st["check"]: st for st in rec["stages"]}
+            assert list(stages)[-1] == "cures" and all("came_gained" in stages[c] for c in Y.CURED_AGAIN if c in stages), list(stages)
+
+
 def test_a_tried_plant_is_drawn_by_its_bed_and_what_it_climbs():
     with tempfile.TemporaryDirectory() as tmp:
         folder = _copy(tmp)
@@ -421,6 +450,18 @@ def test_the_card_and_take_agree_on_what_is_a_new_no():
     co = lambda z: (3.51, 1.937, z)  # noqa: E731
     s.lines.append(Member("W.1", "primary", 0.06, 0.14, BezierPath([Anchor(co(0.5), co(0.5), co(1.2), (1.0, 0.0, 0.0)), Anchor(co(2.6), co(1.9), co(2.6), (1.0, 0.0, 0.0))]), "W", "branch", ("W.1.foot", "W.1.tip")))
     s.feet += structure.ground_ends(s.lines[-1:], level=0.5)
+    # A stage reads as "made by older checks" where the key the look kept differs from the key the try makes, and that key holds every bower/*.py by its bytes
+    # (table._sources_key): another builder saving a module between this look and these tries marked every stage older, so no new no was judged. A clean copy has
+    # nobody saving files: the sources are held as they stood when the test began.
+    real_key, held = T._sources_key, T._sources_key(T._sources_stamp())
+    T._sources_key = lambda stamp: held
+    try:
+        _card_and_take(s, _started, a_book)
+    finally:
+        T._sources_key = real_key
+
+
+def _card_and_take(s, _started, a_book):
     with tempfile.TemporaryDirectory() as tmp:
         working = _started(tmp, s)
         T.span(working, "P.1", 2.0, "T.2", 1.45, cable_id="X")

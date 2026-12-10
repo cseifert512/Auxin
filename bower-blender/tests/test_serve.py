@@ -85,10 +85,16 @@ def test_state_is_said_from_the_notes_and_follows_a_move_made_from_the_shell():
             code, raw = s.get("/state")
             state = json.loads(raw)
             assert code == 200 and state["schema"] == "bower.live/1" and state["state"] == N.state(working) and state["name"] == "posts"
-            assert state["stops"]["line"].startswith(("Of ", "Nothing", "Yours")) and isinstance(state["offers"], dict) and isinstance(state["journal"], list)
+            held = N.read(working)
+            held_groups = table.stops(held)
+            held_groups.pop("unanswered", None), held_groups.pop("echoes", None)
+            assert state["stops"]["line"] == table.headline(held, None, held_groups)["line"], state["stops"]["line"]  # the line is the table's own headline, word for word, not a start of a sentence
+            assert isinstance(state["offers"], dict) and isinstance(state["journal"], list), (type(state["offers"]), type(state["journal"]))
             assert state["stops"]["groups"] and state["offers"], "rows and offers to hold to their shape: none would pass the next lines on nothing"
             assert all(set(r) >= {"short", "count", "about", "check", "word", "text", "offers"} for g in state["stops"]["groups"] for r in g["rows"])
-            assert all({"words", "commands", "check"} <= set(o) <= {"words", "commands", "check", "unjudged", "tried_before", "makes_noes"} for o in state["offers"].values())
+            strays = [sorted(set(o) - {"words", "commands", "check", "about", "unjudged", "tried_before", "makes_noes", "named"}) for o in state["offers"].values()]
+            assert all(o.get("named", "") == table._offer_named(kept_o) for n, o in state["offers"].items() for kept_o in (N.read(working) or {}).get("offers") or [] if str(kept_o.get("n")) == n)  # the lead `look --stops` gives the offer's line
+            assert all({"words", "commands", "check"} <= set(o) for o in state["offers"].values()) and not any(strays), strays  # the page passes on only the fields it reads; a new field of the table's stays out until the page uses it
             kept = {str(o["n"]): o for o in (N.read(working) or {}).get("offers") or [] if o.get("n")}
             assert all(bool(o.get("unjudged")) == bool(kept[n].get("unjudged")) and o.get("makes_noes") == kept[n].get("makes_noes")
                        and bool(o.get("tried_before")) == bool(kept[n].get("tried_before") and not kept[n].get("unjudged")) for n, o in state["offers"].items())  # the mark as the look kept it
@@ -162,11 +168,8 @@ def test_take_try_back_and_look_go_through_the_table():
             print(f"    /ghost made in {out['ghost']['made_s']} s")
             code, out = s.post("/ghost", {"move": "nudge ../x P.1 1 0 0 0.05"})
             assert code == 400 and "never names a path" in out["answer"]
-            s.live.making.acquire()  # a ghost changes nothing: it is drawn while a move is being made
-            try:
+            with s.live.long("a move being made, held by the test", serve.SEEN, kind="move"):  # a ghost changes nothing: it is drawn while a move is being made
                 assert s.post("/ghost", {"move": "nudge P.1 1 0 0 0.05"})[0] == 200
-            finally:
-                s.live.making.release()
             shown = json.loads(s.get("/state")[1])["offers"][str(n)]["commands"]  # what the page shows under the number, and sends back with the take
             code, out = s.post("/take", {"n": n, "expect": ["python -m bower.table nudge x P.1 1 0 0 0.05"]})
             assert code == 409 and "numbered again" in out["answer"] and _files(working) == before, out  # another move under that number now: nothing taken
@@ -187,12 +190,9 @@ def test_take_try_back_and_look_go_through_the_table():
             code, out = s.post("/move", {"move": "sense SN.2 P.1 --at=1.0 --reads=movement"})
             assert code == 200, out
             assert table.journal(working)[-1]["by"] == "hand" and "changes" in out
-            asked, apart = [], table.judge_apart
-            table.judge_apart = lambda folder, of: asked.append(of) or False  # the page's look asks for the judging apart; no process is started from a test
-            try:
-                code, out = s.post("/look")
-            finally:
-                table.judge_apart = apart
+            s.live.start_judging = False  # the page's look asks for the judging apart; its process counts what it would start, and starts none from a test
+            code, out = s.post("/look")
+            asked = s.live.judged
             assert code == 200 and out["ok"] and out["answer"].startswith(("Of ", "Nothing", "Yours")), out  # the table's first line leads with what is the designer's
             unjudged = (N.read(working) or {}).get("unjudged")
             assert asked == ([N.state(working)] if unjudged else []), (asked, unjudged)
@@ -243,13 +243,14 @@ def test_a_post_without_the_token_from_another_page_naming_a_path_or_while_busy_
             assert code == 403
             code, out = s.post("/move", {"move": "x" * (70 * 1024)})
             assert code == 413 and "at most 64 KB" in out["answer"], out
-            s.live.making.acquire()  # a move being made
+            most, serve.MOVES_MOST = serve.MOVES_MOST, 1
             try:
-                code, out = s.post("/back")
-                assert code == 409 and out["answer"].startswith("busy"), out
-                assert json.loads(s.get("/state")[1])["busy"] is True
+                with s.live.long("a move being made, held by the test", serve.SEEN, kind="move"):  # as many moves as may wait: one more is refused
+                    code, out = s.post("/back")
+                    assert code == 409 and out["answer"].startswith("busy"), out
+                    assert json.loads(s.get("/state")[1])["busy"] is True
             finally:
-                s.live.making.release()
+                serve.MOVES_MOST = most
             assert _files(working) == before
 
 
@@ -547,7 +548,7 @@ def test_the_notes_whose_ways_out_are_still_looked_for_are_the_table_s_own_group
     groups = table.stops(found)
     assert groups["designer_cures_pending"] and not groups["designer_no_move"], groups  # the table's group, one source: the page has no count of its own
     titles = {key: serve.group_title(key, words) for key, words in table.STOPS}
-    assert titles["designer_cures_pending"] == "Yours: ways out being worked out" and not any("python -m" in t for t in titles.values()), titles
+    assert titles["designer_cures_pending"] == "Yours, cures not looked for yet" and not any("python -m" in t for t in titles.values()), titles  # the table's own words, as `look --stops` heads it
     assert not hasattr(serve, "_cures_for_a_look") and not hasattr(serve, "_later_notes")  # the stand-in is gone where the table's group says it
     read = _now_reads(table.now_fields(found, None), {"offers": {}, "stops": {"groups": [{"who": "costs", "rows": [{"accept": [1], "count": 1}]}]}})
     assert read["untried"].startswith("1 of yours has its ways out still being worked out (S8, B5)") and read["costs"] == "1 cost to accept or change" and read["rows"] == [], read
@@ -556,76 +557,285 @@ def test_the_notes_whose_ways_out_are_still_looked_for_are_the_table_s_own_group
     assert [r["mark"] for r in marked["rows"]] == ["tried before the last change elsewhere: being tried again", "not yet tried against the other checks"], marked  # each mark the table gives, as the list says it
 
 
-def test_one_thread_at_a_time_is_inside_the_work_and_the_state_answers_while_it_is_held():
-    """A look holds the work (a stand-in that waits on an event the test holds), a model is asked for meanwhile: it waits, /state answers and says so, and the most inside at once is 1."""
-    from bower import model
+ROW_READS = r"""
+const L = await import(process.argv[2]);
+const said = JSON.parse((await import("node:fs")).readFileSync(process.argv[3], "utf8"));
+console.log(JSON.stringify(said.rows.map((r) => [L.rowWords(r), L.eachLines(r)])));
+"""
 
-    count = {"in": 0, "most": 0, "entered": []}
-    guard = threading.Lock()
 
-    def inside(what):
-        with guard:
-            count["in"] += 1
-            count["most"] = max(count["most"], count["in"])
-            count["entered"].append(what)
+def test_the_page_folds_and_counts_rows_as_look_stops_does():
+    """Notes of one check, kind and short name are one row, as table._row_of folds them for `look --stops`: its count, its names, the figures the book lacks and the ranges its notes
+    differ in, said by the page's own rowWords, and it opens to each note. A group's count of what waits on others is its rows."""
+    named = {"angle_deg": {"words": "angle off square", "unit": "degrees"}}  # a range is printed only for a figure its check names (figures_said), in the check's words
+    notes = [{"check": "making.send", "says": "no", "about": [f"S{k}"], "kind": "hole_off_square", "short": "a hole far off square or long", "figures": {"angle_deg": a, "raw": a * 2},
+              "figures_said": named, "text": f"S{k}: a hole {a} degrees off square. The book lacks the drill's longest reach."} for k, a in ((1, 7), (2, 30), (3, 62))]
+    notes.append({"check": "making.send", "says": "no", "about": ["S4"], "kind": "other_kind", "short": "a hole far off square or long", "figures": {"angle_deg": 5}, "text": "S4: another kind."})
+    found = {"of": "s1", "notes": notes, "offers": []}
+    groups = table.stops(found)
+    key = next(k for k, _ in table.STOPS if len(groups.get(k) or []) == 4)  # a group by the table's own list of group names, never by shape ("by_words", "unanswered" are not groups)
+    rows = serve._rows(groups[key], key)
+    assert len(rows) == len(table._row_of(groups[key])) == 2 and [r["count"] for r in rows] == [3, 1], rows  # one kind folded, the other kind alone
+    assert rows[0]["about"] == ["S1", "S2", "S3"] and rows[0]["ranges"] == "angle off square: 7 to 62 degrees" and len(rows[0]["each"]) == 3, rows[0]  # the check's own name for the figure; the unnamed "raw" figure is never printed
+    assert "ranges" not in rows[1], rows[1]  # a row with no named figure has no ranges, and the page shows none
+    read = _page_reads({"rows": rows}, ROW_READS)
+    assert read[0][0].startswith("3: a hole far off square or long (S1, S2 and 1 more)") and read[0][0].endswith("; angle off square: 7 to 62 degrees"), read[0][0]
+    assert "angle" not in read[1][0] and "degrees" not in read[1][0], read[1][0]
+    assert read[0][1] == ["S1: a hole 7 degrees off square.", "S2: a hole 30 degrees off square.", "S3: a hole 62 degrees off square."], read[0][1]
+    lib = [{"says": "unknown", "about": [f"p{k}"], "check": "plants.cover", "text": f"Cover {k} is not said. More.", "missing": ["bend"] + (["leaf"] if k == 1 else [])} for k in (1, 2)]
+    said_lib = [x.strip() for x in table.stops_words({"of": "s1", "notes": [{**x, "waits_on": "library"} for x in lib], "offers": []}).splitlines()]
+    page_lib = serve.library_lines(lib)
+    assert page_lib == ["bend: 2 notes wait on it", "[unknown] p1: Cover 1 is not said."], page_lib  # a figure one note waits on is said as that note, as look --stops says it
+    assert said_lib and all(any(x.startswith(line) for x in said_lib) for line in page_lib), (page_lib, said_lib)  # each line as the command line prints it (its check in brackets after)
+    quiet = [{"n": [k], "about": ["T1.c1"], "check": "plants.cover", "says": "fine", "text": "T1.c1 is covered.", "words": f"move {k}"} for k in (30, 31, 32)] + [{"n": [40], "about": [], "check": "standing.wind", "says": "fine", "text": "A wind.", "words": "w"}]
+    also = serve.also_rows(quiet)
+    assert [r.get("moves_said") for r in also] == ["T1.c1: 3 moves, numbered " + table._spans([30, 31, 32]), None] and also[0]["offers"] == [30, 31, 32], also  # one row a thing, as look --stops folds "Also offered"
+    with tempfile.TemporaryDirectory() as tmp:  # on a real folder: every group's rows as look --stops counts them
+        working = _started(tmp)
+        table.look(working, a_book(), registry={})
+        with Served(working) as s:
+            state = json.loads(s.get("/state")[1])
+        real = table.stops(N.read(working))
+        assert state["stops"]["groups"], "groups to count: none would pass on nothing"
+        for g in state["stops"]["groups"]:
+            if g["who"] in ("accepted", "also_offered"):
+                continue
+            assert len(g["rows"]) == len(table._row_of(real[g["who"]])) and sum(r["count"] for r in g["rows"]) == len(real[g["who"]]), g["who"]
+            assert g["count"] == (len(g["rows"]) if g["who"] in table.OTHERS_SAID else len(real[g["who"]])), g
 
-    def outside():
-        with guard:
-            count["in"] -= 1
 
-    looking, let_go = threading.Event(), threading.Event()
-    real_look, real_bodies = table.look, model.bodies
+UNLED_READS = r"""
+const L = await import(process.argv[2]);
+const said = JSON.parse((await import("node:fs")).readFileSync(process.argv[3], "utf8"));
+console.log(JSON.stringify({ lines: L.unledLines(said.unled), wants: said.wants.map(L.wantLine) }));
+"""
 
-    def look_stand_in(folder, *_, **__):
-        inside("look")
-        looking.set()
-        let_go.wait(120)
-        outside()
-        return N.read(folder) or {"notes": [], "offers": [], "checks": []}
 
-    def bodies_counted(*a, **k):
-        inside("model")
-        try:
-            return real_bodies(*a, **k)
-        finally:
-            outside()
+def test_a_stem_the_grown_run_could_not_lead_on_is_said_in_the_plants_words_and_is_no_finding():
+    """A grown 0 on a support the simulator could not lead a stem onto (the note's figures "not_led_onto") is not a reading of the design: the page says the plants' own
+    sentence about it under the view, learnt from the field, and the want keeps its own verdict and words, never a bare 0 m."""
+    led = "The simulator did not lead q6 onto B2.c1: it joins supports only where they touch (26 mm for these two) and P3.c1 passes 86 mm away; a gardener ties across such a gap, so the grown 0.00 m leaves q6 out and is not a reading of the design."
+    notes = [{"check": "grown.cover", "says": "fine", "about": ["B2.c1", "q6", "n3"], "measure": True,
+              "figures": {"support": "B2.c1", "not_led_onto": {"q6": {"after": "P3.c1", "gap_m": 0.086, "joins_within_m": 0.026}, "n3": {"after": "P3.c1", "gap_m": 0.086, "joins_within_m": 0.026, "words": "n3: the check's own words."}}},
+              "text": f"B2.c1 (a cable 2.04 m long), climbed by q6 and n3: grown, by y3 0.00 m. By y3 the run leaves out q6 and n3, which the simulator did not lead onto it. {led}"},
+             {"check": "grown.cover", "says": "fine", "about": ["P1.c1", "p1"], "figures": {"support": "P1.c1"}, "text": "P1.c1: grown, by y3 3.01 m."},
+             {"check": "plants.cover", "says": "fine", "about": ["q6", "P3.c1", "B2.c1"], "figures": {"not_led_onto": [{"after": "P3.c1", "onto": "B2.c1"}]}, "text": "q6 climbs."}]
+    rows = serve.unled_of(notes)
+    assert rows, "a row to read: none would pass the lines below on nothing"
+    assert rows == [{"support": "B2.c1", "plants": ["q6", "n3"], "said": [led, "n3: the check's own words."]}], rows  # the field says which; the words are the check's own, its "words" first
+    assert serve.unled_of(notes[1:]) == []  # no field, no row: a grown figure alone is never read as a stem left out
+    want = {"id": "covB2", "words": "cover of B2.c1 by y3, at least 1", "answer": "not known", "why": "x",
+            "said": "not known: the grown run could not lead q6 onto B2.c1 from P3.c1 (the simulator joins supports only where they touch), so it does not judge this"}
+    read = _page_reads({"unled": rows, "wants": [want]}, UNLED_READS)
+    assert read["lines"] == [led, "n3: the check's own words."], read
+    assert read["wants"][0].startswith("not known: cover of B2.c1") and "does not judge this" in read["wants"][0] and "0 m" not in read["wants"][0] and "0.00" not in read["wants"][0], read["wants"]
+
+
+LIST_READS = r"""
+const L = await import(process.argv[2]);
+const said = JSON.parse((await import("node:fs")).readFileSync(process.argv[3], "utf8"));
+console.log(JSON.stringify({ list: L.listLines(said.state), now: said.now ? L.nowParts(said.now, said.state) : null }));
+"""
+HEAD = r"^(\S.*) \((\d+)\):"
+
+
+def test_the_page_s_list_says_what_look_stops_says_group_by_group():
+    """The server's real /state read by the page's own functions (listLines, groupHead, rowWords): the same groups, in the same order, with the same counts, as `look --stops` heads
+    them for the same folder, and the line over them the table's headline. Then a decision between two wants, a blank only the designer can fill, an offer named under two rows and a
+    row of costs, each as the command line says it."""
+    import re
 
     with tempfile.TemporaryDirectory() as tmp:
         working = _started(tmp)
         table.look(working, a_book(), registry={})
-        now = N.state(working)
-        table.look, model.bodies = look_stand_in, bodies_counted
-        try:
-            with Served(working) as s:
-                asked = []
-                looker = threading.Thread(target=lambda: asked.append(s.post("/look")), daemon=True)
-                looker.start()
-                assert looking.wait(120), "the look began"
-                making = s.live.start_model(now)
-                assert making is not None
-                for _ in range(2400):  # until the model is seen waiting behind the look: counted, never timed
-                    said = s.live.work.said(now)
-                    if said and [w["kind"] for w in said["waiting"]] == ["model"]:
-                        break
-                    let_go.wait(0.05)
-                assert [w["kind"] for w in s.live.work.said(now)["waiting"]] == ["model"]
-                code, raw = s.get("/state")
-                assert code == 200 and s.live.work.held(), "the state is answered while the work is held"
-                state = json.loads(raw)
-                assert state["work"]["doing"]["kind"] == "look" and [w["kind"] for w in state["work"]["waiting"]] == ["model"], state["work"]
-                assert count["entered"] == ["look"] and state["model_ready"] is False  # the model waits: nothing of it was made beside the look
-                reads = _page_reads({"state": state}, WORK_READS)  # the page's own words for it
-                assert reads["work"] == "Looking at the whole design first, then drawing the model of the design as it now stands.", reads["work"]
-                assert reads["workMine"] == "Looking at the whole design first, then drawing the model of your change.", reads["workMine"]
-                assert reads["nothing"] == "" and reads["gone"].startswith("Finishing looking at the whole design, for the design as it was before your last change (what it finds will not be used); then drawing"), reads
-                let_go.set()
-                looker.join(120)
-                making.join(300)
-                assert asked and asked[0][0] == 200 and s.live.model_ready(now)
-                assert count["entered"] == ["look", "model"] and count["most"] == 1 and s.live.work.most == 1 and s.live.work.inside == 0, count
-                assert json.loads(s.get("/state")[1])["work"] is None  # nothing being worked out: nothing said
-        finally:
-            table.look, model.bodies = real_look, real_bodies
+        with Served(working) as s:
+            state = json.loads(s.get("/state")[1])
+        found = N.read(working)
+        heads = [(m.group(1), int(m.group(2))) for line in table.stops_words(found, None).splitlines() if (m := re.match(HEAD, line)) and "not listed above" not in line]
+        assert heads, "groups to set beside each other: none would pass on nothing"
+        page = _page_reads({"state": state}, LIST_READS)["list"]
+        said = [(re.match(r"^(.*) \((\d+)\)", g["head"]).group(1), int(re.match(r"^(.*) \((\d+)\)", g["head"]).group(2))) for g in page]
+        assert said == heads, (said, heads)
+        assert state["stops"]["line"].endswith(table.headline(found)["line"]), state["stops"]["line"]
+    notes = [{"check": "room.spans", "says": "no", "about": ["S8"], "text": "S8 is too thin for its span.", "moves": [{"command": "python -m bower.table restring x S8 --diameter=<mm>"}]},
+             {"check": "plants.cover", "says": "no", "about": ["P1.c1"], "text": "P1.c1 asks a cover covP1 cannot keep.", "decision": {"between": ["P1.c1", "covP1"], "want": "covP1", "least_m": 3.05, "would_m": 3.01}},
+             {"check": "plants.reach", "says": "no", "about": ["P5"], "text": "P5 stops short.", "short": "a route stopped short", "kind": "short"},
+             {"check": "plants.reach", "says": "no", "about": ["P6"], "text": "P6 stops short.", "short": "a route stopped short", "kind": "other"},
+             *({"check": "making.send", "says": "costs", "about": [f"MT.{k}"], "text": f"MT.{k} is made on site.", "short": "a meeting made on site", "kind": "site", "accept_n": k} for k in (1, 2, 3))]
+    found = {"of": "s1", "notes": notes, "offers": [{"n": 1, "notes": [2, 3], "words": "Stop both routes.", "command": "python -m bower.table plant x P5 --stop=1"}]}
+    groups = table.stops(found)
+    assert groups["designer_blank"] and groups["designer_decision"], {k: len(v) for k, v in groups.items() if isinstance(v, list)}
+    state = {"offers": {"1": {"words": "Stop both routes.", "commands": []}}, "stops": {"groups": [{"who": k, "title": serve.group_title(k, dict(table.STOPS)[k]), "count": len(groups[k]), "rows": serve._rows(groups[k], k)}
+                                                                                               for k in serve.group_order(groups) if groups.get(k)]}}
+    read = _page_reads({"state": state, "now": table.now_fields(found, None)}, LIST_READS)
+    lines = {g["who"]: g["lines"] for g in read["list"]}
+    assert "Fill in the blank: restring S8 --diameter=<mm>" in lines["designer_blank"], lines
+    assert table._decision_words(notes[1]["decision"]) in lines["designer_decision"], lines
+    assert lines["designer"].count("1. Stop both routes.") == 1 and "1, as above" in lines["designer"], lines["designer"]  # as `look --stops` says an offer under a later row
+    assert lines["costs"][0] == "accept 1 to 3: 3: a meeting made on site (MT.1, MT.2 and 1 more)", lines["costs"]
+    assert [r["button"] for r in read["now"]["costRows"]] == ["accept 1 to 3"] and read["now"]["costRows"][0]["words"] == "3: a meeting made on site (MT.1, MT.2 and 1 more)", read["now"]
+
+
+STAND_IN = r"""
+import json, os, sys, time
+answers, gate, log = sys.argv[1], sys.argv[2], sys.argv[3]
+with open(log, "a") as f: f.write("begin\n")
+while os.path.exists(gate): time.sleep(0.02)
+with open(log, "a") as f: f.write("end\n")
+said = {"error": "refused by the stand-in, as a move that breaks a want is. More words."} if len(sys.argv) > 4 else {"words": "made by a stand-in", "now": None}
+with open(answers, "ab") as f: f.write((json.dumps(said) + "\n").encode())
+"""
+
+
+def test_a_move_waiting_behind_one_refused_is_not_made_and_says_so():
+    """A move asked for while another is being made was asked on the state before that one's answer: where that one is refused, the one behind it is not made (its process never
+    begins), and says so in words; behind one that is made, it is made. A folder half written is said so, never as a trace."""
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        table.look(working, a_book(), registry={})
+        with Served(working) as s:
+            gate, log = _stand_in(s.live, tmp)
+            plain = s.live.child_argv
+            s.live.child_argv = lambda answers, spec: plain(answers, spec) + (["refuse"] if spec["path"] == "/move" else [])  # the typed move is refused; back would be made
+            answers = {}
+            first = threading.Thread(target=lambda: answers.__setitem__("move", s.post("/move", {"move": "sense SN.2 P.1 --at=1.0 --reads=movement"})), daemon=True)
+            second = threading.Thread(target=lambda: answers.__setitem__("back", s.post("/back")), daemon=True)
+            first.start()
+            assert _until(lambda: len(_running(s.live)) == 1 and log.exists())
+            second.start()
+            assert _until(lambda: len((s.live.long.said() or {}).get("waiting") or []) == 1)
+            gate.unlink()
+            first.join(300)
+            second.join(300)
+            assert answers["move"][1]["ok"] is False and "refused by the stand-in" in answers["move"][1]["answer"], answers
+            assert answers["back"][1]["ok"] is False and answers["back"][1]["answer"] == ("Not made: taking the last change back, because the move before it was refused "
+                                                                                          "(refused by the stand-in, as a move that breaks a want is.). Make it again if you still want it."), answers["back"]
+            assert s.live.long.started == 1 and log.read_text(encoding="utf-8") == "begin\nend\n"  # the second's process never began
+            code, out = s.post("/back")  # asked after the refusal was said: made
+            assert code == 200 and out["ok"] and s.live.long.started == 2, out
+            from bower import structure
+            timber = Path(working) / structure.TIMBER_FILE
+            timber.write_bytes(timber.read_bytes() + b" ")  # a pair half written, held so: the timber is not the one the structure was written with
+            code, out = s.post("/ghost", {"move": "nudge P.1 1 0 0 0.05"})
+            assert code == 200 and out["ok"] is False and out["answer"] == serve.Y.BEING_WRITTEN, out
+
+
+def test_a_take_of_a_try_waiting_behind_a_move_that_changes_the_design_is_not_made_and_says_why():
+    """A try is on the card, done; a move is being made (a stand-in held on a file) and the take of the try is pressed behind it. The move changes the design (here made beside it,
+    as from the command line, while the stand-in holds the queue). When the take's turn comes it is refused before any process begins: the journal gains nothing from it, and the
+    page's answer says why in words a person can act on."""
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        table.look(working, a_book(), registry={})
+        with Served(working) as s:
+            s.live.tries.registry = {}
+            code, out = s.post("/try", {"move": "nudge P.1 1 0 0 0.05"})
+            assert code == 200 and out["ok"], out
+            s.live.tries.current.thread.join(300)
+            assert s.live.tries.current.quick_done, s.live.tries.record()
+            started = s.live.long.started  # the try's own checks
+            gate, log = _stand_in(s.live, tmp)
+            answers = {}
+            first = threading.Thread(target=lambda: answers.__setitem__("move", s.post("/move", {"move": "sense SN.2 P.1 --at=1.0 --reads=movement"})), daemon=True)
+            second = threading.Thread(target=lambda: answers.__setitem__("take", s.post("/take", {"trying": out["trying"]})), daemon=True)
+            first.start()
+            assert _until(lambda: len(_running(s.live)) == 1 and log.exists()), "the move's process began"
+            second.start()
+            assert _until(lambda: len((s.live.long.said() or {}).get("waiting") or []) == 1), "the take waits behind the move"
+            table._move(serve.move_args(str(working), "sense SN.2 P.1 --at=1.0 --reads=movement"), by="agent")  # the design changed while the take waited
+            journal = len(table.journal(working))
+            gate.unlink()
+            first.join(300)
+            second.join(300)
+            assert answers["move"][1]["ok"], answers
+            code, took = answers["take"]
+            assert code == 200 and took["ok"] is False and took["answer"] == serve.Y.TAKE_CHANGED, took
+            assert len(table.journal(working)) == journal and s.live.long.started == started + 1, (journal, s.live.long.started)  # the take made nothing and began no process
+            assert json.loads(s.get("/state")[1])["answer"] == serve.Y.TAKE_CHANGED  # the page says it
+
+
+def _stand_in(live, tmp):
+    """A move's process stood in for: it waits while the test holds a file (the gate), then answers; each begin and end written to a log."""
+    gate, log = Path(tmp) / "gate", Path(tmp) / "log.txt"
+    gate.write_text("held", encoding="utf-8")
+    live.child_argv = lambda answers, spec: [sys.executable, "-c", STAND_IN, str(answers), str(gate), str(log)]
+    return gate, log
+
+
+def _running(live) -> list:
+    return [p for p in live.long.processes if p.poll() is None]
+
+
+def _until(test, most=6000):
+    import time
+    for _ in range(most):  # counted, never timed
+        if test():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_a_move_is_a_process_of_its_own_and_a_ghost_or_the_model_never_waits_behind_it():
+    """A move's process (a stand-in that waits on a file the test holds) runs; a ghost and the model are asked meanwhile and answered while it still runs; a second move posted beside it
+    waits, and goes after it: one process at a time, begun and ended in order; /state says what is being made and what waits."""
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        table.look(working, a_book(), registry={})
+        with Served(working) as s:
+            gate, log = _stand_in(s.live, tmp)
+            answers = {}
+            first = threading.Thread(target=lambda: answers.__setitem__("move", s.post("/move", {"move": "sense SN.2 P.1 --at=1.0 --reads=movement"})), daemon=True)
+            second = threading.Thread(target=lambda: answers.__setitem__("back", s.post("/back")), daemon=True)
+            first.start()
+            assert _until(lambda: len(_running(s.live)) == 1 and log.exists()), "the move's process began"
+            second.start()
+            assert _until(lambda: len((s.live.long.said() or {}).get("waiting") or []) == 1), "the second move waits behind the first"
+            code, out = s.post("/ghost", {"move": "nudge P.1 1 0 0 0.05"})
+            assert code == 200 and out["ok"] and "P.1" in out["ghost"]["lines"], out
+            code, raw = s.get("/model")
+            assert code == 200 and json.loads(raw)["model"]["bodies"]
+            assert len(_running(s.live)) == 1 and s.live.long.held() and log.read_text(encoding="utf-8") == "begin\n", "the ghost and the model answered while the move's process still ran"
+            state = json.loads(s.get("/state")[1])
+            assert state["busy"] and state["work"]["doing"]["kind"] == "move" and [w["kind"] for w in state["work"]["waiting"]] == ["move"], state["work"]
+            reads = _page_reads({"state": state}, WORK_READS)  # the page's own words for it
+            assert reads["work"].startswith('Making "sense SN.2 P.1') and reads["work"].endswith("then taking the last change back."), reads
+            gate.unlink()
+            first.join(300)
+            second.join(300)
+            assert log.read_text(encoding="utf-8") == "begin\nend\nbegin\nend\n"  # one after the other, never two at once
+            assert all(code == 200 and a["ok"] and a["answer"] == "made by a stand-in" for code, a in answers.values()) and len(answers) == 2, answers
+            assert s.live.long.started == 2 and s.live.long.most == 1 and not _running(s.live) and not s.live.long.held()
+            assert json.loads(s.get("/state")[1])["work"] is None  # nothing being worked out: nothing said
+
+
+def test_a_left_try_s_process_is_stopped_at_once_and_a_newer_move_stops_the_try_it_replaces():
+    """A try's checks run as a process of their own (stood in for by one that never ends): left, it is killed at once and its copy removed; a newer move stops a try's process the same way."""
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        table.look(working, a_book(), registry={})
+        with Served(working) as s:
+            s.live.tries.registry = {}
+            s.live.tries.child_argv = lambda scratch, answers, spec: [sys.executable, "-c", "import time; time.sleep(600)"]
+            code, out = s.post("/try", {"move": "nudge P.1 1 0 0 0.05"})
+            assert code == 200 and out["ok"], out
+            one = s.live.tries.current
+            assert _until(lambda: len(_running(s.live)) == 1 and one.scratch is not None), "the try's checks began as a process"
+            scratch = one.scratch
+            assert json.loads(s.get("/state")[1])["work"]["doing"]["kind"] == "try"
+            code, left = s.post("/try/cancel", {"id": out["trying"]})
+            assert code == 200 and left["ok"], left
+            one.thread.join(120)
+            assert not one.thread.is_alive() and not _running(s.live) and not s.live.long.held(), ("stopped at once, nothing of it left", one.thread.is_alive(), _running(s.live), s.live.long.said())
+            assert not scratch.parent.exists(), [str(p) for p in scratch.parent.rglob("*")]
+            code, out = s.post("/try", {"move": "nudge P.1 1 0 0 0.02"})
+            two = s.live.tries.current
+            assert _until(lambda: len(_running(s.live)) == 1 and two.scratch is not None)
+            gate, log = _stand_in(s.live, tmp)
+            gate.unlink()  # the move's stand-in goes straight through
+            code, made = s.post("/move", {"move": "sense SN.2 P.1 --at=1.0 --reads=movement"})
+            assert code == 200 and made["ok"], made
+            two.thread.join(120)
+            assert two.cancelled and not _running(s.live) and log.read_text(encoding="utf-8") == "begin\nend\n" and s.live.long.started == 3, s.live.long.started
 
 
 def test_a_job_that_raises_lets_the_work_go_and_what_a_person_looks_at_goes_first():
@@ -669,20 +879,13 @@ def test_a_job_that_raises_lets_the_work_go_and_what_a_person_looks_at_goes_firs
     with tempfile.TemporaryDirectory() as tmp:  # a look that raises, through the server: the work is let go and the next job goes
         working = _started(tmp)
         table.look(working, a_book(), registry={})
-        real = table.look
-
-        def broken(*_, **__):
-            raise table.TableError("the look broke on purpose")
-        table.look = broken
-        try:
-            with Served(working) as s:
-                code, said = s.post("/look")
-                assert code == 200 and said["ok"] is False and "broke on purpose" in said["answer"], said
-                assert not s.live.work.held() and s.live.work.inside == 0 and s.live.work.done == 1
-                code, raw = s.get("/model")
-                assert code == 200 and json.loads(raw)["model"]["bodies"] and s.live.work.done == 2  # the model went after it
-        finally:
-            table.look = real
+        with Served(working) as s:
+            s.live.child_argv = lambda answers, spec: [sys.executable, "-c", "import sys; sys.stderr.write('the look broke on purpose'); sys.exit(3)"]  # its process ends with no answer
+            code, said = s.post("/look")
+            assert code == 200 and said["ok"] is False and "broke on purpose" in said["answer"] and "exit code 0x3" in said["answer"], said
+            assert not s.live.long.held() and s.live.long.inside == 0 and s.live.long.done == 1 and s.live.long.started == 1
+            code, raw = s.get("/model")
+            assert code == 200 and json.loads(raw)["model"]["bodies"] and s.live.work.done == 1  # the model went after it, in this process
 
 
 if __name__ == "__main__":

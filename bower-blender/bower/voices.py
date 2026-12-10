@@ -118,7 +118,7 @@ def named(voice_id: str, short: bool = False) -> str:
     if voice_id in NAMES:
         return NAMES[voice_id]["short" if short else "long"]
     asks = (VOICES.get(voice_id) or {}).get("asks")
-    return asks.rstrip("?").lower() if asks else voice_id
+    return (asks[:1].lower() + asks[1:]).rstrip("?") if asks else voice_id
 
 
 MADE_BY_CHARS = 12  # how much of the sha256 of a voice's entry file its answer carries as `made_by`

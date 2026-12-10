@@ -39,7 +39,7 @@ h2 { font-size: 1em; margin: 0.9em 0 0.2em; border-top: 1px solid #e3e3e3; paddi
 .offer ol.moves { margin: 0.15em 0 0 1.2em; padding: 0; } .offer.accept input { flex: 1; font-size: 0.85em; } details.accepted summary { font-weight: bold; margin-top: 0.8em; cursor: pointer; }
 #choices { margin: 0.3em 0 0; font-size: 0.9em; } #choices button.chosen { background: #6a4bc4; color: #fff; } #choices input { width: 14em; margin-left: 0.4em; }
 .offer details.offerfold > summary { cursor: pointer; } .offer details.offerfold > div.more { margin: 0.2em 0 0.3em; color: #333; }
-.offer span.mark { flex: none; color: #888; font-style: italic; } .offer span.mark.worse { color: #a33; }
+.offer span.mark { flex: none; color: #888; font-style: italic; } .offer span.mark.worse, .offer summary.worse { color: #a33; }
 .wants li.no { color: #a3271b; } .wants li.unknown { color: #6a5a9a; } .wants { font-size: 0.92em; padding-left: 1.2em; }
 #tried { border: 2px solid #3373e6; border-radius: 4px; padding: 0.5em 0.7em; margin: 0.6em 0; background: #f2f6fd; }
 #tried[hidden] { display: none; }
@@ -64,6 +64,7 @@ h2 { font-size: 1em; margin: 0.9em 0 0.2em; border-top: 1px solid #e3e3e3; paddi
   <div id="v3say"><p id="v3legend" class="v3line"></p>
   <p id="v3line" class="v3line"></p>
   <p id="v3through" class="v3line" hidden></p>
+  <div id="v3unled" class="v3line" hidden></div>
   <ul id="v3notes"></ul></div>
 </div>
 <div id="right">
@@ -75,7 +76,7 @@ h2 { font-size: 1em; margin: 0.9em 0 0.2em; border-top: 1px solid #e3e3e3; paddi
   <h1 id="name">Bower table</h1>
   <p id="line">Asking the table...</p>
   <p id="since" hidden></p>
-  <div id="tried" hidden><div id="triedwords"></div><p id="takeleave"><button type="button" id="takeit" disabled>Take it</button> <button type="button" id="leaveit">Leave it</button></p><div id="whatchanged" hidden></div><p id="tryingline"></p><p id="older" hidden><span id="olderwords"></span> <button type="button" id="olderlook">Look again</button></p><ol id="stages"></ol></div>
+  <div id="tried" hidden><p id="takeleave"><button type="button" id="takeit" disabled>Take it</button> <button type="button" id="leaveit">Leave it</button></p><div id="triedwords"></div><div id="whatchanged" hidden></div><p id="tryingline"></p><p id="older" hidden><span id="olderwords"></span> <button type="button" id="olderlook">Look again</button></p><ol id="stages"></ol></div>
   <ul id="wants" class="wants"></ul>
   <div id="groups"></div>
   <div id="order" hidden><h2>The order of putting up</h2><p id="orderhead"></p><ol id="orderlist"></ol></div>
@@ -858,10 +859,58 @@ export function start(canvas, model, info, ui) {
 // --- the table's side: arithmetic first (tested in tests/test_view3d.mjs by reading this block), then the page ---
 /* live: begins */
 export const KIND_WORDS = { hole: "a hole", notch: "a notch", end_cut: "an end cut", shoe: "a shoe", cable: "a cable", tie: "a tie", block: "a neighbour", place: "a place", container: "a container of soil", route: "a water or power run", channel: "a run's groove", cover: "cover", stem: "a trained stem", plant: "a plant" };
-export function rowWords(row) {  // one row of what stops it: "7: a hole too near a timber's end (B2.c1, B3.c1 and 5 more)", else the note's own words
-  const about = row.about || [], names = about.slice(0, 2).join(", ") + (about.length > 2 ? ` and ${about.length - 2} more` : "");
-  if (row.short) return (row.count > 1 ? `${row.count}: ` : "") + row.short + (names ? ` (${names})` : "");
-  return (row.word ? `[${row.word}] ` : "") + (row.text || "");
+export const WAITING_BUTTONS = "#takeit, #back, #look, #makemove, #olderlook, #keepit, button[data-do='take'], button[data-accept], button[data-unaccept], button[data-fill='make']";  // what waits while a move is made (it changes the design, or looks at it whole); a try, leaving one, the view and the order never wait
+export const NUMBERED_TRIES = "button[data-do='try']";  // a try of an offer by its number: the number is the last look's, so it waits while a move changes the design (a typed move or a drag can still be tried)
+export const STATE_PATHS = ["/take", "/move", "/back"];  // the POSTs that change the design itself
+export function namesSaid(names, most = 2) {  // as the table says names (table._names_said): "A", "A and B", "A, B and 3 more"
+  return names.length <= most ? names.join(" and ") : `${names.slice(0, most).join(", ")} and ${names.length - most} more`;
+}
+export function rowWords(row) {  // one row of what stops it, as `look --stops` prints it: "accept 1 to 22: 22: a meeting made on site (MT.1, MT.2 and 20 more)", else "[no] P10, C2.c1: the note's own words"
+  const about = row.about || [], lead = row.accept_words ? `accept ${row.accept_words}: ` : "";
+  if (row.short && row.count > 1) return `${lead}${row.count}: ${row.short}` + (about.length ? ` (${namesSaid(about)})` : "") + ((row.lacks || []).length ? `; the book lacks ${row.lacks.join(", ")}` : "") + (row.ranges ? `; ${row.ranges}` : "");
+  const named = about.length ? `${about.slice(0, 3).join(", ")}${about.length > 3 ? " ..." : ""}: ` : "";
+  return lead + (row.word ? `[${row.word}] ` : "") + named + (row.text || "");
+}
+export function groupHead(g) {  // a group's heading with its count, as `look --stops` heads it, and the page's own tail where the command line names a command instead
+  return `${g.title} (${g.count})` + (g.tail ? `: ${g.tail}` : "");
+}
+export function listLines(s) {  // the list on the right as lines, group by group, the same functions the page draws it with: [{who, head, lines}]; an offer named under an earlier row is "as above"
+  const seen = new Set();
+  return ((s && s.stops && s.stops.groups) || []).map((g) => {
+    const lines = [];
+    if ((g.figures || []).length) lines.push(...g.figures);
+    else for (const row of g.rows || []) {
+      lines.push(rowWords(row), ...(row.decision || []));
+      for (const n of row.offers || []) { lines.push(seen.has(n) ? asAbove(n) : `${n}. ${offerParts((s.offers || {})[n] || {}).words}`); seen.add(n); }
+      for (const m of row.blanks || []) lines.push(`Fill in the blank: ${m}`);
+    }
+    return { who: g.who, head: groupHead(g), lines };
+  });
+}
+export function asAbove(n) { return `${n}, as above`; }  // an offer already listed under an earlier row, as `look --stops` says it
+export function blankParts(move) {  // a move with blanks to fill ("string B1 --diameter=<mm>"), as [{text} | {blank: "mm"}]
+  const out = [];
+  let rest = String(move || "");
+  for (let m = rest.match(/<([^<>]+)>/); m; m = rest.match(/<([^<>]+)>/)) {
+    if (m.index) out.push({ text: rest.slice(0, m.index) });
+    out.push({ blank: m[1] });
+    rest = rest.slice(m.index + m[0].length);
+  }
+  if (rest) out.push({ text: rest });
+  return out;
+}
+export function filled(parts, values) {  // the move with each blank given its figure; null where one is left empty or holds a space
+  let i = 0, out = "";
+  for (const p of parts) {
+    if (p.text !== undefined) { out += p.text; continue; }
+    const v = String(values[i++] || "").trim();
+    if (!v || /\s/.test(v)) return null;
+    out += v;
+  }
+  return out;
+}
+export function eachLines(row) {  // every note of a folded row, one line each: "S1: 7 degrees off square"
+  return (row.each || []).map((x) => `${(x.about || []).join(", ")}${(x.about || []).length ? ": " : ""}${x.text || ""}`);
 }
 export const OWN_NAMED = new Set(["container", "route", "channel"]);
 export function thingOf(body) {  // the id the notes name: a timber's own, a cut's or fixing's after its timber's ("P1:hole:P1.c1" is P1.c1)
@@ -993,8 +1042,8 @@ export function takenBack(before, now) {  // the change Back took away: the jour
 }
 export function busyLine(state) {
   if (!state.busy) return "";
-  const left = [...new Set(((state.stops && state.stops.unanswered) || []).map((u) => u.voice).filter(Boolean))];
-  return left.length ? `Still working: ${left.join(", ")} ${left.length > 1 ? "have" : "has"} not answered yet.` : "Still working: a voice has not answered yet.";
+  const left = [...new Set(((state.stops && state.stops.unanswered) || []).map((u) => u.named).filter(Boolean))];  // each check by the question it answers (the server names each), never its id
+  return left.length ? (left.length > 1 ? `Still working: these checks have not finished yet: ${left.join("; ")}.` : `Still working: the check of ${left[0]} has not finished yet.`) : "Still working: a check has not finished yet.";
 }
 export function workLine(work, mine, seconds) {  // what the server is working out and what waits behind it, one job at a time (/state's "work"): "Looking at the whole design first, then this try."; "" where nothing waits
   if (!work || !work.doing) return "";
@@ -1012,6 +1061,9 @@ export function splitAnswer(text) {  // the answer's first lines, said large (wa
 export function wantLine(w) {  // "not known: cover of P1.c1 by y3, at least 3.05 m: at the library's pace a stem can get to the end ...": its own verdict where it says more than held or not
   const said = String(w.said || "").replace(/^not known: /, "");
   return `${w.answer}: ${w.words}` + (said ? `: ${said}` : "");
+}
+export function unledLines(unled) {  // /state's "unled": each sentence the plants' check says of a stem the grown run could not lead on, once each, in its own words
+  return [...new Set((unled || []).flatMap((u) => u.said || []).map(String).filter(Boolean))];
 }
 export function wantsInOrder(wants) {
   const rank = { no: 0, "not known": 1, fine: 2 };
@@ -1060,6 +1112,8 @@ export function nowParts(now, state) {  // a move's answer's tail (table.now_fie
     rows,
     more: now.numbered === false ? "" : now.more_offers ? `and ${now.more_offers} more` : "",
     costs: costs ? `${costs} cost${costs === 1 ? "" : "s"} to accept or change` : "",
+    costRows: (now.cost_rows || []).map((r) => ({ accept: r.accept || [], button: `accept ${r.accept_words}`, words: String(r.line || "").replace(/^accept [^:]*: /, "").replace(/\s+\[[^\]]*\]$/, "") })),  // the table's own row, accepted by row as the command line's "accept 1 to 22"
+    moreCostRows: now.more_cost_rows ? `and ${now.more_cost_rows} more row${now.more_cost_rows === 1 ? "" : "s"} of costs` : "",
     untried: u && u.count ? `${u.count} of yours ${u.count === 1 ? "has its ways out" : "have their ways out"} still being worked out${names ? ` (${names})` : ""}: ` + (u.being_looked_for ? "they will show in the list with nothing to press" : "Look again works them out") : "",
     unnumbered: now.numbered === false ? "The moves offered are not numbered yet: Look again numbers them, to try or take." : "",
   };
@@ -1089,8 +1143,7 @@ export function stageLine(st) {  // one check of a try, as it stands: waiting, a
 }
 export function stageMood(st) {  // worse where a new no or costs came, better where one went and none came
   if (st.state !== "said") return st.state === "asking" ? "asking" : "waiting";
-  const bad = (x) => /^\[(no|costs)\]/.test(x);
-  return (st.came || []).some(bad) ? "worse" : (st.went || []).some(bad) ? "better" : "said";
+  return st.came_open ? "worse" : st.went_open ? "better" : "said";  // trying.py's counts of every no or costs that came or went, never a row's words
 }
 export function answerParts(text, changes) {  // a move's answer as the page says it: the table's first line, then came, went and stays, then the whole text
   const lines = String(text || "").split("\n"), c = changes || {};
@@ -1100,10 +1153,12 @@ export function stageMore(st) {  // the lines under a stage: what came, went and
   return [...(st.came || []).map((x) => `came: ${x}`), ...(st.went || []).map((x) => `went: ${x}`), ...(st.changed || []), ...(st.aside ? [st.aside] : []),
     ...(st.asked ? [st.asked] : []), ...(st.unanswered ? [st.unanswered] : []), ...(st.not_asked ? [st.not_asked] : [])];
 }
-export function tryingLine(t, seconds) {  // the card's foot: how many have answered, and whether it can be taken yet
+export function tryingLine(t, seconds, now) {  // the card's foot: how many have answered, and whether it can be taken yet; `now`: the state that stands, where a move has overtaken the try
   if (!t) return "";
+  if (t.cancelled && now && t.of && t.of !== now) return "Stopped: a move was made after this try was begun, so it was a try of a design that no longer stands. Try it again on the design as it is now.";
   if (t.cancelled) return "Left: the try was stopped and its copy removed.";
   const n = t.stages.length, said = t.stages.filter((st) => st.state === "said").length, s = Math.max(0, Math.round(seconds ?? t.since_s));
+  if (!n && !t.done) return `The checks have not begun yet, ${s} s so far.`;  // before the try's copy is made it has no stages to count: never "0 of 0"
   if (t.done) return `All ${said} of ${n} checks have answered, in ${s} s.`;
   return `${said} of ${n} checks have answered, ${s} s so far.` + (t.quick_done ? " It can be taken now; the rest go on answering." : " It can be taken once where timbers meet, room and the maker's have said.");
 }
@@ -1321,21 +1376,22 @@ if (typeof document !== "undefined") {
     const long = rest.length > ANSWER_CHARS;  // a long answer folded, so what comes under it (the offers to press) stays near
     q("answer").replaceChildren(...(lead ? [el("span", { class: "lead", text: lead }), long ? el("details", {}, el("summary", { text: "the rest of the answer" }), document.createTextNode(rest)) : document.createTextNode(rest)] : []));
   };
-  const buttons = (off) => document.querySelectorAll("#right button").forEach((b) => { b.disabled = off; });
+  const buttons = (off) => document.querySelectorAll(WAITING_BUTTONS + ", " + NUMBERED_TRIES).forEach((b) => { if (off && (b.matches(WAITING_BUTTONS) || (doing && STATE_PATHS.includes(doing.path)))) b.disabled = true; else if (!off && b.id !== "takeit") b.disabled = false; });  // only what changes the design waits while a move is made: a try can be begun, left, or another offer looked at meanwhile (Take it lights from the try's own record)
+  const holdWaits = () => { if (doing) buttons(true); };  // a redraw while a move is made keeps what waits greyed
   let doing = null, lastTried = null, keepAgain = null, toAnswer = false;
   q("answer").addEventListener("click", (e) => { if (e.target.closest("#keepit") && keepAgain) { const again = keepAgain; keepAgain = null; leave(); post("/take", again); } });
-  const isMine = (j) => j.kind === "model" || j.kind === "ghost" || ((j.kind === "move" || j.kind === "look") && !!doing) || (j.kind === "try" && !!tried && (!tried.id || j.try === tried.id));  // said in the person's own words: "your move", "this try"
+  const isMine = (j) => j.kind === "model" || j.kind === "ghost" || ((j.kind === "move" || j.kind === "look") && !!doing) || (j.kind === "try" && !!tried && (tried.id ? j.try === tried.id : !j.try));  // said in the person's own words: "your move", "this try" (a try left, still finishing a check, is not this one)
   const queued = () => { const w = state && state.work; return w && w.doing ? workLine(w, isMine, Date.now() / 1000 - w.doing.at) : ""; };  // what waits behind what, one job at a time on the server
-  const tryWaits = () => { const w = state && state.work; return !!(w && tried && !(tried.record && tried.record.done) && (w.waiting || []).some((j) => j.kind === "try" && (!tried.id || j.try === tried.id))); };
+  const tryWaits = () => { const w = state && state.work; return !!(w && tried && !(tried.record && tried.record.done) && (w.waiting || []).some((j) => j.kind === "try" && (tried.id ? j.try === tried.id : !j.try))); };
   setInterval(() => {
     const line = queued();
     if (doing) q("busy").textContent = line || doingLine(doing.words, (Date.now() - doing.at) / 1000);
     else if (line) q("busy").textContent = line;
-    if (tryWaits()) q("tryingline").textContent = line + (tried.record ? ` ${tryingLine(tried.record, (Date.now() - tried.at) / 1000)}` : "");
+    if (tryWaits()) q("tryingline").textContent = line + (tried.record ? ` ${tryingLine(tried.record, (Date.now() - tried.at) / 1000, state && state.state)}` : "");
   }, 1000);
   async function post(path, body) {
     buttons(true);
-    doing = { words: doingWords(path, body), at: Date.now() };
+    doing = { words: doingWords(path, body), at: Date.now(), path };
     q("busy").textContent = doingLine(doing.words, 0);
     try {
       const r = await fetch(withToken(path), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -1388,7 +1444,7 @@ if (typeof document !== "undefined") {
     const j = await ask("/try", body);
     if (tried !== mine) return;  // a newer drag came first
     if (j.ok && j.what && body.cure !== undefined) what = `Trying, in order on one copy: ${j.what}`;  // all it tries, in the server's words
-    if (!j.ok) { q("triedwords").replaceChildren(el("b", { text: what }), `: refused. ${j.answer || ""}`); if (view) view.ghost(null); return; }
+    if (!j.ok) { q("triedwords").replaceChildren(el("b", { text: what }), `: refused. ${j.answer || ""}`); q("tryingline").textContent = ""; if (view) view.ghost(null); return; }
     if (!j.trying) {  // a server that waits for every check: the card as it was
       tried = { body, id: null, at: mine.at, whole: true };
       q("takeit").disabled = false;
@@ -1415,17 +1471,19 @@ if (typeof document !== "undefined") {
     const line = (x) => { const [head, rest] = splitFirst(x); return el("li", { text: head + (rest ? " ..." : ""), ...(rest ? { title: x } : {}) }); };  // the first sentence; the whole on pointing at it
     q("whatchanged").replaceChildren(...(moved.length ? [el("b", { text: "What changed" }), el("ul", {}, ...moved.slice(0, CHANGED_SHOWN).map(line)),
       ...(moved.length > CHANGED_SHOWN ? [el("details", wasOpen ? { open: "" } : {}, el("summary", { text: `${moved.length - CHANGED_SHOWN} more` }), el("ul", {}, ...moved.slice(CHANGED_SHOWN).map(line)))] : [])] : []));
-    q("tryingline").textContent = tryingLine(t, (Date.now() - tried.at) / 1000) + (t.answer ? ` ${t.answer}` : "") + (t.not_asked ? ` ${t.not_asked}` : "");
+    q("tryingline").textContent = tryingLine(t, (Date.now() - tried.at) / 1000, state && state.state) + (t.answer ? ` ${t.answer}` : "") + (t.not_asked ? ` ${t.not_asked}` : "");
     const couldNot = q("takeit").disabled;
     q("takeit").disabled = !t.quick_done || !!t.cancelled;
+    if (t.cancelled && view && !tried.cleared) { view.ghost(null); tried.cleared = true; }  // a try stopped (a move overtook it): its violet ghost is no longer what a change would do
     if (couldNot && !q("takeit").disabled) {  // Take it has just lit: brought back into sight where the card's rows, or a line over it, moved it away
       const r = q("takeit").getBoundingClientRect(), top = q("top").getBoundingClientRect().bottom;
       if (r.top < top || r.bottom > window.innerHeight) q("tried").scrollIntoView({ block: "start" });
     }
     q("older").hidden = !t.older; q("olderwords").textContent = t.older || "";
     tried.record = t;
+    holdWaits();
   }
-  setInterval(() => { if (tried && tried.record && !tried.record.done && !tryWaits()) q("tryingline").textContent = tryingLine(tried.record, (Date.now() - tried.at) / 1000) + (tried.record.answer ? ` ${tried.record.answer}` : ""); }, 1000);
+  setInterval(() => { if (tried && tried.record && !tried.record.done && !tryWaits()) q("tryingline").textContent = tryingLine(tried.record, (Date.now() - tried.at) / 1000, state && state.state) + (tried.record.answer ? ` ${tried.record.answer}` : ""); }, 1000);
   const leave = (cancel = true) => {
     const t = tried;
     tried = null; q("tried").hidden = true; if (view) { view.ghost(null); if (view.release) view.release(); }
@@ -1456,7 +1514,12 @@ if (typeof document !== "undefined") {
   });
   q("look").addEventListener("click", () => post("/look", {}));
   q("trymove").addEventListener("click", () => { const m = q("move").value.trim(); if (m) tryIt({ move: m }); });
-  q("makemove").addEventListener("click", () => { const m = q("move").value.trim(); if (m) { leave(); post("/move", { move: m }); } });
+  q("makemove").addEventListener("click", async () => {
+    const m = q("move").value.trim(); if (!m) return;
+    leave();
+    const j = await post("/move", { move: m });
+    if (j && j.ok && q("move").value.trim() === m) { q("move").value = ""; showChoices(null); }  // made: the box emptied, so Make it does not make the same move twice
+  });
   q("move").addEventListener("keydown", (e) => { if (e.key === "Enter") q("trymove").click(); });
   q("groups").addEventListener("click", (e) => {
     const a = e.target.closest("button[data-accept]"), u = e.target.closest("button[data-unaccept]");
@@ -1466,6 +1529,13 @@ if (typeof document !== "undefined") {
       return;
     }
     if (u) { leave(); post("/unaccept", { k: +u.dataset.unaccept }); return; }
+    const f = e.target.closest("button[data-fill]");
+    if (f) {  // a move with its blank filled: tried, or made, as a typed move is
+      const box = f.closest("[data-blank]"), move = filled(blankParts(box.dataset.blank), [...box.querySelectorAll("input")].map((i) => i.value));
+      if (!move) { q("v3line").textContent = "Give every blank its figure (one word, no spaces) first."; return; }
+      if (f.dataset.fill === "try") tryIt({ move }); else { leave(); post("/move", { move }); }
+      return;
+    }
     const b = e.target.closest("button[data-n]");
     if (!b) return;
     if (b.dataset.do === "try") tryIt({ n: +b.dataset.n }); else { leave(); post("/take", takeBody(+b.dataset.n, state)); }
@@ -1494,9 +1564,12 @@ if (typeof document !== "undefined") {
     view.light(litLift ? litLift.split(",") : []);
   });
   function offerRow(n, o, opened, prefix) {  // one offer as the list says it: the first sentence beside try and take, the rest one click on it away; the same row under a move's answer
-    const said = offerParts(o), mark = offerMark(o), [head, rest] = splitFirst(`${n}. ${said.words}`);
+    const said = offerParts(o), mark = offerMark(o), [head, rest] = splitFirst(`${n}. ${o.named || ""}${said.words}`);  // led by what it acts on, as `look --stops` leads it, so offers alike for two things differ
     const summary = el("summary", { text: head }), more = el("div", { class: "more", text: rest });
-    if (mark && !said.words.startsWith("Cures this; makes a new no")) summary.append(el("span", { class: o.makes_noes ? "mark worse" : "mark", text: ` (${mark})` }));  // the poll that brings the verdict drops it
+    // The field says it, never the words' start: where the table sets makes_noes it has written its verdict into the offer's own words (after the move's own), so the row is
+    // coloured as worse and no second mark is added; the other marks (not yet tried, tried before) are said beside it, and the poll that brings the verdict drops them.
+    if (o.makes_noes && (Array.isArray(o.makes_noes) ? o.makes_noes.length : true)) summary.classList.add("worse");
+    else if (mark) summary.append(el("span", { class: "mark", text: ` (${mark})` }));
     const several = offerMoves(o);
     if (several.length) more.append(el("ol", { class: "moves", title: "made as one change: one try, one take, one back" }, ...several.map((m) => el("li", { text: m }))));
     const key = `${prefix}-${n}-${head}`, words = el("span", {}, el("details", { class: "offerfold", data: { fold: key }, ...(opened.has(key) ? { open: "" } : {}) }, summary, more));
@@ -1517,9 +1590,15 @@ if (typeof document !== "undefined") {
       ...p.rows.map((r) => offerRow(r.n, r.offer, opened, "now")),
       ...(p.more ? [el("p", {}, link(p.more, () => toList([...q("groups").querySelectorAll("button[data-n]")].find((b) => !shown.has(b.dataset.n))?.closest(".offer") || q("groups"))))] : []),
       ...(p.costs ? [el("p", {}, link(p.costs, () => toList(q("group-costs"))))] : []),
+      ...p.costRows.map((r) => el("div", { class: "offer accept" }, el("span", { text: `${r.words} ` }),
+        el("button", { type: "button", data: { accept: r.accept.join(",") }, title: `Say yes to ${r.accept.length === 1 ? "this cost" : `these ${r.accept.length} costs, as one change`}: not counted as open`, text: r.button }))),
+      ...(p.moreCostRows ? [el("p", {}, link(p.moreCostRows, () => toList(q("group-costs"))))] : []),
       ...(p.untried ? [el("p", { text: p.untried })] : []));
+    holdWaits();
   }
   q("nowtail").addEventListener("click", (e) => {
+    const a = e.target.closest("button[data-accept]");
+    if (a) { const n = a.dataset.accept.split(",").map(Number); leave(); post("/accept", { n: n.length === 1 ? n[0] : n }); return; }
     const b = e.target.closest("button[data-n]");
     if (!b) return;
     if (b.dataset.do === "try") tryIt({ n: +b.dataset.n }); else { leave(); post("/take", takeBody(+b.dataset.n, state)); }
@@ -1535,7 +1614,10 @@ if (typeof document !== "undefined") {
     }
     if (!doing) q("busy").textContent = queued() || busyLine(s) || (s.model_ready === false ? "Drawing the model of your change." : "");
     q("wants").replaceChildren(...wantsInOrder(s.wants).map((w) => el("li", { class: w.answer === "no" ? "no" : w.answer === "fine" ? "fine" : "unknown", title: String(w.why || ""), text: wantLine(w) })));
-    const parts = [], typed = {};  // the whys being typed, kept through the redraw
+    const unled = unledLines(s.unled), wasOpen = !!q("v3unled").querySelector("details[open]");  // under the view: the stems the grown run could not lead on, in the plants' own words, never a finding
+    q("v3unled").hidden = !unled.length;
+    q("v3unled").replaceChildren(...(unled.length ? [el("details", { ...(wasOpen ? { open: "" } : {}) }, el("summary", { text: unled[0] }), ...unled.slice(1).map((x) => el("p", { text: x })))] : []));
+    const parts = [], typed = {}, listed = new Set();  // the whys (and blanks) being typed, kept through the redraw; the offers already listed, said "as above" after
     for (const i of q("groups").querySelectorAll("input[data-why]")) if (i.value) typed[i.dataset.why] = i.value;
     const opened = new Set([...q("groups").querySelectorAll("details[data-fold][open]")].map((d) => d.dataset.fold));  // an offer unfolded stays so
     for (const g of (s.stops && s.stops.groups) || []) {
@@ -1545,16 +1627,39 @@ if (typeof document !== "undefined") {
             el("button", { type: "button", data: { unaccept: String(row.k) }, title: "Open it again: it counts as open", text: "unaccept" })))));
         continue;
       }
-      parts.push(el("h2", { id: `group-${g.who}`, text: `${g.title} (${g.count})` + (g.tail ? `: ${g.tail}` : "") }));
+      parts.push(el("h2", { id: `group-${g.who}`, text: groupHead(g) }));
+      if ((g.figures || []).length) {  // the library's group: each figure it lacks, once, with how many notes wait on it
+        parts.push(...g.figures.map((t) => el("div", { class: "row", text: t })));
+        continue;
+      }
       for (const row of g.rows || []) {
         const about = (row.about || [])[0], plain = rowWords(row);
-        parts.push(el("div", { class: "row", text: g.who === "also_offered" && about && !plain.includes(about) ? `${(row.about || []).slice(0, 3).join(", ")}: ${plain}` : plain }));  // an offer where nothing is open: what it is about, then why
-        for (const n of row.offers || []) parts.push(offerRow(n, (s.offers || {})[n] || {}, opened, "offer"));
+        const said = g.who === "also_offered" && about && !plain.includes(about) ? `${(row.about || []).slice(0, 3).join(", ")}: ${plain}` : plain;  // an offer where nothing is open: what it is about, then why
+        if (row.moves_said) {  // several moves on one thing where nothing is open, as look --stops folds them: the thing, its moves by number and why once; it opens to each move
+          const fold = `also:${row.moves_said}`;
+          parts.push(el("details", { class: "row", data: { fold }, ...(opened.has(fold) ? { open: "" } : {}) }, el("summary", { text: `${row.moves_said}${row.text ? `: ${row.text}` : ""}` }),
+            ...(row.offers || []).map((n) => { const r = listed.has(n) ? el("div", { class: "offer asabove", text: asAbove(n) }) : offerRow(n, (s.offers || {})[n] || {}, opened, "offer"); listed.add(n); return r; })));
+          continue;
+        }
+        if ((row.each || []).length > 1) {  // a folded row opens to every note in it, as look --stops --all lists them
+          const fold = `row:${g.who}:${row.check}:${row.kind || ""}:${row.short || ""}`;
+          parts.push(el("details", { class: "row", data: { fold }, ...(opened.has(fold) ? { open: "" } : {}) }, el("summary", { text: said }),
+            ...eachLines(row).map((t) => el("div", { class: "each", text: t }))));
+        } else parts.push(el("div", { class: "row", text: said }));
+        for (const d of row.decision || []) parts.push(el("div", { class: "decision", text: d }));  // the two things asked for, in the table's words
+        for (const n of row.offers || []) { parts.push(listed.has(n) ? el("div", { class: "offer asabove", text: asAbove(n) }) : offerRow(n, (s.offers || {})[n] || {}, opened, "offer")); listed.add(n); }
+        for (const m of row.blanks || []) {  // a move waiting on a figure only the designer can give: a box for each blank, then try it or make it
+          const bp = blankParts(m);
+          let k = 0;
+          parts.push(el("div", { class: "offer blank", data: { blank: m } }, el("span", { text: "Fill in the blank: " }),
+            ...bp.map((p) => { if (p.text !== undefined) return el("span", { text: p.text }); const key = `blank:${m}#${k++}`; return el("input", { type: "text", size: "6", maxlength: "40", placeholder: p.blank, "aria-label": `the figure for ${p.blank}`, data: { why: key }, ...(typed[key] ? { value: typed[key] } : {}) }); }),
+            el("button", { type: "button", data: { fill: "try" }, text: "try" }), el("button", { type: "button", data: { fill: "make" }, text: "make it" })));
+        }
         if (g.who === "costs" && (row.accept || []).length) {  // after the ways to change the design for it, so a yes is not given before they are seen
           const k = row.accept.join(","), why = typed[k] || "";
           parts.push(el("div", { class: "offer accept" },
             el("input", { type: "text", maxlength: "500", placeholder: (row.offers || []).length ? "or accept it: why (optional)" : "why (optional)", "aria-label": "why you accept it", data: { why: k }, ...(why ? { value: why } : {}) }),
-            el("button", { type: "button", data: { accept: k }, title: `Say yes to ${row.accept.length === 1 ? "this cost" : `these ${row.accept.length} costs, as one change`}: not counted as open`, text: row.accept.length === 1 ? "accept" : `accept all ${row.accept.length}` })));
+            el("button", { type: "button", data: { accept: k }, title: `Say yes to ${row.accept.length === 1 ? "this cost" : `these ${row.accept.length} costs, as one change`}: not counted as open`, text: `accept ${row.accept_words || k}` })));
         }
       }
     }
@@ -1576,7 +1681,7 @@ if (typeof document !== "undefined") {
       }
     }
     showTrying(s.trying);
-    if (tryWaits()) q("tryingline").textContent = queued() + (tried.record ? ` ${tryingLine(tried.record, (Date.now() - tried.at) / 1000)}` : "");  // the try waits behind another job: said what it waits behind, never a still line
+    if (tryWaits()) q("tryingline").textContent = queued() + (tried.record ? ` ${tryingLine(tried.record, (Date.now() - tried.at) / 1000, state && state.state)}` : "");  // the try waits behind another job: said what it waits behind, never a still line
     if (s.now !== undefined) nowOf = s.now;
     if (s.answer !== undefined && s.answer !== last) { last = s.answer; showAnswer(s.answer); }
     showNow(s);
@@ -1584,6 +1689,7 @@ if (typeof document !== "undefined") {
     if (key !== seen.key) seen = { key, at: seen.key === null ? null : Date.now(), back: takenBack(seen.journal, journal) };  // a move made before the page opened has no time: the journal gives none
     seen.journal = journal;
     lastEntry = entry;
+    holdWaits();
   }
   async function fetchModel(s) {  // the bodies only when the model's state changed, and only once it is ready
     const id = s.model_state !== undefined ? s.model_state : s.state;

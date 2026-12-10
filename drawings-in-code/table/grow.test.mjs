@@ -89,3 +89,19 @@ test('the refusal that stopped the first real grow is said in the designer\'s te
   assert.equal(refusalWords('planting plan "p": the plant id "q" is used twice'), 'two plants are both called q. Rename one.');
   assert.equal(refusalWords('something the words do not know'), "in the simulator's own words, something the words do not know.");
 });
+
+test("the simulator's refusal of a gap in a chain is said in the very sentence plants.reach says ahead of it; one that does not match passes through", async () => {
+  const { refusalWords } = await import('./grow.mjs');
+  const { gapWords, gapSentence } = await import('./plants.mjs');
+  const { LIBRARY } = await import('./taxa.mjs');
+  const { readFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const r = JSON.parse(readFileSync(join(LIBRARY, 'species', 'akebia-quinata', 'model.json'), 'utf8')).params['mechanics.searcherReachM'];
+  assert.equal(typeof r.value, 'number', 'akebia holds the figure today');
+  const said = refusalWords(`planting plan "x", plant "P10" (akebia-quinata): cable.C2.c1 and cable.S3 of its train.along are 0.92 m apart at their nearest, beyond its mechanics.searcherReachM of ${r.value} m`);
+  assert.equal(said, gapSentence(gapWords({ plant: 'P10', after: 'C2.c1', onto: 'S3', gap_m: 0.92, label: 'Akebia quinata', reach: { value: r.value, status: r.status } }).words));
+  assert.match(said, /^P10 cannot be led from C2\.c1 onto S3: they pass 0\.92 m apart and a shoot of Akebia quinata reaches/);
+  const lead = refusalWords('plant "q1" (clematis-viticella-etoile-violette): cable.a and cable.b of its lead 1 are 0.09 m apart at their nearest, and clematis-viticella-etoile-violette has no mechanics.searcherReachM');
+  assert.match(lead, /^Whether q1 can be led from a onto b is not known: they pass 0\.09 m apart and the library gives no free reach for Clematis viticella/);
+  assert.equal(refusalWords('something else entirely'), "in the simulator's own words, something else entirely.", 'passed through as today');
+});

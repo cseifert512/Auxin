@@ -377,3 +377,34 @@ test('a climber that meets its cable at the far end is tied there and grown back
   // D, which it is not given, is no support of the cover
   assert.equal(report.cover.supports.D, undefined);
 });
+
+test('what the simulator said is kept: four climbers of one kind on one cable, and the one that covers none of it was told the cable was already full of stems', needs, async () => {
+  const beds = [1, 2, 3, 4].map((k) => ({ id: `b${k}`, at_m: [(k - 1) * 0.1, -0.1, 0] }));
+  const dir = cableFolder({
+    cables: [{ id: 'C', diameter_mm: 6, points_m: straight([0, 0, 0.3], [0.2, 0, 3]) }],
+    beds,
+    plants: beds.map((b, k) => ({ id: `p${k + 1}`, taxon: CLIMBER, bed: b.id, climbs: ['C'] })),
+  });
+  const { report, text } = await bondsReport(dir, { sim: S });
+  const said = report.simulator_said;
+  assert.ok(said, 'the report keeps what the simulator said');
+  for (const r of RUNS) assert.ok(said.runs[r], `the ${r} run`);
+  const folds = Object.entries(said.runs.as_modelled);
+  assert.ok(folds.length > 0);
+  for (const [pid, list] of folds) {
+    assert.ok(['p1', 'p2', 'p3', 'p4'].includes(pid));
+    for (const f of list) {
+      assert.ok(['no_route', 'stopped'].includes(f.kind));
+      assert.ok(f.notes >= 1 && f.first_year >= 1 && f.first_year <= f.last_year && f.last_year <= 3);
+      assert.equal(typeof f.first_said, 'string');
+    }
+  }
+  // the plant that covers none of C in the last phase was told it was full; and the record is small
+  const last = report.cover.supports.C.by_phase.at(-1).plants;
+  const none = Object.keys(last).filter((pid) => last[pid].as_modelled === 0);
+  assert.ok(none.length > 0, 'one of four is crowded off: the setting this test is about');
+  for (const pid of none) assert.ok(said.runs.as_modelled[pid].some((f) => f.what === 'full_of_stems' && f.supports.includes('C')), pid);
+  assert.ok(JSON.stringify(said).length < 20000);
+  assert.match(text, /WHERE A STEM FOUND NO WAY ON/);
+  assert.match(text, /already full of stems/);
+});

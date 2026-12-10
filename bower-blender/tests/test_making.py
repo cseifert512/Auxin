@@ -925,8 +925,9 @@ def test_the_maker_s_verdict_is_a_check_at_the_table_with_a_no_for_what_does_not
         lap = by["MT.6",]
         assert lap["says"] == "unknown" and lap["moves"][0]["command"] == f"python -m bower.table join {folder} MT.6 B3@1.1063 B4@1.5704 --what=lap --cut=half"
         foot = by["P1.start.foot",]
-        assert foot["says"] == "unknown" and foot["moves"][0]["words"] == f"Choose its shoe: python -m bower.table foot {folder} P1.start.foot --shoe=<flitch-shoe-12|pin-shoe>"
-        assert by["MT.1",]["says"] == "unknown"  # a bound joint made on site: what to cut is not stated
+        assert foot["says"] == "unknown" and [m["command"] for m in foot["moves"]] == [f"python -m bower.table foot {folder} P1.start.foot --shoe={sh}" for sh in ("flitch-shoe-12", "pin-shoe")]
+        assert foot["moves"][0]["words"] == "Stand it on flitch-shoe-12: a flitch, holding stiff."
+        assert by["MT.1",]["says"] == "unknown" and by["MT.1",]["kind"] == "binding_unstated"  # a bound joint not stated as made in the shop: what holds it is not stated
         assert making.send_check(s, None, folder, details=cat)[1] == notes and not making.send_check.asked  # kept between looks
 
 
@@ -1225,8 +1226,8 @@ def test_one_fact_one_note_a_cable_once_and_a_meeting_s_fact_marked_as_the_meeti
     (mine,) = [c for c in p3["moves"][0]["commands"] if " P3.c1 " in c]
     assert len(p3["moves"]) == 1 and mine.count("restring") == 1 and "--from=0.0440" in mine
     (p1,) = [n for n in notes if "P1.c1" in n["about"]]
-    assert not any(m.get("command") for m in p1["moves"]) and "shorter than covP1 asks of it" in p1["moves"][0]["words"]  # 3.01 m, where covP1 wants 3.05 m
-    assert all(m.get("command") or "so it is not offered" in m["words"] for n in notes if n["about"][:1] and n["about"][0] in cable_ids for m in n["moves"] if m["do"] == "restring")  # a restring is offered, or it says why not
+    assert p1["decision"]["want"] == "covP1" and "it breaks covP1, which asks at least 3.05 m" in p1["moves"][0]["words"]  # 3.01 m, where covP1 wants 3.05 m: offered alone, saying what it breaks
+    assert all(m.get("command") or "not offered" in m["words"] for n in notes if n["about"][:1] and n["about"][0] in cable_ids for m in n["moves"] if m["do"] == "restring")  # a restring is offered, or it says why not
     echoes = [n for n in notes if n.get("echo_of")]
     assert {n["about"][0] for n in echoes} == {"MT.2", "MT.3", "MT.4", "MT.5"}
     owned = {tuple(n["about"]) for n in theirs if n["says"] == "no"}
@@ -1366,6 +1367,15 @@ def test_a_bolt_too_wide_for_a_narrow_branch_says_so_across_it_and_offers_what_f
     assert any((m.get("commands") or [m.get("command")]) == [f"python -m bower.table reshape narrow-lap {w['line']} --section={w['section_mm'][0]:g}x{w['section_mm'][1]:g}" for w in x["widen"]] for m in no["moves"])  # each taken in turn
     (ask,) = [n for n in notes if n["about"] == ["L.1"] and n["says"] == "unknown"]
     assert ask["waits_on"] == "engineer" and "the catalogue says nothing of how many bolts a notched lap needs" in ask["text"]
+
+
+def test_a_narrow_bolt_no_whose_would_count_is_none_means_no_count_of_that_bolt_fits_across_the_timber():
+    """The promise the meetings check leans on (it asks no fewer of that bolt on the strength of it): figures.would.count None on a narrow no means no count of that bolt fits."""
+    s, cat = _narrow_branch_lapped(), _narrow_catalogue()
+    _, notes = making._send(s, None, cat)
+    (no,) = [n for n in notes if n["about"][:1] == ["L.1"] and n["says"] == "no" and n["short"] == pieces.SHORT["narrow"]]
+    assert no["figures"]["would"]["count"] is None
+    assert not [k for k in range(1, s.meetings[0]["count"] + 5) if pieces.bolt_holes(s, dict(s.meetings[0], count=k), cat)["fits"]]  # one, two, ... six: none fits
 
 
 def _anchored_catalogue(**more):
@@ -1786,8 +1796,8 @@ def test_cables_whose_only_trouble_is_an_end_are_one_note_each_and_share_one_off
     three = [n for n in making.send_check(s3, None, None, details=a_catalogue())[1] if n.get("kind") == "cable_in_way"]
     (a3,) = [n for n in three if n["about"] == ["A.c1"]]
     (b3,) = [n for n in three if n["about"] == ["B.c1"]]
-    assert a3["moves"][0]["words"].startswith("This cures A.c1 and C.c1, 2 of the 3 cables with a fixing too near a timber's end; not B.c1, which would then be shorter than its cover wants (not offered). ")
-    assert "together" not in b3["figures"] and not any(m.get("command") for m in b3["moves"])  # B.c1 keeps its own note, its restring said and not offered
+    assert a3["moves"][0]["words"].startswith("This cures A.c1 and C.c1, 2 of the 3 cables with a fixing too near a timber's end; not B.c1, which would then be shorter than covB asks: yours to decide. ")
+    assert "together" not in b3["figures"] and b3["decision"]["want"] == "covB" and "it breaks covB" in b3["moves"][0]["words"]  # B.c1 keeps its own note: its restring offered alone, saying what it breaks
     one = {"figures": {"moved_m": {n["about"][0]: n["figures"]["moved_m"] for n in ends}}}
     s2 = Structure("two", s.lines)
     s2.cables = [making._moved_cable(c, one["figures"]["moved_m"][c["id"]], 2.0) for c in s.cables]
@@ -1795,13 +1805,14 @@ def test_cables_whose_only_trouble_is_an_end_are_one_note_each_and_share_one_off
 
 
 
-def test_a_restring_that_would_cut_a_cable_shorter_than_the_cover_wanted_of_it_is_not_offered():
+def test_a_restring_that_would_cut_a_cable_shorter_than_the_cover_wanted_of_it_says_what_it_breaks_and_the_note_is_a_decision():
     a = _straight_for_shop("A", (0.0, 0.0, 0.0), (2.0, 0.0, 0.0))
     s = Structure("one", [a])
     s.cables = [{"id": "A.c1", "kind": "along", "line": "A", "from_m": 0.0, "to_m": None, "side": "width+", "fixing": "eye-10"}]
     s.wants = [{"id": "covA", "what": "cover", "of": "A.c1", "least": 1.99}]
     (n,) = [n for n in making.send_check(s, None, None, details=a_catalogue())[1] if n.get("kind") in ("cable_end", "cable_in_way")]
-    assert not any(m.get("command") for m in n["moves"]) and "shorter than covA asks of it (cover of at least 1.99 m), so it is not offered" in n["moves"][0]["words"]
+    assert re.search(r"it breaks covA, which asks at least 1\.99 m, by \d\.\d\d m \(the table refuses a take that breaks a want\)", n["moves"][0]["words"]), n["moves"][0]["words"]
+    assert n["decision"]["want"] == "covA" and "it is yours to say whether the cable shortens or the want gives" in n["text"]
     s.wants = [dict(s.wants[0], least=1.5)]
     (n,) = [n for n in making.send_check(s, None, None, details=a_catalogue())[1] if n.get("kind") in ("cable_end", "cable_in_way")]
     assert n["moves"][0].get("command")  # within what is wanted, offered
@@ -2002,10 +2013,11 @@ def test_a_hole_in_a_notch_s_way_names_the_nearest_clear_place_each_way_and_offe
     assert move["command"].endswith(f"restring near-the-top C.1 --to={to:.4f}")
     assert re.match(rf"Move C\.1's fixing at A@1\.920 m (\d+) mm toward A's start, to A@{to:.3f} m, clear of L\.1: C\.1 would run \d\.\d\d m, (\d\.\d\d) m shorter, so p1 climbs \2 m less of it\.", move["words"]), move["words"]
     assert int(re.search(r"(\d+) mm toward", move["words"]).group(1)) == round((1.92 - to) * 1000.0)
-    # a cover wanted of the cable that the move would leave short: said by how much, and not offered
+    # a cover wanted of the cable that the move would leave short: offered alone, saying what it breaks and by how much; the note is the designer's decision, and no want is offered changed
     s.wants = [{"id": "covC", "what": "cover", "of": "C.1", "by": "y3", "least": 1.80, "most": None}]
     (note,) = [n for n in making.send_check(s, None, None, details=cat)[1] if n["about"][0] == "C.1"]
-    assert "shorter than covC asks of it (cover of at least 1.80 m), so it is not offered" in note["moves"][0]["words"] and not note["moves"][0].get("command")
+    assert re.search(r"It breaks covC, which asks at least 1\.80 m by y3, by \d\.\d\d m", note["moves"][0]["words"]) and " restring " in note["moves"][0]["command"]
+    assert note["decision"]["want"] == "covC" and not any(" want " in (m.get("command") or "") for m in note["moves"])
     # a notch in the middle of the run: one offer each way, the nearer first
     s.wants = []
     s.meetings[0]["joins"][0]["at_m"] = 1.0
@@ -2458,6 +2470,42 @@ def test_a_hole_drilled_far_off_square_or_longer_than_its_timber_is_deep_says_th
         pieces.making_book = was
 
 
+def _figures_said_hold(n: dict, book_words=("book",)) -> None:
+    """Every figure a note names for the table is in its figures, has words and a unit; a limit given is named in the words as a book's."""
+    said = n.get("figures_said") or {}
+    for k, v in said.items():
+        assert k in n["figures"] and isinstance(n["figures"][k], (int, float)), (k, n["figures"])
+        assert v.get("words") and v.get("unit") and v.get("worse") in (None, "higher", "lower"), v
+        if "limit" in v:
+            assert isinstance(v["limit"], (int, float)) and any(w in v["words"] for w in book_words), v
+
+
+def test_the_figures_a_designer_reads_are_named_for_the_table_and_a_limit_is_always_the_book_s():
+    book = a_book()
+    found = making.check(_alone(_arc(radius=2.4), _arc(radius=6.0, name="b")), book)[1]
+    lam = _laminate_note(found, "a")
+    said = lam["figures_said"]
+    assert {"radius_deep_m", "glue_lines", "lamellae", "tightest_at_m"} <= set(said) and said["radius_deep_m"]["worse"] == "lower" and "worse" not in said["tightest_at_m"]
+    assert said["radius_deep_m"]["limit"] == lam["figures"]["deep"]["fine_from_radius_m"] and lam["figures"]["radius_deep_m"] == lam["figures"]["deep"]["radius_m"]
+    (count,) = [n for n in found if n["check"] == making.COUNT]
+    for n in [n for n in found if n["check"] == making.LAMINATE] + [count]:
+        _figures_said_hold(n)
+    assert not [n for n in found if n["check"] not in (making.LAMINATE, making.COUNT) and n.get("figures_said")]  # off everything else
+    sized = a_catalogue(fixings=[{"id": "eye-10", "what": "an eye bolt", "hole_mm": 11, "through": True, "thread_hole_mm": 8, "status": "guess", "source": MADE_UP}])
+    skew = _threaded()
+    skew.cables[0]["ends"][1]["at_m"] = 1.8
+    was = pieces.making_book
+    try:
+        for held, limit in ((None, None), (a_book(**{"drill.most_off_square_deg": 10, "drill.longest_mm": 400}), 10)):
+            pieces.making_book = lambda held=held: held
+            (one,) = [n for n in making._send(skew, None, sized)[1] if n["kind"] == "drilled" and "B" in n["about"]]
+            assert set(one["figures_said"]) == {"off_square_deg", "length_mm"} and one["figures"]["off_square_deg"] == one["figures"]["drilled"]["off_square_deg"]
+            assert one["figures_said"]["off_square_deg"].get("limit") == limit  # only the book's figure, never one of this tool's
+            _figures_said_hold(one, ("making book",))
+    finally:
+        pieces.making_book = was
+
+
 def _two_shop_pieces_and_a_span():
     """Two shop pieces, each a post P (Q) lapped across two leaning beams, 5 m apart, and a span from P to Q: as on the walk's screen after `span S21 P2@1.5 P4@1.5`."""
     import test_assembly as TA
@@ -2558,6 +2606,290 @@ def test_a_turn_tried_on_one_timber_searches_only_its_own_piece_s_bench_and_work
     assert len({g for g, lines in searched if lines == whole}) == 1  # on the structure tried, one bench order searched: A1's piece (both ways up); the meetings check's own part of the structure (its meetings of A1 only) is its own
     fresh = [k for k in A._STEP_KEPT if k not in before]
     assert fresh and all(k[0] == "A1" or any(mid == "L.1" for mid, _ in k[1]) for k in fresh), fresh  # only the steps that lay A1 or lay a timber onto it
+
+
+def _three_bolts_record():
+    """The raw book of details the table reads (M10, M12, M16 at the usual rule), made in the test."""
+    rule = "made up for a test: four diameters to a side, seven to an end, five between bolts"
+    return {"schema": pieces.DETAILS_SCHEMA, "name": "a test's details", "fixings": [], "shoes": [],
+            "bolts": [{"id": f"M{d}", "hole_mm": d + 1, "washer_mm": 3 * d, "edge_mm": 4 * d, "end_mm": 7 * d, "spacing_mm": 5 * d, "status": "guess", "source": rule} for d in (10, 12, 16)]}
+
+
+def _taken(folder, command, record):
+    """A command a note offers, taken as the table takes it, with the test's book of details handed to the table."""
+    import shlex
+
+    from bower import structure, table
+
+    words = [w.strip("'\"") for w in shlex.split(command, posix=False)]  # a Windows folder keeps its backslashes
+    assert words[:3] == ["python", "-m", "bower.table"], command
+    was = table.details_book
+    table.details_book = lambda: record
+    try:
+        table._move(words[3:])
+    finally:
+        table.details_book = was
+    return structure.read(folder, sound=False)
+
+
+def test_a_binding_made_on_site_offers_the_catalogue_s_bolts_that_fit_and_taking_one_leaves_no_note_and_holes_on_both_timbers():
+    from bower import structure
+
+    record = _three_bolts_record()
+    with tempfile.TemporaryDirectory() as tmp:
+        p = Path(tmp) / "details.json"
+        p.write_text(json.dumps(record), encoding="utf-8")
+        details = pieces.read_details(p)
+        s = _bound_side_by_side()
+        s.lines = [replace(m, depth=0.10) for m in s.lines]  # 100 mm deep: 50 mm of wood each side of a bolt across their widths
+        s.meetings = [dict(s.meetings[0], made="site", over_m=0.6)]  # made on site to carry the two apart: nothing is glued there
+        folder = Path(tmp) / s.name
+        structure.write(s, folder)
+        notes = making.send_check(s, folder=folder, details=details)[1]
+        (note,) = [n for n in notes if n["kind"] == "binding_unstated"]
+        assert note["about"] == ["MT.1"] and note["waits_on"] == "designer" and "made on site" in note["text"] and "nothing is glued but in the shop" in note["text"]
+        bolts = [m for m in note["moves"] if m.get("command") and "--with=" in m["command"]]
+        assert bolts and all(BOLT in m["words"] for m in bolts for BOLT in ("fit the wood (room for", "the load is an engineer's to say"))
+        offered = {re.search(r"--with=(\w+)", m["command"]).group(1) for m in bolts}
+        assert offered == {"M10", "M12"}  # M16 wants 64 mm of wood each side of its middle, and has 50
+        for bid in offered:  # what is offered fits, tried as the holes are judged; what is not, does not
+            assert pieces.bolt_holes(s, dict(s.meetings[0], **{"with": bid, "count": 2}), details)["fits"] is True
+        assert not pieces.bolt_holes(s, dict(s.meetings[0], **{"with": "M16", "count": 1}), details)["fits"]
+        assert not any(m.get("command") and "--uncut" in m["command"] for m in note["moves"]) or making.join_takes_uncut()
+        shop = [m for m in note["moves"] if m.get("command", "").endswith("--made=shop")]
+        assert len(shop) == 1 and "travel joined" in shop[0]["words"]
+        s2 = _taken(folder, bolts[0]["command"], record)
+        assert s2.meetings[0]["made"] == "site" and s2.meetings[0]["with"] in offered and s2.meetings[0]["count"] == 2
+        after = making.send_check(s2, folder=folder, details=details)[1]
+        assert not [n for n in after if "MT.1" in n["about"] and n["says"] in ("no", "unknown") and n["check"] == making.SEND], [n["text"] for n in after if "MT.1" in n["about"]]
+        for piece in pieces.of(s2, details=details):  # what the binding leaves on each timber: its bolts' holes
+            holes = [f for f in piece["making"]["features"]["features"] if f["kind"] == "hole" and f["for"] == "MT.1"]
+            assert len(holes) == 2 and all(f["through"] == "a bolt" for f in holes)
+
+
+def test_a_binding_s_bolts_are_laid_clear_of_a_hole_already_in_the_stretch_and_taking_the_offer_makes_no_new_no():
+    """A cable's end fixing sits in the stretch where the two are bound: spread evenly, a bolt would fall 20 mm from it. The bolts are laid where they keep the catalogue's
+    edge, end and spacing distances from the wood and from that hole, so the offer, taken, leaves no "too near" no (nor any other new no of the maker's)."""
+    from bower import structure
+
+    record = dict(_three_bolts_record(), fixings=[{"id": "eye-10", "what": "an eye bolt", "hole_mm": 11, "through": True, "status": "guess", "source": MADE_UP}])
+    with tempfile.TemporaryDirectory() as tmp:
+        p = Path(tmp) / "details.json"
+        p.write_text(json.dumps(record), encoding="utf-8")
+        details = pieces.read_details(p)
+        s = _bound_side_by_side()
+        s.lines = [replace(m, depth=0.10) for m in s.lines]
+        s.meetings = [dict(s.meetings[0], made="site", over_m=0.6)]  # bound over B 0.7 to 1.3 m: two bolts spread evenly would go at 0.85 and 1.15 m
+        s.cables = [{"id": "C.1", "kind": "along", "line": "B", "from_m": 1.17, "to_m": 1.9, "side": "depth+", "fixing": "eye-10",
+                     "off_m": 0.01, "diameter_mm": 5, "standing": {"status": "given", "source": "made up for a test"}}]
+        folder = Path(tmp) / s.name
+        structure.write(s, folder)
+        before = {(n["kind"], tuple(n["about"])) for n in making.send_check(s, folder=folder, details=details, cures=False)[1] if n["says"] == "no"}
+        notes = making.send_check(s, folder=folder, details=details)[1]
+        (note,) = [n for n in notes if n["kind"] == "binding_unstated"]
+        bolts = [m for m in note["moves"] if m.get("command") and "--with=" in m["command"]]
+        assert bolts and not [m for m in note["moves"] if "would make a new no" in m["words"]], [m["words"] for m in note["moves"]]
+        for m in bolts:
+            bid = re.search(r"--with=(\w+)", m["command"]).group(1)
+            entry = next(b for b in record["bolts"] if b["id"] == bid)
+            h = pieces.bolt_holes(s, dict(s.meetings[0], **{"with": bid, "count": 2}), details)
+            assert h["fits"] is True and h["clear"] is True and h["edge_mm"] >= entry["edge_mm"] - 1e-6, h  # still the catalogue's edge and end distances
+            on_b = sorted(f["at_m"] for f in pieces.machine_features(replace(s, meetings=[dict(s.meetings[0], **{"with": bid, "count": 2})]), s.lines[1], details=details)["features"] if f["for"] == "MT.1")
+            assert len(on_b) == 2 and on_b[1] - on_b[0] >= entry["spacing_mm"] / 1000.0 - 1e-4 and 1.17 - on_b[1] >= entry["spacing_mm"] / 1000.0 - 1e-4, on_b  # its spacing from each other and from the cable's hole
+            fresh = Path(tmp) / bid / s.name  # each offer taken on its own copy
+            structure.write(s, fresh)
+            s2 = _taken(fresh, m["command"].replace(str(folder), str(fresh)), record)
+            assert s2.meetings[0]["with"] == bid
+            after = {(n["kind"], tuple(n["about"])) for n in making.send_check(s2, folder=fresh, details=details, cures=False)[1] if n["says"] == "no"}
+            assert not after - before, after - before
+        assert pieces.BOLT_WORK["cleared"] > 0
+
+
+def test_two_holes_too_near_each_other_offer_the_cable_s_end_or_the_meeting_moved_as_commands_each_tried():
+    """Three M10 over the 0.24 m where two timbers are bound, and a cable's fixing at the middle bolt's place: no layout of three keeps clear of it, so the clash stands. Moving
+    the cable's end (a restring) or the meeting (a join restated with its places) is each offered as a command, made on a copy first, and taken leaves no clash and no new no."""
+    record = dict(_three_bolts_record(), fixings=[{"id": "eye-10", "what": "an eye bolt", "hole_mm": 11, "through": True, "status": "guess", "source": MADE_UP}])
+    with tempfile.TemporaryDirectory() as tmp:
+        p = Path(tmp) / "details.json"
+        p.write_text(json.dumps(record), encoding="utf-8")
+        details = pieces.read_details(p)
+        s = _bound_side_by_side()
+        s.lines = [replace(m, depth=0.10) for m in s.lines]
+        s.meetings = [dict(s.meetings[0], made="site", over_m=0.24, **{"with": "M10", "count": 3})]
+        s.cables = [{"id": "C.1", "kind": "along", "line": "B", "from_m": 1.0, "to_m": 1.9, "side": "depth+", "fixing": "eye-10", "off_m": 0.01, "diameter_mm": 5, "standing": {"status": "given", "source": MADE_UP}}]
+        h = pieces.bolt_holes(s, s.meetings[0], details)
+        assert h["fits"] is True and h["clear"] is False and h["in_way"] == ["C.1 on B"] and h["clear_count"] == 2
+        was = making.CLASH_WORK["tried"]
+        first = [n for n in making._send(s, None, details, cures=False)[1] if n["kind"] == "holes"]
+        assert len(first) == 1 and not [m for m in first[0]["moves"] if m.get("command")] and first[0].get(making.CURES_KEY) == making.CURES_NOT_YET and making.CLASH_WORK["tried"] == was  # a first pass tries nothing
+        (no,) = [n for n in making._send(s, None, details)[1] if n["kind"] == "holes"]
+        assert (no["check"], no["kind"], no["about"]) == (first[0]["check"], first[0]["kind"], first[0]["about"]) and making.CLASH_WORK["tried"] - was >= 2
+        commands = [m["command"] for m in no["moves"] if m.get("command")]
+        assert commands == ["python -m bower.table restring bound C.1 --from=1.0500", "python -m bower.table join bound MT.1 A@1.0500 B@1.0500 --what=bound"], commands
+        for s2 in (replace(s, cables=[dict(s.cables[0], from_m=1.05)]), replace(s, meetings=[dict(s.meetings[0], joins=[{"line": "A", "at_m": 1.05}, {"line": "B", "at_m": 1.05}])])):
+            assert not [n for n in making._send(s2, None, details, cures=False)[1] if n["says"] == "no"]  # taken: no clash, and no other no
+
+
+def test_a_splice_says_plainly_the_tool_cannot_state_its_cut_yet_and_names_the_fabricator_s_three_ways():
+    s = Structure("spliced", [_straight_for_shop("P", (0.0, 0.0, 0.0), (1.0, 0.0, 0.0)), _straight_for_shop("Q", (0.7, 0.0, 0.0), (1.7, 0.0, 0.0))])
+    s.meetings = [{"id": "MT.1", "what": "splice", "joins": [{"line": "P", "at_m": 0.85}, {"line": "Q", "at_m": 0.15}]}]
+    (n,) = [n for n in making._send(s, None, a_catalogue())[1] if "MT.1" in n["about"]]
+    assert n["kind"] == "splice_unstated" and n["says"] == "unknown" and n["waits_on"] == "tool" and not n["moves"]  # a gap of this tool's own: no one else is waited on, no move pretends
+    assert "This tool cannot state how a splice is cut yet" in n["text"] and all(w in n["text"] for w in ("a glued scarf", "a halved splice", "plates bolted through", "one plate in a slot")), n["text"]
+
+
+def _bolted_crossing(width):
+    """A crosses under B, square, their faces touching, stated bolted with no bolt named."""
+    a = replace(_straight_for_shop("A", (0.0, 0.0, 0.0), (2.0, 0.0, 0.0)), width=width)
+    b = replace(_straight_for_shop("B", (1.0, -1.0, 0.1401), (1.0, 1.0, 0.1401)), width=width)
+    s = Structure("cross", [a, b])
+    s.meetings = [{"id": "MT.1", "what": "bolted", "joins": [{"line": "A", "at_m": 1.0}, {"line": "B", "at_m": 1.0}]}]
+    return s
+
+
+def test_a_meeting_whose_bolts_are_not_stated_offers_the_catalogue_s_bolts_that_fit_and_where_none_does_says_what_would():
+    from bower import structure
+
+    record = _three_bolts_record()
+    with tempfile.TemporaryDirectory() as tmp:
+        p = Path(tmp) / "details.json"
+        p.write_text(json.dumps(record), encoding="utf-8")
+        details = pieces.read_details(p)
+        s = _bolted_crossing(0.12)  # 60 mm of wood each side of the bolt: M10 (40) and M12 (48) fit, M16 (64) does not
+        folder = Path(tmp) / s.name
+        structure.write(s, folder)
+        (note,) = [n for n in making.send_check(s, folder=folder, details=details)[1] if n["kind"] == "bolts_unstated"]
+        bolts = [m for m in note["moves"] if m.get("command")]
+        assert bolts and {re.search(r"--with=(\w+)", m["command"]).group(1) for m in bolts} == {"M10", "M12"}
+        assert all("<" not in m["command"] and "fits the wood" in m["words"] and "an engineer's to say" in m["words"] for m in bolts)
+        assert note["figures"]["bolts_fit"] == [{"bolt": "M10", "most": 1}, {"bolt": "M12", "most": 1}]
+        s2 = _taken(folder, bolts[-1]["command"], record)
+        assert s2.meetings[0]["with"] == "M12" and s2.meetings[0]["count"] == 1
+        after = [n for n in making.send_check(s2, folder=folder, details=details)[1] if "MT.1" in n["about"] and n["says"] in ("no", "unknown")]
+        assert not after, [n["text"] for n in after]
+        narrow = _bolted_crossing(0.06)  # 30 mm each side: no bolt the book holds fits
+        folder = Path(tmp) / "narrow" / narrow.name
+        structure.write(narrow, folder)
+        first = [n for n in making.send_check(narrow, folder=folder, details=details, cures=False)[1] if n["kind"] == "bolts_unstated"]
+        (note,) = [n for n in making.send_check(narrow, folder=folder, details=details)[1] if n["kind"] == "bolts_unstated"]
+        assert first and first[0].get(making.CURES_KEY) == making.CURES_NOT_YET  # the wider section is a trial: only in the pass with cures
+        assert "No bolt in the book of details fits here: " in note["text"] and "even the smallest bolt the book holds, M10, wants 40 mm" in note["text"], note["text"]
+        (widen,) = note["moves"]
+        assert widen["commands"][-1].endswith("--with=M10 --count=1") and all(" reshape " in c for c in widen["commands"][:-1])
+        s3 = narrow
+        for c in widen["commands"]:
+            s3 = _taken(folder, c, record)
+        after = [n for n in making.send_check(s3, folder=folder, details=details)[1] if "MT.1" in n["about"] and n["says"] in ("no", "unknown")]
+        assert not after, [n["text"] for n in after]
+
+
+def test_a_restring_that_would_leave_a_cable_short_of_its_cover_want_is_offered_alone_saying_what_it_breaks_and_the_note_is_a_decision():
+    from bower import structure
+
+    record = _three_bolts_record() | {"fixings": [{"id": "eye-bolt-10", "what": "an eye bolt", "hole_mm": 11, "through": True, "status": "guess", "source": MADE_UP}]}
+    with tempfile.TemporaryDirectory() as tmp:
+        p = Path(tmp) / "details.json"
+        p.write_text(json.dumps(record), encoding="utf-8")
+        details = pieces.read_details(p)
+        s = Structure("post", [_straight_for_shop("P", (0.0, 0.0, 0.0), (3.0, 0.0, 0.0))])
+        s.phases = [{"id": "y3", "name": "Year 3", "year": 3}]
+        s.cables = [{"id": "P.c1", "kind": "along", "line": "P", "from_m": 0.0, "to_m": None, "side": "width+", "off_m": 0.05, "diameter_mm": 6.0, "fixing": "eye-bolt-10", "standing": {"status": "guess", "source": MADE_UP}}]
+        s.wants = [{"id": "covP", "what": "cover", "of": "P.c1", "by": "y3", "least": 3.0, "most": None, "note": "covered to its end"}]  # to its very end: both fixings at the ends
+        folder = Path(tmp) / s.name
+        structure.write(s, folder)
+        s = structure.read(folder, sound=False)
+        (note,) = [n for n in making.send_check(s, folder=folder, details=details)[1] if n["kind"] == "cable_in_way"]
+        assert not any(" want " in c for m in note["moves"] for c in [m.get("command") or ""] + list(m.get("commands") or []))  # nothing ever offers changing a want
+        (move,) = [m for m in note["moves"] if m.get("command")]
+        assert " restring " in move["command"] and "commands" not in move
+        d = note["decision"]
+        assert d["between"] == ["P.c1", "covP"] and d["want"] == "covP" and d["least_m"] == 3.0 and d["would_m"] < 3.0
+        assert f"it breaks covP, which asks at least 3.00 m by y3, by {3.0 - d['would_m']:.2f} m" in move["words"], move["words"]
+        assert "it is yours to say whether the cable shortens or the want gives; this tool does not offer changing what the design is for" in note["text"]
+        assert "states it first with `want`" in note["text"] and "this tool's own figure" in note["text"] and "end_mm" in note["text"]
+
+
+def test_a_cable_s_fixing_and_a_bolt_the_book_does_not_hold_each_offer_the_book_s_own_as_commands_that_clear_them():
+    from bower import structure
+
+    record = _three_bolts_record() | {"fixings": [{"id": "eye-bolt-10", "what": "an eye bolt", "hole_mm": 11, "through": True, "status": "guess", "source": MADE_UP}]}
+    with tempfile.TemporaryDirectory() as tmp:
+        p = Path(tmp) / "details.json"
+        p.write_text(json.dumps(record), encoding="utf-8")
+        details = pieces.read_details(p)
+        s = _bolted_crossing(0.12)
+        s.meetings = [dict(s.meetings[0], **{"with": "M14", "count": 1})]  # a bolt the book does not hold
+        s.cables = [{"id": "A.c1", "kind": "along", "line": "A", "from_m": 0.3, "to_m": 0.8, "side": "width+", "off_m": 0.05, "diameter_mm": 6.0, "standing": {"status": "guess", "source": MADE_UP}}]
+        folder = Path(tmp) / s.name
+        structure.write(s, folder)
+        s = structure.read(folder, sound=False)
+        notes = making.send_check(s, folder=folder, details=details)[1]
+        for kind, about in (("bolt_unknown", "MT.1"), ("cable_fixing", "A.c1")):  # a cable with no face cannot be written: its note is for a structure read unsound
+            (note,) = [n for n in notes if n["kind"] == kind]
+            commands = [m["command"] for m in note["moves"] if m.get("command")]
+            assert commands and not any("<" in c for c in commands), (kind, note["moves"])
+            s = _taken(folder, commands[0], record)
+            notes = making.send_check(s, folder=folder, details=details)[1]
+            assert not [n for n in notes if n["kind"] == kind and about in n["about"]], kind
+        assert s.meetings[0]["with"] == "M10" and s.cables[0]["fixing"] == "eye-bolt-10"
+
+
+NO_SCIPY_LOOK = r'''
+import sys
+sys.modules["scipy"] = None  # as Blender's own Python: no scipy, and nothing the table's own process imports may need it
+sys.modules["scipy.optimize"] = None
+sys.path[:0] = [sys.argv[1], sys.argv[2]]
+from dataclasses import replace
+from bower import making, model, pieces, assembly
+import test_making as TM, test_assembly as TA
+assert not making.has_scipy()
+s = TA.a_post_across_two_leaning_beams(made="site")  # a site lap too, so the order is worked out for the cut
+s.lines = s.lines + [replace(TM._bent_once(), id="R")]
+s.name = "noscipy"
+found = making.check(s, TM.a_book(), folder=None)
+assert any(making.NO_SCIPY_WORDS in n["text"] for n in found[1]), [n["text"] for n in found[1]]
+assert not any(m["do"] == "ease" and m.get("command") for n in found[1] for m in n["moves"])
+first, whole = making.send_check(s, details=TM.a_hedgescreen_details(), cures=False), making.send_check(s, details=TM.a_hedgescreen_details())
+from bower import meetings
+meetings.check(s)  # the meetings check asks each lap's notch as the order cuts it (notch_of -> lap_notch)
+assert not any(n.get("kind") == "cut_unknown" for n in whole[1])  # the shop's bench order needs numpy alone: the cut is the same as outside Blender
+two = TA.a_post_across_two_leaning_beams()  # P makes both laps on site: which laps one lift makes together is read off the order's solves, which need scipy
+two.meetings = [dict(m, made="site") for m in two.meetings]
+pieces.CUT_RAISES = False  # as the table runs: a cut that cannot be worked out is said on the note, never an error
+said = [n for n in making.send_check(two, details=TM.a_hedgescreen_details())[1] if n.get("kind") == "cut_unknown"]
+assert said and all("this Python has none" in n["text"] and "cut for the lap alone" in n["text"] for n in said), [n["text"] for n in said]
+assert model.bodies(two, TM.a_hedgescreen_details()) and meetings.check(two)
+print(len(found[1]), len(pieces.of(s)), len(model.bodies(s, TM.a_hedgescreen_details())), "loaded:", sorted(k for k in sys.modules if k.startswith("scipy") and sys.modules[k] is not None))
+'''
+
+
+def test_with_no_scipy_as_in_blender_a_look_s_worth_of_the_maker_s_checks_runs_and_says_once_that_no_eased_curve_was_looked_for():
+    import subprocess
+
+    out = subprocess.run([sys.executable, "-c", NO_SCIPY_LOOK, str(REPO), str(Path(__file__).resolve().parent)], capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr[-3000:]
+    assert out.stdout.strip().endswith("loaded: []"), out.stdout  # nothing of scipy was imported by making, pieces, model or assembly's part of the look
+    hidden = {k: sys.modules.get(k, "absent") for k in ("scipy", "scipy.optimize")}  # and in this process, for its length: the note says it once, and the offer comes back with scipy
+    line = _bent_once()
+    with tempfile.TemporaryDirectory() as tmp:
+        from bower import structure
+
+        s = _alone(line)
+        folder = Path(tmp) / s.name
+        structure.write(s, folder)
+        try:
+            sys.modules["scipy"] = sys.modules["scipy.optimize"] = None
+            assert not making.has_scipy()
+            note = _laminate_note(making.check(s, a_book(), folder=folder)[1], "a")
+        finally:
+            for k, v in hidden.items():
+                if v == "absent":
+                    sys.modules.pop(k, None)
+                else:
+                    sys.modules[k] = v
+        assert note["text"].count(making.NO_SCIPY_WORDS) == 1 and not [m for m in note["moves"] if m["do"] == "ease" and m.get("command")], note["text"]
+        back = _laminate_note(making.check(s, a_book(), folder=folder)[1], "a")  # the answer kept without scipy is not served where scipy is
+    assert making.has_scipy() and making.NO_SCIPY_WORDS not in back["text"] and [m for m in back["moves"] if m["do"] == "ease" and m.get("command")]
 
 
 def main() -> None:

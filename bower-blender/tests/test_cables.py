@@ -496,13 +496,13 @@ def test_a_voice_that_answers_for_the_structure_as_it_stands_is_heard():
         table.nudge(working, "P.2", -1, (0.0, 0.0, 0.1))
         found = table.look(working, a_book(), ask=False, registry=_registry(tmp, "good"))
         (note,) = _unknown(found)
-        assert note["says"] == "unknown" and note["about"] == [] and "has not yet answered for the structure as it now stands" in note["text"]
+        assert note["says"] == "unknown" and note["about"] == [] and "has not finished for the design as it stands" in note["text"]
         assert not found["voices"]["plants"]["answered"] and "plants.reach" not in [c["id"] for c in found["checks"]]
         assert "Not answered: plants" in table.in_words(found)
 
 
 def test_a_voice_that_does_not_answer_is_unknown_and_never_fine():
-    for mode, words in (("stale", "has not yet answered"), ("fail", "stopped with exit code 3: the plant library is not there"), ("rubbish", "did not print one JSON object"), ("other", "answered as 'birds'")):
+    for mode, words in (("stale", "has not finished for the design as it stands"),("fail", "stopped with exit code 3: the plant library is not there"), ("rubbish", "did not print one JSON object"), ("other", "answered as 'birds'")):
         with tempfile.TemporaryDirectory() as tmp:
             working = _started(tmp)
             found = table.look(working, a_book(), registry=_registry(tmp, mode))
@@ -515,7 +515,7 @@ def test_a_voice_that_does_not_answer_is_unknown_and_never_fine():
             assert (mode == "stale") == ("failed" not in kept), (mode, kept)
             if mode == "stale":  # what it said before is counted, not sorted: --stops says the voice has not answered, and how many notes are left out
                 assert (note["voice"], note["unanswered"], note["left_out"], note["left_out_checks"]) == ("plants", "waiting", 1, ["plants.reach"]), note
-                assert "The plants voice has not answered since the last change: 1 note from before is left out" in table.stops_words(found, working)
+                assert "The check of what the plants can climb and how far they get has not finished for this change: 1 note from before is left out" in table.stops_words(found, working)
                 assert not [x for g, items in table.stops(found).items() if g != "unanswered" for x in items if isinstance(x, dict) and x["check"] == "voice.plants"]  # offers_unjudged and offers_tried_before are numbers
 
 
@@ -871,7 +871,7 @@ def test_a_note_whose_cures_are_not_looked_for_yet_is_never_said_to_have_no_move
             assert told["yours_cures_pending"] == 1 and told["yours"] == told["yours_with_move"] + told["yours_no_move"] + 1, told
             assert "1 whose cures are not looked for yet)" in told["line"], told["line"]
             said = table.stops_words(after, working)
-            assert f"Yours, cures not looked for yet (1): python -m bower.table look {working} looks for them" in said, said
+            assert "Yours, cures not looked for yet (1):" in said.splitlines() and "  To look for them:" in said.splitlines() and f"    python -m bower.table look {working}" in said.splitlines(), said  # a heading says whose and what; a command is on its own line
             assert "Yours, with no move the table can make" not in said or room.SPANS not in said.split("Yours, with no move the table can make", 1)[1].split("\n\n", 1)[0], said
             assert any("cures not looked for yet" in line for line in table.now_words(after, working)), table.now_words(after, working)
             printed = {tuple(o.get("commands") or [o["command"]]): o["n"] for o in after["offers"]}

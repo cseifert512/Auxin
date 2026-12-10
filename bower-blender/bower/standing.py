@@ -2140,6 +2140,48 @@ def _foot_name(s: Structure, frame: Frame, i: int) -> str:
     return (f["id"], f"{line}'s foot") if f else (line, f"the root of {line}")
 
 
+FOOT_OWN, FOOT_WIND = "own weight", "wind"  # the two kinds of case a foot's figures are kept under: each case one dict of the same fields, read by every sentence that speaks of the foot
+FOOT_SHORT = "foot"  # the figures' key for the foot's name as said ("T3's foot")
+FOOT_FIELDS = ("kind", "case", "held_down_kn", "bears_kn", "side_kn", "side_way")  # what every case of a foot gives, whatever its kind: held_down_kn >= 0 is what holds it down
+
+
+def _foot_cases(figures: dict, kind: str | None = None) -> dict:
+    """A foot note's cases, each the one dict its figures are read from: {key: case}, of one kind where `kind` is given."""
+    return {k: v for k, v in (figures or {}).items() if isinstance(v, dict) and v.get("kind") in ((kind,) if kind else (FOOT_OWN, FOOT_WIND))}
+
+
+def _foot_text(figures: dict, no_wind: str | None = None) -> str:
+    """The words of a foot's note, every figure read from its cases (figures), each named with its case."""
+    short = figures.get(FOOT_SHORT) or "the foot"
+    own, wind_ = _foot_cases(figures, FOOT_OWN), _foot_cases(figures, FOOT_WIND)
+
+    def most(cases, key):
+        return max(cases.values(), key=lambda v: v.get(key) or 0.0) if cases else None
+    parts = []
+    d = most(own, "held_down_kn")
+    parts.append(f"must be held down by {_sig(d['held_down_kn'])} kN ({d['when']})" if d and d["held_down_kn"] > 0 else "is never pulled up")
+    u = most(own, "bears_kn")
+    if u:
+        parts.append(f"bears at most {_sig(u['bears_kn'])} kN ({u['when']})")
+    sd = most(own, "side_kn")
+    if sd and sd["side_kn"] > 0:
+        parts.append(f"is pushed {_sig(sd['side_kn'])} kN sideways, {sd['side_way']} ({sd['when']})")
+    t = most(own, "turning_knm")
+    parts.append(f"takes {_sig(t['turning_knm'])} kNm turning ({t['when']})" if t and (t.get("turning_knm") or 0.0) >= 1e-6 else "takes no turning (a pin)")
+    text = f"Under its own weight, {short} " + ", ".join(parts) + "."
+    if wind_:
+        first = next(iter(wind_.values()))
+        bits = [f"{WIND_BOUND_WORDS[v['bound']]}, " + (f"held down by {_sig(v['held_down_kn'])} kN (the wind from the {v['up_from']})" if v["held_down_kn"] > 0 else "never pulled up")
+                + f" and pushed {_sig(v['side_kn'])} kN sideways (the wind from the {v['side_from']})" for v in sorted(wind_.values(), key=lambda v: WIND_BOUNDS.index(v["bound"]))]
+        text += f" In a steady wind of {first['pressure']} (standing.wind), with its own weight ({first['when']}): " + "; ".join(bits) + "; in leaf it is somewhere between the two."
+    m = most(own | wind_, "held_down_kn")
+    if wind_:
+        text += (f" The most it must be held down by is {_sig(m['held_down_kn'])} kN, {m['case']}" + (f", the wind from the {m['up_from']}" if m.get("kind") == FOOT_WIND else "") + "."
+                 if m and m["held_down_kn"] > 0 else " It is never pulled up, under its own weight or in the wind.")
+        return text + " No snow or people."
+    return text + (f" {no_wind}" if no_wind else " A floor: no wind, snow or people.")
+
+
 def _foot_words(rows: list) -> tuple[str, dict, bool]:
     up = max(range(len(rows)), key=lambda c: rows[c][2])
     down = min(range(len(rows)), key=lambda c: rows[c][2])
@@ -2219,26 +2261,15 @@ def feet_and_forces(s: Structure, keep: dict, book: Book) -> tuple[list, list]:
     feet_notes = []
     for foot, said in held.items():
         ident, short = foot
-        texts, figures, worst = [], {}, {}
+        texts, figures = [], {}
         for pid, words, rows, at in said:
             when = f"{name.get(pid, pid) if pid else 'as drawn'}, {words}"
             w, fig, lf = _foot_words(rows)
             texts.append(f"{when}: {w}.")
-            figures[f"{pid or 'as drawn'}.{words}"] = fig
-            for key, value in (("up", fig["up_kn"]), ("down", -fig["down_kn"]), ("side", fig["side_kn"]), ("turning", fig["turning_knm"])):
-                if value > worst.get(key, (0.0,))[0]:
-                    worst[key] = (value, when, fig)
-        lifts = worst.get("down", (0.0,))[0] > 0
-        parts = []
-        if lifts:
-            d, when, fig = worst["down"]
-            parts.append(f"must be held down by {_kn(d * 1000)} kN ({when})")
-        parts.append(f"at most {_kn(worst.get('up', (0.0,))[0] * 1000)} kN up")
-        if "side" in worst:
-            parts.append(f"{_kn(worst['side'][0] * 1000)} kN sideways ({worst['side'][2]['side_way']})")
-        parts.append(f"{_kn(worst['turning'][0] * 1000)} kNm turning" if worst.get("turning", (0.0,))[0] >= 1e-6 else "no turning (a pin)")
-        text = f"{short}: " + ", ".join(parts) + ("" if lifts else "; never held down") + ". A floor: no wind, snow or people."
-        text = text[0].upper() + text[1:]
+            figures[f"{pid or 'as drawn'}.{words}"] = fig | {"kind": FOOT_OWN, "case": f"under its own weight ({when})", "when": when, "held_down_kn": round(max(-fig["down_kn"], 0.0), 4), "bears_kn": round(max(fig["up_kn"], 0.0), 4)}
+        figures[FOOT_SHORT] = short
+        text = _foot_text(figures)
+        lifts = any(v["held_down_kn"] > 0 for v in _foot_cases(figures, FOOT_OWN).values())
         note = N.note(FEET, [ident], "fine", text, figures, rests) | {"at": said[0][3], "measure": True, "lifts": lifts, "more": texts + [FLOOR_WORDS]}
         feet_notes.append(note)
     feet_notes.sort(key=lambda n: not n["lifts"])
@@ -3242,25 +3273,147 @@ def _feet_in_wind(feet_notes: list, wind_feet: dict) -> None:
         if n.get("check") != FEET or not n.get("about"):
             continue
         if n["about"][0] not in wind_feet:
-            if pressure:
-                n["text"] = n["text"].replace(" A floor: no wind, snow or people.", " A floor: no snow or people, and no wind, which standing.wind gives for the feet of the last year's timber only.")
+            if pressure and n["figures"].get(FOOT_SHORT):
+                n["text"] = _foot_text(n["figures"], "A floor: no snow or people, and no wind, which standing.wind gives for the feet of the last year's timber only.")
             continue
         w = wind_feet[n["about"][0]]
-        worst = min(((v.get("down_kn", 0.0), k) for k, v in n["figures"].items() if isinstance(v, dict) and isinstance(v.get("down_kn"), (int, float))), default=(0.0, "own weight"))
-        worst = (worst[0], f"own weight ({worst[1]})")
-        parts = []
+        when = f"{w.get('phase_name') or w['phase'] or 'as drawn'}, timber alone"
         for b in WIND_BOUNDS:
             fw = w.get(b)
             if not fw:
                 continue
             key = f"{w['phase'] or 'as drawn'}.wind {WIND_BOUND_WORDS[b]}"
-            n["figures"][key] = {"down_kn": fw["down_kn"], "side_kn": fw["side_kn"], "side_way": fw["side_way"], "up_from": fw["up_from"], "side_from": fw["side_from"], "load": f"own weight and wind {WIND_BOUND_WORDS[b]}"}
-            if fw["down_kn"] < worst[0]:
-                worst = (fw["down_kn"], f"own weight and wind {WIND_BOUND_WORDS[b]} from the {fw['up_from']}")
-            parts.append(f"{WIND_BOUND_WORDS[b]}, " + (f"held down by {_sig(fw['pulled_up_kn'])} kN (from the {fw['up_from']})" if fw["pulled_up_kn"] > 0 else "never held down") + f" and {_sig(fw['side_kn'])} kN sideways")
-        n["figures"]["hold_down"] = {"down_kn": round(worst[0], 4), "by": worst[1]}
-        if parts:
-            n["text"] = n["text"].replace("; never held down.", "; never held down under its own weight.").replace(" A floor: no wind, snow or people.", "") + f" With a steady wind of {pressure} (standing.wind): " + "; ".join(parts) + f". The most it must be held down by is {_sig(abs(worst[0]))} kN, under {worst[1]}. No snow or people."
+            n["figures"][key] = {"down_kn": fw["down_kn"], "side_kn": fw["side_kn"], "side_way": fw["side_way"], "up_from": fw["up_from"], "side_from": fw["side_from"], "load": f"own weight and wind {WIND_BOUND_WORDS[b]}",
+                                 "kind": FOOT_WIND, "bound": b, "pressure": pressure, "when": when, "case": f"in a steady wind {WIND_BOUND_WORDS[b]}, with its own weight ({when})",
+                                 "held_down_kn": round(max(fw["pulled_up_kn"], 0.0), 4), "bears_kn": round(max(fw.get("pushed_down_kn") or 0.0, 0.0), 4)}
+        cases = _foot_cases(n["figures"])
+        if cases:  # which case holds it down hardest: a key into its cases, never a second copy of the figure
+            k = max(cases, key=lambda k: cases[k]["held_down_kn"])
+            n["figures"]["held_down_most"] = k if cases[k]["held_down_kn"] > 0 else None
+        if n["figures"].get(FOOT_SHORT):
+            n["text"] = _foot_text(n["figures"])
+
+
+HOLD_TIE_ALONG_M = (0.5, 1.0, 2.0)  # how far along a timber from its foot a tie is tried, to hold the foot down: a choice of this tool's own
+HOLD_TRIALS = 9  # the most ties tried in one answer to hold feet down: a cap of this tool's own
+HOLD_SHOE_WORDS = "No foot detail is offered: this check reads no figure for how hard a shoe in the book of details holds a foot down."
+
+
+def _hold_wants(s: Structure) -> list:
+    """The structure's hold-down wants that set a most: [(want, foot id, most kN)]."""
+    return [(w, w["of"], float(w["most"])) for w in (getattr(s, "wants", None) or []) if isinstance(w, dict) and w.get("what") == "hold-down"
+            and isinstance(w.get("of"), str) and isinstance(w.get("most"), (int, float)) and not isinstance(w.get("most"), bool)]
+
+
+def hold_offers(s: Structure, meetings, book: Book, wind_feet: dict, folder: str | None = None) -> dict:
+    """Where a foot must be held down by more than a want of it allows, in the wind as a sheet: a tie from its timber to a block beside it, tried on a copy at
+    HOLD_TIE_ALONG_M from the foot, every trial the wind check's own solve; offered only where it brings that foot within the want.
+    Gives {foot id: {"moves", "words", "tried"}}, and "_tried": the count of trials."""
+    out, tried = {}, 0
+    wanted = [(w, f, most) for w, f, most in _hold_wants(s) if f in wind_feet and (wind_feet[f].get("sheet") or {}).get("pulled_up_kn", 0.0) > most]
+    if not wanted or WIND_FIGURE not in book:
+        return {"_tried": 0}
+    pressure = float(book.get(WIND_FIGURE).value)
+    mat = material(book)
+    spans = stretches(s)
+    here, met = (s, meetings) if spans is None else (in_phase(s, spans[-1][1]), meetings_in(meetings, spans[-1][1]))
+    where = folder or "<working folder>"
+    blocks = [b_ for b_ in s.blocks if isinstance(b_, dict) and b_.get("id")]
+    for want, f, most in wanted:
+        foot_ = next((x for x in s.feet if isinstance(x, dict) and x.get("id") == f), None)
+        line = next((m for m in here.lines if foot_ and m.id == foot_.get("line")), None)
+        if line is None:
+            continue
+        before = {b: (wind_feet[f].get(b) or {}).get("pulled_up_kn", 0.0) for b in WIND_BOUNDS}
+        short = f"{line.id}'s foot"
+        L = line.path.length
+        got, offers, reached = [], [], False
+        for along in HOLD_TIE_ALONG_M:
+            if along > L or tried >= HOLD_TRIALS:
+                continue
+            at = round(along if foot_.get("end") == "start" else L - along, 3)
+            X = np.asarray(line.path.station_at(at).point, dtype=float)
+            reach = sorted(((block_nearest(s, b_, X), b_["id"]) for b_ in blocks), key=lambda r: (r[0][1], r[1]))
+            if not reach or reach[0][0][1] > TIE_REACH_M:
+                continue
+            reached = True
+            (point, gap), to = reach[0]
+            tid = free_id(s, "TY")
+            tie = {"id": tid, "line": line.id, "at_m": at, "to": to, "point": point, "holds": "pin"}
+            from dataclasses import replace as _replace
+            copy_ = _replace(here, ties=list(getattr(here, "ties", None) or []) + [tie])
+            frame, _, _ = _wind_frame(copy_, met, pressure)
+            built = assemble(frame, mat)
+            sv = solve(frame, mat, True, held_feet(frame, "fixed"), built)
+            tried += 1
+            if not sv.stands:
+                continue
+            holds = _holds_by_load(frame, built, sv)
+            i = next((i for i in holds if i not in frame.held_to and _foot_name(copy_, frame, i)[0] == f), None)
+            ti = next((k for k, t_ in frame.held_to.items() if t_["id"] == tid), None)
+            if i is None or ti is None:
+                continue
+            after = {b: (_foot_wind(holds[i], b) or {}).get("pulled_up_kn", 0.0) for b in WIND_BOUNDS}
+            force = _tie_wind(frame.held_to[ti], frame.points[ti], holds.get(ti, {}), "sheet")
+            got.append((along, at, to, gap, tid, after, force))
+        for along, at, to, gap, tid, after, force in sorted(got, key=lambda g: (g[5]["sheet"], g[0])):
+            if after["sheet"] <= most:
+                within = f"{short} then needs holding down by {_sig(after['sheet'])} kN at most as a sheet and {_sig(after['bare'])} kN bare, within the {most:g} kN the want {want['id']} allows"
+                cures = "held"
+            elif before["bare"] > most >= after["bare"]:
+                within = f"{short} then needs holding down by {_sig(after['bare'])} kN bare, within the {most:g} kN the want {want['id']} allows, and {_sig(after['sheet'])} kN as a sheet, still past it"
+                cures = "floor"
+            else:
+                continue
+            command = f"python -m bower.table tie {where} {tid} {line.id}@{at:.2f} --to={to}"
+            brings = (f"; the tie pulled {_sig(force.get('pulled_kn', 0.0))} kN, pushed {_sig(force.get('pushed_kn', 0.0))} kN and sheared {_sig(force.get('sheared_kn', 0.0))} kN at most as a sheet" if force else "")
+            said = (f"{line.id} tied to the {to} {along:g} m along it from its foot ({gap:.2f} m from the {to}): {within}{brings}. "
+                    f"What the tie puts on the {to}, and whether the {to} can take it, is not this tool's to say")
+            move = {"do": "tie", "command": command, "tie": tid, "line": line.id, "at_m": at, "to": to, "words": f"{said}: {command}",
+                    "would": {"against": f"hold-down of {f} (want {want['id']}, at most {most:g} kN)", "foot": f, "want": want["id"], "most_kn": most, "cures": cures,
+                              "held_down_kn_before": {b: round(v, 4) for b, v in before.items()}, "held_down_kn_after": {b: round(v, 4) for b, v in after.items()},
+                              **({"tie_kn": {k: round(v, 4) for k, v in force.items() if k.endswith("_kn")}} if force else {}),
+                              "weighed": [_weighed(f, f"held down, in a steady wind {WIND_BOUND_WORDS[b]}", after[b], most, "kN") for b in WIND_BOUNDS]}}
+            offers.append((said, move))
+        ways = f"ties tried {_and([f'{a:g}' for a in HOLD_TIE_ALONG_M])} m along {line.id} from its foot (this tool's own choice), {tried} trial{'s' if tried != 1 else ''} so far of at most {HOLD_TRIALS} an answer (this tool's own cap)"
+        if offers:
+            words = f"What would hold it down within the want {want['id']} (at most {most:g} kN), {ways}: " + "; ".join(x for x, _ in offers) + "."
+        elif reached:
+            words = f"No tie brings it within the want {want['id']} (at most {most:g} kN): {ways}."
+        else:
+            words = f"No block stands within {TIE_REACH_M:g} m of {line.id} near its foot (a reach of this tool's own), so no tie is tried to hold it down."
+        out[f] = {"moves": [m for _, m in offers], "words": f"{words} {HOLD_SHOE_WORDS}", "tried": len(got)}
+    out["_tried"] = tried
+    return out
+
+
+def _held_in(feet_notes: list, offers: dict, s: Structure | None = None) -> None:
+    """Put what would hold each foot down into its own note (in place): the words, and the moves, each tried; and each case's hold-down as a weighed figure."""
+    for n in feet_notes:
+        if n.get("check") == FEET and n.get("about") and n["figures"].get(FOOT_SHORT):
+            limit = _hold_limit(s, n["about"][0]) if s is not None else None
+            n["figures"]["weighed"] = [_weighed(n["about"][0], f"held down, {v['case']}" if v["kind"] == FOOT_OWN else f"held down, in a steady wind {WIND_BOUND_WORDS[v['bound']]}",
+                                                v["held_down_kn"], limit, "kN") for v in _foot_cases(n["figures"]).values()]
+    for n in feet_notes:
+        if n.get("check") == FEET and n.get("about") and n["about"][0] in offers and n["about"][0] != "_tried":
+            got = offers[n["about"][0]]
+            n["text"] = f"{n['text']} {got['words']}"
+            n["moves"] = list(n.get("moves") or []) + got["moves"]
+            n["figures"]["hold_tried"] = got["tried"]
+
+
+WEIGHED_FIELDS = ("of", "what", "value", "limit", "worse", "unit")  # one figure a standing note weighs: the same field names in every standing note, for a try to set before against after
+
+
+def _weighed(of: str, what: str, value, limit, unit: str, worse: str = "higher", **more) -> dict:
+    """One figure as every standing note gives it: what it is of, what it measures (with its case, the same words before and after a move), its value, its limit
+    (None where nothing sets one), which way is worse ("higher"), its unit; `more` (such as wind_from) never names it."""
+    return {"of": of, "what": what, "value": None if value is None else round(float(value), 4), "limit": limit, "worse": worse, "unit": unit, **more}
+
+
+def _hold_limit(s: Structure, foot_id: str):
+    """The most a hold-down want of this foot allows, kN, or None where no want sets one."""
+    return min((most for _, f, most in _hold_wants(s) if f == foot_id), default=None)
 
 
 def _bent(built: dict, shifts, c: int, mat: dict) -> np.ndarray:
@@ -3365,20 +3518,25 @@ def wind(s: Structure, meetings, book: Book, folder: str | None = None) -> tuple
             a = fixed.by_load[c]
             if not a.stands and a.how == "not held":
                 not_held_.setdefault(tuple(a.free_lines), []).append(COMPASS[_wind_at(c)[0]])
-        worst, share, bent = None, 0.0, None
+        worst, share, bent, per_line = None, 0.0, None, {}
         for c in cs:
             a = fixed.by_load[c]
             if not a.stands:
                 continue
             move = np.linalg.norm(a.shifts[:, :3], axis=1)
             km = int(np.argmax(move))
-            here_bent = _worst_bent(frame, bending_share(a, mat["fmk"], mat["km"]), c)
+            bs = bending_share(a, mat["fmk"], mat["km"])
+            for bi, sh in enumerate(bs.max(axis=1)):  # each timber's worst, from any way the wind comes
+                ln = frame.beams[bi][5]
+                if float(sh) > per_line.get(ln, (-1.0,))[0]:
+                    per_line[ln] = (float(sh), COMPASS[_wind_at(c)[0]])
+            here_bent = _worst_bent(frame, bs, c)
             share = max(share, here_bent["share"])
             if bent is None or here_bent["share"] > bent["share"]:
                 bent = here_bent
             if worst is None or move[km] > worst["move_m"]:
                 worst = {"move_m": float(move[km]), "line": frame.node_line[km], "at_m": round(frame.node_at[km], 3), "from": COMPASS[_wind_at(c)[0]], "c": c}
-        by[bound] = {"worst": worst, "share": share, "bent": bent, "falls_from": falls, "pinned_falls_from": pin_falls,
+        by[bound] = {"worst": worst, "share": share, "bent": bent, "falls_from": falls, "pinned_falls_from": pin_falls, "per_line": per_line,
                      "not_held": [{"lines": list(ls), "from": ways, "let_go": let_go(frame, ls, True)} for ls, ways in not_held_.items()],
                      "area_m2": {w["from"]: round(w[f"{bound}_m2"], 3) for w in winds}}
     holds = _holds_by_load(frame, built, fixed)
@@ -3474,7 +3632,10 @@ def wind(s: Structure, meetings, book: Book, folder: str | None = None) -> tuple
                       "bent_most": None if not r["bent"] else {k: r["bent"][k] for k in ("line", "at_m", "share", "from", "cantilever")},
                       **({"move_m": round(r["worst"]["move_m"], 6), "line": r["worst"]["line"], "at_m": r["worst"]["at_m"], "from": r["worst"]["from"]} if r["worst"] else {})}
                   for b, r in by.items()},
-               "feet": {f: {b: v[b] for b in WIND_BOUNDS} for f, v in feet.items()}, "ties": ties, "tried": tried}
+               "feet": {f: {b: v[b] for b in WIND_BOUNDS} for f, v in feet.items()}, "ties": ties, "tried": tried,
+               "weighed": [_weighed(ln, f"bent, as a share of its characteristic strength, in a steady wind {WIND_BOUND_WORDS[b]}", sh, 1.0, "share", wind_from=way)
+                           for b in WIND_BOUNDS for ln, (sh, way) in sorted(by[b]["per_line"].items())]
+                          + [_weighed(f, f"held down, in a steady wind {WIND_BOUND_WORDS[b]}", v[b].get("pulled_up_kn"), _hold_limit(s, f), "kN") for f, v in feet.items() for b in WIND_BOUNDS if v[b]]}
     note = N.note(WIND, [], says if says != "fine" else "fine", " ".join(sentences), figures, rests, [m["move"] for m in moves])
     if says == "fine":
         note["measure"] = True
@@ -3493,7 +3654,7 @@ def wind(s: Structure, meetings, book: Book, folder: str | None = None) -> tuple
     for n in notes:
         if pid:
             n["phase"] = pid
-    return [head], notes, {f: {"phase": pid, **{b: v[b] for b in WIND_BOUNDS}} for f, v in feet.items()} | ({"_pressure": f"{pressure:g} Pa, {fig.status}"} if feet else {})
+    return [head], notes, {f: {"phase": pid, "phase_name": (phases[-1].get("name") or pid) if phases else None, **{b: v[b] for b in WIND_BOUNDS}} for f, v in feet.items()} | ({"_pressure": f"{pressure:g} Pa, {fig.status}"} if feet else {})
 
 
 CLASH_M = 0.001  # the room's own tolerance for touching: two timbers more than this far into each other are in each other's space
@@ -5381,6 +5542,7 @@ def _answer(folder, every_spare, part, only, began) -> dict:
                     said["wind"] = (wc, wn)
                     if "feet" in said:
                         _feet_in_wind(said["feet"][1], wind_feet)
+                        _held_in(said["feet"][1], timed("hold", lambda: hold_offers(s, found, book, wind_feet, _folder_words(folder))), s)
                 open_ = any(n.get("check") == STATING for n in said.get("timber", ([], []))[1])
                 if want("people"):
                     said["people"] = timed("people", lambda: people(s, found, book, _folder_words(folder), stated_open=open_))

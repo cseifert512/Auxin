@@ -924,6 +924,14 @@ def made_all(s: Structure) -> dict:
     return out
 
 
+UNCUT = "none"  # a binding stated with nothing cut ("cut": "none" on the meeting, the table's join --uncut): the two bound as they lie, by a strap or a lashing
+
+
+def bound_uncut(meeting: dict) -> bool:
+    """Whether a meeting is a binding stated with nothing cut: neither timber is cut for it, whatever binds them."""
+    return isinstance(meeting, dict) and meeting.get("what") == "bound" and meeting.get("cut") == UNCUT and meeting.get("with") is None
+
+
 def made_where(s: Structure, meeting: dict, unit_of: dict | None = None) -> dict:
     """Where one meeting is made: {"made": "shop" or "site", "stated": bool, "why": words}. `unit_of` (line id -> travel piece) where the caller has it, else worked out."""
     from . import travel as T
@@ -1316,6 +1324,63 @@ def _closest_mid(pa, ta, pb, tb) -> np.ndarray:
     return ((pa + sa * ta) + (pb + sb * tb)) / 2.0
 
 
+_OTHERS_KEPT: dict = {}
+FINE_MM_M = 0.001  # a bolt layout moved to clear something is tried on whole millimetres along the stretch, as every place a note gives
+BOLT_WORK = {"others": 0, "cleared": 0}  # what lies on a piece besides bolts, worked out afresh for a bolt layout to keep clear of; layouts moved off the even spread to clear something: counted, as the rest
+
+
+def _bolt_others(s: Structure, meeting: dict, details: dict | None) -> dict:
+    """What already lies on each of a bolted meeting's two timbers besides any meeting's bolts (notches, cable, tie and hanger holes: machine_features with bolts false),
+    for its bolts to be laid clear of by the rule `clashes` judges them by: {line id: (length, features, origin, rot)}. Kept by the state, its cables, ties, containers,
+    routes and the catalogue. Bolts of two meetings are not laid clear of each other here: where they meet, `clashes` says so."""
+    import json
+
+    out = {}
+    try:
+        key0 = (_state_key(s), json.dumps([s.cables, getattr(s, "ties", None), s.containers, s.routes, details], sort_keys=True, default=str))
+    except (KeyError, TypeError, ValueError):
+        key0 = None
+    for e in meeting.get("joins") or []:
+        line = next((m for m in s.lines if m.id == e.get("line")), None)
+        if line is None:
+            continue
+        key = None if key0 is None else (key0, line.id)
+        if key is not None and key in _OTHERS_KEPT:
+            out[line.id] = _OTHERS_KEPT[key]
+            continue
+        BOLT_WORK["others"] += 1
+        origin, rot = frame(line)
+        feats = machine_features(s, line, origin, rot, details=details, cures=False, bolts=False)["features"]
+        got = (structure.as_filed(line).path.length, [f for f in feats if f.get("for") != meeting.get("id")], origin, rot)
+        if key is not None:
+            if len(_OTHERS_KEPT) >= FACE_KEPT_MOST:
+                _OTHERS_KEPT.pop(next(iter(_OTHERS_KEPT)))
+            _OTHERS_KEPT[key] = got
+        out[line.id] = got
+    return out
+
+
+def _bolts_in_way(meeting: dict, bolt: dict, axis, pts: list, ends: list, others: dict, details: dict | None) -> list:
+    """What a set of bolt points, through both timbers along `axis`, comes too near on either timber, by `clashes`' own rule (the catalogue's edge, end and spacing
+    distances): the names of what is in the way, none where the layout is clear. `ends` = [(line id, station, at_m)] of the meeting on each timber."""
+    said = []
+    for lid, st, at in ends:
+        if lid not in others:
+            continue
+        length, feats, origin, rot = others[lid]
+        here, t = np.asarray(st.point), np.asarray(st.tangent)
+        holes = []
+        for p in pts:
+            centre = p + axis * float(np.dot(here - p, axis))  # where the bolt's line crosses this piece's middle, as machine_features lays it
+            holes.append({"kind": "hole", "for": meeting.get("id"), "at_m": round(at + float(np.dot(centre - here, t)), 4), "through": "a bolt", "bolt": bolt["id"], "diameter_mm": bolt["hole_mm"],
+                          "centre_mm": _in_frame(origin, rot, p=centre), "axis": _in_frame(origin, rot, v=axis)})
+        for x in clashes(lid, length, feats + holes, details):
+            if x["for"] == meeting.get("id") or x.get("with") == meeting.get("id"):
+                other = x["with"] if x["for"] == meeting.get("id") else x["for"]
+                said.append(f"{other} on {lid}" if other else f"{lid}'s end")
+    return list(dict.fromkeys(said))
+
+
 def bolt_holes(s: Structure, meeting: dict, details: dict | None, trying: bool = False) -> dict:
     """Where a stated bolted meeting's bolts go, in site coordinates, worked out the same whichever timber asks: one line each, square through both timbers.
 
@@ -1343,6 +1408,14 @@ def bolt_holes(s: Structure, meeting: dict, details: dict | None, trying: bool =
     pa, pb, ta, tb = (np.asarray(x, dtype=float) for x in (sa.point, sb.point, sa.tangent, sb.tangent))
     crossing = np.linalg.norm(np.cross(ta, tb)) >= math.sin(math.radians(M.RUNNING_DEG))
     edge = bolt.get("edge_mm")
+    others = _bolt_others(s, meeting, details) if edge is not None else {}
+    others = {k: v for k, v in others.items() if v[1]}  # only a timber with something else on it asks a layout to keep clear
+    ends_here = [(a_id, sa, at_a), (b_id, sb, at_b)]
+    out["clear"] = None  # True: laid clear of everything else on both timbers; False: the wood takes them but no layout of that count is clear (in_way names what); None: nothing else to clear
+
+    def in_way(pts_: list, b_: dict = bolt) -> list:
+        return _bolts_in_way(meeting, b_, out["axis"], pts_, ends_here, others, details) if others and pts_ else []
+
     if crossing:
         axis = _unit(np.cross(ta, tb))
         if float(np.dot(pb - pa, axis)) < 0:
@@ -1357,10 +1430,14 @@ def bolt_holes(s: Structure, meeting: dict, details: dict | None, trying: bool =
         face, end_line, from_end, inside = fs["face"], fs["end_line"], fs["from_end"], fs["face"]["inside"]
         out["face_m"], out["end_line"] = fs["face_m"], None if end_line is None else end_line.id
 
-        def pick(b_: dict, n: int) -> tuple[list, float]:
+        def pick(b_: dict, n: int, clear: bool = False) -> tuple[list, float]:
+            """`n` places for bolt `b_` the wood takes (each kept the catalogue's edge, end and spacing distances); with `clear`, each also clear of everything else on
+            both timbers by `clashes`' rule, and the set clear together. Fewer where that many do not fit."""
             e_, en_, sp_ = b_["edge_mm"] / 1000.0, b_.get("end_mm", b_["edge_mm"]) / 1000.0, b_.get("spacing_mm", 2.0 * b_["edge_mm"]) / 1000.0
             ok = inside & (face["side"] >= e_ - 1e-9) & (face["end"] >= en_ - 1e-9)
             idx = np.flatnonzero(ok)
+            if clear and len(idx):
+                idx = np.asarray([i for i in idx if not in_way([face["q"][i]], b_)], dtype=int)
             if not len(idx):
                 return [], 0.0
             if from_end is not None:  # an end meeting: from the end inward, each as near the middle of the stretch across as it can be
@@ -1387,6 +1464,18 @@ def bolt_holes(s: Structure, meeting: dict, details: dict | None, trying: bool =
             return [face["q"][i] for i in chosen], least
 
         pts, least = pick(bolt, count)
+        if others and len(pts) == count:  # the wood takes them: laid clear of what else is on both timbers where any layout of that count is
+            if in_way(pts):
+                got = pick(bolt, count, clear=True)
+                if len(got[0]) == count and not in_way(got[0]):
+                    pts, least = got
+                    out["clear"] = True
+                    BOLT_WORK["cleared"] += 1
+                else:
+                    out["clear"], out["in_way"] = False, in_way(pts)
+                    out["clear_count"] = next((k for k in range(count - 1, 0, -1) if len(pick(bolt, k, clear=True)[0]) == k and not in_way(pick(bolt, k, clear=True)[0])), None)
+            else:
+                out["clear"] = True
         out["points"], out["edge_mm"] = pts, round(least * 1000.0, 1)
         out["room"] = len(pts)
         out["fits"] = len(pts) == count
@@ -1394,6 +1483,9 @@ def bolt_holes(s: Structure, meeting: dict, details: dict | None, trying: bool =
             smaller = sorted((b_ for b_ in details["bolts"].values() if b_.get("edge_mm") is not None and b_["hole_mm"] < bolt["hole_mm"] and len(pick(b_, count)[0]) == count), key=lambda b_: -b_["hole_mm"])
             sp = bolt.get("spacing_mm", 2.0 * edge)
             need = (bolt.get("end_mm", edge) if end_line is not None else edge) + (count - 1) * sp + edge
+            # A PROMISE others lean on: "count" None means NO count of this bolt fits across this timber (not one, not any): the narrow no carries it as figures.would.count,
+            # and meetings.py skips asking for fewer of that bolt on the strength of it. Held by test_making's test_a_narrow_bolt_no_whose_would_count_is_none_means_...;
+            # change this meaning only after telling the meetings builder.
             out["would"] = {"count": len(pts) or None, "bolt": smaller[0]["id"] if smaller else None, "face_mm": float(math.ceil(need - 1e-6))}
             most = float(face["side"][inside].max()) if inside.any() else 0.0
             if inside.any() and fs["face_m"] >= BOLT_FACE_ECHO_M and most < edge / 1000.0 - 1e-9:  # too narrow across, seen along the bolt: no longer stretch makes room
@@ -1417,9 +1509,10 @@ def bolt_holes(s: Structure, meeting: dict, details: dict | None, trying: bool =
         sides = [(e, min(_extent(sa, (la.width, la.depth), e), _extent(sb, (lb.width, lb.depth), e)))]
     out["axis"] = axis
 
-    def lay(n: int) -> tuple[list, float]:
-        step = 2.0 * half / n
-        pts = [c0 + row * (-half + step * (k + 0.5)) for k in range(n)]
+    def lay_at(ts: list) -> tuple[list, float]:
+        """Bolts at offsets `ts` along the run from the middle of the stretch: their points, and the least wood any keeps (to a side, an end, half the way to the next)."""
+        ts = sorted(ts)
+        pts = [c0 + row * t for t in ts]
         least = math.inf
         for p in pts:
             for u, h in sides:
@@ -1427,11 +1520,60 @@ def bolt_holes(s: Structure, meeting: dict, details: dict | None, trying: bool =
             for line, st, at in ((la, sa, at_a), (lb, sb, at_b)):  # to an end of either timber
                 along = at + float(np.dot(p - np.asarray(st.point), np.asarray(st.tangent)))
                 least = min(least, along, line.path.length - along)
-            if n > 1:
-                least = min(least, step / 2.0)  # half the spacing: to the next bolt's share of the wood
+        if len(ts) > 1:
+            least = min(least, min(b_ - a_ for a_, b_ in zip(ts[:-1], ts[1:])) / 2.0)  # half the spacing: to the next bolt's share of the wood
         return pts, least
 
+    def lay(n: int) -> tuple[list, float]:
+        step = 2.0 * half / n
+        return lay_at([-half + step * (k + 0.5) for k in range(n)])
+
+    def lay_clear(n: int) -> tuple[list, float] | None:
+        """`n` bolts within the stated stretch, each the catalogue's edge and end distances from the wood's sides and ends and its spacing from the next, clear of everything
+        else on both timbers by `clashes`' rule: as near the even spread as the places that are clear allow (each even place taken to the nearest clear millimetre after
+        the last), else packed from the start of the stretch. None where no layout of that count is clear."""
+        e_ = edge / 1000.0
+        gap = max(2.0 * e_, bolt.get("spacing_mm", 2.0 * edge) / 1000.0)
+        even, _ = lay(n)
+        if lay(n)[1] >= e_ - 1e-9 and not in_way(even):
+            return lay(n)
+        grid = [-half + FINE_MM_M * k for k in range(int(round(2.0 * half / FINE_MM_M)) + 1)]
+        ok = [t for t in grid if lay_at([t])[1] >= e_ - 1e-9 and not in_way(lay_at([t])[0])]
+        step = 2.0 * half / n
+        tries = []
+        chosen = []
+        for k in range(n):  # nearest the even spread
+            want = -half + step * (k + 0.5)
+            after = [t for t in ok if not chosen or t >= chosen[-1] + gap - 1e-9]
+            if not after:
+                break
+            chosen.append(min(after, key=lambda t: (abs(t - want), t)))
+        tries.append(chosen)
+        packed = []
+        for t in ok:  # packed from the start: finds a layout wherever one exists
+            if not packed or t >= packed[-1] + gap - 1e-9:
+                packed.append(t)
+            if len(packed) == n:
+                break
+        tries.append(packed)
+        for ts in tries:
+            if len(ts) == n:
+                pts_, least_ = lay_at(ts)
+                if least_ >= e_ - 1e-9 and not in_way(pts_):
+                    return pts_, least_
+        return None
+
     pts, least = lay(count)
+    if others and edge is not None and least * 1000.0 >= edge - 1e-6:  # the wood takes them: laid clear of what else is on both timbers where any layout of that count is
+        got = lay_clear(count)
+        if got is not None:
+            if in_way(pts):
+                BOLT_WORK["cleared"] += 1
+            pts, least = got
+            out["clear"] = True
+        else:
+            out["clear"], out["in_way"] = False, in_way(pts)
+            out["clear_count"] = next((k for k in range(count - 1, 0, -1) if lay_clear(k) is not None), None)
     out["points"], out["edge_mm"] = pts, round(least * 1000.0, 1)
     out["fits"] = None if edge is None else least * 1000.0 >= edge - 1e-6
     if out["fits"] is False:
@@ -2193,9 +2335,10 @@ def _notch_or_alone(s: Structure, st: dict, lid: str) -> tuple[dict | None, dict
                            "what the maker is sent for this lap waits on it being mended"}
 
 
-def machine_features(s: Structure, line, origin=None, rot=None, details: dict | None = None, cures: bool = True) -> dict:
+def machine_features(s: Structure, line, origin=None, rot=None, details: dict | None = None, cures: bool = True, bolts: bool = True) -> dict:
     """Everything to cut in or fix to one piece, each in the piece's own frame (bower.features/2): laps' notches, holes (with their diameter, depth and direction where the catalogue of hardware gives them), end cuts, its feet. What is not stated is said in `not_here`, never guessed; a fixing that does not fit is said in `faults`.
-    With `cures` false nothing is tried for a fault's cure (a loose slot cut to the curve, wider sections for a bolt, another face for a route): the features are the same, and so is each fault but for what a trial would have added to it."""
+    With `cures` false nothing is tried for a fault's cure (a loose slot cut to the curve, wider sections for a bolt, another face for a route): the features are the same, and so is each fault but for what a trial would have added to it.
+    With `bolts` false no meeting's bolt holes are laid: what else is on the piece, which a bolt layout keeps clear of (bolt_holes asks it so, never laying a bolt while it lays another)."""
     if origin is None:
         origin, rot = frame(line)
     filed = structure.as_filed(line)
@@ -2262,6 +2405,8 @@ def machine_features(s: Structure, line, origin=None, rot=None, details: dict | 
                 faults.append({"for": st["id"], "says": "costs", "short": SHORT["loose"], "piece": lid, "other": other[0], **curve, "text": f"{st['id']} on {lid}: {other[0]} curves {notch['play_m'] * 1000.0:.1f} mm through it, so a straight slot cut to hold it leaves up to that beside it: a poor fit (more than {PLAY_POOR_MM:g} mm, this tool's own figure)" + ("" if not together else ". " + together.strip().rstrip("."))})
             if notch["depth_m"] is None:
                 not_here.append(f"{st['id']}: how the {notch['pass_m'] * 1000.0:.0f} mm pass with {other[0]} is shared between the two is not stated (cut_share), so the notch's depth is not given")
+        if (st["what"] == "bolted" or st.get("with") is not None) and not bolts:
+            continue  # what lies on the piece besides any meeting's bolts: what a bolt layout keeps clear of (_bolt_others)
         if st["what"] == "bolted" or st.get("with") is not None:
             holes = bolt_holes(s, st, details, trying=not cures)  # without cures, no wider section is tried for a bolt short of wood
             if holes["why"]:
@@ -2300,6 +2445,13 @@ def machine_features(s: Structure, line, origin=None, rot=None, details: dict | 
         elif st["what"] not in ("lap",):
             if st["what"] == "bound" and made_where(s, st)["stated"] and made_where(s, st)["made"] == "shop":
                 continue  # glued flank to flank in the shop (a binding is glued only where the design says so: an unstated one is not taken as glued): shop work, scheduled with its glued area, nothing to cut
+            if bound_uncut(st):
+                feats.append({"kind": "binding", "for": st["id"], "other": other[0], "at_m": round(here_at, 4), "over_m": st.get("over_m"), "cut": None,
+                              "stated": ["bound as they lie, with nothing cut on either timber (a strap or a lashing)"], "not_stated": ["what binds them, and whether it holds"]})
+                continue
+            if st["what"] == "bound":
+                not_here.append(f"{st['id']}: bound to {other[0]}, not in the shop: what holds them (bolts through both, or nothing cut) is not stated, so what to cut for it is not given")
+                continue
             not_here.append(f"{st['id']}: a {st['what']} joint with {other[0]}: what to cut for it is not stated")
     fixings = (details or {}).get("fixings", {})
 
@@ -2474,6 +2626,8 @@ def features_words(piece: dict) -> str:
                        + (f"; not stated: {', '.join(f['not_stated'])}" if f.get("not_stated") else ""))
         elif f["kind"] == "end_cut":
             out.append(f"  its {f['end']}: cut {f['in_plane_deg']:+.1f} degrees in its plane and {f['out_of_plane_deg']:+.1f} out of it from square")
+        elif f["kind"] == "binding":
+            out.append(f"  {f['at_m']:.3f} m: bound to {f['other']} ({f['for']})" + (f" over {f['over_m']:g} m" if isinstance(f.get("over_m"), (int, float)) else "") + " as they lie: nothing is cut on this piece for it")
         elif f["kind"] == "foot":
             out.append(f"  its {f['end']}: foot {f['for']}, " + (_detail_words(f["detail"]) if f["detail"] else "its detail not stated"))
     for x in fs.get("faults") or []:

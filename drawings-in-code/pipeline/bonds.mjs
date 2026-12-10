@@ -28,7 +28,7 @@ import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { PLANTING_YEAR_ASSUMED, entryLinesOf, phaseYears, simulatorInputs, stemsOf } from './structure.mjs';
 import { eyesOf, hidesOf } from './hides.mjs';
-import { coverKey, coverNow, fallsIn, supportsOf, whatTookIt } from './cover.mjs';
+import { coverKey, coverNow, fallsIn, simulatorSaid, supportsOf, whatTookIt } from './cover.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
@@ -207,6 +207,9 @@ export async function bondsReport(folder, { plantingYear = PLANTING_YEAR_ASSUMED
   const coverPhases = (structure.phases ?? []).filter((p) => p.year > 0 && p.year <= lastPhase);
   const coverRuns = { low: null, as_modelled: null, high: null };
   const coverFalls = [];
+  // what the simulator said of each climber that bears on its cover, in each run whose cover is measured (cover.mjs simulatorSaid)
+  const said = { low: null, as_modelled: null, high: null };
+  const climberIds = (structure.plants ?? []).filter((p) => Array.isArray(p.climbs) && p.climbs.length).map((p) => p.id);
   const measureCover = (end) => {
     if (!supports.size || !coverPhases.length) return undefined;
     const byPhase = {};
@@ -230,6 +233,7 @@ export async function bondsReport(folder, { plantingYear = PLANTING_YEAR_ASSUMED
       if (end === 'as_modelled') geometrySim = one;
       plain[end] = feetByYear(one, plantingYear, until, measureCover(end));
       if (coverRuns[end]) fallsOf(end, one);
+      if (coverRuns[end]) said[end] = simulatorSaid(one, plantingYear, climberIds);
       onRun(`plain run (no stems are bound, so no join is asked): ${end === 'as_modelled' ? 'as modelled' : `every plant at the ${end} end of its extension`}`);
     }
   }
@@ -375,6 +379,7 @@ export async function bondsReport(folder, { plantingYear = PLANTING_YEAR_ASSUMED
     const feet = feetByYear(geometrySim, plantingYear, until, measureCover('as_modelled'));
     if (wantHides) asModelledFeet = feet;
     fallsOf('as_modelled', geometrySim);
+    said.as_modelled = simulatorSaid(geometrySim, plantingYear, climberIds);
     onRun(wantHides ? 'a run as modelled, kept for what it hides and what it covers' : 'a run as modelled, for what it covers');
   }
   if (wantHides) {
@@ -425,7 +430,12 @@ export async function bondsReport(folder, { plantingYear = PLANTING_YEAR_ASSUMED
       from: plain ? 'the plain runs: as modelled and at each end of the extension its growth models give' : 'one run as modelled (stems are bound, and the join runs keep no geometry), so low and high are not measured',
       notGiven,
       falls: coverFalls,
+      unled: inputs.unled ?? {},
     });
+    report.simulator_said = {
+      what: "what the simulator said of each plant that climbs, that bears on its cover: its own notes (engine decisions) of a stem that found no way on or was not tied on (no_route) and of a stem that stopped (stopped), folded where their words are the same but for figures, with how many notes and stems, the first and last year (year 1 the planting year), the supports at the place named, and the engine's words of the first and last note. what: full_of_stems (a support already carries as many stems as the arriving plant's growth model lets share it, architecture.maxStemsPerRoute or maxStemsPerPrimaryMember), crowded_off (a shoot gave up its place to the framework), no_way_on, not_tied, stopped",
+      runs: said,
+    };
   }
   report.parting = partings(report);
   return { report, text: formatBonds(report), inputs };
@@ -637,6 +647,16 @@ export function formatBonds(r) {
       o.push(`  ${sid}, a ${s.kind} ${s.length_m.toFixed(2)} m long, climbed by ${s.plants.join(', ')}: ${rows.join('; ')}.`);
     }
     for (const f of r.cover.falls) o.push(`  ${f.plant ? `${f.plant}'s cover of ${f.support}` : `${f.support}'s cover`} falls from ${f.from_m} m by ${f.from_phase} to ${f.to_m} m by ${f.phase} (${f.run === 'as_modelled' ? 'as modelled' : `${f.run} end`}): ${f.why.join('; ')}.`);
+  }
+  if (r.simulator_said) {
+    // the run as modelled where it was made, else the first made: where a stem found no way on, or gave up its place
+    const run = ['as_modelled', 'low', 'high'].find((k) => r.simulator_said.runs[k]);
+    const rows = run ? Object.entries(r.simulator_said.runs[run]).flatMap(([pid, folds]) => folds.filter((f) => f.what !== 'stopped').map((f) => `  ${pid}: ${f.notes} note${f.notes === 1 ? '' : 's'}, ${f.stems} stem${f.stems === 1 ? '' : 's'}, year ${f.first_year === f.last_year ? f.first_year : `${f.first_year} to ${f.last_year}`}${f.supports.length ? `, at ${f.supports.join(', ')}` : ''}: "${f.first_said}"`)) : [];
+    if (rows.length) {
+      o.push('');
+      o.push(`WHERE A STEM FOUND NO WAY ON, as the simulator said it (${run === 'as_modelled' ? 'the run as modelled' : `the ${run} end run`}; every run's notes, and the stems that stopped, are in bonds.json simulator_said)`);
+      o.push(...rows);
+    }
   }
   if (r.conversionNotes.length) {
     o.push('');

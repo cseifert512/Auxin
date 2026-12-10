@@ -35,8 +35,12 @@ try one, take the last change back, look again, or make a move typed as the tabl
     POST /look             run the checks again
     POST /move {"move": "nudge B1 0 0 0.05 0"}   a table move, its folder left out: this folder's, always
 
-Each POST goes through the table's own functions and its own parser, in this process, one at a
-time: a second while one is being made is refused, busy. A move is a table move and nothing else:
+Each POST goes through the table's own functions and its own parser. A move (and its look), a look
+and a try's checks are each made as a process of its own (`python -m bower.serve --child`,
+`python -m bower.trying`), one at a time in the order a person asked for them; a newer move or a
+left try stops a try's process at once. Only what answers in about a second is worked out in this
+process (the model, the ghost, the handles), so a drag never waits behind a move. While
+MOVES_MOST moves are being made or waiting, one more is refused, busy. A move is a table move and nothing else:
 it is never handed to a shell, it is always made in this one folder, and `start`, `new`, `freeze`
 and anything that names a path are refused.
 
@@ -144,11 +148,74 @@ def offer_words(words: str, commands=()) -> str:
     return " ".join(text.split()).rstrip(" :;,-")
 
 
-ALSO_OFFERED = "Also offered, where nothing is open (not counted)"
+ALSO_OFFERED = "Also offered, where nothing is open"  # as `look --stops` heads them; never counted as open
 
 
-def _rows(items: list) -> list:
-    """A group's notes as rows: those with one short name from one check are one row, as `look --stops` says them."""
+def typed_move(command) -> str | None:
+    """A table command as a person types it at the page: the move's name and the rest, "python -m bower.table" and the folder left out ("string B1 --diameter=<mm>"). A blank (<mm>) stays bare."""
+    try:
+        words = shlex.split(str(command or ""), posix=True)
+    except ValueError:
+        return None
+    if words[:3] == ["python", "-m", "bower.table"]:
+        words = words[3:4] + words[5:]
+    if not words:
+        return None
+    return " ".join(w if not any(c.isspace() or c in "'\"" for c in w) else shlex.quote(w) for w in words)
+
+
+def _rows(items: list, key: str | None = None) -> list:
+    """A group's notes as rows, folded as `look --stops` folds them (table._row_of: one check, one kind, one short name is one row): each row with its count, the first thing each note is
+    about, the figures the book lacks (the fabricator's), the ranges its notes differ in ("7 to 62 degrees off square"), and "each": every note of a folded row, to open to. A cost accepted is
+    a row of its own (one unaccept each)."""
+    fold = getattr(T, "_row_of", None)
+    if fold is None or key == "accepted":
+        return _rows_alone(items)
+    rows = []
+    for r in fold(items):
+        group = r if isinstance(r, list) else [r]
+        x = group[0]
+        lacks = list(dict.fromkeys(f for y in group for f in y.get("missing") or [])) if key == "maker" else []
+        row = {"short": x.get("short"), "count": len(group), "check": x["check"], "kind": x.get("kind"), "word": x["says"], "text": T._first_sentence(x["text"]),
+               "about": sorted(dict.fromkeys(next(iter(y["about"]), "?") for y in group), key=T._natural) if len(group) > 1 else list(x["about"]),
+               "offers": list(dict.fromkeys(n for y in group for n in y["n"])), **({"lacks": lacks} if lacks else {})}
+        accept = [y["accept"] for y in group if y.get("accept")]
+        if accept:
+            row["accept"] = sorted(accept)  # the cost numbers accept takes, every one of the row
+            row["accept_words"] = T._spans(row["accept"]) if hasattr(T, "_spans") else ", ".join(str(a) for a in row["accept"])  # as `look --stops` says them: "accept 1 to 22"
+        blanks = list(dict.fromkeys(typed_move(c) for y in group for c in y.get("blanks") or () if typed_move(c)))
+        if blanks:
+            row["blanks"] = blanks  # each move with its blank (<mm>), as typed at the page: the figure only the designer can give, then the move is made
+        decided = [T._decision_words(y["decision"]) for y in group if isinstance(y.get("decision"), dict)] if hasattr(T, "_decision_words") else []
+        if decided:
+            row["decision"] = list(dict.fromkeys(decided))  # the two things asked for and the two figures, in the table's own words
+        if len(group) > 1:
+            ranges = T._range_words(group) if hasattr(T, "_range_words") else ""
+            if ranges:
+                row["ranges"] = ranges
+            row["each"] = [{"about": list(y["about"]), "word": y["says"], "text": Y.unnamed(T._first_sentence(y["text"]), y["about"]), "offers": list(y["n"])} for y in group]  # its names said once, at its head
+        rows.append(row)
+    return rows
+
+
+def also_rows(items: list) -> list:
+    """The offers where nothing is open as `look --stops` folds them: one row a thing (the first it is about), its moves by number and why once ("T1.c1: 3 moves, numbered 30 to 32");
+    a thing with one move is its own row as before. "moves_said" is the fold's lead, in the table's words; the page opens the row to each move."""
+    by_thing: dict = {}
+    for x in items:
+        by_thing.setdefault(next(iter(x.get("about") or []), ""), []).append(x)
+    rows = []
+    for thing, theirs in by_thing.items():
+        x, ns = theirs[0], list(dict.fromkeys(n for y in theirs for n in y.get("n") or ()))
+        row = {"short": None, "count": len(theirs), "check": x.get("check"), "kind": x.get("kind"), "word": x.get("says"), "text": x.get("text", ""), "about": list(x.get("about") or []), "offers": ns}
+        if len(ns) > 1:
+            row["moves_said"] = f"{thing or 'the structure'}: {len(ns)} moves, numbered " + (T._spans(sorted(ns)) if hasattr(T, "_spans") else ", ".join(str(n) for n in sorted(ns)))
+        rows.append(row)
+    return rows
+
+
+def _rows_alone(items: list) -> list:
+    """Rows folded by check and short name alone (a table with no _row_of), each yes its own row."""
     rows = []
     for x in items:
         same = next((r for r in rows if x.get("short") and not x.get("k") and r["short"] == x["short"] and r["check"] == x["check"]), None)
@@ -166,13 +233,29 @@ def _rows(items: list) -> list:
     return rows
 
 
-PAGE_TITLES = {  # a group's heading as the page says it, where the table's own (table.STOPS) names a command to type or says it in the table's shorthand
-    "designer_cures_pending": "Yours: ways out being worked out",
-    "growth": "A growth run",
-    "maker": "The fabricator (the book of making figures)",
-    "unsorted": "Not sorted (no rule says who answers it)",
-    "costs": "Costs for you to accept, or to change the design for",
-}
+PAGE_TITLES: dict = {}  # a group's heading where the page must say it otherwise than the table (table.STOPS): none now, the page says what `look --stops` says
+DESIGNER_GROUPS = ("designer", "designer_cures_pending", "designer_decision", "designer_blank", "designer_no_move")
+
+
+def group_order(groups: dict) -> list:
+    """The groups in the order `look --stops` says them (table.stops_words): the designer's own first, then what waits on others with the most notes first, then the costs and those accepted."""
+    order = [key for key, _ in T.STOPS]
+    rest = sorted((k for k in order if k not in DESIGNER_GROUPS + ("costs", "accepted") and groups.get(k)), key=lambda k: (-len(groups[k]), order.index(k)))
+    return [k for k in DESIGNER_GROUPS if k in order] + rest + ["costs", "accepted"]
+
+
+def library_lines(items: list) -> list:
+    """The plant library's group as `look --stops` says it: each figure the library lacks once, with how many notes wait on it."""
+    counted: dict = {}
+    alone: dict = {}
+    for x in items:
+        for figure in x.get("missing") or []:
+            counted[figure] = counted.get(figure, 0) + 1
+            alone.setdefault(figure, x)
+    def one(x):  # a figure only one note waits on, as that note, as look --stops says it
+        about = list(x.get("about") or [])
+        return f"[{x.get('says')}] " + (", ".join(about[:3]) + ": " if about else "") + T._first_sentence(x.get("text", ""))
+    return [f"{figure}: {k} notes wait on it" if k > 1 else one(alone[figure]) for figure, k in counted.items()]
 PENDING_TAILS = {True: "they will show here with nothing to press", False: "Look again works them out"}  # after the heading of the notes whose ways out are not looked for yet: being looked for apart, or not
 
 
@@ -218,6 +301,102 @@ def bench_of(answer: dict, pieces: list) -> list | None:
     return None
 
 
+GROWN_COVER = "grown.cover"  # the plants' check's cover from a grown run of this very state, one note a support
+
+
+def unled_of(notes: list) -> list:
+    """The stems the grown run could not lead from one support onto the next, one row a support: {"support", "plants", "said"}. The fact is the note's field (figures
+    "not_led_onto": {plant: {after, gap_m, joins_within_m}}, as drawings-in-code/table/plants.mjs gives it); "said" is the plants' own words about it: the entry's "words" where the
+    check gives them, else each sentence of the note that names that plant onto that support. Never a figure of the page's: a grown 0 there is not a reading of the design."""
+    out = []
+    for n in notes or []:
+        f = n.get("figures") if isinstance(n, dict) and isinstance(n.get("figures"), dict) else {}
+        unled = f.get("not_led_onto")
+        if n.get("check") != GROWN_COVER or not isinstance(unled, dict) or not unled:
+            continue
+        support = str(f.get("support") or (n.get("about") or [""])[0])
+        sentences = [x for line in [n.get("text")] + [m for m in n.get("more") or [] if isinstance(m, str)] for x in _sentences(line)]
+        said = []
+        for plant, v in unled.items():
+            own = v.get("words") if isinstance(v, dict) and isinstance(v.get("words"), str) else None
+            said += [own] if own else [x for x in sentences if f"{plant} onto {support}" in x and x not in said]
+        out.append({"support": support, "plants": [str(p) for p in unled], "said": said})
+    return out
+
+
+def _kill(process) -> None:
+    if process.poll() is None:
+        with contextlib.suppress(OSError):
+            process.kill()
+
+
+MOVES_MOST = 3  # moves being made or waiting at once: one more is refused, busy
+STATE_MOVES = ("/take", "/move", "/back")  # the moves that change the design itself (an accept changes what is kept beside it)
+
+
+def move_label(path: str, body: dict) -> str:
+    """A move in the person's own words, for "Not made: ...": the typed move, the offer's number, back, the cost."""
+    if path == "/move":
+        return f"\"{str(body.get('move') or '').strip()[:120]}\""
+    if path == "/take":
+        return "the tried move" if "trying" in body else f"offer {body.get('n')}"
+    if path == "/accept":
+        return f"accepting cost {', '.join(str(x) for x in (body.get('n') if isinstance(body.get('n'), list) else [body.get('n')]))}"
+    if path == "/unaccept":
+        return f"opening accepted cost {body.get('k')} again"
+    return "taking the last change back" if path == "/back" else path
+
+
+def _short_why(text: str) -> str:
+    """A refusal in short: its first sentence, at most 160 letters."""
+    first = T._first_sentence(str(text or "")).strip() or "it was not made"
+    return first if len(first) <= 160 else first[:157].rstrip() + "..."
+
+
+def child_answer(spec: dict) -> dict:
+    """A move or a look, made in this process as the server once made them in its own: {"words": the answer as the page shows it, "now": its tail as fields}. Run by `--child`."""
+    folder, path, keep = spec["folder"], spec["path"], bool(spec.get("keep"))
+    if path == "/take-tried":
+        words, now = Y.make_tried(folder, spec["what"], "hand", keep)
+        return {"words": words, "now": now}
+    if path == "/look":
+        judged: list = []
+        if not spec.get("judge", True):  # counted, not started (a test)
+            T.judge_apart = lambda f, of: judged.append(of) or False
+        found = T.look(folder, wait_s=0.0, timeout_s=T._timeout_for(0.0), judge="apart")  # the offers judged in a process of their own; a later poll carries the verdicts
+        words = T.for_the_page(T.stops_words(found, folder)) if hasattr(T, "for_the_page") else T.stops_words(found, folder)  # no command line for a person at the page
+        return {"words": words, "now": T.now_fields(found, folder) if hasattr(T, "now_fields") else None, "judged": judged}
+    if path == "/take":
+        run = lambda: ("take", T.take_offers(folder, [spec["n"]], by="hand", keep=keep))  # noqa: E731
+    elif path == "/accept":
+        numbers = spec["numbers"]
+        run = lambda: ("accept", T.accept(folder, numbers if len(numbers) > 1 else numbers[0], why=spec.get("why"), by="hand"))  # noqa: E731
+    elif path == "/unaccept":
+        run = lambda: ("unaccept", T.unaccept(folder, spec["k"], by="hand"))  # noqa: E731
+    elif path == "/back":
+        run = lambda: ("back", T.back(folder, by="hand"))  # noqa: E731
+    elif path == "/move":
+        args = spec["args"]
+        run = lambda: (args[0], T._move(args, by="hand"))  # noqa: E731
+    else:
+        raise T.TableError(f"no such move here: {path}")
+    said, words = _quiet(lambda: T._made(folder, run, False, 0.0))
+    return {"words": words, "now": said.get("now") if isinstance(said, dict) else None}
+
+
+def _child(argv: list) -> int:
+    """`python -m bower.serve --child <answers> <spec>`: one move or look made apart from the server, its answer written as one JSON line."""
+    write = Y.child_lines(argv[0])
+    try:
+        out = child_answer(json.loads(argv[1]))
+    except (Y.TryError, T.TableError, structure.StructureError, T.R.RecordError, T.BookError) as error:
+        out = {"error": str(error)}
+    except Exception as error:  # noqa: BLE001 - said in words, as the server said a move that broke
+        out = {"error": f"the move stopped: {type(error).__name__}: {error}"}
+    write(out)
+    return 0
+
+
 SEEN, TRYING, LOOKING = 0, 1, 2  # who goes first where jobs wait for the work: what a person is looking at (the model, the ghost, a try begun, a move), then a try's checks, then a look
 
 
@@ -234,8 +413,15 @@ class Work:
     priority number goes first (SEEN, TRYING, LOOKING), then the one that came first. What runs as a
     process of its own (the voices, the judging apart, the plant library's list) needs none of this.
 
-        with work("drawing the model", SEEN, of=state, kind="model"): ...
+    The server keeps two. `work`: what is worked out in this process, only what answers in about a
+    second (the model, the ghost, a try's copy, what is said of a stage). `long`: what takes longer,
+    each job a process of its own (a move and its look, a look, a try's checks), one at a time in the
+    same order; a job's process can be stopped at once (stop), so a newer move or a left try never
+    waits for a check to end, and nothing a person touches waits behind a long job.
+
+        with work("drawing the model", SEEN, of=state, kind="model") as job: ...
         work.said(state)   what is being done and what waits behind it, for /state's "work"
+        long.stop(lambda job: job.get("try") == "try-3")   stopped: waiting, it never begins; running, its process is killed
     """
 
     def __init__(self):
@@ -249,6 +435,8 @@ class Work:
         self.most = 0  # the most there have been at once
         self.done = 0  # jobs finished, raised or not
         self.mark = 0  # moves on whenever what is said changes: part of /state's version
+        self.started = 0  # processes started for long jobs (attach)
+        self.processes: list = []  # every one, to count those still running
 
     @contextlib.contextmanager
     def __call__(self, what: str, priority: int = SEEN, of: str | None = None, kind: str = "", short: str | None = None, **more):
@@ -256,22 +444,27 @@ class Work:
         with self._cond:
             if self._owner == me:  # a job inside a job: already in
                 self._depth += 1
-                job = None
+                job = self._doing
             else:
                 self._seq += 1
-                job = {"what": what, "short": short or what, "kind": kind, "of": of, "at": time.time(), "priority": priority, "seq": self._seq, **more}
+                job = {"what": what, "short": short or what, "kind": kind, "of": of, "at": time.time(), "priority": priority, "seq": self._seq, "stopped": False, **more}
                 self._waiting.append(job)
                 self.mark += 1
-                while self._owner is not None or min(self._waiting, key=lambda j: (j["priority"], j["seq"])) is not job:
+                while not job["stopped"] and (self._owner is not None or min(self._waiting, key=lambda j: (j["priority"], j["seq"])) is not job):
                     self._cond.wait()
                 self._waiting.remove(job)
+                self.mark += 1
+                if job["stopped"]:  # stopped while it waited: it never begins
+                    self._cond.notify_all()
+                    raise Y.Stopped()
                 self._owner, self._depth = me, 1
-                self._doing = {**job, "at": time.time(), "waited_s": round(time.time() - job["at"], 1)}
+                job["waited_s"] = round(time.time() - job["at"], 1)
+                job["at"] = time.time()
+                self._doing = job
                 self.inside += 1
                 self.most = max(self.most, self.inside)
-                self.mark += 1
         try:
-            yield
+            yield job
         finally:
             with self._cond:
                 self._depth -= 1
@@ -285,6 +478,33 @@ class Work:
     def held(self) -> bool:
         with self._cond:
             return self._owner is not None
+
+    def attach(self, job: dict, process) -> None:
+        """The process a long job runs as: stopped at once where the job already was."""
+        with self._cond:
+            job["process"] = process
+            self.started += 1
+            self.processes.append(process)
+            if job.get("stopped"):
+                _kill(process)
+
+    def stop(self, test) -> int:
+        """Stop every job for which test(job) holds: one waiting never begins; the one running has its process killed at once (its runner then says Stopped). Gives back how many."""
+        with self._cond:
+            hit = [j for j in self._waiting + ([self._doing] if self._doing else []) if not j.get("stopped") and test(j)]
+            for j in hit:
+                j["stopped"] = True
+                if j.get("process") is not None:
+                    _kill(j["process"])
+            if hit:
+                self.mark += 1
+                self._cond.notify_all()
+            return len(hit)
+
+    def count(self, kind: str) -> int:
+        """Jobs of this kind waiting or being done."""
+        with self._cond:
+            return sum(1 for j in self._waiting + ([self._doing] if self._doing else []) if j.get("kind") == kind and not j.get("stopped"))
 
     def said(self, now: str | None = None) -> dict | None:
         """{"doing": the job inside, "waiting": the jobs behind it in the order they will go}, each {"what", "short", "kind", "at", "gone"?, "try"?}: "gone" where it works for a state
@@ -323,8 +543,11 @@ class Live:
         T.read(self.folder)  # refused, in words, where it is not a working folder
         self.port = port
         self.token = token or secrets.token_urlsafe(18)
-        self.making = threading.Lock()
         self.answer = ""
+        self.start_judging = True  # a look's offers judged in a process of its own after it (the table's judging apart): a test turns it off and counts what would have started
+        self.judged: list = []  # what the last look's process said it started judging, or would have
+        self.moves_ended = 0  # moves finished, made or not
+        self.last_made = {"made": True, "why": ""}  # whether the last move to finish was made, and why not in short
         self.now = None  # the last move's answer's tail, as fields (table.now_fields), or None
         self.now_of = None  # the state that move left: while it stands, the tail is said again from the notes as they come (ways out found apart turn into offers)
         self.posted = 0  # how many POSTs have been answered: part of the version
@@ -332,15 +555,16 @@ class Live:
         self.models = {}  # state id -> the model (one kept: the last)
         self.model_making = {}  # state id -> the thread making it
         self.model_lock = threading.Lock()
-        self.work = Work()  # one thread at a time inside the table's computing code: every job below goes through it
-        self.tries = Y.Tries(self.folder, work=self.work)  # the one try in stages at a time: its mark is part of the version; its checks go through the work, a stage at a time
+        self.work = Work()  # one thread at a time inside the table's computing code in this process, for what answers in about a second: the model, the ghost, a try's copy
+        self.long = Work()  # one process at a time for what takes longer (a move and its look, a look, a try's checks), each stopped at once where it is no longer wanted
+        self.tries = Y.Tries(self.folder, work=self.work, long=self.long)  # the one try in stages at a time: its mark is part of the version; its checks a process of its own in the long work
         self.since_said = {}  # {"of": the notes' state, "since": what changed since the notes before, as said for them}
 
     # --- what is said ------------------------------------------------------------------------
 
     def _busy(self, s=None) -> bool:
         """Whether a move is being made, or a voice has not yet answered for the folder as it stands."""
-        if self.making.locked():
+        if self.long.count("move") or self.long.count("look"):
             return True
         try:
             s = s or T.read(self.folder)
@@ -353,13 +577,16 @@ class Live:
                 return True
         return False
 
-    def _older_checks(self, s) -> list:
-        """The checks whose code changed since the notes were written (a voice's, as voices.changed_since says; where timbers meet, as the kept key says): the notes may offer fewer moves than a look would now."""
+    def _older_checks(self, s, said_unfinished=frozenset()) -> list:
+        """The checks whose code changed since the notes were written (a voice's, as voices.changed_since says; where timbers meet, as the kept key says): the notes may offer fewer moves than a look would now.
+        A check the table's own headline already says has not finished for this change (its stops "unanswered") is left out: its notes are left out too, and Look again would not settle it."""
         older = []
         for v in voices.due(s, voices.VOICES):
+            if v in said_unfinished:
+                continue
             try:
                 if voices.changed_since(voices.answer_of(self.folder, v), voices.VOICES[v], self.folder):
-                    older.append(str(v).split(".")[0])
+                    older.append(voices.named(v) if hasattr(voices, "named") else str(v).split(".")[0])  # the check as a person names it, never its id
             except (KeyError, OSError, ValueError, TypeError):
                 continue
         try:
@@ -405,7 +632,7 @@ class Live:
         for name in (N.NOTES_FILE, "journal.jsonl"):
             p = self.folder / name
             marks.append(f"{p.stat().st_mtime_ns}:{p.stat().st_size}" if p.exists() else "-")
-        return hashlib.sha256(json.dumps([now, marks, busy, self.posted, self.model_ready(now), self.tries.mark, self.work.mark]).encode()).hexdigest()[:20], now, busy
+        return hashlib.sha256(json.dumps([now, marks, busy, self.posted, self.model_ready(now), self.tries.mark, self.work.mark, self.long.mark]).encode()).hexdigest()[:20], now, busy
 
     def _since(self, found: dict, groups: dict, head: dict) -> str | None:
         """What changed since the notes the page last showed, by whose it is (table.headline's "since"), kept apart from the command line's (key="page") where the table takes a key.
@@ -456,10 +683,15 @@ class Live:
             k = sum(1 for n in found.get("notes") or [] for m in n.get("moves") or [] if isinstance(m, dict) and m.get("command"))
             line = (f"{k} move{'s are' if k != 1 else ' is'} offered but not yet numbered, so none shows below: Look again numbers them, to try or take. " if k else
                     "These notes are from the move's own look, which numbers no move: Look again to see the moves offered. ") + line
-        if fresh and not found.get("unnumbered") and not busy and (older := self._older_checks(s)):  # a voice still answering is not older; a check changed since the notes is, and may offer more
+        if fresh and not found.get("unnumbered") and not busy and (older := self._older_checks(s, {u.get("voice") for u in unanswered if isinstance(u, dict)})):  # a voice still answering is not older; a check changed since the notes is, and may offer more
             line = (f"These notes were made by older checks ({', '.join(older)}): Look again runs the checks as they are now, "
                     "and may offer moves not shown below. ") + line
-        out_groups = [{"who": key, "title": group_title(key, words), "count": len(groups[key]), "rows": _rows(groups[key])} for key, words in T.STOPS if groups.get(key)]
+        titles = dict(T.STOPS)
+        out_groups = [{"who": key, "title": group_title(key, titles[key]), "count": len(_rows(groups[key], key)) if key in getattr(T, "OTHERS_SAID", {}) else len(groups[key]), "rows": _rows(groups[key], key)}
+                      for key in group_order(groups) if key in titles and groups.get(key)]  # in the order `look --stops` says them; what waits on others counted as it is met, a row a question
+        for g in out_groups:
+            if g["who"] == "library":
+                g["figures"] = library_lines(groups["library"])  # as `look --stops` says the library's group: each figure it lacks, with how many notes wait on it
         for g in out_groups:
             if g["who"] == "designer_cures_pending":  # the table's own group: the ways out of these are being looked for apart (they come by themselves), or a look looks for them
                 judging = False
@@ -467,9 +699,10 @@ class Live:
                     judging = bool(fresh and T._judging(self.folder, now))
                 g["tail"] = PENDING_TAILS[judging]
         if groups.get("also_offered"):  # offers on things not open (a measure, a fine): said last, never counted as open
-            out_groups.append({"who": "also_offered", "title": ALSO_OFFERED, "count": len(groups["also_offered"]), "rows": _rows(groups["also_offered"])})
-        offers = {str(o["n"]): {"words": offer_words(o.get("words", ""), o.get("commands") or [o.get("command")]),"commands": o.get("commands") or [o.get("command")], "check": o.get("check"),
-                       **({"unjudged": True} if o.get("unjudged") else {}), **({"tried_before": True} if o.get("tried_before") and not o.get("unjudged") else {}), **({"makes_noes": o["makes_noes"]} if o.get("makes_noes") else {})} for o in found.get("offers") or [] if o.get("n")}
+            out_groups.append({"who": "also_offered", "title": ALSO_OFFERED, "count": len(groups["also_offered"]), "rows": also_rows(groups["also_offered"])})
+        offers = {str(o["n"]): {"words": offer_words(o.get("words", ""), o.get("commands") or [o.get("command")]),"commands": o.get("commands") or [o.get("command")], "check": o.get("check"), "about": list(o.get("about") or []),
+                       **({"unjudged": True} if o.get("unjudged") else {}), **({"tried_before": True} if o.get("tried_before") and not o.get("unjudged") else {}), **({"makes_noes": o["makes_noes"]} if o.get("makes_noes") else {}),
+                       **({"named": nm} if hasattr(T, "_offer_named") and (nm := T._offer_named(o)) else {})} for o in found.get("offers") or [] if o.get("n")}  # "named": what it acts on, as `look --stops` leads its line ("B2a.bound: "), where its words do not name it
         if self.now is not None and self.now_of == now and fresh and hasattr(T, "now_fields"):  # the state the move left still stands: its tail from the notes as they are now, so offers found apart since show in it
             with contextlib.suppress(T.TableError, structure.StructureError, OSError, ValueError, TypeError, KeyError):
                 self.now = json.loads(self.shown(json.dumps(T.now_fields(found, self.folder))))
@@ -491,9 +724,10 @@ class Live:
             "version": version,
             "busy": busy,
             "fresh": fresh,
-            "stops": {"line": line, "since": since, "groups": out_groups, "echoes": len(echoes), "unanswered": [{"voice": u["voice"], "how": u["how"], "left_out": u["left_out"]} for u in unanswered]},
+            "stops": {"line": line, "since": since, "groups": out_groups, "echoes": len(echoes), "unanswered": [{"voice": u["voice"], "named": voices.named(u["voice"]) if hasattr(voices, "named") else u["voice"], "how": u["how"], "left_out": u["left_out"]} for u in unanswered]},
             "offers": offers,
             "wants": wants,
+            "unled": unled_of(found.get("notes") or []) if fresh else [],  # where the grown run could not lead a stem on, in the plants' own words: said under the view, never a finding
             "model": None,  # apart, at GET /model: fetched only when model_state changes
             "model_state": now,
             "model_ready": self.model_ready(now),
@@ -502,7 +736,7 @@ class Live:
             "now": self.now,  # the last answer's tail as things to press (table.now_fields), or null
             "trying": self.tries.record(),  # the try in stages, or null
             "order": self._order(s, now),  # the order of putting up, from the assembly voice's kept answer, or null
-            "work": self.work.said(now),  # what is being worked out and what waits behind it (one at a time), or null
+            "work": self.long.said(now) or self.work.said(now),  # what is being worked out and what waits behind it (one at a time), or null: the long work where there is any
         }
         record = json.loads(json.dumps(record).replace(json.dumps(self.resolved)[1:-1], json.dumps(str(self.folder))[1:-1]))  # no absolute path in anything said
         self.cache = {version: record}  # one kept: the last
@@ -530,8 +764,8 @@ class Live:
                 return
             extra: dict = {}
             try:
-                s = T.read(self.folder)
-            except (T.TableError, structure.StructureError, OSError, ValueError) as error:
+                s = Y.steady(lambda: T.read(self.folder))  # a move in a process of its own may be writing the folder this instant: read whole
+            except (T.TableError, structure.StructureError, OSError, ValueError, Y.TryError) as error:
                 s, record = None, {"schema": "bower.model/1", "bodies": [], "error": f"the model could not be made: {self.shown(str(error))}"}
             try:
                 from . import model
@@ -558,6 +792,12 @@ class Live:
             if N.state(self.folder) == now:  # not a state already gone by
                 self.models = {now: (record, extra)}
 
+    def _model_of(self, now: str) -> dict | None:
+        """The model already made of the state `now`, where it is the state that stands (a ghost sets the change against it rather than make it again); else None."""
+        with self.model_lock:
+            made = self.models.get(now)
+        return made[0] if made and made[0] and N.state(self.folder) == now else None
+
     def model(self) -> tuple[str, dict | None, dict]:
         """(the state id, the model as bower.model/1 (None where bower/model.py is not there), what is drawn beside it: handles, along, beds), waiting for it where it is being made."""
         while True:
@@ -577,7 +817,7 @@ class Live:
             try:
                 with self.work("drawing what the dragged move would change", SEEN, of=of, kind="ghost", short="drawing what it would change"):
                     what, _ = self.tries.what_of({"move": body.get("move")}, move_args)
-                    return {"ok": True, "ghost": Y.ghost_of(self.folder, what), "state": N.state(self.folder)}  # the same ghost as /try's: every body that would change, of any kind
+                    return {"ok": True, "ghost": Y.ghost_of(self.folder, what, self._model_of(of)), "state": N.state(self.folder)}  # the same ghost as /try's: every body that would change, of any kind
             except (Y.TryError, T.TableError, structure.StructureError) as error:
                 return {"ok": False, "answer": self.shown(str(error)), "state": N.state(self.folder)}
         if path == "/try":  # changes nothing in the folder: begun in a thread, answered once the move is made on a copy for the ghost
@@ -589,7 +829,7 @@ class Live:
                         what, words = self.tries.with_cure(body.get("try"), body.get("cure"), move_args)
                     else:
                         what, words = self.tries.what_of(body, move_args)
-                    ghost = Y.ghost_of(self.folder, what)
+                    ghost = Y.ghost_of(self.folder, what, self._model_of(of))
                     current = self.tries.start(what, words)
             except (Y.TryError, T.TableError, structure.StructureError) as error:
                 return {"ok": False, "answer": self.shown(str(error)), "state": N.state(self.folder)}
@@ -597,68 +837,118 @@ class Live:
         if path == "/try/cancel":
             ok = self.tries.cancel(body.get("id"))
             return {"ok": ok, "answer": "Stopped." if ok else f"there is no try {body.get('id')} now", "state": N.state(self.folder)}
-        if not self.making.acquire(blocking=False):
-            raise Refused(409, "busy: a move is being made; ask again when it is done")
-        notes_before = (N.read(self.folder) or {}).get("notes") or []
-        said = None  # what the table's move gave back: {"now": the answer's tail as fields (table.now_fields)}
-        work = contextlib.ExitStack()  # the move, its look and what is said of it, in the work: let go in `finally`, whatever is raised
+        spec = self._spec(path, body)  # refused, in words, before anything waits or is stopped
+        what_, short_, priority = post_words(path, body)
+        kind = "look" if path == "/look" else "move"
+        if kind == "move" and self.long.count("move") >= MOVES_MOST:
+            raise Refused(409, f"busy: {MOVES_MOST} moves are being made or waiting already; ask again when they are done")
+        if path in STATE_MOVES and "trying" not in body:  # a newer move: the try of the state it replaces is stopped at once, its process killed and its copy removed, never left to end its check
+            current = self.tries.current
+            if current is not None and not current.done:
+                self.tries.cancel(current.id)
+        said = None  # what the move's process gave back: {"words", "now": the answer's tail as fields (table.now_fields)}
+        prepared = None
+        seen = self.moves_ended  # the moves finished when this one was asked for: one that finishes while it waits was ahead of it
+        made, why = False, "it was not made"
         try:
-            what_, short_, priority = post_words(path, body)
-            work.enter_context(self.work(what_, priority, of=N.state(self.folder) if path == "/look" else None, kind="look" if path == "/look" else "move", short=short_))
-            folder = str(self.folder)
-            keep = body.get("keep") is True  # "keep it anyway": a take the checks would take back, made all the same
-            if path == "/take" and "trying" in body:
-                words = self.tries.take(body.get("trying"), keep=keep)
-                said = {"now": self.tries.taken_now}
-            elif path == "/take":
-                n = self._number(body)
-                self._still_offered(n, body.get("expect"))
-                said, words = _quiet(lambda: T._made(folder, lambda: ("take", T.take_offers(folder, [n], by="hand", keep=keep)), False, 0.0))
-            elif path == "/accept":  # a yes to costs, by their numbers in the last look (several as one change), with why if given
-                numbers = body.get("n") if isinstance(body.get("n"), list) else [body.get("n")]
-                if not numbers or len(numbers) > 200 or not all(isinstance(x, int) and not isinstance(x, bool) and x > 0 for x in numbers):
-                    raise Refused(400, "accept takes the number of a cost, or a list of them, as the last look gave them")
-                why = body.get("why")
-                if why is not None and (not isinstance(why, str) or len(why) > 500 or any(c in why for c in "\r\n\0")):
-                    raise Refused(400, "why is a line of words, at most 500 letters")
-                said, words = _quiet(lambda: T._made(folder, lambda: ("accept", T.accept(folder, numbers if len(numbers) > 1 else numbers[0], why=(why or "").strip() or None, by="hand")), False, 0.0))
-            elif path == "/unaccept":
-                k = body.get("k")
-                if not isinstance(k, int) or isinstance(k, bool) or k < 1:
-                    raise Refused(400, "unaccept takes the number of a cost accepted")
-                said, words = _quiet(lambda: T._made(folder, lambda: ("unaccept", T.unaccept(folder, k, by="hand")), False, 0.0))
-            elif path == "/back":
-                said, words = _quiet(lambda: T._made(folder, lambda: ("back", T.back(folder, by="hand")), False, 0.0))
-            elif path == "/look":
-                found = T.look(folder, wait_s=0.0, timeout_s=T._timeout_for(0.0), judge="apart")  # the offers judged in a process of their own; a later poll carries the verdicts
-                words = T.for_the_page(T.stops_words(found, folder)) if hasattr(T, "for_the_page") else T.stops_words(found, folder)  # no command line for a person at the page
-                said = {"now": T.now_fields(found, folder)} if hasattr(T, "now_fields") else None
-            elif path == "/move":
-                args = move_args(folder, body.get("move"))
-                said, words = _quiet(lambda: T._made(folder, lambda: (args[0], T._move(args, by="hand")), False, 0.0))
-            else:
-                raise Refused(404, f"there is no {path}: the POSTs are /take, /try, /try/cancel, /ghost, /back, /look, /move, /accept and /unaccept")
+            with self.long(what_, priority, of=N.state(self.folder) if kind == "look" else None, kind=kind, short=short_) as job:  # one long process at a time, in the order a person did things
+                if kind == "move" and self.moves_ended > seen and not self.last_made["made"]:  # asked for on the state before that move's answer: never made on a state its maker did not expect
+                    raise Y.TryError(f"Not made: {move_label(path, body)}, because the move before it was refused ({self.last_made['why']}). Make it again if you still want it.")
+                notes_before = (N.read(self.folder) or {}).get("notes") or []
+                if path == "/take" and "trying" in body:
+                    prepared = self.tries.prepare_take(body.get("trying"))  # the try's kept answers laid in first; put back where the move is refused
+                    spec["what"] = prepared["what"]
+                elif path == "/take":
+                    self._still_offered(spec["n"], body.get("expect"))  # after any move before it in the queue: what stands now
+                said = self.made_apart(job, spec)
+            if "error" in said:
+                raise Y.TryError(said["error"])
+            words = said.get("words") or ""
+            if prepared is not None:
+                words = Y.taken_words(words, prepared["waiting"])
+                self.tries.taken_now = said.get("now")
+            if path == "/look":
+                self.judged = said.get("judged") or []
+            made = True
             self.answer = self.shown(words)
             out = {"ok": True, "answer": self.answer}
-            now = said.get("now") if isinstance(said, dict) else None
+            now = said.get("now")
             if isinstance(now, dict):  # the answer's tail as things to press: the headline, the first offers, how many more, the costs and the ways out still being looked for
                 out["now"] = json.loads(self.shown(json.dumps(now)))
             self.now, self.now_of = out.get("now"), N.state(self.folder)
-            if path in ("/take", "/move", "/back"):  # what the move changed (a yes to a cost changes no note: its words say it), said as the try's card says it; the table's words stay in "answer"
+            if path in STATE_MOVES:  # what the move changed (a yes to a cost changes no note: its words say it), said as the try's card says it; the table's words stay in "answer"
                 out["changes"] = json.loads(self.shown(json.dumps(Y.changes(notes_before, (N.read(self.folder) or {}).get("notes") or []))))
-        except (Y.TryError, T.TableError, structure.StructureError, T.R.RecordError, T.BookError) as error:
-            self.answer = self.shown(str(error))
+        except (Y.TryError, T.TableError, structure.StructureError, T.R.RecordError, T.BookError, Y.Stopped) as error:
+            if prepared is not None:
+                self.tries.put_back(prepared)
+            self.answer = self.shown(str(error) or "Stopped before it began.")
             self.now = None
             out = {"ok": False, "answer": self.answer}
+            why = _short_why(self.answer)
+        except Refused as error:  # refused as it began (the offers numbered again): said with its status
+            why = _short_why(str(error))
+            raise
         finally:
-            work.close()
             self.posted += 1
-            self.making.release()
+            if kind == "move":  # what a move waiting behind this one reads when it begins
+                self.last_made = {"made": made, "why": "" if made else why}
+                self.moves_ended += 1
         out["state"] = N.state(self.folder)
         current = self.tries.current
         if current is not None and not current.done and current.of != out["state"]:  # a try of a state gone by is stopped: its voices and its copy with it
             self.tries.cancel(current.id)
         return out
+
+    def _spec(self, path: str, body: dict) -> dict:
+        """What the move's process is to do, every part of the body checked here first: refused, in words, before anything waits or is stopped."""
+        keep = body.get("keep") is True  # "keep it anyway": a take the checks would take back, made all the same
+        if path == "/take" and "trying" in body:
+            return {"path": "/take-tried", "keep": keep}
+        if path == "/take":
+            return {"path": "/take", "n": self._number(body), "keep": keep}
+        if path == "/accept":  # a yes to costs, by their numbers in the last look (several as one change), with why if given
+            numbers = body.get("n") if isinstance(body.get("n"), list) else [body.get("n")]
+            if not numbers or len(numbers) > 200 or not all(isinstance(x, int) and not isinstance(x, bool) and x > 0 for x in numbers):
+                raise Refused(400, "accept takes the number of a cost, or a list of them, as the last look gave them")
+            why = body.get("why")
+            if why is not None and (not isinstance(why, str) or len(why) > 500 or any(c in why for c in "\r\n\0")):
+                raise Refused(400, "why is a line of words, at most 500 letters")
+            return {"path": "/accept", "numbers": numbers, "why": (why or "").strip() or None}
+        if path == "/unaccept":
+            k = body.get("k")
+            if not isinstance(k, int) or isinstance(k, bool) or k < 1:
+                raise Refused(400, "unaccept takes the number of a cost accepted")
+            return {"path": "/unaccept", "k": k}
+        if path == "/back":
+            return {"path": "/back"}
+        if path == "/look":
+            return {"path": "/look", "judge": self.start_judging}
+        if path == "/move":
+            return {"path": "/move", "args": move_args(str(self.folder), body.get("move"))}
+        raise Refused(404, f"there is no {path}: the POSTs are /take, /try, /try/cancel, /ghost, /back, /look, /move, /accept and /unaccept")
+
+    def child_argv(self, answers: Path, spec: dict) -> list:
+        """The command of a move's process: this module, run apart, with what to do (a test puts a stand-in here)."""
+        return [sys.executable, "-m", "bower.serve", "--child", str(answers), json.dumps({**spec, "folder": str(self.folder)})]
+
+    def made_apart(self, job: dict, spec: dict) -> dict:
+        """A move, or a look, made as a process of its own inside the long job: its answer {"words", "now"} or {"error"}. Raises Y.Stopped where the job was stopped."""
+        import tempfile
+
+        place = Path(tempfile.mkdtemp(prefix="bower-move-"))
+        try:
+            answers = place / "answer.jsonl"
+            said = None
+            try:
+                for line in Y.run_child(self.long, job, self.child_argv(answers, spec), answers):
+                    said = line
+            except Y.TryError as error:  # it ended without an answer
+                return {"error": str(error)}
+            return said if isinstance(said, dict) else {"error": "the move's process ended without an answer"}
+        finally:
+            import shutil
+
+            shutil.rmtree(place, ignore_errors=True)
 
     def shown(self, text: str) -> str:
         """Words as a person sees them: the folder named as it was given, never by its absolute path."""
@@ -741,7 +1031,8 @@ function groups(s){
 function show(s){
   document.getElementById('name').textContent = s.name;
   document.getElementById('line').textContent = s.stops.line;
-  document.getElementById('busy').textContent = s.busy ? 'Still working: a voice has not answered yet.' : '';
+  const left = ((s.stops && s.stops.unanswered) || []).map((u) => u.named).filter(Boolean);
+  document.getElementById('busy').textContent = s.busy ? 'Still working' + (left.length ? ': the check of ' + left.join('; the check of ') + ' has not finished yet.' : '.') : '';
   document.getElementById('groups').replaceChildren(...groups(s));
 }
 async function post(path, body){
@@ -919,6 +1210,8 @@ if __name__ == "__main__":
             stream.reconfigure(encoding="utf-8")
         except (AttributeError, ValueError):
             pass
+    if sys.argv[1:2] == ["--child"]:
+        sys.exit(_child(sys.argv[2:]))
     args = [a for a in sys.argv[1:] if not a.startswith("--port=")]
     ports = [a[len("--port="):] for a in sys.argv[1:] if a.startswith("--port=")]
     if len(args) != 1:

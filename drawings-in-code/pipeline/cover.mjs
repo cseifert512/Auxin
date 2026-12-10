@@ -137,6 +137,63 @@ export function coverNow(sim, supports) {
   return out;
 }
 
+/**
+ * What the simulator said of each plant that bears on how much it covers: its own notes (engine `decisions`, each
+ * { day, plantId, axisId, kind, text }) of a stem that found no way on or was not tied on (kind no_route) and of a stem
+ * or shoot that stopped (kind stopped), folded by what they say. Each fold keeps the engine's kind, our name for what
+ * it says (`what`: full_of_stems, crowded_off, no_way_on, not_tied, stopped), how many notes and how many stems, the
+ * first and last year (year 1 is the planting year), the supports at the place named (each node's edges' hosts, a
+ * cable's host "cable.<id>" given as its id), and the engine's own words of the first and the last note (the last only
+ * where its words differ), so nothing of what it said is lost in the fold. Notes folded alike are those at the same
+ * supports whose words are the same once every figure is taken out. A shoot in the air that stops is left out: it
+ * covers nothing whether it stops or not. { <plant id>: [fold, ...] } for the plants given, in the order first said.
+ */
+export function simulatorSaid(sim, plantingYear, plantIds) {
+  const graph = sim.scenario?.bower?.graph;
+  const hostOf = (h) => (typeof h === 'string' && h.startsWith('cable.') ? h.slice('cable.'.length) : h);
+  const atNode = (id) => { try { return [...new Set((graph?.edgesAt(id) ?? []).map((e) => hostOf(e.host?.id)).filter(Boolean))]; } catch { return []; } };
+  const atEdge = (id) => { const e = graph?.edges?.get(id); return e ? [hostOf(e.host?.id)] : []; };
+  const yearOf = (day) => Number(sim.calendar.dateOf(day).iso.slice(0, 4)) - plantingYear + 1;
+  const whatOf = (d) => (/already full of stems/.test(d.text) ? 'full_of_stems'
+    : /crowded off|gave up its place/.test(d.text) ? 'crowded_off'
+      : d.kind === 'no_route' && /no way on/.test(d.text) ? 'no_way_on'
+        : d.kind === 'no_route' ? 'not_tied' : 'stopped');
+  const placesOf = (d) => {
+    const node = d.text.match(/stopped at (\S+): no way on/)?.[1];
+    if (node) return atNode(node);
+    const edge = d.text.match(/crowded off (\S+) by/)?.[1] ?? d.text.match(/taken hold of (\S+) from the air/)?.[1];
+    if (edge) return atEdge(edge);
+    const along = d.text.match(/came to [\d.]+ m along (\S+) with/)?.[1];
+    return along ? [hostOf(along)] : [];
+  };
+  const wanted = new Set(plantIds);
+  const out = {};
+  const folds = new Map();
+  for (const d of sim.decisions ?? []) {
+    if (!wanted.has(d.plantId) || (d.kind !== 'no_route' && d.kind !== 'stopped')) continue;
+    const what = whatOf(d);
+    if (what === 'stopped' && /^a shoot in the air/.test(d.text)) continue; // a shoot standing out in the air that stops covers nothing either way
+    const places = placesOf(d);
+    const key = `${d.plantId}\u0000${d.kind}\u0000${places.join(',')}\u0000${d.text.replace(/[0-9]+(\.[0-9]+)?/g, '#')}`;
+    const year = yearOf(d.day);
+    let f = folds.get(key);
+    if (!f) {
+      f = { kind: d.kind, what, notes: 0, stems: new Set(), first_year: year, last_year: year, supports: places, first_said: d.text, last_said: d.text };
+      folds.set(key, f);
+      (out[d.plantId] ??= []).push(f);
+    }
+    f.notes += 1;
+    if (d.axisId) f.stems.add(d.axisId);
+    f.last_year = year;
+    f.last_said = d.text;
+  }
+  for (const list of Object.values(out)) for (const f of list) {
+    f.stems = f.stems.size;
+    if (f.last_said === f.first_said) delete f.last_said; // the same words: kept once
+  }
+  return out;
+}
+
 /** What the simulator did to a plant between two days that takes stem away: its events of that kind, and its death. */
 export function whatTookIt(sim, plantId, fromDay, toDay) {
   const kinds = [...new Set((sim.events ?? []).filter((e) => e.plantId === plantId && e.day > fromDay && e.day <= toDay).map((e) => e.type))];
@@ -150,7 +207,9 @@ export function whatTookIt(sim, plantId, fromDay, toDay) {
  * null. `falls` lists every place a plant's cover, or a support's together, is less in one phase than in the one
  * before, in any run, with what the simulator did to that plant then (`why`).
  */
-export function coverKey({ supports, phases, measured, from, notGiven, falls }) {
+export function coverKey({ supports, phases, measured, from, notGiven, falls, unled = {} }) {
+  // the plants the simulator did not lead onto a support (structure.mjs chainGaps, by plant): per support, by plant
+  const notLed = (sid) => Object.fromEntries(Object.entries(unled).flatMap(([pid, gaps]) => gaps.filter((g) => g.onto === sid).map((g) => [pid, { after: g.after, gap_m: g.gap_m, joins_within_m: g.joins_within_m }])));
   const runs = ['low', 'as_modelled', 'high'];
   // low and high name the runs, not the ends of the band: a stem's way onto a support turns on how fast it grew, so the
   // run at the slow end of the extension can cover more of one than the run at the fast end. The band is least to most
@@ -174,6 +233,7 @@ export function coverKey({ supports, phases, measured, from, notGiven, falls }) 
         plants: Object.fromEntries(s.plants.map((pid) => [pid, band((m) => m[p.id]?.cover[s.id]?.plants[pid])])),
         ...(runs.some((r) => measured[r]?.[p.id]?.cover[s.id]?.others_m) ? { others_m: Object.fromEntries(runs.map((r) => [r, measured[r]?.[p.id]?.cover[s.id]?.others_m ?? null])) } : {}),
       })),
+      ...(Object.keys(notLed(s.id)).length ? { not_led_onto: notLed(s.id) } : {}),
     }])),
     falls,
     not_given: notGiven,
