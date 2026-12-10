@@ -683,6 +683,13 @@ def _check(s: Structure, bk: Book | None, found: list | None = None) -> tuple[li
             [first_year] if first_year else [])
     for n in notes:  # who must answer: with no lorry in the book it waits on the maker's figures; with one, how a module is cut is the designer's
         n.setdefault("waits_on", "maker" if fig is None else "designer")
+        if n["says"] != "fine":  # the short name of its kind of trouble, the same for every note of the kind
+            text = n["text"]
+            n.setdefault("short", "how it travels needs the lorry figures" if "book of travel figures" in text
+                         else "how its timbers are held is not said" if "are held to each other" in text else "where its meetings are made is not said" if "is not said" in text
+                         else "a piece heavier than a lorry carries" if "kg a lorry carries" in text else "a piece that fits no lorry" if "fits no lorry" in text
+                         else "pieces as stated fit no lorry" if n["says"] == "no" else "over a standard lorry bed" if "over a standard lorry bed" in text
+                         else "a lorry load to arrange" if n["says"] == "costs" else "how it travels cannot be said")
     return [{"id": CHECK, "asks": ASKS, "book": bk.name if fig is not None else None, "modules": counts, "more": more}], notes, {}
 
 

@@ -133,7 +133,7 @@ def answers(found) -> str:
 WAS = {  # room.check's checks, notes and paint, taken before lines could come and go
     REPO.parent / "releases" / "crossed-willows-v1": "87030c6204ee7786",  # retaken when room.bonds came to tell whether a bond's two touch (room.stems' answer unchanged), and when each note came to say who it waits on
     REPO.parent / "releases" / "trial-grove-stop1": "f8898481b7116f14",
-    REPO / "work" / "room-slow" / "grove-trees-1": "16482ee112442bd8",  # retaken when each note came to say who it waits on (waits_on, nothing else changed); before that when offers came to be tried against the check (only the offers and a together_m figure changed). The grove with a stem on each line: a working folder, not in git, passed over where absent
+    REPO / "work" / "room-slow" / "grove-trees-1": "e929bf5dc4daa676",  # retaken when each open note came to carry a short name (short, nothing else changed), and when each note came to say who it waits on (waits_on, nothing else changed); before that when offers came to be tried against the check (only the offers and a together_m figure changed). The grove with a stem on each line: a working folder, not in git, passed over where absent
 }
 
 
@@ -426,6 +426,82 @@ def test_a_span_no_end_along_its_own_timber_clears_is_offered_an_end_on_another_
     s.cables[0]["through"] = ["R.B"]  # stated to pass through it: drilled, and fine there
     (fine,) = span_notes(s)
     assert fine["says"] == "fine" and "stated to pass through" in fine["text"] and "R.B" in fine["text"]
+
+
+# --- room.ties: does each tie run clear to its neighbour, and land on it ----------------------------------------------
+
+def tied(between=False, cable=False):
+    """An upright post at the origin tied at 1.5 m up to a wall whose face is 1 m north of it; `between` puts a rail across the tie's way, `cable` a span across it."""
+    from bower.structure import Structure
+
+    def straight(line_id, a, b, depth_axis):
+        third = tuple((q - p) / 3.0 for p, q in zip(a, b))
+        return Member(line_id, "primary", 0.08, 0.08, BezierPath((Anchor(a, tuple(p - d for p, d in zip(a, third)), tuple(p + d for p, d in zip(a, third)), depth_axis),
+                                                                  Anchor(b, tuple(p - d for p, d in zip(b, third)), tuple(p + d for p, d in zip(b, third)), depth_axis))), family="rib")
+    lines = [straight("P", (0.0, 0.0, 0.0), (0.0, 0.0, 2.5), (1.0, 0.0, 0.0)), straight("Q", (2.0, 0.0, 0.0), (2.0, 0.0, 2.5), (1.0, 0.0, 0.0))]
+    if between:
+        lines.append(straight("R", (-0.5, 0.5, 1.5), (0.5, 0.5, 1.5), (0.0, 0.0, 1.0)))
+    s = Structure(name="tied", lines=lines, blocks=[{"id": "wall", "at": [0.0, 1.15], "size": [6.0, 0.3], "turned": 0.0, "height_m": 3.0}],
+                  ties=[{"id": "T1", "line": "P", "at_m": 1.5, "to": "wall", "point": [0.0, 1.0, 1.5], "holds": "pin"}])
+    if cable:
+        s.lines.append(straight("S", (-0.5, 0.6, 0.0), (-0.5, 0.6, 2.5), (1.0, 0.0, 0.0)))
+        s.lines.append(straight("U", (0.5, 0.6, 0.0), (0.5, 0.6, 2.5), (1.0, 0.0, 0.0)))
+        s.cables = [{"id": "C1", "kind": "span", "ends": [{"line": "S", "at_m": 1.5}, {"line": "U", "at_m": 1.5}], "diameter_mm": 6.0, "standing": {"status": "guess", "source": "made up for a test"}}]
+    return s
+
+
+def tie_notes(s, tried=True):
+    return [n for n in room.check(s, "here", tried=tried)[1] if n["check"] == room.TIES]
+
+
+def test_a_clear_square_tie_is_measured_and_judged_fine():
+    (measure,) = tie_notes(tied())
+    assert measure["says"] == "fine" and measure.get("measure") and abs(measure["figures"]["length_m"] - 0.96) < 0.005 and measure["figures"]["angle_deg"] < 0.5, measure
+
+
+def test_a_tie_through_a_timber_or_a_cable_is_a_no_with_a_tried_place_on_the_wall_that_clears():
+    for s, what in ((tied(between=True), "R"), (tied(cable=True), "C1")):
+        room.TIE_WORK["runs"] = 0
+        notes = tie_notes(s)
+        (no,) = [n for n in notes if n["says"] == "no"]
+        assert no["about"] == ["T1", what] and no["waits_on"] == "designer" and no["figures"]["runs_through"][0]["what"] == what, no
+        (move,) = [mv for mv in no["moves"] if mv.get("do") == "tie"]
+        assert move["command"].startswith("python -m bower.table tie here T1 P@1.5 --to=wall --at=") and abs(move["point"][1] - 1.0) < 1e-6  # on the wall's face
+        assert room.TIE_WORK["runs"] > 1  # the place offered was tried
+        s.ties[0]["point"] = move["point"]
+        assert not [n for n in tie_notes(s) if n["says"] == "no"]
+        (measure,) = tie_notes(s)
+        assert measure["figures"]["angle_deg"] > 1.0 and f"{measure['figures']['angle_deg']:.0f} degrees from square" in measure["text"]
+
+
+def test_a_tie_off_its_block_is_a_no_saying_this_tools_figure_and_untried_offers_are_not_given():
+    s = tied()
+    s.ties[0]["point"] = [0.0, 0.98, 1.5]  # 20 mm short of the wall's face
+    (no,) = [n for n in tie_notes(s) if n["says"] == "no"]
+    assert "20 mm off wall's nearest face" in no["text"] and "within 5 mm of a face (this tool's own figure)" in no["text"]
+    (move,) = no["moves"]
+    assert move["point"] == [0.0, 1.0, 1.5] and "--at=0,1,1.5" in move["command"]
+    (untried,) = [n for n in tie_notes(s, tried=False) if n["says"] == "no"]
+    assert not [mv for mv in untried["moves"] if "command" in mv]
+
+
+def test_a_tie_through_a_stem_at_its_thickest_is_a_no():
+    s = tied()
+    counts = {"diameter_mm": 80, "by": "y10", "standing": {"status": "given", "source": "a target made up for a test"}}
+    s.phases = [{"id": "y0", "name": "Planted", "year": 0}, {"id": "y10", "name": "Year 10", "year": 10}]
+    s.living_members = [{"id": "LM.P", "plant": "PL.P", "along": "P", "from_m": 0.0, "to_m": None, "side": "width+", "gap_m": 0.0, "after": None, "tie_every_m": None, "counts": counts}]
+    faces = structure.faces(s, "P", 1.5)["faces"]
+    if faces["width-"]["normal"][1] > faces["width+"]["normal"][1]:  # the face towards the wall
+        s.living_members[0]["side"] = "width-"
+    (no,) = [n for n in tie_notes(s) if n["says"] == "no"]
+    assert no["about"] == ["T1", "LM.P"] and no["figures"]["runs_through"][0]["kind"] == "stem"
+
+
+def test_open_notes_of_the_room_checks_carry_a_short_name():
+    s = tied(between=True)
+    s.ties[0]["point"] = [0.0, 0.98, 1.5]
+    shorts = {n["short"] for n in room.check(s, "here")[1] if n["says"] != "fine"}
+    assert "a tie that misses its block" in shorts and all(len(x.split()) <= 8 for x in shorts)
 
 
 if __name__ == "__main__":

@@ -591,6 +591,13 @@ def _there(s: Structure, line_id: str, phase_id) -> bool:
         return True
 
 
+def _short(note: dict, words: str) -> dict:
+    """A note with the short name of its kind of trouble (`short`): the same plain words for every open note of that kind, no ids, no figures. A fine note has none."""
+    if note.get("says") != "fine":
+        note["short"] = words
+    return note
+
+
 def _and(words: list) -> str:
     return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
 
@@ -625,11 +632,11 @@ def check(s: Structure, folder=None, tried: bool = True) -> tuple[list, list, di
         d, by, clashes = _diameter(member), by_of(member), found[mid]
         if clashes is None:
             counts["unknown"] += 1
-            notes.append(N.note(CHECK, mid, "unknown", "Where it runs does not hold together, so nothing can be said of its room."))
+            notes.append(_short(N.note(CHECK, mid, "unknown", "Where it runs does not hold together, so nothing can be said of its room."), "a stem whose run does not hold together"))
             continue
         if d is None:
             counts["unknown"] += 1
-            notes.append(N.note(CHECK, mid, "unknown", "Nothing says how thick it is meant to be (counts), so nothing can be said of its room.", moves=[{"words": "Give it the thickness it must reach and the phase by which (counts)."}]))
+            notes.append(_short(N.note(CHECK, mid, "unknown", "Nothing says how thick it is meant to be (counts), so nothing can be said of its room.", moves=[{"words": "Give it the thickness it must reach and the phase by which (counts)."}]), "no thickness asked of a stem"))
             continue
         bonded = sorted({bond_id for key, found_ in meets.items() if mid in key for bond_id, _, _ in found_})
         if not clashes:
@@ -651,7 +658,7 @@ def check(s: Structure, folder=None, tried: bool = True) -> tuple[list, list, di
             moves.append({"do": "retrain", "living": mid, "side": "depth+", "words": LAP_MOVE})
         moves.append({"words": "Move it to another face, stand it further off (gap_m), or move what it meets."})
         figures = {"phase": by, "diameter_mm": d, "meets": [{"with": what, "at_m": round(at, 3), "into_mm": round(into, 1)} for what, at, into, _, _ in hard]}
-        note = N.note(CHECK, mid, "no", f"{mid} would run into {said}, at {d:g} mm, the thickness it is to reach by {by}: there is no room for it.{also}", figures, moves=moves, phase=by)
+        note = _short(N.note(CHECK, mid, "no", f"{mid} would run into {said}, at {d:g} mm, the thickness it is to reach by {by}: there is no room for it.{also}", figures, moves=moves, phase=by), "a stem runs into a timber or cable")
         note["at"] = stem_point(s, member, hard[0][1], d)  # its first clash
         notes.append(note)
 
@@ -702,7 +709,7 @@ def check(s: Structure, folder=None, tried: bool = True) -> tuple[list, list, di
     for first, second, text, figures, moves, later, offer, copied, same_module in sorted(pair_notes, key=lambda n: (n[0], n[1])):
         if offer is not None and not tried:  # offers are tried only when asked for: none is offered untried
             moves.append({"words": "A look (python -m bower.table look) tries a bond and each other face against this check, and offers those that clear the two."})
-            note = N.note(CHECK, [first, second], "no", text, figures, moves=moves, phase=later)
+            note = _short(N.note(CHECK, [first, second], "no", text, figures, moves=moves, phase=later), "two stems run into each other")
             note["at"] = stem_point(s, members[first], first_at[(first, second)], figures["diameter_mm"][0])
             notes.append(note)
             continue
@@ -726,7 +733,7 @@ def check(s: Structure, folder=None, tried: bool = True) -> tuple[list, list, di
                     moves.append({"words": f"{a} and {b} {how}, and neither a bond where they meet nor another face for either clears them, tried with this check. "
                                            + ("If they are meant to grow as one bundle along it, nothing in the structure can say so yet: a bond states one place, not a run, and the table has no way to state a bundle over a length." if angle < SIDE_BY_SIDE_DEG
                                               else "Move one of them, or stand it further off its face (gap_m).")})
-                note = N.note(CHECK, [first, second], "no", text, figures, moves=moves, phase=later)
+                note = _short(N.note(CHECK, [first, second], "no", text, figures, moves=moves, phase=later), "two stems run into each other")
                 note["at"] = stem_point(s, members[first], first_at[(first, second)], figures["diameter_mm"][0])
                 notes.append(note)
                 continue
@@ -740,7 +747,7 @@ def check(s: Structure, folder=None, tried: bool = True) -> tuple[list, list, di
                 moves.append({"do": "phase", "phase": "y0", "year": 0, "name": "Planted", "command": f"python -m bower.table phase {folder} y0 0 Planted",
                               "words": f"The bond needs a year to be planned in, and this structure has no phases: put in the year it is planted (y0, Planted), a default to change. python -m bower.table phase {folder} y0 0 Planted"})
             moves.append(move)
-        note = N.note(CHECK, [first, second], "no", text, figures, moves=moves, phase=later)
+        note = _short(N.note(CHECK, [first, second], "no", text, figures, moves=moves, phase=later), "two stems run into each other")
         note["at"] = stem_point(s, members[first], first_at[(first, second)], figures["diameter_mm"][0])
         notes.append(note)
     for mid, member in members.items():  # a stem whose own timber is taken away: named, and not judged here
@@ -749,10 +756,10 @@ def check(s: Structure, folder=None, tried: bool = True) -> tuple[list, list, di
             _, until = meetings.stay(s, along)
             if until is not None:
                 gone = next(p for p, year in years.items() if year == until)
-                notes.append(N.note(CHECK, mid, "unknown", f"From year {until} {mid} has no timber along it: {along} is taken away then. What then holds it up is not this check's to say.",
-                                    {"line": along, "until": until}, phase=gone))
+                notes.append(_short(N.note(CHECK, mid, "unknown", f"From year {until} {mid} has no timber along it: {along} is taken away then. What then holds it up is not this check's to say.",
+                                    {"line": along, "until": until}, phase=gone), "a stem with no timber left under it"))
     checks = [{"id": CHECK, "asks": ASKS, "book": None, "stems": counts}] if members else []
-    for more in (_bonds_check, _spans_check):  # whether each bond's two come together, and whether each span runs clear
+    for more in (_bonds_check, _spans_check, _ties_check):  # whether each bond's two come together, and whether each span runs clear
         more_checks, more_notes = more(s, folder, worked, tried)
         checks, notes = checks + more_checks, notes + more_notes
     for n in notes:  # who must answer: a stem with no timber left under it waits on whether something holds it; all else the table can change
@@ -1000,15 +1007,15 @@ def _bonds_check(s: Structure, folder, worked: dict, tried: bool = True) -> tupl
         said = _bond_says(s, bond)
         if said is None:
             counts["unknown"] += 1
-            notes.append(N.note(BONDS, bond["id"], "unknown", f"{bond['id']} does not hold together (the table's own rules say why), so nothing can be said of whether its two come together."))
+            notes.append(_short(N.note(BONDS, bond["id"], "unknown", f"{bond['id']} does not hold together (the table's own rules say why), so nothing can be said of whether its two come together."), "a bond that does not hold together"))
             continue
         names = [_bond_name(end) for end in said["ends"]]
         about = [bond["id"], *names]
         if said["gaps"] is None:
             counts["unknown"] += 1
             missing = [n for n, w in zip(names, said["words"]["first"]) if w and w[0] == "none"]
-            notes.append(N.note(BONDS, about, "unknown", f"{_and(missing)} {'has' if len(missing) == 1 else 'have'} no thickness to measure by (no stock diameter and nothing asked), so nothing can be said of whether {bond['id']}'s two come together.",
-                                moves=[{"words": "Give the plant its stock's diameter, or the stem the thickness it must reach (counts)."}]))
+            notes.append(_short(N.note(BONDS, about, "unknown", f"{_and(missing)} {'has' if len(missing) == 1 else 'have'} no thickness to measure by (no stock diameter and nothing asked), so nothing can be said of whether {bond['id']}'s two come together.",
+                                moves=[{"words": "Give the plant its stock's diameter, or the stem the thickness it must reach (counts)."}]), "no thickness to measure a bond by"))
             continue
         first, last, gaps = said["first"], said["last"], said["gaps"]
         thick = {when: _thick_words(names, said["words"][when], said["ends"], first if when == "first" else last) for when in ("first", "last")}
@@ -1033,13 +1040,14 @@ def _bonds_check(s: Structure, folder, worked: dict, tried: bool = True) -> tupl
         counts["no"] += 1
         if gaps["first"] < -TOUCH_M:
             text = (f"{bond['id']}'s two would pass {_mm_words(-gaps['first'])} into each other {tied} ({thick['first']}), {where}: they cannot both be put where the design has them.")
-            phase = first
+            phase, short = first, "bonded stems pass into each other when tied"
         else:
+            short = "bonded stems do not touch"
             text = (f"{bond['id']}'s two do not come together where it says ({where}): {apart(gaps['first'])} {tied} ({thick['first']}), and {apart(gaps['last'])} {by} ({thick['last']}). "
                     f"A bond needs them touching when they are tied.")
             phase = first if gaps["first"] > TOUCH_M else last
         if not tried:
-            note = N.note(BONDS, about, "no", text, figures, moves=[{"words": LOOK_TRIES}], phase=phase)
+            note = _short(N.note(BONDS, about, "no", text, figures, moves=[{"words": LOOK_TRIES}], phase=phase), short)
             note["at"] = at_point
             notes.append(note)
             continue
@@ -1053,7 +1061,7 @@ def _bonds_check(s: Structure, folder, worked: dict, tried: bool = True) -> tupl
             moves.append({"words": (why + " Nor does" if why else "Neither restating it nor") + " standing either stem off any face of its timber (gap_m) bring them together and pass its trial: move one of them, or take the bond away."})
         elif why:
             moves.append({"words": why})
-        note = N.note(BONDS, about, "no", text, figures, moves=moves, phase=phase)
+        note = _short(N.note(BONDS, about, "no", text, figures, moves=moves, phase=phase), short)
         note["at"] = at_point
         notes.append(note)
     return [{"id": BONDS, "asks": BONDS_ASK, "book": None, "bonds": counts}], notes
@@ -1222,7 +1230,7 @@ def _spans_check(s: Structure, folder, worked: dict, tried: bool = True) -> tupl
             hits = _span_hits(s, cable, lines, stems)
         except StructureError as e:
             counts["unknown"] += 1
-            notes.append(N.note(SPANS, cable["id"], "unknown", f"{cable['id']} does not hold together, so nothing can be said of what it runs through: {e}"))
+            notes.append(_short(N.note(SPANS, cable["id"], "unknown", f"{cable['id']} does not hold together, so nothing can be said of what it runs through: {e}"), "a span that does not hold together"))
             continue
         ends = " and ".join(f"{e['line']} ({e['at_m']:.2f} m along)" for e in cable["ends"])
         if not hits:
@@ -1251,7 +1259,230 @@ def _spans_check(s: Structure, folder, worked: dict, tried: bool = True) -> tupl
             moves.append({"words": f"{'Or keep' if moves else 'Keep'} it where it is and state that it passes through {_and(drilled)} (the span's through), so that each is drilled where said: the pieces then give the hole."})
         if tried and not moves:
             moves.append({"words": f"No move of an end, along its own timber or to another, clears it, tried with this check: span it between other places."})
-        note = N.note(SPANS, [cable["id"], *dict.fromkeys(h[0] for h in hits)], "no", text, figures, moves=moves)
+        note = _short(N.note(SPANS, [cable["id"], *dict.fromkeys(h[0] for h in hits)], "no", text, figures, moves=moves), "a cable runs through a timber" if any(h[1] == "line" for h in hits) else "a cable runs through a stem")
         note["at"] = [round(c, 4) + 0.0 for c in hits[0][7]]
         notes.append(note)
     return [{"id": SPANS, "asks": SPANS_ASK, "book": None, "spans": counts}], notes
+
+
+# --- ties: does each tie run clear to its neighbour, and land on it ------------------------------------------------------
+
+TIES = "room.ties"
+TIES_ASK = "Does each tie run clear to its neighbour, and land on it?"
+TIE_ON_FACE_M = 0.005  # a tie's point further than this off every face of its block is not on it. This tool's own figure
+TIE_STEP_M = 0.01  # how far apart a tie's run is sampled
+TIE_SEARCH_M = 1.0  # how far over the block's face, from where the tie lands, a clear place is looked for
+TIE_SEARCH_STEP_M = 0.05  # the grid it is looked for on
+TIE_WORK = {"runs": 0}  # tie runs measured: read by the tests, which count work, never time
+
+
+def _block_frame(s: Structure, block: dict):
+    """A block in its own frame: (to local, to site, half sizes, low, top). Local is (u, v, z), u and v along its sides."""
+    corners = structure.block_box(s, block)
+    (x, y), (w, d) = block["at"], block["size"]
+    turn = math.radians(block.get("turned") or 0.0)
+    c, si = math.cos(turn), math.sin(turn)
+
+    def local(p):
+        return (c * (p[0] - x) + si * (p[1] - y), -si * (p[0] - x) + c * (p[1] - y), p[2])
+
+    def site(q):
+        return (x + c * q[0] - si * q[1], y + si * q[0] + c * q[1], q[2])
+
+    return local, site, (w / 2.0, d / 2.0), corners[0][2], corners[4][2], (c, si)
+
+
+def _on_block(s: Structure, block: dict, p) -> tuple:
+    """Where a point is against a block: (how far off its nearest face, that face's outward normal in site terms, the nearest point on that face)."""
+    local, site, (hu, hv), low, top, (c, si) = _block_frame(s, block)
+    u, v, z = local(p)
+    faces = [(abs(u - hu), (1, 0, 0), (hu, min(max(v, -hv), hv), min(max(z, low), top))), (abs(u + hu), (-1, 0, 0), (-hu, min(max(v, -hv), hv), min(max(z, low), top))),
+             (abs(v - hv), (0, 1, 0), (min(max(u, -hu), hu), hv, min(max(z, low), top))), (abs(v + hv), (0, -1, 0), (min(max(u, -hu), hu), -hv, min(max(z, low), top))),
+             (abs(z - top), (0, 0, 1), (min(max(u, -hu), hu), min(max(v, -hv), hv), top))]
+    best = min(faces, key=lambda f: math.dist((u, v, z), f[2]))
+    q = best[2]
+    n = (c * best[1][0] - si * best[1][1], si * best[1][0] + c * best[1][1], best[1][2])
+    return math.dist((u, v, z), q), n, site(q)
+
+
+def _tie_run(s: Structure, tie: dict, line, point) -> tuple:
+    """A tie's straight run from its timber's surface to its point: (the points every TIE_STEP_M, where it leaves the timber, its length)."""
+    st = line.path.station_at(min(max(tie["at_m"], 0.0), line.path.length))
+    a, b = st.point, tuple(point)
+    total = math.dist(a, b)
+    count = max(1, math.ceil(total / TIE_STEP_M))
+    pts = [tuple(p + (q - p) * k / count for p, q in zip(a, b)) for k in range(count + 1)]
+    k0 = next((k for k, p in enumerate(pts) if structure.off_section(p, st, line) > 0.0), len(pts) - 1)  # out of its own timber's section
+    lo, hi = (k0 - 1) / count if k0 else 0.0, k0 / count
+    for _ in range(30 if k0 else 0):  # where it leaves the surface, found by halving between the two samples either side
+        mid = (lo + hi) / 2.0
+        lo, hi = (mid, hi) if structure.off_section(tuple(p + (q - p) * mid for p, q in zip(a, b)), st, line) <= 0.0 else (lo, mid)
+    start = tuple(p + (q - p) * hi for p, q in zip(a, b))
+    return pts[k0:], start, math.dist(start, b)
+
+
+def _tie_hits(s: Structure, tie: dict, point, lines: dict, stems: dict, cable_runs: dict) -> list:
+    """What a tie's run passes through on its way to its point: each (what, kind, how far from the timber's surface, how far inside in mm)."""
+    TIE_WORK["runs"] += 1
+    own = lines[tie["line"]]
+    pts, start, _ = _tie_run(s, tie, own, point)
+    if len(pts) < 2:
+        return []
+    along = [math.dist(start, p) for p in pts]
+    stretches = _point_stretches(pts)
+    box = _box(pts)
+    hits = []
+    for lid, line in lines.items():
+        if lid == tie["line"]:
+            continue
+        sampled = _line_stretches(line, STEP_M)
+        if _boxes_apart(box, _line_box(line.path, line.width, line.depth)) >= sampled[2]:
+            continue
+        deepest, i = _into_line(pts, line, STEP_M, -TOUCH_M + 1e-9, sampled, stretches)
+        if i is not None and deepest > TOUCH_M:
+            hits.append((lid, "timber", along[i], deepest * 1000.0))
+    for mid, (srun, size, _) in stems.items():
+        within = size / 2000.0 - TOUCH_M
+        st_stretches = _run_stretches(srun)
+        worst = None
+        for k in _near_points(stretches, st_stretches, within):
+            dist, _, _ = _nearest_within(pts[k], st_stretches, within)
+            into = size / 2000.0 - dist
+            if into > TOUCH_M and (worst is None or into > worst[1]):
+                worst = (k, into)
+        if worst is not None:
+            hits.append((mid, "stem", along[worst[0]], worst[1] * 1000.0))
+    for cid, (crun, diameter) in cable_runs.items():
+        within = diameter / 2000.0 - TOUCH_M
+        c_stretches = _run_stretches(crun)
+        worst = None
+        for k in _near_points(stretches, c_stretches, within):
+            dist, _, _ = _nearest_within(pts[k], c_stretches, within)
+            into = diameter / 2000.0 - dist
+            if into > TOUCH_M and (worst is None or into > worst[1]):
+                worst = (k, into)
+        if worst is not None:
+            hits.append((cid, "cable", along[worst[0]], worst[1] * 1000.0))
+    return sorted(hits, key=lambda h: h[2])
+
+
+def _clear_point(s: Structure, tie: dict, block: dict, point, lines, stems, cable_runs):
+    """The nearest place on the face of the block the tie lands on, within TIE_SEARCH_M of `point`, whose run is clear: (point, how far it moved) or None."""
+    local, site, (hu, hv), low, top, _ = _block_frame(s, block)
+    _, _, on = _on_block(s, block, point)
+    q = local(on)
+    face = [k for k, (val, half) in enumerate(((q[0], hu), (q[1], hv))) if abs(abs(val) - half) < 1e-9]
+    steps = int(TIE_SEARCH_M / TIE_SEARCH_STEP_M)
+    tries = []
+    for i in range(-steps, steps + 1):
+        for j in range(-steps, steps + 1):
+            if (i, j) == (0, 0):
+                continue
+            if face and face[0] == 0:
+                c = (q[0], q[1] + i * TIE_SEARCH_STEP_M, q[2] + j * TIE_SEARCH_STEP_M)
+                ok = abs(c[1]) <= hv and low <= c[2] <= top
+            elif face:
+                c = (q[0] + i * TIE_SEARCH_STEP_M, q[1], q[2] + j * TIE_SEARCH_STEP_M)
+                ok = abs(c[0]) <= hu and low <= c[2] <= top
+            else:  # on its top
+                c = (q[0] + i * TIE_SEARCH_STEP_M, q[1] + j * TIE_SEARCH_STEP_M, q[2])
+                ok = abs(c[0]) <= hu and abs(c[1]) <= hv
+            if ok:
+                tries.append((math.dist(c, q), c))
+    for d, c in sorted(tries):
+        p = [round(x, 4) + 0.0 for x in site(c)]
+        if not _tie_hits(s, tie, p, lines, stems, cable_runs):
+            return p, d
+    return None
+
+
+def _ties_check(s: Structure, folder, worked: dict, tried: bool = True) -> tuple[list, list]:
+    """room.ties: does each tie run clear to its neighbour, and land on it? A measure of each tie's length and its angle from square to the block's face."""
+    ties = [t for t in getattr(s, "ties", None) or [] if isinstance(t, dict) and isinstance(t.get("id"), str)]
+    if not ties:
+        return [], []
+    lines = {m.id: structure.as_filed(m) for m in s.lines}
+    blocks = {b.get("id"): b for b in s.blocks if isinstance(b, dict)}
+    stems = {}  # each stem at the thickest it is in any year: the thickness asked of it, or its stock's
+    for mid, member in worked["members"].items():
+        size = max([d for d in (_diameter(member), structure.stock_diameter_mm(s, member)) if d] or [0.0])
+        if size <= 0.0:
+            continue
+        try:
+            stems[mid] = (_stem_run(s, member, size, lines), size, member.get("along"))
+        except StructureError:
+            continue
+    cable_runs = {}
+    for cable in s.cables:
+        if not isinstance(cable, dict) or not isinstance(cable.get("diameter_mm"), (int, float)):
+            continue
+        try:
+            pts = structure.cable_points(s, cable, STEP_M)
+        except StructureError:
+            continue
+        run, d = [], 0.0
+        for k, p in enumerate(pts):
+            d += math.dist(pts[k - 1], p) if k else 0.0
+            run.append((d, p))
+        cable_runs[cable["id"]] = (run, cable["diameter_mm"])
+    counts = {word: 0 for word in N.SAYS}
+    notes = []
+    for tie in ties:
+        block, point = blocks.get(tie.get("to")), tie.get("point")
+        if tie.get("line") not in lines or block is None or not (isinstance(point, list) and len(point) == 3) or not isinstance(tie.get("at_m"), (int, float)):
+            counts["unknown"] += 1
+            notes.append(_short(N.note(TIES, tie["id"], "unknown", f"{tie['id']} does not hold together (its line, its block, where on each), so nothing can be said of its run.", phase=None), "a tie that does not hold together"))
+            continue
+        off, normal, on = _on_block(s, block, point)
+        line = lines[tie["line"]]
+        _, start, length = _tie_run(s, tie, line, point)
+        way = tuple((q - p) / max(length, 1e-9) for p, q in zip(start, point))
+        angle = math.degrees(math.acos(min(1.0, abs(sum(a * b for a, b in zip(way, normal))))))
+        figures = {"length_m": round(length, 3), "angle_deg": round(angle, 1), "off_block_mm": round(off * 1000.0, 1)}
+        command_of = lambda p: (f"python -m bower.table tie {folder} {tie['id']} {tie['line']}@{tie['at_m']:g} --to={tie['to']} --at={p[0]:g},{p[1]:g},{p[2]:g}"
+                                f" --holds={tie.get('holds') or 'pin'}")
+        measure = N.note(TIES, [tie["id"], tie["line"], tie["to"]], "fine",
+                         f"{tie['id']} runs {length:.2f} m from {tie['line']}'s surface to {tie['to']}, {angle:.0f} degrees from square to {tie['to']}'s face"
+                         + (" (far from square, it pulls along the face as much as off it)" if angle >= 45.0 else "") + ".", figures)
+        measure["measure"] = True
+        measure["at"] = [round(c, 4) + 0.0 for c in point]
+        notes.append(measure)
+        if off > TIE_ON_FACE_M:
+            counts["no"] += 1
+            moves = []
+            if tried:
+                p = [round(c, 4) + 0.0 for c in on]
+                if not _tie_hits(s, tie, p, lines, stems, cable_runs):
+                    moves.append({"do": "tie", "tie": tie["id"], "point": p, "command": command_of(p),
+                                  "words": f"Land it on {tie['to']}'s nearest face, {_mm_words(off)} from where it is: its run is then clear, tried. {command_of(p)}"})
+                else:
+                    moves.append({"words": f"Land it on {tie['to']}'s face; the nearest place on it, {_mm_words(off)} away, has a run that is not clear."})
+            else:
+                moves.append({"words": LOOK_TRIES})
+            note = _short(N.note(TIES, [tie["id"], tie["line"], tie["to"]], "no",
+                          f"{tie['id']}'s point is {_mm_words(off)} off {tie['to']}'s nearest face, so it does not land on it: a tie lands within {_mm_words(TIE_ON_FACE_M)} of a face (this tool's own figure).", figures, moves=moves), "a tie that misses its block")
+            note["at"] = measure["at"]
+            notes.append(note)
+            continue
+        hits = _tie_hits(s, tie, point, lines, stems, cable_runs)
+        if not hits:
+            counts["fine"] += 1
+            continue
+        counts["no"] += 1
+        said = "; and ".join(f"{'the stem ' if kind == 'stem' else 'the cable ' if kind == 'cable' else ''}{what}, {at:.2f} m out from {tie['line']}, {into:.0f} mm inside it" for what, kind, at, into in hits)
+        moves = []
+        if tried:
+            found = _clear_point(s, tie, block, point, lines, stems, cable_runs)
+            if found is not None:
+                p, moved = found
+                moves.append({"do": "tie", "tie": tie["id"], "point": p, "command": command_of(p),
+                              "words": f"Land it {_mm_words(moved)} over on {tie['to']}'s face, at ({p[0]:g}, {p[1]:g}, {p[2]:g}): its run is then clear, tried. {command_of(p)}"})
+            else:
+                moves.append({"words": f"No place on {tie['to']}'s face within {TIE_SEARCH_M:g} m of where it lands gives a clear run, tried: tie it from another place on {tie['line']}, or move what is in the way."})
+        else:
+            moves.append({"words": LOOK_TRIES})
+        note = _short(N.note(TIES, [tie["id"], *dict.fromkeys(h[0] for h in hits)], "no", f"{tie['id']}, from {tie['line']} to {tie['to']}, runs through {said}.",
+                      {**figures, "runs_through": [{"what": w, "kind": k, "out_m": round(a, 3), "into_mm": round(i, 1)} for w, k, a, i in hits]}, moves=moves), "a tie runs through something in its way")
+        note["at"] = measure["at"]
+        notes.append(note)
+    return [{"id": TIES, "asks": TIES_ASK, "book": None, "ties": counts}], notes

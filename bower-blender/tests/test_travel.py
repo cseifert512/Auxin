@@ -164,7 +164,7 @@ def answers(found) -> str:
     return hashlib.sha256(json.dumps(found, sort_keys=True).encode()).hexdigest()[:16]
 
 
-WAS = {"crossed-willows-v1": "9ce2f90ad0e6e912", "trial-grove-stop1": "90a2b484a89b07fe"}  # travel.check's whole answer with the real book, taken before lines could come and go; retaken when the largest piece came to say how it is laid (its words only), and when each note came to say who it waits on (waits_on only)
+WAS = {"crossed-willows-v1": "1faff0c3b8e1962d", "trial-grove-stop1": "921d67af29de8ad4"}  # travel.check's whole answer with the real book, taken before lines could come and go; retaken when each open note came to carry a short name (short, nothing else changed); retaken when the largest piece came to say how it is laid (its words only), and when each note came to say who it waits on (waits_on only)
 
 
 def test_with_no_line_phases_the_answer_is_as_it_was():

@@ -183,4 +183,6 @@ def check(s: Structure, folder=None) -> tuple[list, list, dict]:
             "What passes through is timber, cable, and each stem at the thickness the design asks of it, not a stem as it will grow."]
     for n in notes:  # who must answer: what passes into a neighbour the table can move; a neighbour not known, or how near is near enough, is the site's
         n.setdefault("waits_on", "designer" if n["says"] == "no" else "site")
+        if n["says"] != "fine":  # the short name of its kind of trouble, the same for every note of the kind
+            n.setdefault("short", "something passes into a neighbour" if n["says"] == "no" else "a neighbour that does not hold together")
     return [{"id": CHECK, "asks": ASKS, "book": None, "blocks": counts, "more": more}], notes, paint

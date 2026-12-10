@@ -1241,6 +1241,13 @@ checks then say only what is their own and point to this note, counted once. Sta
 joint stiff is a promise the maker and the engineer must keep, not a finding, and the
 offer says so.
 
+**Does a tie run clear, and land?** (`room.ties`) A tie is a no where its straight run
+from the timber's surface to its point passes through another timber, a stem at any
+year or a cable, with the nearest point on the block that clears as a tried move; and a
+no where its point is more than 5 mm off the block's faces (this tool's own figure). It
+gives each tie's length and its angle from square to the block's face, and judges
+neither: a tie far from square pulls along the wall as much as off it, and it says so.
+
 **Someone hangs from it, or leans on it.** (`standing.people`, in `--part=is`) A Bower
 stands where people are. One person's weight is hung, at one place at a time, about
 every half metre along every timber within reach of the ground; and a sideways push is

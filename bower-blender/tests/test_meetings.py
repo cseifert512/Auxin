@@ -218,7 +218,7 @@ def answers(found) -> str:
     return hashlib.sha256(json.dumps(found, sort_keys=True).encode()).hexdigest()[:16]
 
 
-WAS = {"crossed-willows-v1": "6c42628f378ddacc", "trial-grove-stop1": "74b65e614b78fbb4"}  # meetings.at_table's checks, notes and paint, taken before lines could come and go; the grove's retaken when offers came to be tried against the check (only its offered joins changed), and again when a gap came to be the larger of the pieces' and the fine boxes' (two near meetings, 3.5 mm apart now 3.8 mm), and again when timbers passing within a section's depth came to be asked about, each with its tried nudges, and again when bound came to mean side by side, and again when the nudges came to say what they do once and plainly, and again when each note came to say who it waits on (waits_on, nothing else changed)
+WAS = {"crossed-willows-v1": "508859f17f03c629", "trial-grove-stop1": "cbde7da3a0e37c77"}  # meetings.at_table's checks, notes and paint, taken before lines could come and go; the grove's retaken when offers came to be tried against the check (only its offered joins changed), and again when a gap came to be the larger of the pieces' and the fine boxes' (two near meetings, 3.5 mm apart now 3.8 mm), and again when timbers passing within a section's depth came to be asked about, each with its tried nudges, and again when bound came to mean side by side, and again when the nudges came to say what they do once and plainly, and again when each note came to say who it waits on (waits_on, nothing else changed), and both again when each open note came to carry a short name (short, nothing else changed)
 
 
 def test_with_no_line_phases_the_answer_is_as_it_was():
@@ -341,6 +341,23 @@ def test_no_offered_join_is_refused_when_taken():
         assert not [mv for n in again for mv in n["moves"] if mv.get("do") == "join"]
 
 
+def without_extend(test):
+    """A test of the offer as made before the table could run a timber on (a nudge of its end anchor): the table's list of moves without extend while it runs."""
+    import functools
+
+    @functools.wraps(test)
+    def run():
+        from bower import table as T
+        was = T.MOVES
+        T.MOVES = tuple(x for x in T.MOVES if x != "extend")
+        try:
+            test()
+        finally:
+            T.MOVES = was
+    return run
+
+
+@without_extend
 def test_an_end_run_into_the_side_of_another_is_offered_running_on_and_a_lap_not_a_cut_to_a_bolt():
     """Cut back, the post's end would butt the beam's side, and seen along a bolt the two would not face each other: the cure is the house rule's flush lap, the end run on past the beam."""
     for into in (0.06, 0.0005):
@@ -421,6 +438,7 @@ def butted(reverse=False):
     return s
 
 
+@without_extend
 def test_bolted_where_the_two_do_not_face_each_other_is_a_no_cured_by_running_on_and_lapping():
     s = butted()
     (note,) = [n for n in M.check(s, folder="here")[1] if "MT.1" in n["about"]]
@@ -435,6 +453,7 @@ def test_bolted_where_the_two_do_not_face_each_other_is_a_no_cured_by_running_on
     assert after["says"] == "costs" and "stated a lap" in after["text"], after["text"]
 
 
+@without_extend
 def test_a_timber_run_on_at_its_start_names_what_the_table_would_leave_behind_and_is_not_offered_to_take():
     s = butted(reverse=True)
     s.lines.append(straight("Z", (0.0, -0.6, 1.0), (2.0, -0.6, 1.0), (0.0, 0.0, 1.0)))
@@ -443,6 +462,54 @@ def test_a_timber_run_on_at_its_start_names_what_the_table_would_leave_behind_an
     (note,) = [n for n in M.check(s, folder="here")[1] if "MT.1" in n["about"]]
     (move,) = note["moves"]
     assert "command" not in move and move["shifts"]["things"] == ["MT.2"] and "MT.2" in move["words"], move
+
+
+def test_once_the_table_can_run_a_timber_on_the_lap_offer_is_two_commands_tried_by_the_maker_too():
+    from bower import table as T
+    s = butted(reverse=True)
+    s.lines.append(straight("Z", (0.0, -0.6, 1.0), (2.0, -0.6, 1.0), (0.0, 0.0, 1.0)))
+    s.meetings.append({"id": "MT.2", "joins": [{"line": "Y", "at_m": round(s.lines[1].path.length - 0.6 + SIDE / 2.0, 4)}, {"line": "Z", "at_m": 1.0}], "what": "lap"})
+    was = T.MOVES, M._maker_nos
+    T.MOVES = tuple(T.MOVES) + ("extend",)
+    asked = []
+    try:
+        M._maker_nos = lambda s_, mid: asked.append(mid) or []
+        (note,) = [n for n in M.check(s, folder="here")[1] if "MT.1" in n["about"]]
+        (move,) = note["moves"]
+        assert move["do"] == "extend" and move["command"].startswith("python -m bower.table extend here Y --start=") and move["and_then"].endswith("--what=lap --cut=half") and asked == ["MT.1"]
+        assert f"stands {move['proud_mm']} mm proud" in move["words"] and "maker's check" in move["words"]
+        M._maker_nos = lambda s_, mid: ["MT.1: no hole fits"]
+        (note,) = [n for n in M.check(s, folder="here")[1] if "MT.1" in n["about"]]
+        assert "command" not in note["moves"][0] and "not the maker's: MT.1: no hole fits" in note["moves"][0]["words"]
+    finally:
+        T.MOVES, M._maker_nos = was
+
+
+def test_a_check_never_crashes_on_an_odd_design_it_says_it_cannot_work_out_a_cure():
+    s = butted()
+    def broken(*_a, **_k):
+        raise KeyError(0.0)
+    was = M._offer, M._cures, M._run_on
+    M._offer = M._cures = M._run_on = broken
+    try:
+        notes = M.check(s, folder="here")[1]
+    finally:
+        M._offer, M._cures, M._run_on = was
+    said = [mv["words"] for n in notes for mv in n["moves"] if "could not work out a cure" in mv["words"]]
+    assert said and all("command" not in mv for n in notes for mv in n["moves"] if "could not work out" in mv["words"])
+
+
+def test_a_nudge_search_that_lands_on_no_nudge_at_all_offers_none():
+    # the first try overshoots far: the nearer side of the jump is no nudge at all, so the far side is given, never a nudge of nothing
+    assert M._solve(lambda d: 0.0 if d == 0 else 10.0, 0.0, 0.5, 0.001, 0.004, 1e-6) > 0.0
+
+
+def test_every_open_note_has_a_short_name_with_no_ids_or_figures():
+    import re
+    s = butted()
+    for n in M.check(s, folder="here")[1]:
+        if n["says"] != "fine":
+            assert n.get("short") and len(n["short"].split()) <= 8 and not re.search(r"\d", n["short"]) and not any(x in n["short"] for x in n["about"]), n
 
 
 if __name__ == "__main__":

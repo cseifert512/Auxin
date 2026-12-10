@@ -350,4 +350,7 @@ def check(s: Structure, folder=None) -> tuple[list, list, dict]:
             f"Into the box by {_mm(CLEAR_TOL_M)} or less is not said to come in: a tolerance of this tool's choosing, since the drawing is not that exact."]
     for n in notes:  # who must answer: what comes into a place is the designer's to change at the table
         n.setdefault("waits_on", "designer")
+        if n["says"] != "fine":  # the short name of its kind of trouble, the same for every note of the kind
+            n.setdefault("short", "a place not given as a box" if "not given as a box" in n["text"] else "a place that does not hold together" if "does not hold together" in n["text"]
+                         else "something comes into a place's headroom")
     return [{"id": CHECK, "asks": ASKS, "book": None, "places": counts, "more": more}], notes, paint
