@@ -84,6 +84,32 @@ def test_a_command_that_fails_is_said_in_one_line_with_its_folder_named_as_the_c
     assert run.clean(str(WILLOWS.resolve()).replace("\\", "/") + " and " + str(WILLOWS.resolve()).replace("\\", "\\\\")) == f"{run.shown} and {run.shown}"
 
 
+def test_the_sentence_at_the_top_is_the_table_s_own_headline_read_from_its_real_words():
+    sys.path.insert(0, str(REPO / "tests"))
+    from bower import notes as N, table  # noqa: E402
+    from test_table import _started, a_book  # noqa: E402
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = _started(tmp)
+        table.look(folder, a_book(), registry={})
+        run = report.Run(Path(folder))
+        ok_w, words = run("table", "said", "--stops")
+        ok_j, as_json = run("table", "said", "--stops", "--json")
+        assert ok_w and ok_j, (words, as_json)
+        first, groups = report._groups(run, words, as_json)
+        found = N.read(folder)
+        head = table.headline(found)
+        assert first == head["line"] and "things open" not in first, (first, head["line"])
+        stops = table.stops(found)
+        labels = [label for label, _ in groups]
+        heads = [x for x in words.splitlines() if x and not x.startswith(" ") and x.endswith(":")]
+        assert sorted(labels) == sorted(label for key, label in report.GROUPS if stops.get(key)), labels
+        place = [next((k for k, h in enumerate(heads) if h.startswith(label)), len(heads)) for label in labels]
+        assert place == sorted(place), (labels, heads)  # in the order the table says them
+        assert all(len(items) == len(stops[key]) for key, label in report.GROUPS for la, items in groups if la == label)
+        stale = report._groups(run, "These notes are of an earlier state of the folder: it has changed.\n" + head["line"] + "\nSince the last look: nothing open has changed.\n", as_json)[0]
+        assert stale.startswith("These notes are of an earlier state") and head["line"] in stale and stale.endswith("nothing open has changed.")  # each line the table leads with, in its order
+
+
 def test_a_page_is_short_with_the_rest_folded_its_pictures_beside_it_nothing_outside_and_one_file_on_asking():
     if not WILLOWS.exists():
         print("    skipped: no releases beside this checkout")
@@ -135,8 +161,19 @@ def test_no_text_from_the_design_reaches_the_page_as_markup():
 
 # --- a stub of the table's live server (bower/serve.py), with a /state written by hand: the live page tried against it ---
 
+def _stub_head():
+    """The stub's headline and since line in the table's own words (table.headline), for the groups the stub shows and a last look that also had a no on B1."""
+    from bower import table
+    item = lambda check, about, says, short=None: {"n": [], "about": about, "check": check, "says": says, "text": f"{about[0]}: {short or check}.", "short": short}  # noqa: E731
+    groups = {"designer": [item("making.send", ["P1.c1"], "no", "a hole too near a timber's end"), item("timber.meet", ["P1"], "unknown")], "growth": [item("wants.held", ["covP1"], "unknown")]}
+    before = table.headline({"of": "s0"}, None, {**groups, "designer": groups["designer"] + [item("timber.meet", ["B1"], "no")]})
+    head = table.headline({"of": "s1"}, before["seen"], groups)
+    return head["line"], head["since"]
+
+
+STUB_LINE, STUB_SINCE = _stub_head()
 STATE = {"schema": "bower.live/1", "name": "stub", "state": "s1", "version": "v1", "busy": True, "fresh": True, "model_state": "m1", "model_ready": True, "model": None,
-         "stops": {"line": "Yours: 2 (2 with a move, 0 with none). Waiting on others: 1 (1 a growth run).", "since": "Since the last look: 1 no of yours gone (B1).", "echoes": 1,
+         "stops": {"line": STUB_LINE, "since": STUB_SINCE, "echoes": 1,
                    "groups": [{"who": "designer", "title": "Yours, with a move", "count": 2,
                                "rows": [{"short": "a hole too near a timber's end", "count": 2, "about": ["P1.c1", "B1.c1"], "check": "making.send", "word": "no", "text": "", "offers": [1]},
                                         {"short": None, "count": 1, "about": ["P1"], "check": "timber.meet", "word": "unknown", "text": HOSTILE, "offers": [2]}]},

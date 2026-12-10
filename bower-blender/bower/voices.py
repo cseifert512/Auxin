@@ -169,6 +169,18 @@ def _brought_in(entry: Path) -> list:
     return seen
 
 
+def _uses_bower(entry: Path) -> bool:
+    """Whether a voice in Python runs the bower package: it is one of its modules, or its text names it (an import of bower, or of a module beside it)."""
+    package = REPO_ROOT / "bower-blender" / "bower"
+    try:
+        if entry.resolve().parent == package.resolve():
+            return True
+        text = entry.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return True
+    return bool(__import__("re").search(r"(?m)^\s*(?:from\s+(?:bower\b|\.)|import\s+(?:[\w.]+\s*,\s*)*bower\b)|import_module\(|runpy|sys\.path", text))  # an import of the package (or of what is beside it), or a way round imports: then the package
+
+
 def code_of(voice: dict) -> str | None:
     """A short hash of all the code a voice runs: its entry file (and its part's name, where it is one part of a file) and every file it brings in (`_brought_in`). None where it has no file to hash."""
     import hashlib
@@ -178,7 +190,10 @@ def code_of(voice: dict) -> str | None:
     if entry is None:
         return None
     try:
-        if entry.suffix == ".py":  # the bower package, read in one listing of its folder (a listing gives each file's size and time at no cost)
+        if entry.suffix == ".py" and not _uses_bower(entry):  # a script of its own, outside the package, that never names it: its own bytes alone
+            files = [entry]
+            stamp = (part, str(entry), entry.stat().st_size, entry.stat().st_mtime_ns)
+        elif entry.suffix == ".py":  # the bower package, read in one listing of its folder (a listing gives each file's size and time at no cost)
             with os.scandir(REPO_ROOT / "bower-blender" / "bower") as listing:
                 found = sorted((e.path, e.stat().st_size, e.stat().st_mtime_ns) for e in listing if e.name.endswith(".py"))
             files = [entry] + [Path(x[0]) for x in found if Path(x[0]).name != entry.name or Path(x[0]).parent != entry.parent]
@@ -195,6 +210,16 @@ def code_of(voice: dict) -> str | None:
         h.update(f.name.encode() + b"\0" + f.read_bytes())
     _CODE_SEEN[stamp] = h.hexdigest()[:MADE_BY_CHARS]
     return _CODE_SEEN[stamp]
+
+
+def asked_otherwise(folder, voice_id: str, voice: dict) -> bool:
+    """Whether the voice's answer kept in the folder was asked by another command than the one given now (another file, or the same run another way). Unknown (nothing kept of how it was asked): False."""
+    try:
+        kept = json.loads(code_file_of(folder, voice_id).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    run = kept.get("run") if isinstance(kept, dict) else None
+    return isinstance(run, list) and run != [str(w) for w in voice.get("run", [])]
 
 
 def code_file_of(folder, voice_id: str) -> Path:
@@ -246,7 +271,7 @@ def start(folder, registry: dict | None = None, s=None) -> dict:
     of = N.state(folder)
     running = {}
     for voice_id, voice in due(s, registry).items():
-        job = {"of": of, "began": time.perf_counter(), "out": None, "process": None, "failed": None, "code": code_of(voice)}
+        job = {"of": of, "began": time.perf_counter(), "out": None, "process": None, "failed": None, "code": code_of(voice), "run": [str(w) for w in voice.get("run", [])]}
         try:
             job["process"] = subprocess.Popen([*voice["run"], str(folder)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **_quiet())
         except OSError as error:
@@ -363,7 +388,7 @@ def collect(folder, running: dict, wait: bool = False, timeout_s: float = TIMEOU
         _keep(folder, voice_id, _answer(voice_id, job))
         if job.get("code"):  # the code it was asked with, kept beside its answer: a file it brings in, changed, then reads as a change
             part = code_file_of(folder, voice_id).with_name(code_file_of(folder, voice_id).name + ".part")
-            part.write_text(json.dumps({"of": job["of"], "code": job["code"]}), encoding="utf-8")
+            part.write_text(json.dumps({"of": job["of"], "code": job["code"], "run": job.get("run")}), encoding="utf-8")
             structure._put_in_place(part, code_file_of(folder, voice_id))
         del running[voice_id]
         done.append(voice_id)

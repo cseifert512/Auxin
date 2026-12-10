@@ -41,6 +41,7 @@ from . import voices
 QUICK = ("meetings", "room", "making")  # once these have said, the move may be taken
 VOICE_MOST_S = 600.0  # how long a voice may take in a try before it is stopped and said not to have answered
 SHOWN_MOST = 6  # notes that came or went, said by name in each stage; the rest counted
+MOVED_MOST = 60  # notes whose answer or figures moved, kept whole for the card's "What changed" (the page shows a handful, the rest one click away)
 CURES_MOST = 3  # the cures shown under one row that came
 CURED = ("no", "unknown")  # the rows that came whose cures are shown, and tried with the move
 STAGES = (  # (check, title, the voices it waits for)
@@ -263,7 +264,7 @@ RANK = {"fine": 0, "costs": 1, "unknown": 2, "no": 3}  # how pressing an answer 
 
 def _changed_words(old: dict, new: dict) -> str:
     """A matched note that moved, in the table's words for a standing note (table._how_changed): "stays: [no] S11, B1, P2: 24 mm where it was 27 mm"."""
-    about = ", ".join(new.get("about") or [])
+    about = ", ".join(new.get("about") or []) or str(new.get("check") or "").split(".")[-1].replace("_", " ")  # a note about no one thing is named by what it judges ("wind")
     head = f"[{new.get('says')}] " + (f"{about}: " if about else "")
     how = T._how_changed(old.get("text", ""), new.get("text", ""))
     if how.startswith("now: "):
@@ -404,7 +405,7 @@ class Try:
                 extra["aside"] = f"{len(came)} open after the move, none set against a before: Look again, then try it, to see which the move makes"
                 came = []
         if older and self.touched:  # against an older before, what came and went about things the move did not touch is the checks' change, not the move's: counted, not listed
-            mine = lambda n: any(a.split(".")[0] in self.touched for a in n.get("about") or [])  # T3.start.foot is about T3
+            mine = lambda n: not n.get("about") or any(a.split(".")[0] in self.touched for a in n.get("about") or [])  # T3.start.foot is about T3; a note about no one thing is of the whole (the wind on the screen), which every move touches
             aside = [n for n in came + went if not mine(n)] + [b for a, b in changed if not mine(b)]
             came, went, changed = [n for n in came if mine(n)], [n for n in went if mine(n)], [(a, b) for a, b in changed if mine(b)]
             if aside:
@@ -420,7 +421,8 @@ class Try:
         extra["came_cures"] = [self._cures_for(n) for n in listed]
         extra["came_looking"] = [check in self.looking_in and n.get("says") in CURED and not _has_cure(n) for n in listed]
         self._set(check, state="said", before=_counts(before), after=_counts(notes_), came=[self.shown(x) for x in _listed(came)], went=[self.shown(x) for x in _listed(went)],
-                  changed=[self.shown(_changed_words(a, b)) for a, b in changed[:SHOWN_MOST]] + ([f"and {len(changed) - SHOWN_MOST} more"] if len(changed) > SHOWN_MOST else []), **extra, **more)
+                  changed=[self.shown(_changed_words(a, b)) for a, b in changed[:SHOWN_MOST]] + ([f"and {len(changed) - SHOWN_MOST} more"] if len(changed) > SHOWN_MOST else []),
+                  moved=[self.shown(_changed_words(a, b)) for a, b in changed[:MOVED_MOST]], **extra, **more)  # every note whose answer or figures moved, for the card's "What changed" at its head
         if older:
             self._set(check, older=True)  # said once, at the card's foot (OLDER_WORDS)
             return  # no `take` judgement from a before that is not this code's

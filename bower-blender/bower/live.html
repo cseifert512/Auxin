@@ -35,6 +35,8 @@ h2 { font-size: 1em; margin: 0.9em 0 0.2em; border-top: 1px solid #e3e3e3; paddi
 .cmd { font-size: 0.85em; color: #666; } .cmd code { word-break: break-all; }
 .offer button { font-size: 0.85em; padding: 0.05em 0.5em; }
 .offer ol.moves { margin: 0.15em 0 0 1.2em; padding: 0; } .offer.accept input { flex: 1; font-size: 0.85em; } details.accepted summary { font-weight: bold; margin-top: 0.8em; cursor: pointer; }
+#choices { margin: 0.3em 0 0; font-size: 0.9em; } #choices button.chosen { background: #6a4bc4; color: #fff; } #choices input { width: 14em; margin-left: 0.4em; }
+.offer details.offerfold > summary { cursor: pointer; } .offer details.offerfold > div.more { margin: 0.2em 0 0.3em; color: #333; }
 .offer span.mark { flex: none; color: #888; font-style: italic; } .offer span.mark.worse { color: #a33; }
 .wants li.no { color: #a3271b; } .wants li.unknown { color: #6a5a9a; } .wants { font-size: 0.92em; padding-left: 1.2em; }
 #tried { border: 2px solid #3373e6; border-radius: 4px; padding: 0.5em 0.7em; margin: 0.6em 0; background: #f2f6fd; }
@@ -61,13 +63,13 @@ h2 { font-size: 1em; margin: 0.9em 0 0.2em; border-top: 1px solid #e3e3e3; paddi
 <div id="right">
   <div id="top">
     <button type="button" id="back">Back</button><button type="button" id="look">Look again</button>
-    <input id="move" placeholder="a move, as: nudge B1 0 0 0.05 0" aria-label="a move"><button type="button" id="trymove">Try it</button><button type="button" id="makemove">Make it</button><button type="button" id="hang" hidden>Hang soil here</button><button type="button" id="runwater" hidden>Run water along here</button><button type="button" id="water" hidden>Water this</button><button type="button" id="two-span" hidden></button><button type="button" id="two-branch" hidden></button><button type="button" id="two-join" hidden></button><button type="button" id="two-tie" hidden></button><button type="button" id="stringit" hidden></button><button type="button" id="two-plant" hidden></button>
+    <input id="move" placeholder="a move, as: nudge B1 0 0 0.05 0" aria-label="a move"><button type="button" id="trymove">Try it</button><button type="button" id="makemove">Make it</button><div id="choices" hidden></div><button type="button" id="hang" hidden>Hang soil here</button><button type="button" id="runwater" hidden>Run water along here</button><button type="button" id="water" hidden>Water this</button><button type="button" id="two-span" hidden></button><button type="button" id="two-branch" hidden></button><button type="button" id="two-join" hidden></button><button type="button" id="two-tie" hidden></button><button type="button" id="stringit" hidden></button><button type="button" id="two-plant" hidden></button>
   </div>
   <h1 id="name">Bower table</h1>
   <p id="line">Asking the table...</p>
   <p id="since" hidden></p>
   <p id="busy"></p>
-  <div id="tried" hidden><div id="triedwords"></div><ol id="stages"></ol><p id="tryingline"></p><p id="older" hidden><span id="olderwords"></span> <button type="button" id="olderlook">Look again</button></p><p><button type="button" id="takeit" disabled>Take it</button> <button type="button" id="leaveit">Leave it</button></p></div>
+  <div id="tried" hidden><div id="triedwords"></div><p id="takeleave"><button type="button" id="takeit" disabled>Take it</button> <button type="button" id="leaveit">Leave it</button></p><div id="whatchanged" hidden></div><p id="tryingline"></p><p id="older" hidden><span id="olderwords"></span> <button type="button" id="olderlook">Look again</button></p><ol id="stages"></ol></div>
   <ul id="wants" class="wants"></ul>
   <div id="groups"></div>
   <h2>The table's last answer</h2>
@@ -282,9 +284,30 @@ export function pickNear(bodies, ray, slackRays = [], shown = () => true) {  // 
   if (hit && bodies[hit.index] && !BEHIND.has(bodies[hit.index].kind)) return hit;
   for (const r of slackRays) {
     const near = pick(bodies, r, shown);
-    if (near && bodies[near.index] && bodies[near.index].kind === "timber" && (!hit || near.t < hit.t)) return { ...near, ray: r };
+    if (near && bodies[near.index] && NEAR_KINDS.has(bodies[near.index].kind) && (!hit || near.t < hit.t)) return { ...near, ray: r };
   }
   return hit;
+}
+function segDist(p, a, b) {  // on the screen: how far p is from the piece a-b
+  const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy, t = L ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L)) : 0;
+  return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
+}
+export function nearOnScreen(bodies, m, inv, x, y, w, h, px, shown = () => true) {  // the thin thing (timber, cable) nearest the pointer on the screen within px pixels, however thin it is drawn: a pick with its ray, or null
+  let best = null;
+  bodies.forEach((b, i) => {
+    if (!NEAR_KINDS.has(b.kind) || !shown(b)) return;
+    const P = b.positions, I = b.indices, s = [];
+    for (let k = 0; k < P.length; k += 3) { const q = apply(m, [P[k], P[k + 1], P[k + 2]]); s.push(q[2] > -1 && q[2] < 1 ? [(q[0] + 1) / 2 * w, (1 - q[1]) / 2 * h] : null); }
+    for (let k = 0; k < I.length; k += 3) {
+      const [a, c, d] = [s[I[k]], s[I[k + 1]], s[I[k + 2]]];
+      if (!a || !c || !d) continue;
+      const far = Math.min(segDist([x, y], a, c), segDist([x, y], c, d), segDist([x, y], d, a));
+      if (far <= px && (!best || far < best.far)) best = { i, far, mid: [(a[0] + c[0] + d[0]) / 3, (a[1] + c[1] + d[1]) / 3] };
+    }
+  });
+  if (!best) return null;
+  const ray = rayFromPixel(best.mid[0], best.mid[1], w, h, inv), hit = pick([bodies[best.i]], ray);
+  return hit ? { ...hit, index: best.i, ray } : null;
 }
 export function isTyping(target) {  // the keyboard is in a box being typed in: Escape there is the box's
   if (!target) return false;
@@ -320,6 +343,8 @@ export const FINE = 0.2;  // with alt or ctrl held, a drag moves the point at a 
 export const PICKED_FILL = 0.5;  // a timber picked is framed to fill about half the picture, so a pixel of drag is a few millimetres
 export const HANDLE_PX = 8;
 export const PICK_SLACK_PX = 6;
+export const NEAR_PX = 10;  // a post seen from far is 2 or 3 pixels wide and a cable less than one: a hand's click lands this far off it, and still picks it (nearOnScreen)
+export const NEAR_KINDS = new Set(["timber", "cable"]);  // the thin things a click a few pixels off still picks
 export const BEHIND = new Set(["block", "place", "cover", "plant"]);  // what a timber a few pixels off is picked before: the neighbour's wall, a place, the leaves  // a timber this many pixels from the pointer is picked before what lies behind it
 export function alongAt(along, p) {  // how far along a timber's centre line the point nearest p lies, in metres to 10 mm
   const pts = (along && along.points) || [], n = pts.length - 1;
@@ -577,12 +602,16 @@ export function start(canvas, model, info, ui) {
   };
   const redraw = () => { if (!queued) { queued = true; requestAnimationFrame(draw); } };
   const at = (e) => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top, r.width, r.height]; };
-  const under = (e, slack = false) => {  // what the pointer is over; a timber a few pixels off wins over a wall or the ground behind, so a thin timber can be picked without hunting for its pixel
+  const under = (e, slack = false, far = true) => {  // far: a thin thing a few pixels off on the screen is taken too (a pick), not for a move's second place, where a click on a wall must stay on the wall  // what the pointer is over; a timber a few pixels off wins over a wall or the ground behind, so a thin timber can be picked without hunting for its pixel
     if (!matrix) return null;
     const [x, y, w, h] = at(e), inv = invert(matrix);
     if (!inv) return null;
     const ray = rayFromPixel(x, y, w, h, inv);  // the slack only on a click: a pointer passing over is told what is under it, at once
-    const hit = slack ? pickNear(bodies, ray, nearPixels(PICK_SLACK_PX).map(([dx, dy]) => rayFromPixel(x + dx, y + dy, w, h, inv)), shown) : pick(bodies, ray, shown);
+    let hit = slack ? pickNear(bodies, ray, nearPixels(PICK_SLACK_PX).map(([dx, dy]) => rayFromPixel(x + dx, y + dy, w, h, inv)), shown) : pick(bodies, ray, shown);
+    if (slack && far && (!hit || !bodies[hit.index] || BEHIND.has(bodies[hit.index].kind))) {  // nothing, or a wall or leaves: a timber or cable passing within a few pixels on the screen, in front of it, is what was meant
+      const near = nearOnScreen(bodies, matrix, inv, x, y, w, h, NEAR_PX, shown);
+      if (near && (!hit || near.t < hit.t)) hit = near;
+    }
     if (hit) { const r = hit.ray || ray; hit.point = r.origin.map((o, k) => o + hit.t * r.dir[k]); }  // where on it the pointer fell
     return hit;
   };
@@ -774,7 +803,7 @@ export function start(canvas, model, info, ui) {
   load(model, info, false);
   const release = () => { grip = null; focus = -1; redraw(); };  // nothing held: after a try is left, no ball stays red
   const hitInfo = (e) => {  // what a click would land on, for a move's second place: a body (a timber's line and how far along), else the ground, else nothing
-    const hit = under(e, true);
+    const hit = under(e, true, false);
     if (hit) {
       const b = bodies[hit.index], line = b.kind === "timber" ? b.id : ON_TIMBER.has(b.kind) ? String(b.id).split(":")[0] : null;
       return { kind: b.kind, id: String(b.id), of: b.of || null, point: hit.point, normal: hit.normal || null, ...(line && alongs[line] ? { line, m: alongAt(alongs[line], hit.point), face: faceAt(alongs[line], hit.point) } : {}) };
@@ -857,9 +886,10 @@ export function throughOf(body, model) {  // what a pick runs along or climbs, t
   }
   return out;
 }
+export const NOT_OPEN = new Set(["accepted", "also_offered"]);
 export function infoFrom(state) {  // what a pointer over each body is told, from /state's rows: how many open, their short names, the worst word
   const rows = [];
-  for (const g of (state.stops && state.stops.groups) || []) for (const r of g.rows || []) rows.push(r);
+  for (const g of (state.stops && state.stops.groups) || []) if (!NOT_OPEN.has(g.who)) for (const r of g.rows || []) rows.push(r);  // a cost accepted, or an offer where nothing is open, is not open
   const rank = { no: 3, unknown: 2, costs: 1 };
   const out = {}, model = state.model || {};
   for (const b of model.bodies || []) {
@@ -884,6 +914,32 @@ export function backTitle(entry) {  // what Back would take back, and whose it i
 export function whoLine(entry, seconds) {  // "agent: restring S8, 12 s ago"; the time is since this page first saw the move, the journal giving none
   if (!entry) return "";
   return `${entry.by || "someone"}: ${String(entry.words || entry.did || "a move").replace(/\.$/, "")}` + (seconds === null || seconds === undefined ? "" : `, ${ago(seconds)}`);
+}
+export const CHOICES = {  // what a two-place move asks of the person, as buttons that write it into the move: never a flag to type
+  tie: { flag: "holds", ask: "How it holds:", options: [["pin", "as a pin (it can turn)"], ["stiff", "stiff"]], why: true },
+  join: { flag: "what", ask: "How they are held:", options: [["lap", "lapped"], ["bolted", "bolted"], ["bound", "bound"], ["splice", "spliced"]], why: false },
+};
+export function withFlag(move, flag, value) {  // the move with --flag= set to value (one only), or taken out where value is empty; a why is quoted, with nothing a shell would read
+  const words = String(move || "").match(/(?:[^\s']+|'[^']*')+/g) || [];
+  const kept = words.filter((w) => !w.startsWith(`--${flag}=`));
+  const v = String(value || "").replace(/['();<>|&`$\\\r\n]/g, "").trim();
+  return (v ? [...kept, `--${flag}=${/\s/.test(v) ? `'${v}'` : v}`] : kept).join(" ");
+}
+export const CHANGED_SHOWN = 5;  // lines of what changed at the head of the try card before the rest is one click away
+export function whatChanged(t) {  // every note the try changed in verdict or figures, before and after ("stays: ... 122% where it was 256%"; "better: now fine, was no: ..."), from each stage that has said, once each
+  const out = [];
+  for (const st of (t && t.stages) || []) for (const x of st.moved || st.changed || []) if (!/^and \d+ more$/.test(x) && !out.includes(x)) out.push(x);
+  const rank = (x) => (/^(better|worse):/.test(x) ? 0 : /where it was/.test(x) ? 1 : 2);  // a verdict that moved, then a figure with its before, then words that moved
+  return out.map((x, i) => [x, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([x]) => x);
+}
+export function splitFirst(text) {  // [the first sentence, the rest]: an offer's line, and what one click on it unfolds; nothing dropped
+  const t = String(text || ""), lead = (/^\d+\.\s+/.exec(t) || [""])[0], m = /[.?!](?=\s+[A-Z(])/.exec(t.slice(lead.length));  // an offer's own number is no sentence
+  return m ? [t.slice(0, lead.length + m.index + 1), t.slice(lead.length + m.index + 1).trim()] : [t, ""];
+}
+export function takenBack(before, now) {  // the change Back took away: the journal's last entry is gone and the one before it is last again; else null
+  const b = before || [], n = now || [], key = (e) => JSON.stringify(e);
+  if (b.length < 2 || !n.length || key(n[n.length - 1]) === key(b[b.length - 1])) return null;
+  return key(n[n.length - 1]) === key(b[b.length - 2]) ? b[b.length - 1] : null;
 }
 export function busyLine(state) {
   if (!state.busy) return "";
@@ -1116,10 +1172,19 @@ if (typeof document !== "undefined") {
     const id = b.dataset.id, kind = b.dataset.kind;
     view.pickBody(kind === "bed" ? (x) => x.kind === "plant" && x.of === id : (x) => x.id === id, kind === "timber" ? reachFrom : null);
   });
-  const begin = (words, line, at) => { const box = q("move"); box.value = words; box.focus(); const k = at !== undefined ? at : words.indexOf("--along= ") >= 0 ? words.indexOf("--along= ") + 8 : words.length; box.setSelectionRange(k, k); q("v3line").textContent = line; };
+  const begin = (words, line, at) => { showChoices(null); const box = q("move"); box.value = words; box.focus(); const k = at !== undefined ? at : words.indexOf("--along= ") >= 0 ? words.indexOf("--along= ") + 8 : words.length; box.setSelectionRange(k, k); q("v3line").textContent = line; };
+  const showChoices = (kind) => {  // the move's choices as buttons and a box, each writing into the move as it is chosen
+    const c = CHOICES[kind], box = q("choices");
+    if (!c) { box.hidden = true; box.replaceChildren(); return; }
+    const pick = (value, b) => { q("move").value = withFlag(q("move").value, c.flag, value); for (const x of box.querySelectorAll("button")) x.classList.toggle("chosen", x === b); };
+    box.replaceChildren(el("span", { text: `${c.ask} ` }), ...c.options.map(([value, words]) => { const b = el("button", { type: "button", text: words }); b.addEventListener("click", () => pick(value, b)); return b; }),
+      ...(c.why ? [(() => { const i = el("input", { type: "text", maxlength: "200", placeholder: "why (optional)", "aria-label": "why, kept with the move" }); i.addEventListener("input", () => { q("move").value = withFlag(q("move").value, "why", i.value); }); return i; })()] : []));
+    box.hidden = false;
+  };
+  q("move").addEventListener("input", () => { if (!q("move").value.trim()) showChoices(null); });  // the box emptied: its choices go with it
   const disarm = () => { if (armedKind && view) view.disarm(); armedKind = null; };
   const FINISH = { span: "Then Try it: the cable's diameter and fixing are the table's defaults unless you add --diameter= or --fixing=.", branch: "Then Try it (add --section= or --over= to change them).",
-    join: "Say how it is held after --what= (lap, bolted, bound or splice), then Try it.", tie: "Then Try it (add --holds=pin or stiff, --why=).", plant: "Type the kind where the cursor is (one the library holds), then Try it." };
+    join: "Choose how they are held, under the move, then Try it.", tie: "Choose how it holds, under the move, and say why if you like; then Try it.", plant: "Type the kind where the cursor is (one the library holds), then Try it." };
   const kindsLine = () => (kinds === null ? " Asking the library for its kinds..." : kinds.length ? ` Kinds the library holds: ${kinds.join(", ")}.` : " The library gave no list of kinds.");
   const arm = (kind, first) => {  // the first place is picked; the next click on the model is the second
     if (!view) return;
@@ -1139,6 +1204,7 @@ if (typeof document !== "undefined") {
         if (made.refused) { const n = TWO[kind].next; q("v3line").textContent = `${made.refused} ${n[0].toUpperCase()}${n.slice(1)}`; return; }  // stays armed
         disarm();
         begin(made.move, (made.said ? `${made.said} ` : "") + FINISH[kind] + (kind === "plant" ? kindsLine() : ""), made.cursor);
+        showChoices(kind);
       },
       onCancel: () => { armedKind = null; q("v3line").textContent = "Dropped: nothing begun."; } });
   };
@@ -1207,11 +1273,13 @@ if (typeof document !== "undefined") {
     const mine = tried;
     q("triedwords").replaceChildren(el("b", { text: what }), ", the folder not touched.");
     q("stages").replaceChildren();
+    q("whatchanged").replaceChildren(); q("whatchanged").hidden = true;
     q("older").hidden = true;  // the try before's foot goes with it
     q("tryingline").textContent = "";
     q("takeit").disabled = true;
     q("tried").hidden = false;
-    q("tried").scrollIntoView({ block: "nearest", behavior: "smooth" });
+    q("tried").style.scrollMarginTop = `${q("top").offsetHeight + 6}px`;  // clear of the buttons that stay at the top
+    q("tried").scrollIntoView({ block: "start" });  // its head and Take it in sight, at once: a smooth scroll is cut short by the next poll's redraw, and the card then waits out of sight
     const j = await ask("/try", body);
     if (tried !== mine) return;  // a newer drag came first
     if (j.ok && j.what && body.cure !== undefined) what = `Trying, in order on one copy: ${j.what}`;  // all it tries, in the server's words
@@ -1236,6 +1304,11 @@ if (typeof document !== "undefined") {
       ...(r.looking ? [el("li", { class: "looking", text: "looking for a way out..." })] : []))] : []));
     q("stages").replaceChildren(...t.stages.map((st) => el("li", { class: stageMood(st) }, stageLine(st),
       ...(stageRows(st).length ? [el("ul", {}, ...stageRows(st).map(row))] : []))));
+    const moved = whatChanged(t), wasOpen = !!q("whatchanged").querySelector("details[open]");  // what the move was made for, before and after, ahead of the stage rows
+    q("whatchanged").hidden = !moved.length;
+    const line = (x) => { const [head, rest] = splitFirst(x); return el("li", { text: head + (rest ? " ..." : ""), ...(rest ? { title: x } : {}) }); };  // the first sentence; the whole on pointing at it
+    q("whatchanged").replaceChildren(...(moved.length ? [el("b", { text: "What changed" }), el("ul", {}, ...moved.slice(0, CHANGED_SHOWN).map(line)),
+      ...(moved.length > CHANGED_SHOWN ? [el("details", wasOpen ? { open: "" } : {}, el("summary", { text: `${moved.length - CHANGED_SHOWN} more` }), el("ul", {}, ...moved.slice(CHANGED_SHOWN).map(line)))] : [])] : []));
     q("tryingline").textContent = tryingLine(t, (Date.now() - tried.at) / 1000) + (t.answer ? ` ${t.answer}` : "") + (t.not_asked ? ` ${t.not_asked}` : "");
     q("takeit").disabled = !t.quick_done || !!t.cancelled;
     q("older").hidden = !t.older; q("olderwords").textContent = t.older || "";
@@ -1298,7 +1371,9 @@ if (typeof document !== "undefined") {
     }
     if (!doing) q("busy").textContent = busyLine(s) || (s.model_ready === false ? "The model is being made." : "");
     q("wants").replaceChildren(...wantsInOrder(s.wants).map((w) => el("li", { class: w.answer === "no" ? "no" : w.answer === "fine" ? "fine" : "unknown", title: String(w.why || ""), text: wantLine(w) })));
-    const parts = [];
+    const parts = [], typed = {};  // the whys being typed, kept through the redraw
+    for (const i of q("groups").querySelectorAll("input[data-why]")) if (i.value) typed[i.dataset.why] = i.value;
+    const opened = new Set([...q("groups").querySelectorAll("details[data-fold][open]")].map((d) => d.dataset.fold));  // an offer unfolded stays so
     for (const g of (s.stops && s.stops.groups) || []) {
       if (g.who === "accepted") {  // folded away under its own heading: who said yes and why, and an unaccept each
         parts.push(el("details", { class: "accepted", ...(document.querySelector("details.accepted[open]") ? { open: "" } : {}) }, el("summary", { text: `${g.title} (${g.count})` }),
@@ -1308,27 +1383,36 @@ if (typeof document !== "undefined") {
       }
       parts.push(el("h2", { text: `${g.title} (${g.count})` }));
       for (const row of g.rows || []) {
-        parts.push(el("div", { class: "row", text: rowWords(row) }));
-        if (g.who === "costs" && (row.accept || []).length) parts.push(el("div", { class: "offer accept" },
-          el("input", { type: "text", maxlength: "500", placeholder: "why (optional)", "aria-label": "why you accept it" }),
-          el("button", { type: "button", data: { accept: row.accept.join(",") }, title: `Say yes to ${row.accept.length === 1 ? "this cost" : `these ${row.accept.length} costs, as one change`}: not counted as open`, text: row.accept.length === 1 ? "accept" : `accept all ${row.accept.length}` })));
+        const about = (row.about || [])[0], plain = rowWords(row);
+        parts.push(el("div", { class: "row", text: g.who === "also_offered" && about && !plain.includes(about) ? `${(row.about || []).slice(0, 3).join(", ")}: ${plain}` : plain }));  // an offer where nothing is open: what it is about, then why
         for (const n of row.offers || []) {
           const o = (s.offers || {})[n] || {};
-          const said = offerParts(o), words = el("span", { text: `${n}. ${said.words}` }), mark = offerMark(o);
-          if (mark && !said.words.startsWith("Cures this; makes a new no")) words.append(el("span", { class: o.makes_noes ? "mark worse" : "mark", text: ` (${mark})` }));  // the poll that brings the verdict drops it
-          if (said.command) words.append(el("details", { class: "cmd" }, el("summary", { text: "as a command" }), el("code", { text: said.command })));
+          const said = offerParts(o), mark = offerMark(o), [head, rest] = splitFirst(`${n}. ${said.words}`);  // the first sentence on the line, beside try and take; the rest one click on it away
+          const summary = el("summary", { text: head }), more = el("div", { class: "more", text: rest });
+          if (mark && !said.words.startsWith("Cures this; makes a new no")) summary.append(el("span", { class: o.makes_noes ? "mark worse" : "mark", text: ` (${mark})` }));  // the poll that brings the verdict drops it
+          if (said.command) more.append(el("details", { class: "cmd" }, el("summary", { text: "as a command" }), el("code", { text: said.command })));
           const several = offerMoves(o);
-          if (several.length) words.append(el("ol", { class: "moves", title: "made as one change: one try, one take, one back" }, ...several.map((m) => el("li", { text: m }))));
+          if (several.length) more.append(el("ol", { class: "moves", title: "made as one change: one try, one take, one back" }, ...several.map((m) => el("li", { text: m }))));
+          const key = `offer-${n}-${head}`, words = el("span", {}, el("details", { class: "offerfold", data: { fold: key }, ...(opened.has(key) ? { open: "" } : {}) }, summary, more));
           parts.push(el("div", { class: "offer" }, words,
             el("button", { type: "button", data: { do: "try", n: String(n) }, text: "try" }), el("button", { type: "button", data: { do: "take", n: String(n) }, text: "take" })));
         }
+        if (g.who === "costs" && (row.accept || []).length) {  // after the ways to change the design for it, so a yes is not given before they are seen
+          const k = row.accept.join(","), why = typed[k] || "";
+          parts.push(el("div", { class: "offer accept" },
+            el("input", { type: "text", maxlength: "500", placeholder: (row.offers || []).length ? "or accept it: why (optional)" : "why (optional)", "aria-label": "why you accept it", data: { why: k }, ...(why ? { value: why } : {}) }),
+            el("button", { type: "button", data: { accept: k }, title: `Say yes to ${row.accept.length === 1 ? "this cost" : `these ${row.accept.length} costs, as one change`}: not counted as open`, text: row.accept.length === 1 ? "accept" : `accept all ${row.accept.length}` })));
+        }
       }
     }
+    const focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.why : undefined;
     q("groups").replaceChildren(...parts);
+    if (focused !== undefined) { const back = q("groups").querySelector(`input[data-why="${CSS.escape(focused)}"]`); if (back) { back.focus(); back.setSelectionRange(back.value.length, back.value.length); } }  // a poll's redraw keeps the person typing where they were
     showTrying(s.trying);
     if (s.answer !== undefined && s.answer !== last) { last = s.answer; showAnswer(s.answer); }
     const journal = s.journal || [], entry = journal[journal.length - 1] || null, key = entry ? JSON.stringify(entry) + journal.length : null;
-    if (key !== seen.key) seen = { key, at: seen.key === null ? null : Date.now() };  // a move made before the page opened has no time: the journal gives none
+    if (key !== seen.key) seen = { key, at: seen.key === null ? null : Date.now(), back: takenBack(seen.journal, journal) };  // a move made before the page opened has no time: the journal gives none
+    seen.journal = journal;
     lastEntry = entry;
   }
   async function fetchModel(s) {  // the bodies only when the model's state changed, and only once it is ready
@@ -1347,7 +1431,8 @@ if (typeof document !== "undefined") {
     else view.load(shown, infoFrom({ ...s, model }), true);  // the notes may have changed even where the model has not
   }
   const tick = () => {
-    q("who").textContent = lastEntry ? whoLine(lastEntry, seen.at === null ? null : (Date.now() - seen.at) / 1000) : "";
+    const s = seen.at === null ? null : (Date.now() - seen.at) / 1000;  // after Back: what it took away, then the change that is last again, with no time of its own
+    q("who").textContent = seen.back ? `Taken back, ${ago(s)}: ${whoLine(seen.back)}. The last change is now: ${whoLine(lastEntry)}` : lastEntry ? whoLine(lastEntry, s) : "";
     q("back").title = backTitle(lastEntry);
   };
   async function poll() {

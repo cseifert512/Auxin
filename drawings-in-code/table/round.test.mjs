@@ -529,6 +529,22 @@ test('a route between the shortest and longest stems the library gives is the de
   assert.equal(n.short, "a route within its stems' length band");
 });
 
+test('the reach note\'s offer to end the route sooner says, as the planting offers do, how far up its new last support it gets by year', needs, async () => {
+  const stem = json(join(LIBRARY, 'species', 'lonicera-henryi', 'model.json')).params['architecture.maxStemLengthM'].value;
+  const s = forking(['T', 'U']);
+  const top = (stem[0] + stem[1]) / 2;
+  s.cables = [
+    { id: 'T', diameter_mm: 6, surface: 'smooth', points_m: steps([0, 0, 0], [0, 0, stem[0] / 2]) },
+    { id: 'U', diameter_mm: 6, surface: 'smooth', points_m: steps([0, 0, stem[0] / 2], [0, 0, top]) },
+  ];
+  const n = (await plantsSpeak(folderOf(s))).notes.find((x) => x.check === REACH && x.about[0] === 'P');
+  assert.equal(n.short, "a route within its stems' length band");
+  const end = n.moves.find((mv) => /^End P's route on T: /.test(mv.words));
+  assert.ok(end, 'the route ended on T is offered');
+  assert.match(end.command, / P lonicera-henryi E T$/);
+  assert.match(end.words, /within the [\d.]+ m every stem of it gets to \(it then climbs T to its end, and leaves U with no plant\): (all )?\d+\.\d m of T covered by year \d \(the (first|last) year drawn[^)]*\) at the slow pace\.$/);
+});
+
 // --- how broad the cover is, and the leaf it makes ---------------------------------------------
 
 const modelOf = (id) => json(join(LIBRARY, 'species', id, 'model.json')).params;

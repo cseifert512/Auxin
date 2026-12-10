@@ -1959,9 +1959,11 @@ def _send(s: Structure, folder, details) -> tuple[list, list]:
                               + (f". The meetings check offers the move: run {end[0]['line']}'s end on past {other[0]} and lap it, flush on one layer." if end and other else ".")})
         if kind_of(x) == "loose" and x["for"] in meetings:
             m = meetings[x["for"]]
-            lean = f" (at most {x['curve_play_mm']:.1f} mm of play would remain where {x.get('other')} leans across the notch)" if x.get("curve_play_mm", 0.0) >= 0.05 else ""
-            moves.append({"do": "join", "words": f"Cut the notch to the curve: its walls follow {x.get('other')}'s faces as it drops in square to the floor, not straight sides{lean}. "
-                          "That is five-axis work, which the fabricator must confirm they can cut."
+            lean = f" (at most {x['curve_play_mm']:.1f} mm of play would remain beside {x.get('other')})" if x.get("curve_play_mm", 0.0) >= 0.05 else ""
+            way = x.get("curve_way") or "drops in square to the floor"
+            moves.append({"do": "join", "words": f"Cut the notch to the curve: its walls follow {x.get('other')}'s faces as it {way}, not straight sides{lean}. "
+                          + ("" if way.startswith("drops") else P.BOTH_WAYS_WORDS)
+                          + "That is five-axis work, which the fabricator must confirm they can cut."
                           + ("" if join_takes_fit() else " The table's join does not take --fit yet, so this is said, not offered as a move."),
                           **({"command": joined(m, fit=P.FIT_CURVE)} if join_takes_fit() else {})})
         add(about, x["says"], x["text"], {k: x[k] for k in ("move_mm", "would") if k in x}, moves, waits_on=x.get("waits_on", "designer"), short=x.get("short"), kind=kind_of(x), **extra)

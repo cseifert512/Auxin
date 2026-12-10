@@ -111,15 +111,25 @@ def test_state_is_said_from_the_notes_and_follows_a_move_made_from_the_shell():
             assert state["stops"]["since"] is None  # the first notes the page shows: nothing to say what changed since
             if hasattr(table, "headline"):  # the line is the table's own headline, the designer's count first; the old "Of N things open" is not said
                 assert state["stops"]["line"].startswith(("Yours", "Nothing")) and "things open" not in state["stops"]["line"], state["stops"]["line"]
+            page_seen = table.seen_of(working, key="page")
+            assert page_seen and page_seen["of"] == state["state"]  # the page kept its own last look
             table.look(working, a_book(), registry={})
+            assert table.seen_of(working, key="page") == page_seen  # a look from the command line leaves the page's own alone
             again = json.loads(s.get("/state")[1])
-            import inspect
-            keyed = hasattr(table, "seen_of") and "key" in inspect.signature(table.seen_of).parameters
-            if keyed:  # the page keeps what it compares against apart from the command line's, and says what changed since the notes it last showed
-                assert again["stops"]["since"] and again["stops"]["since"].startswith("Since the last look"), again["stops"]
-                assert json.loads(s.get("/state")[1])["stops"]["since"] == again["stops"]["since"]  # said alike at every poll of the same notes
-            else:
-                assert again["stops"]["since"] is None  # no key for the page's own: nothing said, so as not to reset what the command line compares against
+            # the page keeps what it compares against apart from the command line's, and says what changed since the notes it last showed
+            assert again["stops"]["since"] and again["stops"]["since"].startswith("Since the last look"), again["stops"]
+            assert json.loads(s.get("/state")[1])["stops"]["since"] == again["stops"]["since"]  # said alike at every poll of the same notes
+            assert table.seen_of(working, key="page")["of"] == again["state"]
+            costs = next((g for g in again["stops"]["groups"] if g["who"] == "costs"), None)
+            if costs and costs["rows"][0].get("accept"):  # a yes to a cost changes no note and no state, but what is open: the since line says it
+                code, said = s.post("/accept", {"n": costs["rows"][0]["accept"][0]})
+                assert code == 200, said
+                yes = json.loads(s.get("/state")[1])
+                assert yes["state"] == again["state"] and "gone or accepted" in (yes["stops"]["since"] or ""), yes["stops"]["since"]
+            also = [g for g in again["stops"]["groups"] if g["who"] == "also_offered"]
+            want = table.stops(N.read(working) or {}).get("also_offered") or []
+            assert len(also) == (1 if want else 0) and (not also or (also[0]["count"] == len(want) and also[0]["title"].startswith("Also offered")))
+            assert [g["who"] for g in again["stops"]["groups"]][-1:] == ["also_offered"] or not also  # said last, after every open group
 
 
 def test_take_try_back_and_look_go_through_the_table():

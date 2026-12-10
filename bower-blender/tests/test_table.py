@@ -804,6 +804,29 @@ def test_a_file_a_voice_brings_in_changed_reads_as_its_code_changed():
         assert voices.ask(working, {"py": {"asks": "?", "run": [sys.executable, str(script)], "when": lambda s: True}}) == ["py"]
         kept = json.loads(voices.code_file_of(working, "py").read_text(encoding="utf-8"))
         assert kept["of"] == N.state(working) and kept["code"] == voices.code_of({"run": [sys.executable, str(script)]})
+        assert not voices._uses_bower(script) and voices._uses_bower(voices.REPO_ROOT / "bower-blender" / "bower" / "standing.py"), "a script that never names the package is its own bytes alone: a builder saving bower/*.py does not change it"
+        (code / "uses.py").write_text("from bower import notes\n", encoding="utf-8")
+        assert voices._uses_bower(code / "uses.py")
+
+
+def test_a_look_that_waits_for_every_voice_does_not_ask_again_one_that_answered_this_state():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        script = Path(tmp) / "answers.py"
+        script.write_text("import json\nprint(json.dumps({'schema': 'bower.voice/1', 'voice': 'py', 'of': %r, 'checks': [], 'notes': [], 'paint': {}}))\n" % N.state(working), encoding="utf-8")
+        from bower import voices
+
+        registry = {"py": {"asks": "?", "run": [sys.executable, "-c", script.read_text(encoding="utf-8")], "when": lambda s: True}}  # no file of its own: other work saving the bower package mid-test cannot read as its code changing
+        asked, real = [], voices.ask
+        try:
+            voices.ask = lambda folder, wanted, *a, **k: (asked.append(sorted(wanted)), real(folder, wanted, *a, **k))[1]
+            table.look(working, a_book(), registry=registry, wait_s=None)
+            table.look(working, a_book(), registry=registry, wait_s=None)  # the same state: its answer stands
+            assert asked == [["py"]], asked
+            table.look(working, a_book(), registry=registry, wait_s=None, fresh=True)
+            assert asked == [["py"], ["py"]], asked
+        finally:
+            voices.ask = real
 
 
 if __name__ == "__main__":

@@ -818,6 +818,15 @@ def test_a_no_that_was_there_before_is_not_new_and_a_move_that_only_changes_it_i
     s.lines.append(Member("W.1", "primary", 0.06, 0.14, BezierPath([Anchor(co(0.5), co(0.5), co(1.2), (1.0, 0.0, 0.0)), Anchor(co(2.6), co(1.9), co(2.6), (1.0, 0.0, 0.0))]), "W", "branch", ("W.1.foot", "W.1.tip")))
     s.feet += structure.ground_ends(s.lines[-1:], level=0.5)
     assert structure.faults(s) == [], structure.faults(s)
+    real_voices = dict(voices.VOICES)
+    voices.VOICES.clear()  # no voice asked: what the try says is the same whether or not the plants' voice can answer in this checkout
+    try:
+        _no_new_no_when_it_was_there_before(s)
+    finally:
+        voices.VOICES.update(real_voices)
+
+
+def _no_new_no_when_it_was_there_before(s):
     with tempfile.TemporaryDirectory() as tmp:
         working = _started(tmp, s)
         table.span(working, "P.1", 2.0, "T.2", 1.45, cable_id="X")  # through Q.2, about 25 mm into it

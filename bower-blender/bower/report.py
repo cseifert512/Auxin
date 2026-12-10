@@ -44,7 +44,8 @@ LINE_CHARS = 90  # a line shown is cut to this many characters at a word
 PIECE_THREADS = 3  # pieces drawn at once: light work, so a few side by side. A choice of this tool
 SECTIONS = ("What it is for", "What stops it", "Through the years", "Does it stand", "Can it be made", "Can it be put up", "What this page is not")
 GROUPS = (("designer", "Yours, with a move"), ("designer_no_move", "Yours, with no move the table can make"), ("growth", "A growth run"), ("library", "The plant library"),
-          ("maker", "The fabricator"), ("engineer", "An engineer"), ("site", "The site"), ("unsorted", "Not sorted"), ("unanswered", "Not answered"))
+          ("maker", "The fabricator"), ("engineer", "An engineer"), ("site", "The site"), ("unsorted", "Not sorted"), ("unanswered", "Not answered"),
+          ("costs", "Costs for you to accept"))  # as the table's headline counts them: costs after the open groups
 SAYS_WORD = {"fine": "fine", "no": "no", "unknown": "not known", "costs": "costs", "measure": "measured"}
 CHECK_NAME = re.compile(r"\s*\[[a-z]+\.[a-z.]+\]|\s*\((?:[a-z]+\.)+[a-z]+\)")
 LIBRARY_KEY = re.compile(r"\b[a-z][a-z-]*\.(?:model\.)?[a-z]+\.?[a-z]*[A-Z]\w*")
@@ -221,8 +222,12 @@ def _img(name: str | None, failed: str, alt: str, cls: str = "") -> str:
 # --- the page ----------------------------------------------------------------------------------
 
 def _groups(run: Run, stops_words: str, stops_json: str) -> tuple[str, list]:
-    """The sentence of the whole, and the groups of what stops it: [(label, [notes])], in the order the table says them."""
-    first = next((x.strip() for x in stops_words.splitlines() if x.strip()), "")
+    """The sentence of the whole (the table's headline: yours first, then the costs, then who else is waited on; with its "Since the last look" line where the table said one), and the groups of what stops it: [(label, [notes])], in the order the table says them.
+    A line saying the notes are of an earlier state is kept before the headline: it is what the page must say first."""
+    said = [x.strip() for x in stops_words.splitlines() if x.strip()]
+    lead = [x for x in said[:1] if x.startswith("These notes are of an earlier state")]
+    said = said[len(lead):]
+    first = " ".join(lead + said[:1] + [x for x in said[1:2] if x.startswith("Since the last look")])
     try:
         got = json.loads(stops_json)
     except json.JSONDecodeError:

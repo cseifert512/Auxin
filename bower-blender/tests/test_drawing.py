@@ -991,6 +991,70 @@ def test_take_is_refused_after_a_move_and_a_move_that_leaves_a_fault_or_a_new_no
         assert _files(working) != before
 
 
+def _kept_take(working, offers, book):
+    """Take the first of these offers that take keeps (one that makes a new no is taken back, and the numbered notes put back with it): its number."""
+    for o in offers:
+        try:
+            table.take_offers(working, [o["n"]], book=book)
+            return o["n"]
+        except TableError:
+            continue
+    raise AssertionError("no offer here is kept by take")
+
+
+def pending_a_take_leaves_the_notes_numbered_for_the_next_take_or_accept_with_no_look_between():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        table.look(working, a_book(), registry={})
+        looks, real = [], table.look
+        table.look = lambda folder, *a, **k: (looks.append(Path(folder) == Path(working)), real(folder, *a, **k))[1]
+        try:
+            _kept_take(working, N.read(working)["offers"], a_book())
+            assert looks.count(True) == 1, looks  # the take's own guard is the only look of the folder: no check is run again to number its notes
+        finally:
+            table.look = real
+        after = N.read(working)
+        assert N.fresh(working, after) and not after.get("unnumbered") and after["offers"], "the notes the take left are of this state, and numbered"
+        assert [o["n"] for o in after["offers"]] == list(range(1, len(after["offers"]) + 1))
+        assert all(o.get("unjudged") for o in after["offers"] if o["n"] in after.get("unjudged", [])), "an offer not yet judged is marked as after a look"
+        line = table.headline(after)["line"]
+        again = table.look(working, a_book(), registry={}, ask=False)
+        assert table.headline(again)["line"] == line and [o["command"] for o in again["offers"]] == [o["command"] for o in after["offers"]], "a look straight after says what the take left"
+        _kept_take(working, after["offers"], a_book())  # by a number the first take's notes carry, with no look between
+        cost = next((n for n in N.read(working)["notes"] if n.get("accept_n")), None)
+        assert cost is not None, "a cost to accept"
+        table.accept(working, cost["accept_n"])  # by number, straight after a take
+        assert len(table.accepted_of(working)) == 1
+        marked = N.read(working)
+        assert N.fresh(working, marked) and next(n for n in marked["notes"] if table.note_key(n) == table.note_key(cost)).get("accepted"), "the yes is marked in the notes at once"
+        assert table.headline(marked)["accepted"] == 1, table.headline(marked)["line"]
+        others = [n["accept_n"] for n in marked["notes"] if n.get("accept_n")]
+        assert len(others) == len(set(others)) and cost["accept_n"] not in others, "the accepted cost gives up its number; the rest keep theirs"
+        table.unaccept(working, 1)
+        assert next(n for n in N.read(working)["notes"] if table.note_key(n) == table.note_key(cost)).get("accept_n"), "open again, and numbered again at once"
+
+
+def pending_a_take_at_the_command_line_ends_on_what_is_now_yours_by_number():
+    import re
+
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:  # the voices a move asks apart may still be writing when the test ends
+        working = _posts(tmp)
+        code, said = run("look", str(working), "--no-judging")
+        assert code == 0, said
+        firsts = [o["n"] for o in N.read(working)["offers"]]
+        for n in firsts:
+            code, said = run("take", str(working), str(n))
+            if code == 0:
+                break
+        assert code == 0, said
+        tail = said.rstrip().splitlines()
+        assert any(line.startswith("Now: Yours:") or line.startswith("Now: Nothing here is yours") for line in tail[-12:]), said
+        numbers = [int(x) for x in re.findall(r"take \S+ (\d+)\b", "\n".join(tail[-12:]))] or [int(x) for x in re.findall(r"\[(\d+)\]", "\n".join(tail[-12:]))]
+        assert numbers, said
+        code, again = run("take", str(working), str(numbers[0]))
+        assert "look again" not in again, again  # the number the answer printed is taken, kept or taken back, with no look between
+
+
 def test_a_span_is_strung_across_a_gap_restrung_and_its_diameter_is_millimetres():
     with tempfile.TemporaryDirectory() as tmp:
         working = _posts(tmp)
@@ -1312,11 +1376,14 @@ def test_a_lap_says_how_its_pass_is_shared_and_never_in_millimetres():
 
 def test_a_thing_restated_in_place_keeps_what_is_not_given_again_and_says_so():
     book = {"bolts": [{"id": "M12"}], "fixings": [], "shoes": []}
-    real = table.details_book
+    was = os.environ.get(table.DETAILS_BOOK_VARIABLE)
     with tempfile.TemporaryDirectory() as tmp:
         working = _posts(tmp)
+        books = Path(tmp) / "details-book"  # a book of details of the test's own, read by this process and by the command line it runs: the building's is not in git
+        books.mkdir()
+        (books / "details.json").write_text(json.dumps(book), encoding="utf-8")
         try:
-            table.details_book = lambda: book
+            os.environ[table.DETAILS_BOOK_VARIABLE] = str(books)
             ends = [{"line": "P.1", "at_m": 2.8474}, {"line": "Q.1", "at_m": 2.8474}]
             table.join(working, "MT.1", ends, "lap", cut_share=0.5, with_="M12", count=2, why="a branch lapped into a post")
             code, said = run("join", str(working), "MT.1", "P.1@2.8474", "Q.1@2.8474", "--what=lap", "--holds=stiff", "--wait=0")  # as the offer to state the joints stiff gives it
@@ -1347,7 +1414,10 @@ def test_a_thing_restated_in_place_keeps_what_is_not_given_again_and_says_so():
             code, said = run("back", str(working))
             assert code == 0 and "Took back the last change: T1:" in said, said  # a name first keeps its capital
         finally:
-            table.details_book = real
+            if was is None:
+                os.environ.pop(table.DETAILS_BOOK_VARIABLE, None)
+            else:
+                os.environ[table.DETAILS_BOOK_VARIABLE] = was
 
 
 def test_a_foot_states_what_holds_it_and_its_copies_follow():
@@ -1517,7 +1587,7 @@ def test_try_takes_a_short_move_each_alone_and_waits_for_all_as_long_as_each_tak
         n = max(o["n"] for o in found["offers"] if o.get("n"))
         each = table.try_moves(working, [n], wait_s=0.0, book=a_book(), each=True).splitlines()
         assert each[1].startswith(f"Move {n} alone: "), each  # an offer is named by its own number, as look printed it
-        assert table._cures([{"check": "c", "about": ["MT.2"], "says": "no", "text": "They pass into each other."}], [{"check": "c", "about": ["MT.2"], "says": "costs", "text": "A lap to cut. More."}]) == ["the no on MT.2 (c) becomes a cost: A lap to cut"]
+        assert table._cures([{"check": "c", "about": ["MT.2"], "says": "no", "text": "They pass into each other."}], [{"check": "c", "about": ["MT.2"], "says": "costs", "text": "A lap to cut. More."}]) == ["the no on MT.2 (c), which becomes a cost: A lap to cut"]
         assert table._timeout_for(None) >= 600 and table._timeout_for(2.0) == voices.TIMEOUT_S  # --wait=all never stops a voice at 20 s
 
 

@@ -34,9 +34,9 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { facesOf, timberVolume, wallShares, BEFORE_FACE_M, CARBON_SHARE_OF_DRY_WOOD, EXPECTS, NOT_YET, heldParam } from './account.mjs';
-import { STANDING, grownFileOf, grownRun, openLibrary, speak as plantsSpeak, state } from './plants.mjs';
+import { OPENED, STANDING, grownFileOf, grownRun, openLibrary, speak as plantsSpeak, state } from './plants.mjs';
 import { speak as sunSpeak } from './sun.mjs';
-import { voiceLine, withKinds } from './taxa.mjs';
+import { keptAnswer, voiceLine, withKinds } from './taxa.mjs';
 
 export const SCHEMA = 'bower.voice/1';
 export const CALENDAR = 'gives.calendar';
@@ -166,6 +166,10 @@ export async function speak(folder, { library = null, grown = null } = {}) {
   const notes = [];
   const counts = Object.fromEntries(ALL.map((id) => [id, zero()]));
   const book = {};
+  // the work the answer took, counted: the plants' and the sun's voices worked out here, their kept answers read
+  // instead (keptAnswer), and the library opened by this answer
+  const opensBefore = OPENED.libraries;
+  const work = { plants_speaks: 0, sun_speaks: 0, answers_read: 0, library_opens: 0 };
   const done = () => ({
     schema: SCHEMA,
     voice: 'gives',
@@ -174,11 +178,33 @@ export async function speak(folder, { library = null, grown = null } = {}) {
     checks: (plants.length ? ALL : [CALENDAR, WILDLIFE, CARBON]).map((id) => ({ id, asks: ASKS[id], book: book[id] ?? 'the plant library (not asked: no plants)', plants: counts[id] })),
     notes: withKinds(notes),
     paint: {},
+    work: { ...work, library_opens: OPENED.libraries - opensBefore },
   });
   if (!plants.length) return done();
 
   const lib = library ?? (await openLibrary(process.env.HORTI_DIR ?? resolve(here, '../../Horti-code-ture')));
   const libBook = `the plant library at ${lib.dir}`;
+  // what the plants' and the sun's voices say of this very state: the answer the table keeps beside the folder, where
+  // it is of this state and of the code there now, else worked out here, once, on the library already open
+  let plantsSaid = null;
+  const plantsAnswer = () => (plantsSaid ??= (() => {
+    const kept = keptAnswer(folder, 'plants', of, lib.dir);
+    if (kept) {
+      work.answers_read += 1;
+      return Promise.resolve(kept);
+    }
+    work.plants_speaks += 1;
+    return plantsSpeak(folder, lib);
+  })());
+  const sunAnswer = () => {
+    const kept = keptAnswer(folder, 'sun', of, lib.dir);
+    if (kept) {
+      work.answers_read += 1;
+      return Promise.resolve(kept);
+    }
+    work.sun_speaks += 1;
+    return sunSpeak(folder, { library: lib });
+  };
 
   // the kinds in the planting, each with its plants
   const kinds = new Map();
@@ -335,7 +361,7 @@ export async function speak(folder, { library = null, grown = null } = {}) {
       if (!own.length && !param) continue;
 
       // a density of its own: the dry mass of each trained stem, by year, and nothing past that
-      stems ??= (await plantsSpeak(folder, lib)).stems ?? {};
+      stems ??= (await plantsAnswer()).stems ?? {};
       const g = own[0];
       // kg of dry wood for each m3 green: the library's own figure under its expected name, else the specific gravity times water
       const dLow = param ? lowOf(param.value) : lowOf(g.value) * WATER_KG_PER_M3;
@@ -384,7 +410,7 @@ export async function speak(folder, { library = null, grown = null } = {}) {
 
   /** The rest of the account: leaf, shade, a wall covered, the timber's carbon, water, and the whole in a few lines. */
   async function account() {
-    const pv = await plantsSpeak(folder, lib);
+    const pv = await plantsAnswer();
     const lines = []; // [phrase for the account]
     const say = (check, about, found) => {
       notes.push({ check, about, ...found });
@@ -407,7 +433,7 @@ export async function speak(folder, { library = null, grown = null } = {}) {
 
     // SHADE: the timber's, from the sun voice; the cover's addition only as far as the library allows
     book[SHADE] = "the sun voice (sun.place), the library's light model";
-    const sv = structure.site?.latitude_deg !== undefined && structure.site?.latitude_deg !== null ? await sunSpeak(folder).catch(() => null) : null;
+    const sv = structure.site?.latitude_deg !== undefined && structure.site?.latitude_deg !== null ? await sunAnswer().catch(() => null) : null;
     const places = (sv?.notes ?? []).filter((n) => n.check === 'sun.place' && n.measure);
     for (const n of places) {
       const f = n.figures;

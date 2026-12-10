@@ -485,6 +485,13 @@ answer is unknown and names the figure. It asks the plants' voice (`plants.cover
 grown run of this very state of the folder. The geometry (the timber's volume, the faces of the blocks, the share of
 a face behind the cover) is in `table/account.mjs`, which makes no figure about plants.
 
+The building's book is not in the public repository. The voice finds it where `BOWER_STANDING_BOOK_DIR` says, else
+in `bower-blender/book`; with none, the timber is given as a volume and its mass and carbon answer unknown, for the
+maker to give. Where the table already holds the plants' and the sun voice's answers for this very state, made by
+this very code, the voice reads them (`voice.plants.json`, `voice.sun.json`) and otherwise works them out itself,
+once, with one opening of the library: the answer is the same either way, and its `work` field counts what was done
+(`plants_speaks`, `sun_speaks`, `answers_read`, `library_opens`), which is what the tests hold in place of a time.
+
 - **Leaf facing out, by year** (`gives.leaf`): the plants' own `plants.leaf_area`, slow to fast growth, with how
   many of the library's figures it rests on are guesses. It is the area of the cover's outline facing out, not leaf.
 - **Shade** (`gives.shade`): for each place, the hours of a clear midsummer day it is without direct sun at its

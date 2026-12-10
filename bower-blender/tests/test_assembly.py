@@ -237,6 +237,56 @@ def test_each_step_is_assembled_once_and_solved_once_in_each_case_of_the_feet():
     assert work["solved"] <= len(A.FEET) * work["assembled"] and work["assembled"] <= len(found["steps"]) * (A.TRIED_PER_STEP + 1)
     print(f"    the grove: {len(found['steps'])} steps, {work['assembled']} part-built frames assembled, {work['solved']} cases solved")
 
+
+def a_beam_before_two_posts(made=None, y1=0.08, y2=0.08) -> Structure:
+    """Two posts on feet and a beam lapped to both at 1.5 m: each post's centre `y1`, `y2` from the beam's (in front of it where positive)."""
+    s = Structure("beam-and-posts", [straight("B", (-0.3, 0.0, 1.5), (3.3, 0.0, 1.5), (0.0, 0.0, 1.0)), straight("P1", (0.0, y1, 0.0), (0.0, y1, 2.0)), straight("P2", (3.0, y2, 0.0), (3.0, y2, 2.0))])
+    s.feet = [foot("P1"), foot("P2")]
+    s.meetings = [lap("MT.1", "B", 0.3, "P1", 1.5, made), lap("MT.2", "B", 3.3, "P2", 1.5, made)]
+    for m in s.meetings:
+        m["cut_share"] = 0.5
+    return s
+
+
+def _steps(*lifts):
+    return {"steps": [{"pieces": [p], "taken_away": False, "feet": [p] if p.startswith("P") else [], "joins_made": [{"meeting": mid, "what": "lap", "piece": p, "with": w} for mid, w in made]} for p, made in lifts]}
+
+
+def test_a_post_that_must_come_sideways_into_a_lap_made_on_site_while_landing_on_its_foot_is_asked_about():
+    s = a_beam_before_two_posts("site")
+    notes, figures = A.arrivals(s, _steps(("P1", []), ("B", [("MT.1", "P1")]), ("P2", [("MT.2", "B")])))
+    (n,) = notes
+    assert n["says"] == "unknown" and n["waits_on"] == "designer" and n["kind"] == "arrives_sideways" and n["about"] == ["P2", "MT.2"], n
+    assert n["text"].startswith("P2 arrives 90 degrees from plumb into MT.2 while landing on its foot (step 3): whether its foot takes that is not stated."), n["text"]
+    assert "this tool's own figure" in n["text"] and "MT.2 is made on site: as stated" in n["text"]
+    assert {x["lap"]: x["on_foot"] for x in figures["site"]} == {"MT.1": False, "MT.2": True}  # B comes to P1 sideways too, but lands on no foot
+
+
+def test_laps_made_in_the_shop_say_how_the_piece_should_lie_and_count_one_weighing_a_lap():
+    s = a_beam_before_two_posts()  # where the laps are made is not stated: one travel piece, so made in the shop, as the travel check takes it
+    before = A.WORK["ways"]
+    notes, figures = A.arrivals(s, _steps(("P1", []), ("B", [("MT.1", "P1")]), ("P2", [("MT.2", "B")])))
+    assert A.WORK["ways"] - before == 2 and figures["site"] == []  # one weighing a lap, no search
+    (n,) = notes
+    assert n["measure"] and n["says"] == "fine" and n["kind"] == "laid_for_laps"
+    assert n["text"].startswith("B, P1 and P2: made in the shop. Laid on its north side, each of its laps drops in within 1 degree of straight down (MT.1 0, MT.2 0)."), n["text"]
+    assert "MT.1 and MT.2 are made: not stated, so taken as the travel check takes it: in the shop, as it joins two timbers of one travel piece" in n["text"]
+    checks, said, _ = A.check(s, a_book(), most_mm=None)
+    assert n["text"] in said[0]["more"] and said[0]["figures"]["laps"]["laps"]["MT.1"]["made"] == "shop"  # said among the order's lines, not a note of its own
+
+
+def test_a_lift_making_two_laps_at_once_is_met_by_one_motion_or_is_a_no_naming_them():
+    s = a_beam_before_two_posts("site")  # both posts behind the beam: one motion meets both laps
+    notes, _ = A.arrivals(s, _steps(("P1", []), ("P2", []), ("B", [("MT.1", "P1"), ("MT.2", "P2")])))
+    (n,) = notes
+    assert n["says"] == "fine" and n["kind"] == "one_motion" and n["figures"]["play_mm"] == {"MT.1": 0.0, "MT.2": 0.0}, n
+    woven = a_beam_before_two_posts("site", y1=0.08, y2=-0.08)  # in front of one post and behind the other: their notches face opposite ways
+    notes, _ = A.arrivals(woven, _steps(("P1", []), ("P2", []), ("B", [("MT.1", "P1"), ("MT.2", "P2")])))
+    (n,) = notes
+    assert n["says"] == "no" and n["kind"] == "one_motion" and n["about"] == ["B", "MT.1", "MT.2"] and n["waits_on"] == "designer"
+    assert n["text"].startswith("B makes MT.1 and MT.2 at once (step 3), and no one motion meets them"), n["text"]
+
+
 def main() -> None:
     tests = [(name, f) for name, f in sorted(globals().items()) if name.startswith("test_") and callable(f)]
     for name, f in tests:

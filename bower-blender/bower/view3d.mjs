@@ -205,9 +205,30 @@ export function pickNear(bodies, ray, slackRays = [], shown = () => true) {  // 
   if (hit && bodies[hit.index] && !BEHIND.has(bodies[hit.index].kind)) return hit;
   for (const r of slackRays) {
     const near = pick(bodies, r, shown);
-    if (near && bodies[near.index] && bodies[near.index].kind === "timber" && (!hit || near.t < hit.t)) return { ...near, ray: r };
+    if (near && bodies[near.index] && NEAR_KINDS.has(bodies[near.index].kind) && (!hit || near.t < hit.t)) return { ...near, ray: r };
   }
   return hit;
+}
+function segDist(p, a, b) {  // on the screen: how far p is from the piece a-b
+  const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy, t = L ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L)) : 0;
+  return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
+}
+export function nearOnScreen(bodies, m, inv, x, y, w, h, px, shown = () => true) {  // the thin thing (timber, cable) nearest the pointer on the screen within px pixels, however thin it is drawn: a pick with its ray, or null
+  let best = null;
+  bodies.forEach((b, i) => {
+    if (!NEAR_KINDS.has(b.kind) || !shown(b)) return;
+    const P = b.positions, I = b.indices, s = [];
+    for (let k = 0; k < P.length; k += 3) { const q = apply(m, [P[k], P[k + 1], P[k + 2]]); s.push(q[2] > -1 && q[2] < 1 ? [(q[0] + 1) / 2 * w, (1 - q[1]) / 2 * h] : null); }
+    for (let k = 0; k < I.length; k += 3) {
+      const [a, c, d] = [s[I[k]], s[I[k + 1]], s[I[k + 2]]];
+      if (!a || !c || !d) continue;
+      const far = Math.min(segDist([x, y], a, c), segDist([x, y], c, d), segDist([x, y], d, a));
+      if (far <= px && (!best || far < best.far)) best = { i, far, mid: [(a[0] + c[0] + d[0]) / 3, (a[1] + c[1] + d[1]) / 3] };
+    }
+  });
+  if (!best) return null;
+  const ray = rayFromPixel(best.mid[0], best.mid[1], w, h, inv), hit = pick([bodies[best.i]], ray);
+  return hit ? { ...hit, index: best.i, ray } : null;
 }
 export function isTyping(target) {  // the keyboard is in a box being typed in: Escape there is the box's
   if (!target) return false;
@@ -243,6 +264,8 @@ export const FINE = 0.2;  // with alt or ctrl held, a drag moves the point at a 
 export const PICKED_FILL = 0.5;  // a timber picked is framed to fill about half the picture, so a pixel of drag is a few millimetres
 export const HANDLE_PX = 8;
 export const PICK_SLACK_PX = 6;
+export const NEAR_PX = 10;  // a post seen from far is 2 or 3 pixels wide and a cable less than one: a hand's click lands this far off it, and still picks it (nearOnScreen)
+export const NEAR_KINDS = new Set(["timber", "cable"]);  // the thin things a click a few pixels off still picks
 export const BEHIND = new Set(["block", "place", "cover", "plant"]);  // what a timber a few pixels off is picked before: the neighbour's wall, a place, the leaves  // a timber this many pixels from the pointer is picked before what lies behind it
 export function alongAt(along, p) {  // how far along a timber's centre line the point nearest p lies, in metres to 10 mm
   const pts = (along && along.points) || [], n = pts.length - 1;
@@ -500,12 +523,16 @@ export function start(canvas, model, info, ui) {
   };
   const redraw = () => { if (!queued) { queued = true; requestAnimationFrame(draw); } };
   const at = (e) => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top, r.width, r.height]; };
-  const under = (e, slack = false) => {  // what the pointer is over; a timber a few pixels off wins over a wall or the ground behind, so a thin timber can be picked without hunting for its pixel
+  const under = (e, slack = false, far = true) => {  // far: a thin thing a few pixels off on the screen is taken too (a pick), not for a move's second place, where a click on a wall must stay on the wall  // what the pointer is over; a timber a few pixels off wins over a wall or the ground behind, so a thin timber can be picked without hunting for its pixel
     if (!matrix) return null;
     const [x, y, w, h] = at(e), inv = invert(matrix);
     if (!inv) return null;
     const ray = rayFromPixel(x, y, w, h, inv);  // the slack only on a click: a pointer passing over is told what is under it, at once
-    const hit = slack ? pickNear(bodies, ray, nearPixels(PICK_SLACK_PX).map(([dx, dy]) => rayFromPixel(x + dx, y + dy, w, h, inv)), shown) : pick(bodies, ray, shown);
+    let hit = slack ? pickNear(bodies, ray, nearPixels(PICK_SLACK_PX).map(([dx, dy]) => rayFromPixel(x + dx, y + dy, w, h, inv)), shown) : pick(bodies, ray, shown);
+    if (slack && far && (!hit || !bodies[hit.index] || BEHIND.has(bodies[hit.index].kind))) {  // nothing, or a wall or leaves: a timber or cable passing within a few pixels on the screen, in front of it, is what was meant
+      const near = nearOnScreen(bodies, matrix, inv, x, y, w, h, NEAR_PX, shown);
+      if (near && (!hit || near.t < hit.t)) hit = near;
+    }
     if (hit) { const r = hit.ray || ray; hit.point = r.origin.map((o, k) => o + hit.t * r.dir[k]); }  // where on it the pointer fell
     return hit;
   };
@@ -697,7 +724,7 @@ export function start(canvas, model, info, ui) {
   load(model, info, false);
   const release = () => { grip = null; focus = -1; redraw(); };  // nothing held: after a try is left, no ball stays red
   const hitInfo = (e) => {  // what a click would land on, for a move's second place: a body (a timber's line and how far along), else the ground, else nothing
-    const hit = under(e, true);
+    const hit = under(e, true, false);
     if (hit) {
       const b = bodies[hit.index], line = b.kind === "timber" ? b.id : ON_TIMBER.has(b.kind) ? String(b.id).split(":")[0] : null;
       return { kind: b.kind, id: String(b.id), of: b.of || null, point: hit.point, normal: hit.normal || null, ...(line && alongs[line] ? { line, m: alongAt(alongs[line], hit.point), face: faceAt(alongs[line], hit.point) } : {}) };

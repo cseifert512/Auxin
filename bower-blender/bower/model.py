@@ -92,7 +92,7 @@ COLOURS = {  # fixed per kind: a pale wood, cuts dark, cables steel, blocks and 
     "route": [0.20, 0.45, 0.75],
     "channel": [0.22, 0.16, 0.12],
 }
-MORE = ("from", "until", "year", "pace", "length_m", "breadth_m", "depth_m", "bearing_m", "taxon", "climbs", "diameter_mm", "ends")  # what a body may say beyond its shape, where it says it
+MORE = ("from", "until", "year", "pace", "length_m", "breadth_m", "depth_m", "bearing_m", "taxon", "climbs", "diameter_mm", "ends", "fit", "name")  # what a body may say beyond its shape, where it says it
 EXTRAS = {"schema": SCHEMA, "units": "m", "frame": "site", "cuts": "cuts are shown as volumes, not cut from the timber"}
 
 
@@ -198,10 +198,22 @@ def _site(place: dict):
     return (lambda p_mm: r @ (np.asarray(p_mm, dtype=float) / 1000.0) + o), (lambda v: r @ np.asarray(v, dtype=float))
 
 
+def notch_said(f: dict) -> dict:
+    """What a notch's body says it is: cut to the curve (drawn from its walls) or a straight slot (a box as wide as the slot the check measures, the shadow it drops through included)."""
+    curve = f.get("fit") == "curve" and (f.get("rows") or 0) >= 2
+    return {"fit": "curve" if curve else "slot", "name": "notch (cut to the curve)" if curve else "notch (straight slot)"}
+
+
 def _feature_bodies(f: dict, at, way, line, flip: bool) -> list:
     """The bodies of one feature of a piece, put where one copy of it stands (`at`: a point in mm in the piece's frame to site; `way`: a direction)."""
     out = []
-    if f["kind"] == "notch":
+    walls, rows, per = f.get("walls") or {}, f.get("rows") or 0, f.get("per_row") or 0
+    if f["kind"] == "notch" and f.get("fit") == "curve" and rows >= 2 and per >= 2 and len(walls.get("plus") or []) == len(walls.get("minus") or []) == rows * per:
+        # cut to the curve: drawn from the walls its record carries, station by station; each ring runs up the plus wall from the floor, across the top and down the minus wall,
+        # so the rings make the two walls, the floor and the top, and the first and last close its ends: every wall sample is a corner of it
+        rings = [[at(p) for p in walls["plus"][r * per:(r + 1) * per]] + [at(p) for p in reversed(walls["minus"][r * per:(r + 1) * per])] for r in range(rows)]
+        out.append(("notch", _closed(rings)))
+    elif f["kind"] == "notch":
         q, n, run = at(f["bottom_centre_mm"]), _unit(way(f["normal"])), _unit(way(f["run"]))
         e2 = _unit(np.cross(n, run))
         depth = (f["depth_mm"] if f["depth_mm"] is not None else f["pass_mm"] / 2.0) / 1000.0
@@ -631,7 +643,7 @@ def bodies(s: Structure, details: dict | None = None, folder=None, found: dict |
                 for kind, mesh in _feature_bodies(f, at, way, lines[place["line"]], place["sense"] != "as drawn"):
                     base = f"{place['line']}:{kind}:{f.get('for') or f.get('end') or ''}"
                     seen[base] = seen.get(base, 0) + 1
-                    add(base + (f":{seen[base]}" if seen[base] > 1 else ""), kind, place["line"], mesh, **_life(s, place["line"]))
+                    add(base + (f":{seen[base]}" if seen[base] > 1 else ""), kind, place["line"], mesh, **_life(s, place["line"]), **(notch_said(f) if kind == "notch" else {}))
     for c in s.cables:
         if not isinstance(c, dict):
             continue

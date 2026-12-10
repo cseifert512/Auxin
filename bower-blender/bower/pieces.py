@@ -395,27 +395,35 @@ def _extent(st, size: tuple, u) -> float:
 
 
 _LAP_KEPT: dict = {}
+LAP_WORK = {"notch": 0, "walls": 0, "way": 0}  # notches worked out (not served from what is kept), curve walls swept, ways in searched: counted, so a test can hold a promise of no work
 
 
-def lap_notch(s: Structure, meeting: dict, line_id: str) -> dict | None:
+def lap_notch(s: Structure, meeting: dict, line_id: str, samples: bool = True) -> dict | None:
     """The notch a stated lap cuts in one of its two timbers (see _lap_notch), kept by all it reads: both timbers' own geometry, the stated joins and cut share, and which timber;
-    a changed timber is a new key, never a stale answer."""
+    a changed timber is a new key, never a stale answer. Nothing else on the structure is read, so a move elsewhere (a cable, another timber) is served from what is kept.
+    With `samples` false a notch cut to the curve gives its figures (play, the way in) without the wall samples a machine follows: a trial of the cure, not a record."""
     joins = meeting.get("joins") or []
     named = {e.get("line") for e in joins if isinstance(e, dict)}
     filed = {m.id: structure.as_filed(m) for m in s.lines if m.id in named}
+    samples = samples or meeting.get("fit") != FIT_CURVE  # a straight slot has no samples either way: one key
     try:
-        key = (tuple((e["line"], round(float(e["at_m"]), 9)) for e in joins), meeting.get("cut_share"), meeting.get("fit"), line_id, tuple(_line_key(filed[k]) for k in sorted(filed)))
+        key = (tuple((e["line"], round(float(e["at_m"]), 9)) for e in joins), meeting.get("cut_share"), meeting.get("fit"), line_id, samples, tuple(_line_key(filed[k]) for k in sorted(filed)))
     except (KeyError, TypeError, ValueError):
-        return _lap_notch(s, meeting, line_id)
+        return _lap_notch(s, meeting, line_id, samples)
+    if not samples:  # the figures only: served from the whole notch where that is already kept
+        whole = (key[0], key[1], key[2], key[3], True, key[5])
+        if whole in _LAP_KEPT:
+            found = _LAP_KEPT[whole]
+            return None if found is None else dict(found)
     if key not in _LAP_KEPT:
         if len(_LAP_KEPT) >= FACE_KEPT_MOST:
             _LAP_KEPT.pop(next(iter(_LAP_KEPT)))
-        _LAP_KEPT[key] = _lap_notch(s, meeting, line_id)
+        _LAP_KEPT[key] = _lap_notch(s, meeting, line_id, samples)
     found = _LAP_KEPT[key]
     return None if found is None else dict(found)
 
 
-def _lap_notch(s: Structure, meeting: dict, line_id: str) -> dict | None:
+def _lap_notch(s: Structure, meeting: dict, line_id: str, samples: bool = True) -> dict | None:
     """The notch a stated lap cuts in one of its two timbers, in site coordinates, or None where the two run together (no crossing to cut) or do not pass into each other.
 
     Both timbers are taken as straight through the meeting (their stations at the stated
@@ -431,6 +439,20 @@ def _lap_notch(s: Structure, meeting: dict, line_id: str) -> dict | None:
     bottom plane, the other's width across that way, and how deep it is (null where no share is
     stated: never guessed).
     """
+    if meeting.get("fit") == FIT_CURVE:  # cut to the curve: the straight slot's notch (kept), with walls brought in the way that leaves least play, chosen once for the lap so both notches are cut for the same motion
+        base = lap_notch(s, {k: v for k, v in meeting.items() if k != "fit"}, line_id)
+        if base is None:
+            return None
+        lines = {m.id: structure.as_filed(m) for m in s.lines}
+        n = np.asarray(base["normal"])
+        way = _way_in(s, meeting)
+        up = None
+        if way is not None and way["off_square_deg"] > 0.0:
+            up = way["way"] if float(np.dot(way["way"], n)) > 0.0 else -way["way"]
+        walls = dict(_walls(lines[line_id], lines[base["other"]], base["to_start_m"], base["crossing_at_m"], base["reach_m"], np.asarray(base["crossing_centre"]), n, base["wall_depth_m"], up, samples=samples),
+                     square_play_m=base["square_play_m"], off_square_deg=0.0 if up is None else way["off_square_deg"], along_faces_of=[] if up is None else way["along_faces_of"])
+        return dict(base, walls=walls, fit=FIT_CURVE)
+    LAP_WORK["notch"] += 1
     ends = [(e["line"], float(e["at_m"])) for e in meeting["joins"]]
     mine = 0 if ends[0][0] == line_id else 1
     lines = {m.id: structure.as_filed(m) for m in s.lines}
@@ -495,30 +517,51 @@ def _lap_notch(s: Structure, meeting: dict, line_id: str) -> dict | None:
         before = None
         grid = [s_mid - reach_m + k * ENVELOPE_STEP_M for k in range(int(math.ceil(2.0 * reach_m / ENVELOPE_STEP_M)) + 1)]
         grid = sorted({min(max(x, 0.0), line.path.length) for x in grid})  # a timber that ends here is looked at on its end too
+        if lo is None:  # first, the station nearest the crossing, whose shared room is surely part of the answer: what is found there need not be looked for again
+            st = line.path.station_at(min(grid, key=lambda x: abs(x - s_mid)))
+            ring = _ring(st, line)
+            ys = [float(y) for x, y, h in zip(ring, (ring - centre0) @ e2, (ring - floor) @ n) if h >= 0.0 and _inside_line(inside_of, x, s_in)]
+            if ys:
+                lo, hi = min(ys), max(ys)
         for s_ in grid:
             st = line.path.station_at(s_)
             ring = _ring(st, line)
-            flags = [shares(x, inside_of, s_in) for x in ring]
-            found = [x for x, f in zip(ring, flags) if f]
+            ys_ring = ((ring - centre0) @ e2).tolist()
+            hts = ((ring - floor) @ n).tolist()
+            flags = {}
+
+            def flag(i, ring=ring, hts=hts, flags=flags):
+                if i not in flags:
+                    flags[i] = hts[i] >= 0.0 and _inside_line(inside_of, ring[i], s_in)
+                return flags[i]
+
+            def beyond(y):  # only a place outside what is found so far can change the slot: whether a point inside it shares room is not asked
+                return lo is None or y < lo or y > hi
+
+            found = [ring[i] for i in range(len(ring)) if beyond(ys_ring[i]) and flag(i)]
             if before is not None:  # where a line along this timber's surface goes into or out of the shared room between stations, find the place
-                for x0, f0, x1, f1 in zip(before[0], before[1], ring, flags):
+                for i in range(len(ring)):
+                    if not (beyond(before[2][i]) or beyond(ys_ring[i])):  # the place lies between the two, on a straight line: inside what is found
+                        continue
+                    f0, f1 = before[1](i), flag(i)
                     if f0 != f1:
+                        x0, x1 = before[0][i], ring[i]
                         a_, b_ = (x0, x1) if f0 else (x1, x0)
                         for _ in range(ENVELOPE_HALVINGS):
                             mid_ = (a_ + b_) / 2.0
                             a_, b_ = (mid_, b_) if shares(mid_, inside_of, s_in) else (a_, mid_)
                         found.append(a_)
-            before = (ring, flags)
+            before = (ring, flag, ys_ring)
             if found:
                 ys = [float(np.dot(x - centre0, e2)) for x in found]
                 lo, hi = (min(ys) if lo is None else min(lo, min(ys))), (max(ys) if hi is None else max(hi, max(ys)))
             if line is b_line and _inside_line(a_line, np.asarray(st.point), s_in):  # the other's own width above the floor, where its middle is inside this timber
-                up = [float(np.dot(x - centre0, e2)) for x in ring if float(np.dot(x - floor, n)) >= 0.0]
+                up = [y for y, h in zip(ys_ring, hts) if h >= 0.0]
                 if up:
                     narrowest = (max(up) - min(up)) if narrowest is None else min(narrowest, max(up) - min(up))
     if lo is None:
         lo, hi = -wide_b / 2.0, wide_b / 2.0
-    shadow = _walls(a_line, b_line, to_start, ends[mine][1] + u, reach_m, floor, n, ha - bottom_at)
+    shadow = _walls(a_line, b_line, to_start, ends[mine][1] + u, reach_m, floor, n, ha - bottom_at, samples=False, bound=(centre0, e2, lo, hi))
     ys = [float(np.dot(np.asarray(x) - centre0, e2)) for x in shadow["plus"] + shadow["minus"]]
     if ys:  # a straight slot the other can drop into square to the floor holds its shadow along that way, which a timber leaning across the notch makes wider
         lo, hi = min(lo, min(ys)), max(hi, max(ys))
@@ -528,8 +571,8 @@ def _lap_notch(s: Structure, meeting: dict, line_id: str) -> dict | None:
         narrowest = shadow["narrowest_m"] if narrowest is None else min(narrowest, shadow["narrowest_m"])
     play = max(0.0, slot - (narrowest if narrowest is not None else slot))
     centre = centre0 + mid * e2
-    walls = shadow if meeting.get("fit") == FIT_CURVE else None
-    return {"walls": walls, "fit": FIT_CURVE if walls is not None else FIT_SLOT, "at_m":ends[mine][1] + u + mid * float(np.dot(e2, along)), "crossing_at_m": ends[mine][1] + u, "centre": centre + bottom_at * n, "crossing_centre": floor, "normal": n, "along": along, "across": across, "skew_deg": skew, "run": other,
+    return {"walls": None, "fit": FIT_SLOT, "to_start_m": to_start, "wall_depth_m": ha - bottom_at, "reach_m": reach_m, "square_play_m": shadow["play_m"],
+            "at_m":ends[mine][1] + u + mid * float(np.dot(e2, along)), "crossing_at_m": ends[mine][1] + u, "centre": centre + bottom_at * n, "crossing_centre": floor, "normal": n, "along": along, "across": across, "skew_deg": skew, "run": other,
             "through": stops is None, "stops_m": stops, "end_at_m": end_at, "half_run_m": half_run,
             "length_m": slot / max(1e-9, math.cos(math.radians(skew))), "width_m": slot, "width_at_crossing_m": wide_b, "play_m": play, "across_m": wide_a, "pass_m": pass_m, "depth_m": depth, "share": mine_share,
             "face": face, "other_below_face_m": max(0.0, ha - (c + hb)), "bottom_tilt_deg": math.degrees(math.acos(min(1.0, abs(float(np.dot(face_normals[face], n)))))), "other": b_line.id}
@@ -538,17 +581,38 @@ def _lap_notch(s: Structure, meeting: dict, line_id: str) -> dict | None:
 FIT_SLOT, FIT_CURVE = "slot", "curve"  # a lap's notch: a straight-sided slot (unstated: the default), or cut to the other timber's curve, its walls following that timber's real faces
 
 
-def _walls(a_line, b_line, s_mid: float, s_in: float, reach_m: float, floor, n, depth_m: float) -> dict:
-    """The walls of a notch cut to the curve in `a_line`, where `b_line` (the timber it holds) is brought in along -n, square to the floor, as the two come together.
+def way_words(walls: dict) -> str:
+    """How the timber a notch cut to the curve holds comes into it, in words that follow "as it": square, or slid in at an angle (along whose faces)."""
+    off = walls.get("off_square_deg") or 0.0
+    if off <= 0.0:
+        return "drops in square to the floor"
+    whose = walls.get("along_faces_of") or []
+    along = (f", along {whose[0]}'s faces" if len(whose) == 1 else ", along the faces of both" if whose else ", the way that leaves least play")
+    return f"is slid in {off:.1f} degrees off square{along}"
+
+
+BOTH_WAYS_WORDS = "Both notches of the lap are cut for this one way in. "  # said after a way in off square
+
+
+def _walls(a_line, b_line, s_mid: float, s_in: float, reach_m: float, floor, n, depth_m: float, up=None, samples: bool = True, bound=None) -> dict:
+    """The walls of a notch cut to the curve in `a_line`, where `b_line` (the timber it holds) is brought in along -up (square to the floor, -n, where `up` is not given) as the two come together.
     The walls are not b_line's faces but its shadow along that way in: what of b_line stands between the floor and the face of a_line (`depth_m` above the floor),
-    swept along n, so the timber can be dropped in. Where b_line's sides stand square to the floor the two are one; where they lean or twist across the depth
+    swept along `up`, so the timber can be slid in. Where b_line's sides lie along the way in the two are one; where they lean from it or twist across the depth
     of the notch the shadow is wider and leaves play beside it. At every ENVELOPE_STEP_M along b_line through the crossing: on each side ("plus" and "minus",
-    across its run) the shadow's edge, with points up it from the floor to a_line's face at ENVELOPE_EDGE heights, those inside a_line kept; in site coordinates.
-    `play_m`: the most the slot is wider than b_line at any height in it; `lean_deg`: the most b_line's sides lean from square to the floor there;
-    `sag_m`: the most a surface laid straight between two rows of points can stand off the true wall (the step squared, times the bend, over eight)."""
+    across its run) the shadow's edge, with points up it from the floor to a_line's face at ENVELOPE_EDGE + 1 heights, in site coordinates. Every height of a station is kept
+    where any of them is inside a_line, so each side is a grid: `rows` stations of ENVELOPE_EDGE + 1 points, floor first (`stations_m`: each row's place along b_line).
+    `play_m`: the most the slot is wider than b_line at any height in it; `lean_deg`: the most b_line's sides lean from square to the floor there, `lean_off_way_deg` from the way in;
+    `sag_m`: the most a surface laid straight between two rows of points can stand off the true wall (the step squared, times the bend, over eight).
+    With `samples` false only play_m and narrowest_m are worked out (the same figures), each side giving just the edges of the stations that set them; `bound` =
+    (origin, direction, lo, hi): the edges' place along direction from origin already known to be held (a station inside it cannot change them, so is not asked about)."""
+    if samples:
+        LAP_WORK["walls"] += 1
     out = {"plus": [], "minus": []}
-    sag = play = lean = 0.0
+    rows = []
+    sag = play = lean = lean_way = 0.0
     narrowest = None
+    n = np.asarray(n, dtype=float)
+    u = n if up is None else np.asarray(up, dtype=float) / float(np.dot(up, n))  # one step up the way in rises one metre above the floor
     levels = [depth_m * i / ENVELOPE_EDGE for i in range(ENVELOPE_EDGE + 1)]
     grid = sorted({min(max(s_mid - reach_m + k * ENVELOPE_STEP_M, 0.0), b_line.path.length) for k in range(int(math.ceil(2.0 * reach_m / ENVELOPE_STEP_M)) + 1)})
 
@@ -566,6 +630,8 @@ def _walls(a_line, b_line, s_mid: float, s_in: float, reach_m: float, floor, n, 
                 got.append(a + (b - a) * (fa / (fa - fb)))
         return got
 
+    if not samples:  # from the crossing outward, so the figures are settled by the stations surely inside before those beyond are asked about (a most or least is the same in any order)
+        grid = sorted(grid, key=lambda x: abs(x - s_mid))
     for s_ in grid:
         st = b_line.path.station_at(s_)
         o, t = np.asarray(st.point), np.asarray(st.tangent)
@@ -578,17 +644,10 @@ def _walls(a_line, b_line, s_mid: float, s_in: float, reach_m: float, floor, n, 
         slab = clip(clip(rect, height), lambda x: depth_m - height(x))  # what of its section stands in the notch's depth
         if len(slab) < 2:
             continue
-        cs = [float(np.dot(x - floor, across)) for x in slab]
-        edges = {"plus": slab[int(np.argmax(cs))], "minus": slab[int(np.argmin(cs))]}
-        kept = False
-        for word, v in edges.items():
-            for h in levels:
-                x = v + (h - height(v)) * n
-                if _inside_line(a_line, x, s_in):
-                    out[word].append(x)
-                    kept = True
-        if not kept:
-            continue
+        on_floor = [x - height(x) * u for x in slab]  # each point of the slab carried down the way in to the floor
+        cs = [float(np.dot(x - floor, across)) for x in on_floor]
+        edges = {"plus": on_floor[int(np.argmax(cs))], "minus": on_floor[int(np.argmin(cs))]}
+        got = {word: [v + h * u for h in levels] for word, v in edges.items()}
         wide_sides = abs(float(np.dot(st.width_axis, across))) >= abs(float(np.dot(st.depth_axis, across)))  # which pair of faces stands across the floor: the side faces
         side, half, along_face = (np.asarray(st.width_axis), w, d) if wide_sides else (np.asarray(st.depth_axis), d, w)
         widths = []
@@ -604,14 +663,256 @@ def _walls(a_line, b_line, s_mid: float, s_in: float, reach_m: float, floor, n, 
                 at.append(float(np.dot(face + r * along_face - floor, across)))
             if len(at) == 2:
                 widths.append(abs(at[0] - at[1]))
+        if not samples:  # only the figures are wanted: a station that cannot change one is not asked whether it is in a_line
+            ys = [float(np.dot(got[word][0] - bound[0], bound[1])) for word in ("plus", "minus")] if bound is not None else []
+            if not (any(y < bound[2] or y > bound[3] for y in ys) or (widths and ((max(cs) - min(cs)) - min(widths) > play or narrowest is None or min(widths) < narrowest))):
+                continue
+        if not any(_inside_line(a_line, x, s_in) for xs in got.values() for x in xs):
+            continue
+        if samples:
+            for word, xs in got.items():
+                out[word].extend(xs)
+            rows.append(float(s_))
+        else:
+            for word in ("plus", "minus"):
+                out[word].append(got[word][0])
+            if bound is not None:
+                bound = (bound[0], bound[1], min(bound[2], min(ys)), max(bound[3], max(ys)))
         if widths:
             play = max(play, (max(cs) - min(cs)) - min(widths))
             narrowest = min(widths) if narrowest is None else min(narrowest, min(widths))
         lean = max(lean, math.degrees(math.asin(min(1.0, abs(float(np.dot(side, n)))))))
+        lean_way = max(lean_way, math.degrees(math.asin(min(1.0, abs(float(np.dot(side, _unit(u))))))))
         seg, tt = b_line.path._locate(s_)
         k = b_line.path.curvature(seg, min(max(tt, 1e-6), 1.0 - 1e-6))
         sag = max(sag, ENVELOPE_STEP_M ** 2 * (k / (1.0 - min(0.5, k * max(b_line.width, b_line.depth) / 2.0))) / 8.0)  # on the inside face the bend is tighter than the centre line's
-    return {**out, "play_m": max(0.0, play), "narrowest_m": narrowest, "lean_deg": lean, "sag_m": sag, "step_m": ENVELOPE_STEP_M, "way_in": -np.asarray(n, dtype=float)}
+    if not samples:  # the figures only: the edges of the stations that set them, and nothing of the walls' shape
+        return {**out, "play_m": max(0.0, play), "narrowest_m": narrowest, "way_in": -_unit(u)}
+    return {**out, "rows": len(rows), "stations_m": rows, "play_m": max(0.0, play), "narrowest_m": narrowest, "lean_deg": lean, "lean_off_way_deg": lean_way, "sag_m": sag,
+            "step_m": ENVELOPE_STEP_M, "way_in": -_unit(u)}
+
+
+WAY_SEARCH_LEAST_M = 1e-5  # a way in off square is chosen only where it leaves at least this much less play than square to the floor (a hundredth of a millimetre)
+WAY_SEARCH_MOST_DEG = 60.0  # and never more than this off square: a choice of this tool
+WAY_FACES_DEG = 0.2  # a way in within this angle of a timber's mean side faces is said to run along them
+_WAY_KEPT: dict = {}
+
+
+def _slabs(a_line, b_line, s_mid: float, s_in: float, reach_m: float, floor, n, depth_m: float) -> dict | None:
+    """What of b_line stands in a_line's notch, station by station through the crossing, held as arrays so the play any way in leaves can be found quickly (see _play_along):
+    each station's slab points (their place across b_line's run, from the floor, and their height above it), its across direction, b_line's least width between its side faces
+    at any height in the notch, and the mean of its side faces' normals there. Only stations whose slab dropped square to the floor reaches into a_line are kept."""
+    n = np.asarray(n, dtype=float)
+    grid = sorted({min(max(s_mid - reach_m + k * ENVELOPE_STEP_M, 0.0), b_line.path.length) for k in range(int(math.ceil(2.0 * reach_m / ENVELOPE_STEP_M)) + 1)})
+    levels = [depth_m * i / ENVELOPE_EDGE for i in range(ENVELOPE_EDGE + 1)]
+    A, H, ACR, MINW = [], [], [], []
+    sides = np.zeros(3)
+    for s_ in grid:
+        st = b_line.path.station_at(s_)
+        o, t = np.asarray(st.point), np.asarray(st.tangent)
+        across = np.cross(n, t)
+        if np.linalg.norm(across) < 1e-9:
+            continue
+        across = _unit(across)
+        w, d = np.asarray(st.width_axis) * b_line.width / 2.0, np.asarray(st.depth_axis) * b_line.depth / 2.0
+        hs = lambda x: float(np.dot(x - floor, n))  # noqa: E731
+        slab = []
+        rect = [o - w - d, o + w - d, o + w + d, o - w + d]
+        for keep in (hs, lambda x: depth_m - hs(x)):
+            got = []
+            for i, p in enumerate(rect):
+                q = rect[(i + 1) % len(rect)]
+                fp, fq = keep(p), keep(q)
+                if fp >= 0.0:
+                    got.append(p)
+                if (fp >= 0.0) != (fq >= 0.0):
+                    got.append(p + (q - p) * (fp / (fp - fq)))
+            rect = got
+        slab = rect
+        if len(slab) < 2:
+            continue
+        cs = [float(np.dot(x - floor, across)) for x in slab]
+        edges = [slab[int(np.argmax(cs))], slab[int(np.argmin(cs))]]
+        if not any(_inside_line(a_line, v + (h - hs(v)) * n, s_in) for v in edges for h in (levels[0], levels[-1])):
+            continue
+        wide_sides = abs(float(np.dot(st.width_axis, across))) >= abs(float(np.dot(st.depth_axis, across)))
+        side, half, along_face = (np.asarray(st.width_axis), w, d) if wide_sides else (np.asarray(st.depth_axis), d, w)
+        widths = []
+        for h in levels:
+            at = []
+            for face in (o + half, o - half):
+                dh = float(np.dot(along_face, n))
+                if abs(dh) < 1e-12:
+                    break
+                r = (h - hs(face)) / dh
+                if not -1.0 - 1e-9 <= r <= 1.0 + 1e-9:
+                    break
+                at.append(float(np.dot(face + r * along_face - floor, across)))
+            if len(at) == 2:
+                widths.append(abs(at[0] - at[1]))
+        if not widths:
+            continue
+        sides += side if float(np.dot(side, sides)) >= 0.0 else -side
+        pad = slab + [slab[-1]] * (6 - len(slab))
+        A.append(cs + [cs[-1]] * (6 - len(cs)))
+        H.append([hs(x) for x in pad])
+        ACR.append(across)
+        MINW.append(min(widths))
+    if not A:
+        return None
+    return {"a": np.asarray(A), "h": np.asarray(H), "across": np.asarray(ACR), "least": np.asarray(MINW), "faces": _unit(sides), "n": n}
+
+
+def _play_along(sl: dict, up) -> float:
+    """The most play a notch leaves, swept along `up` (out of the notch), from its slabs: at each station the slab's width across, carried down the way in to the floor, less b_line's least width there."""
+    k = (sl["across"] @ up) / float(np.dot(up, sl["n"]))
+    cs = sl["a"] - sl["h"] * k[:, None]
+    return max(0.0, float(np.max(cs.max(axis=1) - cs.min(axis=1) - sl["least"])))
+
+
+def _way_in(s: Structure, meeting: dict) -> dict | None:
+    """The one way a lap's two timbers come together that leaves least play in its two notches, both cut to the curve: in site coordinates, pointing out of the first named
+    timber's notch (the second is brought in against it). Tried: square to the floor; along the second timber's mean side faces through the first's notch, and the first's through
+    the second's (each the direction in those faces nearest square); along both at once (where the two sets of faces cross); then a small search about the best. Square is kept
+    unless another leaves at least WAY_SEARCH_LEAST_M less. `off_square_deg`; `along_faces_of`: the timbers whose mean side faces it runs along; `play_m` (each notch, first named first) and `square_play_m`."""
+    joins = meeting.get("joins") or []
+    try:
+        names = [e["line"] for e in joins]
+        filed = {m.id: structure.as_filed(m) for m in s.lines if m.id in names}
+        key = (tuple((e["line"], round(float(e["at_m"]), 9)) for e in joins), meeting.get("cut_share"), tuple(_line_key(filed[k]) for k in sorted(filed)))
+    except (KeyError, TypeError, ValueError):
+        return None
+    if key in _WAY_KEPT:
+        return _WAY_KEPT[key]
+    LAP_WORK["way"] += 1
+    plain = {k: v for k, v in meeting.items() if k != "fit"}
+    found = None
+    sides = []
+    for k, lid in enumerate(names):
+        notch = lap_notch(s, plain, lid)
+        if notch is None:
+            break
+        sides.append(_slabs(filed[lid], filed[notch["other"]], notch["to_start_m"], notch["crossing_at_m"], notch["reach_m"], notch["crossing_centre"], notch["normal"], notch["wall_depth_m"]))
+    if len(sides) == 2 and all(sl is not None for sl in sides):
+        n0 = sides[0]["n"]
+
+        def plays(way):
+            return [_play_along(sides[0], way), _play_along(sides[1], -way)]
+
+        def cost(way):
+            p = plays(way)
+            return max(p) + 1e-3 * sum(p)
+
+        def lay(way):
+            way = _unit(way)
+            return way if float(np.dot(way, n0)) > 0.0 else -way
+
+        tries = [n0]
+        for faces in (sides[0]["faces"], sides[1]["faces"]):  # the faces of the timber each notch holds
+            tries.append(lay(n0 - float(np.dot(n0, faces)) * faces))
+        both = np.cross(sides[0]["faces"], sides[1]["faces"])
+        if np.linalg.norm(both) > 1e-9:
+            tries.append(lay(both))
+        most = math.cos(math.radians(WAY_SEARCH_MOST_DEG))
+        tries = [w for w in tries if float(np.dot(w, n0)) >= most]
+        best = min(tries, key=cost)
+        e1 = _unit(np.cross(n0, sides[0]["across"][0]))
+        e2 = np.cross(n0, e1)
+        step = 0.02
+        while step > 1e-5:  # a pattern search about the best, in the slope of the way in across the floor
+            moved = False
+            for dv in (e1, -e1, e2, -e2):
+                w = lay(best / float(np.dot(best, n0)) + step * dv)
+                if float(np.dot(w, n0)) >= most and cost(w) < cost(best) - 1e-9:
+                    best, moved = w, True
+                    break
+            if not moved:
+                step /= 2.0
+        square = plays(n0)
+        if cost(n0) - cost(best) < WAY_SEARCH_LEAST_M:
+            best = n0
+        off = math.degrees(math.acos(min(1.0, float(np.dot(best, n0)))))
+        along = [names[1 - k] for k in (0, 1) if off > 0.0 and abs(float(np.dot(best, sides[k]["faces"]))) <= math.sin(math.radians(WAY_FACES_DEG))]
+        found = {"way": best, "off_square_deg": off if off >= 0.05 else 0.0, "along_faces_of": along, "play_m": plays(best), "square_play_m": square}
+    if len(_WAY_KEPT) >= FACE_KEPT_MOST:
+        _WAY_KEPT.pop(next(iter(_WAY_KEPT)))
+    _WAY_KEPT[key] = found
+    return found
+
+
+_SIDES_KEPT: dict = {}
+
+
+def _lap_normal(s: Structure, meeting: dict, line_id: str):
+    """A lap's normal out of one timber's notch, as _lap_notch finds it (square to both centre lines, towards the other; flush, the first named is cut from the normal's side),
+    without the envelope: None where the two run together or do not pass into each other."""
+    try:
+        ends = [(e["line"], float(e["at_m"])) for e in meeting["joins"]]
+        mine = 0 if ends[0][0] == line_id else 1
+        lines = {m.id: structure.as_filed(m) for m in s.lines if m.id in (ends[0][0], ends[1][0])}
+        a_line, b_line = lines[ends[mine][0]], lines[ends[1 - mine][0]]
+    except (KeyError, TypeError, ValueError, IndexError):
+        return None
+    sa, sb = a_line.path.station_at(ends[mine][1]), b_line.path.station_at(ends[1 - mine][1])
+    pa, pb, ta, tb = (np.asarray(x, dtype=float) for x in (sa.point, sb.point, sa.tangent, sb.tangent))
+    cross = np.cross(ta, tb)
+    if np.linalg.norm(cross) < math.sin(math.radians(M.RUNNING_DEG)):
+        return None
+    n = _unit(cross)
+    side = float(np.dot(pb - pa, n))
+    if abs(side) <= M.TOUCH_M:
+        n = n if mine == 0 else -n
+    elif side < 0:
+        n = -n
+    if _extent(sa, (a_line.width, a_line.depth), n) + _extent(sb, (b_line.width, b_line.depth), n) - float(np.dot(pb - pa, n)) <= M.TOUCH_M:
+        return None
+    return n
+
+
+def lap_way(s: Structure, meeting: dict) -> dict | None:
+    """The way a stated lap's two timbers come together, as its notches are cut: `way` (site, pointing out of the first named timber's notch, so the second comes in
+    along -way and the first, coming to a standing second, along +way), `first` and `second`, the `fit`, and how far off square. A notch cut to the curve is cut for the
+    way _way_in chooses; a straight slot for square to its floor (the lap's normal). None where the lap cuts no notch."""
+    names = [e.get("line") for e in meeting.get("joins") or [] if isinstance(e, dict)]
+    if len(names) != 2:
+        return None
+    n0 = _lap_normal(s, meeting, names[0])
+    if n0 is None:
+        return None
+    if meeting.get("fit") == FIT_CURVE:
+        way = _way_in(s, meeting)
+        if way is not None and way["off_square_deg"] > 0.0:
+            return {"way": np.asarray(way["way"]), "first": names[0], "second": names[1], "fit": FIT_CURVE, "off_square_deg": way["off_square_deg"]}
+    return {"way": n0, "first": names[0], "second": names[1], "fit": meeting.get("fit") or FIT_SLOT, "off_square_deg": 0.0}
+
+
+def lap_play_along(s: Structure, meeting: dict, way) -> float | None:
+    """The most play a lap's two notches would leave if both were cut for the timbers to come together along `way` (site, out of the first named timber's notch):
+    the measure a notch cut to the curve is chosen by. Infinite where `way` does not come out of the first's notch at all; None where the lap cuts no notch."""
+    joins = meeting.get("joins") or []
+    names = [e.get("line") for e in joins if isinstance(e, dict)]
+    filed = {m.id: structure.as_filed(m) for m in s.lines if m.id in names}
+    try:
+        key = (tuple((e["line"], round(float(e["at_m"]), 9)) for e in joins), meeting.get("cut_share"), tuple(_line_key(filed[k]) for k in sorted(filed)))
+    except (KeyError, TypeError, ValueError):
+        return None
+    if key not in _SIDES_KEPT:
+        plain = {k: v for k, v in meeting.items() if k != "fit"}
+        sides = []
+        for lid in names:
+            notch = lap_notch(s, plain, lid)
+            sides.append(None if notch is None else _slabs(filed[lid], filed[notch["other"]], notch["to_start_m"], notch["crossing_at_m"], notch["reach_m"], notch["crossing_centre"],
+                                                           notch["normal"], notch["wall_depth_m"]))
+        if len(_SIDES_KEPT) >= FACE_KEPT_MOST:
+            _SIDES_KEPT.pop(next(iter(_SIDES_KEPT)))
+        _SIDES_KEPT[key] = sides if len(sides) == 2 and all(x is not None for x in sides) else None
+    sides = _SIDES_KEPT[key]
+    if sides is None:
+        return None
+    way = _unit(way)
+    if float(np.dot(way, sides[0]["n"])) <= 1e-6:
+        return math.inf
+    return max(_play_along(sides[0], way), _play_along(sides[1], -way))
 
 
 ENVELOPE_STEP_M = 0.004  # both timbers' solids are looked at this often along them, through a crossing, to size the slot that holds the other
@@ -620,11 +921,14 @@ ENVELOPE_EDGE = 8  # and at this many points along each side of its section
 PLAY_POOR_MM = 2.0  # a straight slot that leaves more than this beside a curved timber is said to be a poor fit: a choice of this tool, not a rule from the making line
 
 
-def _ring(st, line) -> list:
-    """Points around a line's section at a station: its corners and ENVELOPE_EDGE steps along each side."""
+_RING_W = np.asarray([2.0 * i / ENVELOPE_EDGE - 1.0 for i in range(ENVELOPE_EDGE + 1) for _ in (0, 1)] + [sw for _ in range(1, ENVELOPE_EDGE) for sw in (-1.0, 1.0)])
+_RING_D = np.asarray([sd for _ in range(ENVELOPE_EDGE + 1) for sd in (-1.0, 1.0)] + [2.0 * i / ENVELOPE_EDGE - 1.0 for i in range(1, ENVELOPE_EDGE) for _ in (0, 1)])
+
+
+def _ring(st, line) -> np.ndarray:
+    """Points around a line's section at a station, one to a row: its corners and ENVELOPE_EDGE steps along each side."""
     w, dp, o = np.asarray(st.width_axis) * line.width / 2.0, np.asarray(st.depth_axis) * line.depth / 2.0, np.asarray(st.point)
-    ring = [o + (2.0 * i / ENVELOPE_EDGE - 1.0) * w + sd * dp for i in range(ENVELOPE_EDGE + 1) for sd in (-1.0, 1.0)]
-    return ring + [o + sw * w + (2.0 * i / ENVELOPE_EDGE - 1.0) * dp for i in range(1, ENVELOPE_EDGE) for sw in (-1.0, 1.0)]
+    return o + _RING_W[:, None] * w + _RING_D[:, None] * dp
 
 
 FINE_STEP_M = 0.001  # a timber's stations are kept this far apart for asking, many times over, whether a point is inside it; between two, the frame is drawn straight (a millionth of a metre off on a 1 m bend)
@@ -1445,17 +1749,27 @@ def machine_features(s: Structure, line, origin=None, rot=None, details: dict | 
                           "bottom_centre_mm": _in_frame(origin, rot, p=notch["centre"]), "normal": _in_frame(origin, rot, v=notch["normal"]), "along": _in_frame(origin, rot, v=notch["along"]), "across": _in_frame(origin, rot, v=notch["across"])})
             walls = notch.get("walls")
             if walls is not None:  # cut to the curve: its walls, the other's shadow along the way in, for a machine to follow
-                feats[-1].update({"fit": FIT_CURVE, "way_in": _in_frame(origin, rot, v=walls["way_in"]), "play_mm": round(walls["play_m"] * 1000.0, 2), "lean_deg": round(walls["lean_deg"], 1),
-                                  "walls": {side: [_in_frame(origin, rot, p=x) for x in walls[side]] for side in ("plus", "minus")},
+                feats[-1].update({"fit": FIT_CURVE, "way_in": _in_frame(origin, rot, v=walls["way_in"]), "way_in_off_square_deg": round(walls["off_square_deg"], 1),
+                                  "play_mm": round(walls["play_m"] * 1000.0, 2), "lean_deg": round(walls["lean_deg"], 1),
+                                  "walls": {side: [_in_frame(origin, rot, p=x) for x in walls[side]] for side in ("plus", "minus")}, "rows": walls["rows"], "per_row": ENVELOPE_EDGE + 1,
                                   "sample_mm": round(walls["step_m"] * 1000.0, 1), "tolerance_mm": round(walls["sag_m"] * 1000.0, 4),
                                   "not_stated": ["the fit of the timber in the notch (how much gap): the maker's to say"]})
-                lean = (f"; {other[0]} leans up to {walls['lean_deg']:.0f} degrees across the notch, so at most {walls['play_m'] * 1000.0:.1f} mm of play remains beside it"
-                        if walls["play_m"] * 1000.0 >= 0.05 else "; it leaves no play beside it")
+                way = way_words(walls)
+                rest = walls["play_m"] * 1000.0
+                if rest < 0.05:
+                    lean = "; it leaves no play beside it"
+                elif walls["off_square_deg"] > 0.0:
+                    lean = f"; {other[0]} curves and twists through the notch, so at most {rest:.1f} mm of play remains beside it"
+                else:
+                    lean = f"; {other[0]} leans up to {walls['lean_deg']:.0f} degrees across the notch, so at most {rest:.1f} mm of play remains beside it"
                 faults.append({"for": st["id"], "says": "unknown", "waits_on": "maker", "short": SHORT["curve_fit"], "piece": lid, "other": other[0],
-                               "text": f"{st['id']} on {lid}: its notch is cut to {other[0]}'s curve, its walls following {other[0]} as it drops in square to the floor, not straight sides{lean}. "
+                               "text": f"{st['id']} on {lid}: its notch is cut to {other[0]}'s curve, not straight sides, its walls following {other[0]} as it {way}{lean}. "
+                                       + (BOTH_WAYS_WORDS if walls["off_square_deg"] > 0.0 else "") +
                                        "That is five-axis work: the book holds no figure for it, so the fabricator must confirm they can cut it, and to what fit"})
             elif notch["play_m"] * 1000.0 > PLAY_POOR_MM:
-                faults.append({"for": st["id"], "says": "costs", "short": SHORT["loose"], "piece": lid, "other": other[0], "text": f"{st['id']} on {lid}: {other[0]} curves {notch['play_m'] * 1000.0:.1f} mm through it, so a straight slot cut to hold it leaves up to that beside it: a poor fit (more than {PLAY_POOR_MM:g} mm, this tool's own figure)"})
+                tried = lap_notch(s, dict(st, fit=FIT_CURVE), lid, samples=False)  # the cure, tried before it is offered: what a notch cut to the curve would leave, and the way in it would be cut for
+                curve = {} if tried is None or tried.get("walls") is None else {"curve_play_mm": round(tried["walls"]["play_m"] * 1000.0, 1), "curve_way": way_words(tried["walls"])}
+                faults.append({"for": st["id"], "says": "costs", "short": SHORT["loose"], "piece": lid, "other": other[0], **curve, "text": f"{st['id']} on {lid}: {other[0]} curves {notch['play_m'] * 1000.0:.1f} mm through it, so a straight slot cut to hold it leaves up to that beside it: a poor fit (more than {PLAY_POOR_MM:g} mm, this tool's own figure)"})
             if notch["depth_m"] is None:
                 not_here.append(f"{st['id']}: how the {notch['pass_m'] * 1000.0:.0f} mm pass with {other[0]} is shared between the two is not stated (cut_share), so the notch's depth is not given")
         if st["what"] == "bolted" or st.get("with") is not None:

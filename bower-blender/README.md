@@ -679,10 +679,22 @@ counted, and where it is over 2 mm (this tool's own figure: the book holds none)
 of the lap carries an unknown for the fabricator ("five-axis work: the book holds no figure
 for it, so the fabricator must confirm they can cut it, and to what fit"), with the play
 that remains said in mm. The piece's record carries the walls as points in its own frame,
-the step between them, the tolerance, and the way in. Known gaps: the way in is taken
-square to the floor, so a timber that leans the same all along is said to leave more play
-than it need (slid in along its own faces it leaves almost none); and the model still
-draws such a notch as a straight box.
+the step between them, the tolerance, and the way in.
+
+The way in is chosen, one for the whole lap, for the least play: square to the floor is
+tried first, then along each timber's side faces, then along both at once, then a small
+search around the best; square is kept unless another saves play. Both pieces carry it in
+their own frames, with how far off square it is, and the note says it ("is slid in 23.0
+degrees off square, along the faces of both ... Both notches of the lap are cut for this
+one way in."). A timber that leans the same all along then leaves almost no play, where
+dropped in square it would leave millimetres. The walls are the crossing timber's shadow
+swept along that way, and the model draws the notch from them (each body says whether it
+is "notch (cut to the curve)" or "notch (straight slot)"), so what the 3D view shows is
+what would be cut. Known gaps: the play that remains is measured section by section and
+does not count the timber drifting along its own run as it slides, which matters most
+where the way in is far off square; and a timber with two laps has two ways in, which the
+assembly check does not yet read. A lap's notch is worked out once for the two timbers
+that make it: a move elsewhere on the structure works out none again.
 
 **Running a timber on to make a lap.** An end that stops at another timber, stated bound or
 bolted with nothing to bolt through, is offered "run on, then lap" as one change of two
@@ -836,6 +848,11 @@ listed whole under "not sorted", never dropped: it shrinks as the checks stamp t
 for the voices (`--wait=<seconds>`; `0` never waits, `all` waits for each). A voice still
 working is named in one line and left running in a process of its own; its answer is there
 at the next `said` or `look`. The standing sieve takes about five seconds on a full grove.
+A voice that has answered this very state, with the same code and run the same way, is not
+asked again, by `--wait=all` either (`--fresh` asks every one); a try carries the maker's
+kept answers to its scratch copy for the same reason. On a quiet machine each plants' voice
+answers in about a second and standing in about four, most of that Python starting; with
+other heavy work running on the same machine, several times that.
 
 **What a curve takes, and how to keep it.** Every curved rib takes thinner lamellae than a
 straight one, so at garden scale the making check says "costs" of nearly every rib, and its

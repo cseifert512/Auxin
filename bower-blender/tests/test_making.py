@@ -756,6 +756,16 @@ def a_hedgescreen_catalogue():
     return a_catalogue(fixings=[{"id": x, "what": "an eye bolt", "hole_mm": 11, "through": True, "status": "guess", "source": MADE_UP} for x in ("eye-bolt-10", "eye-10")])
 
 
+def a_hedgescreen_details():
+    """The hardware the hedgescreen's notes are written against, made in the test (a clean copy of the repository has no book of details)."""
+    rule = "made up for a test: four diameters to a side, seven to an end, five between bolts"
+    return a_catalogue(bolts=[{"id": f"M{d}", "hole_mm": d + 1, "washer_mm": 3 * d, "edge_mm": 4 * d, "end_mm": 7 * d, "spacing_mm": 5 * d, "status": "guess", "source": rule} for d in (10, 12, 16)],
+                       fixings=[{"id": "eye-bolt-10", "what": "an eye bolt", "hole_mm": 11, "through": True, "status": "guess", "source": MADE_UP},
+                                {"id": "screw-eye-8", "what": "a screw eye", "hole_mm": 6, "through": False, "depth_mm": 60, "status": "guess", "source": MADE_UP}],
+                       shoes=[{"id": "pin-shoe-16", "what": "a steel shoe on one pin", "holds": "pin", "holes": [{"hole_mm": 17, "count": 1, "through": True}], "status": "guess", "source": MADE_UP},
+                              {"id": "flitch-shoe-12", "what": "a flitch plate", "holds": "stiff", "holes": [{"hole_mm": 13, "count": 4, "through": True}], "status": "guess", "source": MADE_UP}])
+
+
 def _hedgescreen_copy(tmp, change=None):
     """A copy of the designer's finish-1 hedgescreen, its structure.json changed by `change(record)` where given, read back."""
     import shutil
@@ -1201,7 +1211,7 @@ def test_one_fact_one_note_a_cable_once_and_a_meeting_s_fact_marked_as_the_meeti
 
     with tempfile.TemporaryDirectory() as tmp:
         folder, s = _hedgescreen_copy(tmp)
-        _, notes = making._send(s, folder, pieces.details_book())
+        _, notes = making._send(s, folder, a_hedgescreen_details())
         _, theirs, _ = meetings.check(s)
     cable_ids = {c["id"] for c in s.cables}
     named = [c for n in notes for c in n["about"] if c in cable_ids]
@@ -1228,7 +1238,7 @@ def test_every_open_note_names_its_kind_of_trouble_in_a_few_plain_words():
     with tempfile.TemporaryDirectory() as tmp:
         if HEDGESCREEN.exists():
             folder, s = _hedgescreen_copy(tmp)
-            tries += making._send(s, folder, pieces.details_book())[1]
+            tries += making._send(s, folder, a_hedgescreen_details())[1]
             tries += making._send(s, folder, None)[1]
             tries += assembly.check(s, a_standing_book(), folder, most_mm=None)[1] + assembly.check(s, None, folder, most_mm=None)[1]
         tries += making.check(Structure("out-of-plane", [_out_of_plane()]), a_book())[1]
@@ -1260,7 +1270,7 @@ def test_a_cable_end_moved_far_for_a_hole_is_said_to_be_a_design_change_and_how_
         return
     with tempfile.TemporaryDirectory() as tmp:
         folder, s = _hedgescreen_copy(tmp)
-        _, notes = making._send(s, folder, pieces.details_book())
+        _, notes = making._send(s, folder, a_hedgescreen_details())
     (p2,) = [n for n in notes if n["about"][:1] == ["P2.c1"]]
     words = p2["moves"][0]["words"]
     assert "P2.c1 would run 2.41 m, 0.39 m shorter" in words
@@ -1667,7 +1677,7 @@ def test_the_kinds_are_unique_on_the_designs_in_the_work_folders_where_they_are(
         print("    (no work folders here: the made structures above stand for them)")
     from bower import structure
     for folder in there:
-        keys = _keys(_all_notes(structure.read(folder, sound=False), pieces.details_book()))
+        keys = _keys(_all_notes(structure.read(folder, sound=False), a_hedgescreen_details()))
         assert all(k[1] for k in keys) and len(keys) == len(set(keys)), folder.name
 
 
@@ -1972,13 +1982,14 @@ def test_a_line_bent_tighter_on_one_side_of_an_anchor_eased_passes_the_check_it_
     assert making.laminate(eased, a_book(), making.bends(eased, 0.002))["says"] == "fine"  # and read every 2 mm: no tight place left between the stations or at an anchor
 
 
-def _crossing(fit=None, bow=0.6, tilt_deg=0.0):
-    """A straight A, 140 deep, and B lapped across it, bowed in A's plane by `bow` m at its middle (straight where 0) and its section leaning `tilt_deg` across A's run."""
+def _crossing(fit=None, bow=0.6, tilt_deg=0.0, twist_deg=0.0):
+    """A straight A, 140 deep, and B lapped across it, bowed in A's plane by `bow` m at its middle (straight where 0) and its section leaning `tilt_deg` across A's run,
+    less `twist_deg` at its start and more at its end (so it twists through the notch)."""
     a = replace(_straight_for_shop("A", (0.0, 0.0, 0.0), (2.0, 0.0, 0.0)), width=0.24)  # wide, so a curve across it leaves a straight slot loose
-    ax = (math.sin(math.radians(tilt_deg)), 0.0, math.cos(math.radians(tilt_deg)))
+    ax0, ax1 = ((math.sin(math.radians(tilt_deg + k * twist_deg)), 0.0, math.cos(math.radians(tilt_deg + k * twist_deg))) for k in (-1.0, 1.0))
     p0, p1 = (1.0, -1.0, 0.07), (1.0, 1.0, 0.07)
     mid = (1.0 + bow, 0.0, 0.07)
-    b = Member("B", "primary", 0.06, 0.14, BezierPath((Anchor(p0, p0, mid, ax), Anchor(p1, mid, p1, ax))), family="rib")
+    b = Member("B", "primary", 0.06, 0.14, BezierPath((Anchor(p0, p0, mid, ax0), Anchor(p1, mid, p1, ax1))), family="rib")
     s = Structure("crossing", [a, b])
     s.meetings = [{"id": "L.1", "what": "lap", "cut_share": 0.5, "joins": [{"line": "A", "at_m": 1.0 + 0.75 * bow}, {"line": "B", "at_m": b.path.length / 2.0}]} | ({"fit": fit} if fit else {})]
     return s
@@ -2007,37 +2018,147 @@ def test_a_lap_cut_to_the_curve_is_not_loose_waits_on_the_maker_and_is_offered_w
     assert "walls" not in next(f for f in plain["making"]["features"]["features"] if f["kind"] == "notch")  # unstated: the straight slot, as before
 
 
-def test_a_notch_cut_to_a_leaning_timber_is_its_shadow_along_the_way_in_and_says_the_play_it_leaves():
+def _stepped_play(b, walls, n, floor, depth):
+    """The play a notch cut to the curve leaves, measured another way: at each of its rows, B's span across at heights in the notch found by halving inside B's solid,
+    each carried down the way in to the floor; the row's slot is the widest of those, less B's least span there."""
+    up = -np.asarray(walls["way_in"])
+    up = up / float(np.dot(up, n))
+    most = 0.0
+    for s_ in walls["stations_m"]:
+        st = b.path.station_at(s_)
+        o = np.asarray(st.point)
+        across = np.cross(n, np.asarray(st.tangent))
+        across /= np.linalg.norm(across)
+        k = float(np.dot(up, across))
+        spans = []
+        for h in np.linspace(0.0, depth, ENVELOPE_LEVELS):
+            base = o - float(np.dot(o - floor, n)) * n + h * n
+            if not pieces._inside_line(b, base, s_):
+                continue
+            edge = []
+            for sign in (1.0, -1.0):
+                lo_, hi_ = 0.0, 0.2
+                for _ in range(30):
+                    m_ = (lo_ + hi_) / 2.0
+                    lo_, hi_ = (m_, hi_) if pieces._inside_line(b, base + sign * m_ * across, s_) else (lo_, m_)
+                edge.append(sign * lo_ + float(np.dot(base - floor, across)))
+            spans.append((edge[1], edge[0], h))
+        if spans:
+            slot = max(hi - h * k for _, hi, h in spans) - min(lo - h * k for lo, _, h in spans)
+            most = max(most, slot - min(hi - lo for lo, hi, _ in spans))
+    return most
+
+
+ENVELOPE_LEVELS = pieces.ENVELOPE_EDGE + 1
+
+
+def test_a_notch_cut_to_a_leaning_timber_is_slid_in_along_its_faces_and_leaves_no_play():
     from bower.structure import as_filed
 
     s = _crossing("curve", bow=0.0, tilt_deg=10.0)
     notch = pieces.lap_notch(s, s.meetings[0], "A")
     walls, n = notch["walls"], np.asarray(notch["normal"])
+    off = math.degrees(math.acos(float(np.dot(-np.asarray(walls["way_in"]), n))))
+    assert abs(off - 10.0) < 0.2 and abs(walls["off_square_deg"] - off) < 1e-6, off  # about 10 degrees off square
+    assert walls["play_m"] < 0.0001 and walls["square_play_m"] > 0.005  # under 0.1 mm, where dropped in square it left over 5
     b = as_filed(s.lines[1])
     thin = replace(b, width=b.width - 0.0004, depth=b.depth - 0.0004)  # B less 0.2 mm all round: what a wall sample on its shadow must stay clear of
     mid = b.path.length / 2.0
     floor0 = np.asarray(notch["centre"])
+    way = np.asarray(walls["way_in"])
+    assert walls["rows"] * ENVELOPE_LEVELS == len(walls["plus"]) == len(walls["minus"])  # a grid: every height of each row
     for side in ("plus", "minus"):
         for p in walls[side]:
-            for t in np.linspace(0.0, 0.3, 61):  # B on its way in, t above its place along the normal: its wood is above the floor (below it, B's own notch is cut away)
-                q = np.asarray(p) - t * n
+            for t in np.linspace(0.0, 0.3, 61):  # B on its way in, t back along the way in from its place: its wood is above the floor (below it, B's own notch is cut away)
+                q = np.asarray(p) + t * way
                 assert float(np.dot(q - floor0, n)) < 0.0002 or not pieces._inside_line(thin, q, mid), (side, p, t)
-    # the play said, measured another way: B's width across the floor at each height in the notch, by stepping across its section
-    st = b.path.station_at(mid)
-    across = np.cross(n, np.asarray(st.tangent))
-    across /= np.linalg.norm(across)
-    floor, depth = np.asarray(notch["centre"]), notch["depth_m"]
-    spans = []
-    for h in np.linspace(0.0, depth, 15):
-        xs = [c for c in np.linspace(-0.08, 0.08, 1601) if pieces._inside_line(b, floor + (np.asarray(st.point) - floor) - float(np.dot(np.asarray(st.point) - floor, n)) * n + h * n + c * across, mid)]
-        spans.append((min(xs), max(xs)))
-    measured = (max(hi for _, hi in spans) - min(lo for lo, _ in spans)) - min(hi - lo for lo, hi in spans)
+    assert abs(walls["play_m"] - _stepped_play(b, walls, n, floor0, notch["wall_depth_m"])) < 0.0005
+    # both pieces' records carry the one way in, each in its own frame: B comes into A's notch along it, A into B's the opposite sense
+    cat = a_catalogue()
+    recs = {p["id"]: p for p in pieces.of(s, details=cat)}
+    site = {}
+    for lid, line in (("A", s.lines[0]), ("B", s.lines[1])):
+        (f,) = [f for f in recs[lid]["making"]["features"]["features"] if f["kind"] == "notch"]
+        _o, rot = pieces.frame(as_filed(line))
+        site[lid] = np.asarray(rot).T @ np.asarray(f["way_in"])
+        assert abs(f["way_in_off_square_deg"] - 10.0) < 0.2 and f["rows"] * f["per_row"] == len(f["walls"]["plus"])
+    assert float(np.dot(site["A"], site["B"])) < -0.9999, site
+    fits = [n_ for n_ in making.send_check(s, None, None, details=cat)[1] if n_["kind"] == "curve_fit" and "A" in n_["about"]]
+    assert fits and "is slid in 10.0 degrees off square, along the faces of both" in fits[0]["text"] and "it leaves no play beside it" in fits[0]["text"], fits[0]["text"]
+    assert pieces.BOTH_WAYS_WORDS in fits[0]["text"]
+    plain = _crossing(None, bow=0.0, tilt_deg=10.0)
+    # stated as a straight slot it is loose, and the offer to cut it to the curve says the way in it would be cut for and what play would remain, as tried
+    (loose,) = [n_ for n_ in making.send_check(plain, None, None, details=cat)[1] if n_["kind"] == "loose" and "A" in n_["about"]]
+    (offer,) = [m for m in loose["moves"] if m["do"] == "join"]
+    assert "as it is slid in 10.0 degrees off square, along the faces of both, not straight sides." in offer["words"] and pieces.BOTH_WAYS_WORDS in offer["words"], offer["words"]
+    # the straight slot is as it was: square walls, dropped in square, its true play (the shadow it drops through, not the 0 its faces at rest give)
+    assert abs(pieces.lap_notch(plain, plain.meetings[0], "A")["play_m"] - walls["square_play_m"]) < 0.0005
+
+
+def test_a_notch_cut_to_a_timber_that_leans_and_twists_leaves_the_play_the_stepping_measure_finds():
+    from bower.structure import as_filed
+
+    s = _crossing("curve", bow=0.6, tilt_deg=10.0, twist_deg=20.0)
+    notch = pieces.lap_notch(s, s.meetings[0], "A")
+    walls, n = notch["walls"], np.asarray(notch["normal"])
+    assert walls["off_square_deg"] > 5.0 and 0.0005 < walls["play_m"] < walls["square_play_m"], (walls["off_square_deg"], walls["play_m"], walls["square_play_m"])
+    measured = _stepped_play(as_filed(s.lines[1]), walls, n, np.asarray(notch["centre"]), notch["wall_depth_m"])
     assert abs(walls["play_m"] - measured) < 0.0005, (walls["play_m"], measured)
-    plain = _crossing(None, bow=0.0, tilt_deg=10.0)  # the straight slot it can drop into holds the same shadow: its play is the same, not the 0 its faces at rest give
-    assert abs(pieces.lap_notch(plain, plain.meetings[0], "A")["play_m"] - measured) < 0.0005
-    assert abs(walls["lean_deg"] - 10.0) < 0.1
     fits = [n_ for n_ in making.send_check(s, None, None, details=a_catalogue())[1] if n_["kind"] == "curve_fit" and "A" in n_["about"]]
-    assert fits and f"at most {walls['play_m'] * 1000.0:.1f} mm of play remains beside it" in fits[0]["text"] and "B leans up to 10 degrees" in fits[0]["text"]
+    assert fits and f"curves and twists through the notch, so at most {walls['play_m'] * 1000.0:.1f} mm of play remains beside it" in fits[0]["text"], fits[0]["text"]
+
+
+def test_a_notch_cut_to_the_curve_is_drawn_from_its_walls_closed_and_says_so_and_a_slot_is_a_box_as_wide_as_its_slot():
+    from bower import model
+
+    cat = a_catalogue()
+    s = _crossing("curve", bow=0.6, tilt_deg=10.0, twist_deg=20.0)
+    raw = model.bodies(s, cat)
+    record = model.as_json(raw)
+    notches = {b["of"]: b for b in record["bodies"] if b["kind"] == "notch"}
+    assert set(notches) == {"A", "B"}
+    for lid, b in notches.items():
+        assert b["name"] == "notch (cut to the curve)" and b["fit"] == "curve"
+        pts = np.asarray(b["positions"]).reshape(-1, 3)
+        tris = np.asarray(b["indices"]).reshape(-1, 3)
+        edges = {}
+        for a, c, d in tris:
+            for e in ((a, c), (c, d), (d, a)):
+                k = tuple(sorted(int(x) for x in e))
+                edges[k] = edges.get(k, 0) + 1
+        assert set(edges.values()) == {2}, f"{lid}'s notch is not closed"
+        assert model._volume(pts, tris) > 0.0
+        piece = next(p for p in pieces.of(s, details=cat) if p["id"] == lid)
+        (f,) = [f for f in piece["making"]["features"]["features"] if f["kind"] == "notch"]
+        at, _way = model._site(piece["places"][0])
+        corners = np.asarray(next(r for r in raw if r["kind"] == "notch" and r["of"] == lid)["positions"])  # as drawn, before the record rounds to 0.1 mm
+        for side in ("plus", "minus"):
+            for p in f["walls"][side]:  # every wall sample is a corner of the body
+                assert float(np.min(np.linalg.norm(corners - at(p), axis=1))) < 1e-9, (lid, side, p)
+    plain = _crossing(None, bow=0.6)
+    b = next(b for b in model.bodies(plain, cat) if b["kind"] == "notch" and b["of"] == "A")
+    assert b["name"] == "notch (straight slot)" and b["fit"] == "slot"
+    pts = np.asarray(b["positions"]).reshape(-1, 3)
+    notch = pieces.lap_notch(plain, plain.meetings[0], "A")
+    wide = float(np.ptp(pts @ np.cross(notch["normal"], notch["run"]) / np.linalg.norm(np.cross(notch["normal"], notch["run"]))))
+    assert abs(wide - notch["width_m"]) <= 0.5e-5 + 1e-9, (wide, notch["width_m"])  # the box is the slot the check measures (to the record's 0.01 mm), the play beside the curve included
+
+
+def test_a_move_elsewhere_on_the_structure_works_out_no_lap_notch_again():
+    cat = a_catalogue()
+    s = _crossing("curve", bow=0.0, tilt_deg=10.0)
+    s.lines.append(_straight_for_shop("C", (0.0, 3.0, 0.0), (2.0, 3.0, 0.0)))  # a timber that meets neither
+    making.send_check(s, None, None, details=cat)
+    before = dict(pieces.LAP_WORK)
+    moved = Structure("crossing", s.lines[:2] + [_straight_for_shop("C", (0.0, 3.2, 0.0), (2.5, 3.4, 0.1))])  # C moved and lengthened
+    moved.meetings = s.meetings
+    making.send_check(moved, None, None, details=cat)
+    assert pieces.LAP_WORK == before, (before, pieces.LAP_WORK)  # no notch, no wall, no way in worked out again
+    b = s.lines[1]
+    nudged = Structure("crossing", [s.lines[0], replace(b, width=b.width + 0.002), s.lines[2]])  # the lap's own timber changed: its notches are worked out again
+    nudged.meetings = s.meetings
+    making.send_check(nudged, None, None, details=cat)
+    assert pieces.LAP_WORK["notch"] == before["notch"] + 2 and pieces.LAP_WORK["way"] == before["way"] + 1 and pieces.LAP_WORK["walls"] == before["walls"] + 2, pieces.LAP_WORK
 
 
 def test_the_tightest_bend_is_found_at_an_anchor_wherever_the_stations_fall():

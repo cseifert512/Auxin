@@ -177,6 +177,50 @@ test('gives: a kind with a density of its own gets the dry mass of its trained s
   }
 });
 
+test('gives: the plants\' voice is worked out once and the library opened once, a kind with a density of its own and a place in the sun included', () => {
+  const out = run(folderWith((s) => {
+    asTaxon('salix-nigra')(s);
+    s.site = { ...s.site, latitude_deg: 51.5 };
+    s.places = [{ id: 'path', at: [0, -0.8], size: [7.5, 1.2], turned: 0, headroom_m: 2.2 }];
+  }));
+  assert.ok(stemCarbon(out).some((n) => n.measure && n.figures.dry_mass_by_phase), 'the test needs the stems read for carbon as well as for the account');
+  assert.ok(noteOf(out, 'gives.shade').length, 'the test needs the sun asked');
+  assert.deepEqual(out.work, { plants_speaks: 1, sun_speaks: 1, answers_read: 0, library_opens: 1 });
+});
+
+test('gives: the plants\' and the sun\'s answers kept for this very state and code are read, not worked out again, and it says the same either way', async () => {
+  const { codeOf } = await import('./taxa.mjs');
+  const folder = folderWith((s) => {
+    asTaxon('salix-nigra')(s);
+    s.site = { ...s.site, latitude_deg: 51.5 };
+    s.places = [{ id: 'path', at: [0, -0.8], size: [7.5, 1.2], turned: 0, headroom_m: 2.2 }];
+  });
+  const same = (out) => JSON.stringify({ ...out, took_s: null, work: null });
+  const worked = run(folder);
+  // what the table writes beside the folder once a voice has answered (bower/voices.py collect)
+  const keep = (id, code = codeOf(join(here, `${id}.mjs`))) => {
+    const r = spawnSync(process.execPath, [join(here, `${id}.mjs`), folder], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    const answer = JSON.parse(r.stdout);
+    writeFileSync(join(folder, `voice.${id}.json`), `${JSON.stringify(answer, null, 1)}\n`);
+    writeFileSync(join(folder, `voice.${id}.code.json`), JSON.stringify({ of: answer.of, code }));
+  };
+  keep('plants');
+  keep('sun');
+  const read = run(folder);
+  assert.deepEqual(read.work, { plants_speaks: 0, sun_speaks: 0, answers_read: 2, library_opens: 1 });
+  assert.equal(same(read), same(worked));
+  // an answer asked with other code is not this code's answer: worked out again
+  keep('plants', 'not this code');
+  const again = run(folder);
+  assert.deepEqual(again.work, { plants_speaks: 1, sun_speaks: 0, answers_read: 1, library_opens: 1 });
+  assert.equal(same(again), same(worked));
+  // nor is an answer of another state (the same structure written out another way is another state)
+  const s = json(join(folder, 'structure.json'));
+  writeFileSync(join(folder, 'structure.json'), `${JSON.stringify(s)}\n`);
+  assert.deepEqual(run(folder).work, { plants_speaks: 1, sun_speaks: 1, answers_read: 0, library_opens: 1 });
+});
+
 test('gives: a plant the library does not hold is not known in leaf, flower or carbon', () => {
   const out = run(folderWith(asTaxon('salix-albaa', ['PL.B'])));
   const [cal] = noteOf(out, CALENDAR);

@@ -135,6 +135,9 @@ def offer_words(words: str) -> str:
     return words[:cut] if cut >= 0 else words
 
 
+ALSO_OFFERED = "Also offered, where nothing is open (not counted)"
+
+
 def _rows(items: list) -> list:
     """A group's notes as rows: those with one short name from one check are one row, as `look --stops` says them."""
     rows = []
@@ -200,13 +203,15 @@ class Live:
             marks.append(f"{p.stat().st_mtime_ns}:{p.stat().st_size}" if p.exists() else "-")
         return hashlib.sha256(json.dumps([now, marks, busy, self.posted, self.model_ready(now), self.tries.mark]).encode()).hexdigest()[:20], now, busy
 
-    def _since(self, found: dict, groups: dict) -> str | None:
+    def _since(self, found: dict, groups: dict, head: dict) -> str | None:
         """What changed since the notes the page last showed, by whose it is (table.headline's "since"), kept apart from the command line's (key="page") where the table takes a key.
-        Worked out once for each set of notes, then held: every poll of the same notes says the same, and a server started again says nothing until the notes change."""
+        Worked out once for each set of open things (the state, and whose each open thing is: so a look again of the same state, or a yes to a cost, counts too), then held:
+        every poll of the same says the same, and a server started again says nothing until something open changes."""
         of = found.get("of")
         if not of:
             return None
-        if self.since_said.get("of") == of:
+        mark = hashlib.sha256(json.dumps([of, head.get("seen", {}).get("whose")], sort_keys=True).encode()).hexdigest()
+        if self.since_said.get("mark") == mark:
             return self.since_said.get("since")
         import inspect
         try:
@@ -216,10 +221,10 @@ class Live:
         if not keyed:  # without a key of its own the page would reset what the command line compares against: no since line until the table takes one
             return None
         seen = T.seen_of(self.folder, key="page")
-        head = T.headline(found, seen, groups)
-        since = head.get("since") if isinstance(seen, dict) and seen.get("of") != of else None
+        was = json.loads(json.dumps(head.get("seen", {}).get("whose")))  # as the file keeps it, to set beside what it kept
+        since = T.headline(found, seen, groups).get("since") if isinstance(seen, dict) and (seen.get("of") != of or seen.get("whose") != was) else None
         T.remember_seen(self.folder, head, key="page")
-        self.since_said = {"of": of, "since": since}
+        self.since_said = {"mark": mark, "since": since}
         return since
 
     def state(self) -> dict:
@@ -240,10 +245,16 @@ class Live:
         unanswered, echoes = groups.pop("unanswered", []), groups.pop("echoes", [])
         head = T.headline(found, None, groups) if hasattr(T, "headline") else None  # the designer's own count first, then costs, then who else is waited on
         line = head["line"] if head else T.stops_words(found, self.folder).splitlines()[0]
-        since = self._since(found, groups) if head else None
+        since = self._since(found, groups, head) if head else None
         if not fresh:
             line = "These notes are of an earlier state of the folder (look runs the checks again). " + line
+        elif found.get("unnumbered"):  # a move's own look: its cures are not numbered, so none can be tried or taken until a look numbers them
+            k = sum(1 for n in found.get("notes") or [] for m in n.get("moves") or [] if isinstance(m, dict) and m.get("command"))
+            line = (f"{k} move{'s are' if k != 1 else ' is'} offered but not yet numbered, so none shows below: Look again numbers them, to try or take. " if k else
+                    "These notes are from the move's own look, which numbers no move: Look again to see the moves offered. ") + line
         out_groups = [{"who": key, "title": words[:1].upper() + words[1:], "count": len(groups[key]), "rows": _rows(groups[key])} for key, words in T.STOPS if groups.get(key)]
+        if groups.get("also_offered"):  # offers on things not open (a measure, a fine): said last, never counted as open
+            out_groups.append({"who": "also_offered", "title": ALSO_OFFERED, "count": len(groups["also_offered"]), "rows": _rows(groups["also_offered"])})
         offers = {str(o["n"]): {"words": offer_words(o.get("words", "")), "commands": o.get("commands") or [o.get("command")], "check": o.get("check"),
                        **({"unjudged": True} if o.get("unjudged") else {}), **({"makes_noes": o["makes_noes"]} if o.get("makes_noes") else {})} for o in found.get("offers") or [] if o.get("n")}
         said = {next(iter(n.get("about") or []), ""): n for n in found.get("notes") or [] if n.get("check") == T.WANTS_CHECK}

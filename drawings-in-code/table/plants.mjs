@@ -209,8 +209,12 @@ export function state(folder) {
 
 const here = dirname(fileURLToPath(import.meta.url));
 
+/** How many times this process has opened the library (each open reads and parses every taxon it is asked for afresh): counted, so that a voice can say how much work its answer took. */
+export const OPENED = { libraries: 0 };
+
 /** The plant library: its rule, and a reader for the taxa it holds. */
 export async function openLibrary(dir = process.env.HORTI_DIR ?? resolve(here, '../../Horti-code-ture')) {
+  OPENED.libraries += 1;
   const core = join(dir, 'packages', 'core', 'src');
   const load = (file) => import(pathToFileURL(join(core, file)).href);
   // These three import nothing at run time, so they load whether or not node_modules is there.
@@ -1870,7 +1874,7 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
               if (!r.missing && r.limbs.length === 1 && r.total_m <= low + 1e-9) { best = { climbs: climbs.slice(0, j), r }; break; }
             }
             f.moves = best
-              ? [{ do: 'plant', command: `python -m bower.table plant ${shownAs} ${plant.id} ${taxonId} ${plant.bed} ${best.climbs.join(',')}${keptFlags(plant)}`, words: `End ${plant.id}'s route on ${best.climbs.at(-1)}: ${m(best.r.total_m)}, within the ${low} m every stem of it gets to (it then climbs ${best.climbs.at(-1)} to its end${(() => { const dropped = climbs.slice(best.climbs.length); const bare = dropped.filter((id) => !plants.some((q) => q.id !== plant.id && (Array.isArray(q.climbs) ? q.climbs : []).includes(id))); const kept = dropped.filter((id) => !bare.includes(id)); return `${bare.length ? `, and leaves ${list(bare)} with no plant` : ''}${kept.length ? `${bare.length ? ';' : ', and leaves'} ${list(kept)} to the other plants on ${kept.length === 1 ? 'it' : 'them'}` : ''}`; })()}).` }]
+              ? [{ do: 'plant', command: `python -m bower.table plant ${shownAs} ${plant.id} ${taxonId} ${plant.bed} ${best.climbs.join(',')}${keptFlags(plant)}`, words: `End ${plant.id}'s route on ${best.climbs.at(-1)}: ${m(best.r.total_m)}, within the ${low} m every stem of it gets to (it then climbs ${best.climbs.at(-1)} to its end${(() => { const dropped = climbs.slice(best.climbs.length); const bare = dropped.filter((id) => !plants.some((q) => q.id !== plant.id && (Array.isArray(q.climbs) ? q.climbs : []).includes(id))); const kept = dropped.filter((id) => !bare.includes(id)); return `${bare.length ? `, and leaves ${list(bare)} with no plant` : ''}${kept.length ? `${bare.length ? ';' : ', and leaves'} ${list(kept)} to the other plants on ${kept.length === 1 ? 'it' : 'them'}` : ''}`; })()})${(() => { const up = upWords(lib, t, best.r, structure, phases); return up ? `: ${up}` : ''; })()}.` }]
               : [{ words: `No route on these supports is ${low} m or less: ${climbs[0]} alone, climbed to its top, is ${m(routeFor(plant, climbs.slice(0, 1), beds, things, step).total_m ?? NaN)}. A stop partway along its last support, a kind whose stems are all longer than the route, or a shorter support would answer it; or it stands, some stems stopping short.` }];
           }
           if (f.kindMoves) {

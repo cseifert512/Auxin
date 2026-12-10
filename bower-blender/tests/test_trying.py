@@ -411,6 +411,7 @@ def test_the_card_and_take_agree_on_what_is_a_new_no():
         assert "would keep it" in said and cards["1.5"]["would_keep"] is True, (said, cards["1.5"])
         room_row = next(st for st in cards["1.5"]["stages"] if st["check"] == "room")
         assert any(x.startswith("stays: [no] ") and "X" in x and "Q.2" in x and "where it was" in x for x in room_row["changed"]), room_row
+        assert [x for x in room_row["changed"] if not x.startswith("and ")] == room_row["moved"][:len([x for x in room_row["changed"] if not x.startswith("and ")])]  # every moved note kept whole for the card's head, the stage's own short list its first
         assert not any("X" in x and "Q.2" in x for x in room_row["came"] + room_row["went"]), room_row
         assert cards["1.0"]["would_keep"] is False and "W.1" in cards["1.0"]["answer"], cards["1.0"]
         assert "would take" in T.try_moves(working, [f"python -m bower.table restring {working} X --to=T.2@1.0"], wait_s=0.0, book=a_book())

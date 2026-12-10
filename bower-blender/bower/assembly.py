@@ -421,6 +421,189 @@ def props_needed(steps: list, case: str) -> dict:
     return {"steps_propped": len(propped), "most_at_once": most, "at_once": at_once}
 
 
+ARRIVE_MOST_DEG = 30.0  # a piece on a foot that must come into a lap more than this from plumb is asked about: whether its foot takes that approach. This tool's own figure
+COMPASS = ("north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west")
+SHORT.update({"arrives_sideways": "a post that must slide onto its foot", "one_motion": "two laps no one motion meets"})
+WORK["ways"] = 0  # lap ways weighed: counted, as the rest
+
+
+def _down(s: Structure):
+    """Straight down, and north, in site coordinates, from the structure's stated axes (up +Z and north +Y where it states none)."""
+    import numpy as np
+
+    axes = getattr(s, "axes", None) or {}
+    word = lambda w, d: (lambda t: (-1.0 if t.startswith("-") else 1.0) * np.eye(3)["XYZ".index(t.lstrip("+-").upper()[0])])(str(w or d))  # noqa: E731
+    try:
+        up, north = word(axes.get("up"), "+Z"), word(axes.get("north"), "+Y")
+    except (ValueError, IndexError):
+        up, north = np.eye(3)[2], np.eye(3)[1]
+    return -up, north
+
+
+def _laid_words(d, down, north) -> str:
+    """Which side of a piece goes down, for it to lie with the site direction `d` straight down: by the compass the side faces as the piece stands, and how far it is tilted."""
+    import math
+
+    import numpy as np
+
+    flat = d - float(np.dot(d, down)) * down
+    if np.linalg.norm(flat) < 0.5:  # mostly up or down already
+        return "as it stands" if float(np.dot(d, down)) > 0 else "upside down"
+    east = np.cross(north, -down)
+    bearing = math.degrees(math.atan2(float(np.dot(flat, east)), float(np.dot(flat, north)))) % 360.0
+    tilt = math.degrees(math.asin(max(-1.0, min(1.0, float(np.dot(d, down))))))
+    t = round(abs(tilt))
+    return f"on its {COMPASS[int((bearing + 22.5) // 45) % 8]} side" + (f", tilted {t} degree{'s' if t != 1 else ''}" if t >= 1 else "")
+
+
+def arrivals(s: Structure, found: dict) -> tuple[list, dict]:
+    """How each lap is made, read from the way its notches are cut (pieces.lap_way): notes, and the figures.
+
+    Where a lap is made: as the meeting states (`made`); where it does not say, as the travel check takes it: within one travel unit, made in the shop (an unstated
+    meeting holds its timbers together on the lorry); between two units, on site. A lap made in the shop is made on a bench with the travel piece lying any way up,
+    so its laps are weighed for the way the piece should lie for them to drop in nearest straight down (a measure). A lap made on site is made as the order goes:
+    each lifted piece comes into the laps it makes with pieces up along their ways; a piece landing on its own foot that must come in more than ARRIVE_MOST_DEG from plumb
+    is an unknown that waits on the designer; and where one lift makes two or more laps, one motion is searched for that meets them all, and each lap's play on it is said,
+    a no where any would need more than pieces.PLAY_POOR_MM (this tool's own figure)."""
+    import math
+
+    import numpy as np
+
+    from . import notes as N_
+    from . import pieces as P
+    from . import travel as T
+
+    down, north = _down(s)
+    units, _ = T.units(s)
+    unit_of = {lid: k for k, u in enumerate(units) for lid in u["lines"]}
+    laps, made, why = {}, {}, {}
+    for m in s.meetings:
+        if not isinstance(m, dict) or m.get("what") != "lap" or not m.get("id"):
+            continue
+        way = P.lap_way(s, m)
+        WORK["ways"] += 1
+        if way is None:
+            continue
+        laps[m["id"]] = (m, way)
+        if m.get("made") in T.MADE:
+            made[m["id"]], why[m["id"]] = m["made"], "as stated"
+        elif unit_of.get(way["first"]) == unit_of.get(way["second"]):
+            made[m["id"]], why[m["id"]] = "shop", "not stated, so taken as the travel check takes it: in the shop, as it joins two timbers of one travel piece"
+        else:
+            made[m["id"]], why[m["id"]] = "site", "not stated, so taken as the travel check takes it: on site, as it joins two pieces that travel apart"
+    notes, figures = [], {"laps": {mid: {"made": made[mid], "why": why[mid], "way": [round(float(x), 4) for x in w["way"]], "fit": w["fit"], "off_square_deg": round(w["off_square_deg"], 1)}
+                                   for mid, (m, w) in laps.items()}, "shop": [], "site": []}
+    if not laps:
+        return notes, figures
+
+    def motion(w, piece):  # the way `piece` comes in, the other standing
+        return w["way"] if piece == w["first"] else -w["way"]
+
+    def plumb(v):
+        return math.degrees(math.acos(max(-1.0, min(1.0, float(np.dot(v, down))))))
+
+    # in the shop: each travel piece laid so its laps drop in nearest straight down (either timber may be the one laid first, so a lap's way is a line, not a sense)
+    for k, u in enumerate(units):
+        own = set(u["lines"])
+        holding = [m for m in s.meetings if isinstance(m, dict) and (m.get("made") or "shop") == "shop" and len([j for j in m.get("joins") or [] if isinstance(j, dict) and j.get("line") in own]) == 2]
+        for group in T._groups(u["lines"], [tuple(j["line"] for j in m["joins"]) for m in holding]):
+            shop = [(mid, w) for mid, (m, w) in laps.items() if made[mid] == "shop" and w["first"] in group and w["second"] in group]
+            if not shop:
+                continue
+            axes = [w["way"] for _, w in shop]
+
+            def worst(d):
+                return min(abs(float(np.dot(d, a))) for a in axes)
+
+            tries = [np.asarray(a) for a in axes] + [P._unit(sum((a if float(np.dot(a, axes[0])) >= 0 else -a) for a in axes))]
+            best = max(tries, key=worst)
+            e1 = P._unit(np.cross(best, north if abs(float(np.dot(best, north))) < 0.9 else down))
+            e2 = np.cross(best, e1)
+            step = 0.1
+            while step > 1e-4:
+                moved = False
+                for dv in (e1, -e1, e2, -e2):
+                    c = P._unit(best + step * dv)
+                    if worst(c) > worst(best) + 1e-12:
+                        best, moved = c, True
+                        break
+                if not moved:
+                    step /= 2.0
+            if float(np.dot(best, down)) < 0:  # of the two ways along the line, the side nearer the ground as it stands goes down
+                best = -best
+            each = {mid: math.degrees(math.acos(min(1.0, abs(float(np.dot(best, w["way"])))))) for mid, w in shop}
+            laid = _laid_words(best, down, north)
+            figures["shop"].append({"pieces": group, "laps": sorted(each), "down": [round(float(x), 4) for x in best], "laid": laid, "off_down_deg": {k_: round(v, 1) for k_, v in each.items()}})
+            most = max(1, math.ceil(max(each.values())))
+            reasons = {}
+            for mid, _ in sorted(shop):
+                reasons.setdefault(why[mid], []).append(mid)
+            text = (f"{_names(group)}: made in the shop. Laid {laid}, {'its one lap drops' if len(each) == 1 else 'each of its laps drops'} in within {most} degree{'s' if most != 1 else ''} of straight down ("
+                    + ", ".join(f"{mid} {v:.0f}" for mid, v in sorted(each.items())) + "). Where "
+                    + "; ".join(f"{_names(mids)} {'is' if len(mids) == 1 else 'are'} made: {r}" for r, mids in reasons.items()) + ".")
+            n = N_.note(CHECK, sorted(each), "fine", text, figures["shop"][-1], [])
+            n.update({"measure": True, "waits_on": None, "kind": "laid_for_laps"})
+            notes.append(n)
+    # on site: as the order goes
+    for k, st in enumerate(found.get("steps") or []):
+        if st.get("taken_away"):
+            continue
+        by_piece = {}
+        for j in st.get("joins_made") or []:
+            if j.get("what") == "lap" and j.get("meeting") in laps and made[j["meeting"]] == "site":
+                by_piece.setdefault(j["piece"], []).append(j["meeting"])
+        for piece, mids in by_piece.items():
+            ways = [(mid, motion(laps[mid][1], piece)) for mid in mids]
+            for mid, v in ways:
+                ang = plumb(v)
+                figures["site"].append({"step": k + 1, "piece": piece, "lap": mid, "arrives": [round(float(x), 4) for x in v], "from_plumb_deg": round(ang, 1), "on_foot": piece in (st.get("feet") or [])})
+                if piece in (st.get("feet") or []) and ang > ARRIVE_MOST_DEG:
+                    n = N_.note(CHECK, [piece, mid], "unknown", f"{piece} arrives {ang:.0f} degrees from plumb into {mid} while landing on its foot (step {k + 1}): whether its foot takes that is not stated. "
+                                f"More than {ARRIVE_MOST_DEG:g} degrees from plumb is asked about: this tool's own figure. {mid} is made on site: {why[mid]}.", figures["site"][-1], [],
+                                [{"do": "foot", "words": f"State how {piece}'s foot takes a piece arriving {ang:.0f} degrees from plumb (slid on from the side), or make {mid} in the shop."}])
+                    n.update({"waits_on": "designer", "kind": "arrives_sideways", "short": SHORT["arrives_sideways"]})
+                    notes.append(n)
+            if len(ways) < 2:
+                continue
+
+            def need(d):
+                WORK["ways"] += 1
+                return {mid: P.lap_play_along(s, laps[mid][0], d if piece == laps[mid][1]["first"] else -d) for mid, _ in ways}
+
+            def worst_play(d):
+                got = need(d)
+                return max(math.inf if v is None else v for v in got.values())
+
+            best = min([P._unit(sum(v for _, v in ways))] + [v for _, v in ways], key=worst_play)
+            e1 = P._unit(np.cross(best, north if abs(float(np.dot(best, north))) < 0.9 else down))
+            e2 = np.cross(best, e1)
+            step = 0.05
+            while step > 1e-3:
+                moved = False
+                for dv in (e1, -e1, e2, -e2):
+                    c = P._unit(best + step * dv)
+                    if worst_play(c) < worst_play(best) - 1e-6:
+                        best, moved = c, True
+                        break
+                if not moved:
+                    step /= 2.0
+            got = need(best)
+            over = sorted(mid for mid, v in got.items() if v is None or v * 1000.0 > P.PLAY_POOR_MM)
+            said = ", ".join(f"{mid} {'cannot be entered' if v is None or math.isinf(v) else f'{v * 1000.0:.1f} mm'}" for mid, v in sorted(got.items()))
+            fig = {"step": k + 1, "piece": piece, "laps": sorted(got), "motion": [round(float(x), 4) for x in best], "from_plumb_deg": round(plumb(best), 1),
+                   "play_mm": {mid: (None if v is None or math.isinf(v) else round(v * 1000.0, 1)) for mid, v in got.items()}}
+            if over:
+                n = N_.note(CHECK, [piece] + sorted(got), "no", f"{piece} makes {_names(sorted(got))} at once (step {k + 1}), and no one motion meets them: "
+                            f"the best leaves {said}, more than {P.PLAY_POOR_MM:g} mm (this tool's own figure) at {', '.join(over)}.", fig, [],
+                            [{"do": "join", "words": f"Make one of {', '.join(sorted(got))} in the shop, or put {piece} up before the pieces it laps, so each lap is made on its own way in."}])
+                n.update({"waits_on": "designer", "kind": "one_motion", "short": SHORT["one_motion"]})
+            else:
+                n = N_.note(CHECK, [piece] + sorted(got), "fine", f"{piece} makes {', '.join(sorted(got))} at once (step {k + 1}): one motion, {plumb(best):.0f} degrees from plumb, meets them, leaving {said}.", fig, [])
+                n.update({"measure": True, "waits_on": None, "kind": "one_motion"})
+            notes.append(n)
+    return notes, figures
+
+
 def check(s: Structure, book: Book | None, folder=None, *, most_mm, plants=None) -> tuple[list, list, dict]:
     """The order as notes: `most_mm` is the book's `prop.most_movement_mm`, or None where it has none (given, with no default). `plants` is the plants' voice's answer; where not given and a folder is, it is asked when a piece is taken away while stems grow. Gives (checks, notes, paint) as the other checks do; it paints nothing."""
     if not s.lines:
@@ -529,6 +712,18 @@ def check(s: Structure, book: Book | None, folder=None, *, most_mm, plants=None)
             if first is not None:
                 n["at"] = [round(c, 4) for c in first.path.anchors[0].co]
             notes.append(n)
+    way_notes, way_figures = arrivals(s, found)  # how each lap is made: in the shop, laid; on site, how each piece arrives
+    notes[0]["figures"] = dict(notes[0].get("figures") or {}, laps=way_figures)
+    counted = {x for case in FEET for x in ends[case]} | set(found["never"])
+    for n in way_notes:
+        if n.get("measure"):  # how a piece lies in the shop, or one motion that meets a lift's laps: said among the order's lines, judging nothing
+            notes[0]["more"] = list(notes[0].get("more") or []) + [n["text"]]
+            continue
+        notes.append(n)
+        piece = n["about"][0] if n["about"] else None
+        if n["says"] in ("no", "unknown") and piece in by_id and piece not in counted:
+            tally[n["says"]] += 1
+            counted.add(piece)
     return [{"id": CHECK, "asks": ASKS, "book": book.name, "lines": {**tally, "fine": len(s.lines) - tally["no"] - tally["costs"] - tally["unknown"]}}], notes, {}
 
 

@@ -129,6 +129,26 @@ test("the live page's rows, lines and the order of the wants", async () => {
   assert.equal(L.whoLine({ by: "hand", words: "back" }, null), "hand: back");
   assert.equal(L.backTitle({ by: "agent", words: "TY20: C2 held to house." }), "Takes back the last change made: agent: TY20: C2 held to house");
   assert.equal(L.backTitle(null), "Nothing to take back");
+  const a = { did: "accept", words: "Accepted 4 costs" }, p = { did: "plant", words: "Planted n1" };
+  assert.deepEqual(L.takenBack([a, p], [a]), p);  // Back took the planting away: said, not the accept as if it were new
+  assert.equal(L.takenBack([a], [a, p]), null);  // a new move is no back
+  assert.equal(L.takenBack(null, [a]), null);
+  const offer = "9. Two moves, made as one change: extend B1, then join MT.1. Run B1 on 320 mm past P1 at its start. That stub shows.";
+  assert.deepEqual(L.splitFirst(offer), ["9. Two moves, made as one change: extend B1, then join MT.1.", "Run B1 on 320 mm past P1 at its start. That stub shows."]);
+  assert.equal(L.splitFirst(offer).join(" "), offer);  // nothing dropped, only folded
+  assert.deepEqual(L.splitFirst("Move it 1.65 m along"), ["Move it 1.65 m along", ""]);
+  const wind = "stays: [unknown] bent to 36% bare and 122% as a sheet where it was 256%";
+  assert.deepEqual(L.whatChanged({ stages: [{ changed: [wind, "and 3 more"] }, { changed: [] }, { changed: [wind, "better: now fine, was no: B1: 268 glue lines"] }] }),
+    ["better: now fine, was no: B1: 268 glue lines", wind]);  // once each, a verdict that moved first, the "and N more" line left to the stage
+  assert.deepEqual(L.whatChanged(null), []);
+  let tie = L.withFlag("tie T1 P1@2.61 --to=wall", "holds", "pin");
+  assert.equal(tie, "tie T1 P1@2.61 --to=wall --holds=pin");
+  tie = L.withFlag(tie, "holds", "stiff");
+  assert.equal(tie, "tie T1 P1@2.61 --to=wall --holds=stiff");  // one only: the second choice replaces the first
+  tie = L.withFlag(tie, "why", "it is a screen; the wall's (fixings) $here");
+  assert.equal(tie, "tie T1 P1@2.61 --to=wall --holds=stiff --why='it is a screen the walls fixings here'");  // quoted, nothing a shell would read
+  assert.equal(L.withFlag(tie, "why", ""), "tie T1 P1@2.61 --to=wall --holds=stiff");
+  assert.equal(L.withFlag("join MT.9 P1@1 B1@0.2 --what=", "what", "lap"), "join MT.9 P1@1 B1@0.2 --what=lap");
   assert.equal(V.alongAt({ length: 2, points: [[0, 0, 0], [1, 0, 0], [2, 0, 0]] }, [1.234, 0.3, 0]), 1.23);  // nearest on the pieces between points, not at a point
   assert.equal(V.alongAt({ length: 2, points: [[0, 0, 0], [1, 0, 0], [2, 0, 0]] }, [5, 0, 0]), 2);
   {  // the wheel comes nearer where the pointer is: the point under it stays at the same place in the picture; a slide moves the middle across, not nearer
@@ -304,6 +324,15 @@ test("a click picks what its ray hits first: a timber a few pixels off wins only
   const wall = box("WALL", "block", [-3, 0.5, 0], [3, 0.7, 2.5]), front = box("P1", "timber", [0.03, -2.0, 0], [0.10, -1.97, 2]);
   assert.equal(V.pick([wall, front], ray).id, "WALL");  // the pointer misses the thin post by a hair...
   assert.equal(V.pickNear([wall, front], ray, slack).id, "P1");  // ...and the click still takes it, as it stands in front of the wall
+  const cable = box("S1", "cable", [0.03, -2.0, 0], [0.036, -1.994, 2]);
+  assert.equal(V.pick([wall, cable], ray).id, "WALL");
+  const m = V.viewProjection(view, 1), onScreen = (list) => V.nearOnScreen(list, m, inv, 50, 50, 100, 100, V.NEAR_PX);
+  assert.equal(onScreen([wall, cable]).id, "S1");  // a cable a fraction of a pixel wide, missed by a hair, between the slack rays: still taken
+  const far = box("P3", "timber", [0.25, -2.0, 0], [0.27, -1.98, 2]);  // a thin post 7 or 8 pixels off the pointer, as one far off on the screen is missed by a hand
+  assert.equal(onScreen([wall, far]).id, "P3");
+  assert.ok(onScreen([wall, far]).t < V.pick([wall], ray).t);  // in front of the wall, so the click takes it
+  assert.equal(onScreen([wall, box("P4", "timber", [0.9, -2.0, 0], [0.92, -1.98, 2])]), null);  // far off on the screen: not taken
+  assert.equal(onScreen([wall]), null);  // a wall is no thin thing
   const leaves = { ...box("p1:cover:y1:slow", "cover", [-0.3, -1.0, 0], [0.05, -0.6, 2]), of: "p1" }, hidden = box("P2", "timber", [0.08, 0.0, 0], [0.14, 0.03, 2]);
   assert.equal(slack.map((r) => V.pick([hidden], r)).some(Boolean), true);  // a ray a few pixels off reaches the timber behind the leaves...
   assert.equal(V.pickNear([leaves, hidden], ray, slack).id, "p1:cover:y1:slow");  // ...but it is not caught through them

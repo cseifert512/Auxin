@@ -20,6 +20,15 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
+import { realpathSync, statSync } from 'node:fs';
+import { enableCompileCache } from 'node:module';
+
+// Node's compile cache (node:module enableCompileCache, Node 22.1 on): what it has compiled, and the plant library's
+// .ts with its types stripped, kept in the user's own temp folder (os.tmpdir()/node-compile-cache, or
+// NODE_COMPILE_CACHE where set) and used again by the next voice's process. Keyed on each file's contents, so a
+// changed file is compiled afresh; it changes nothing a voice says. Evaluated before any voice opens the library.
+enableCompileCache?.();
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const LIBRARY = process.env.HORTI_DIR ?? resolve(here, '../../Horti-code-ture');
@@ -43,6 +52,48 @@ const STATUS = { measured: 'measured', calibrated: 'fitted to measurements', pee
  */
 export function voiceLine(out) {
   return `${JSON.stringify(out).replace(/[\u007f-￿]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)}\n`;
+}
+
+/**
+ * The short hash of all the code a voice runs, exactly as bower/voices.py code_of gives it for an entry file in
+ * JavaScript run as `node <entry>`: the part's name (none here), a nul and how it is run (the entry's path as the
+ * table gives it), then the entry and every file it brings in by a relative import (followed as _brought_in follows
+ * them), each file's name, a nul and its bytes. Should the table come to hash otherwise, the two never agree and
+ * keptAnswer reads nothing: the voice is worked out again, never taken from an answer of other code.
+ */
+export function codeOf(entry) {
+  const IMPORTED = /(?:\bfrom\s*|\bimport\s*\(?\s*)['"](\.{1,2}\/[^'"]+)['"]/g;
+  const isFile = (f) => { try { return statSync(f).isFile(); } catch { return false; } };
+  const real = (f) => { try { return realpathSync.native(f); } catch { return resolve(f); } };
+  const seen = [];
+  const todo = [real(entry)];
+  while (todo.length) {
+    const f = todo.pop();
+    if (seen.includes(f) || !isFile(f)) continue;
+    seen.push(f);
+    for (const [, rel] of readFileSync(f, 'utf8').matchAll(IMPORTED)) todo.push(real(join(dirname(f), rel)));
+  }
+  const h = createHash('sha256');
+  h.update(`\0${entry}`);
+  for (const f of seen) h.update(Buffer.concat([Buffer.from(`${f.split(/[\\/]/).pop()}\0`), readFileSync(f)]));
+  return h.digest('hex').slice(0, 12);
+}
+
+/**
+ * A voice's answer as the table keeps it in the folder (voice.<id>.json), where it is an answer of this very state
+ * (`of`) asked with the code that is there now (voice.<id>.code.json, as voices.py keeps it beside the answer), and
+ * read from the library at `dir`; else null, and the caller works it out itself.
+ */
+export function keptAnswer(folder, voice, of, dir) {
+  try {
+    const answer = read(join(folder, `voice.${voice}.json`));
+    const code = read(join(folder, `voice.${voice}.code.json`));
+    if (!answer || answer.failed || answer.voice !== voice || answer.of !== of || !code || code.of !== of) return null;
+    if (!Array.isArray(answer.checks) || !answer.checks.some((c) => typeof c?.book === 'string' && c.book.includes(dir))) return null;
+    return code.code === codeOf(join(here, `${voice}.mjs`)) ? answer : null;
+  } catch {
+    return null;
+  }
 }
 
 /** A word folded for matching: lower case, accents taken off, quotes and dots dropped. */

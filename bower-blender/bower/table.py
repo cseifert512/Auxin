@@ -795,11 +795,12 @@ def _move_labels(folder, what) -> list:
     return out
 
 
-def _cures(before: list, after: list) -> list:
+def _cures(before: list, after: list, answered=None) -> list:
     """Each no before that a move cured, in words: gone, or said now as a cost, unknown or fine, with the first sentence of what it says now. Matched as the change report matches notes (check, what it is about, year)."""
     now = {}
     for x in after or []:
         now.setdefault(_key(x), []).append(x)
+    answered = set(answered) if answered is not None else {x.get("check") for x in after or []}
     out, seen = [], set()
     for x in before or []:
         k = _key(x)
@@ -809,11 +810,12 @@ def _cures(before: list, after: list) -> list:
         them = now.get(k, [])
         who = ", ".join(x.get("about") or []) or "the structure"
         if not them:
-            out.append(f"the no on {who} ({x['check']}) is gone")
+            if x["check"] in answered:  # a check that has not answered after (a voice still working) has not cured anything
+                out.append(f"the no on {who} ({x['check']}), which goes")
         elif all(y.get("says") != "no" for y in them):
             y = them[0]
             word = {"costs": "a cost", "unknown": "an unknown", "fine": "fine"}.get(y.get("says"), y.get("says"))
-            out.append(f"the no on {who} ({x['check']}) becomes {word}: {_first_sentence(y.get('text', '')).rstrip('.')}")
+            out.append(f"the no on {who} ({x['check']}), which becomes {word}: {_first_sentence(y.get('text', '')).rstrip('.')}")
     return out
 
 
@@ -865,7 +867,7 @@ def _tried(folder, what, wait_s, book, labels) -> dict:
         kept = staying_words(staying, set().union(*told["touched"].values()) if told["touched"] else None)
         guard = ["`take` would keep it." + (" " + " ".join(kept) if kept else "")]
     return {"wants": [line.replace(where, str(folder)) for line in wants_moved_words(found_facts, after_facts, folder)], "did": told["did"], "refused": told["refused"],
-            "cures": _cures_words(_cures(before_notes, after["notes"]), worse), "guard": guard, "report": report, "weighed": _weighed_words(found, after)}
+            "cures": _cures_words(_cures(before_notes, after["notes"], {c["id"] for c in after.get("checks") or []} - {f"voice.{v}" for v, said in (after.get("voices") or {}).items() if "still working" in str(said.get("why", ""))}), worse), "guard": guard, "report": report, "weighed": _weighed_words(found, after)}
 
 
 def try_moves(folder, what, wait_s: float | None = 2.0, book: Book | None = None, each: bool = False) -> str:
@@ -1331,8 +1333,11 @@ def look(folder, book: Book | None = None, ask: bool = True, registry: dict | No
         registry = {v: e for v, e in registry.items() if v in named or f"voice.{v}" in named
                     or named & {c.get("id") for c in (voices.answer_of(folder, v) or {}).get("checks") or [] if isinstance(c, dict)}}
     still, changed, asked_again = set(), set(), set()
-    if ask and wait_s is None:
-        voices.ask(folder, registry, s, timeout_s)
+    if ask and wait_s is None:  # every voice waited for: only those with no answer for this state, or whose code has changed since, are asked (fresh asks all)
+        due_now = voices.due(s, registry)
+        wanted = {v: registry[v] for v in due_now if fresh or (voices.answer_of(folder, v) or {}).get("of") != now or (voices.answer_of(folder, v) or {}).get("failed") or voices.asked_otherwise(folder, v, registry[v]) or voices.changed_since(voices.answer_of(folder, v), registry[v], folder)}
+        if wanted:
+            voices.ask(folder, wanted, s, timeout_s)
     elif ask:  # asked in a process of their own, waited for no longer than wait_s, and left to answer for the next look or said
         def unanswered():
             return {v for v in voices.due(s, registry) if (voices.answer_of(folder, v) or {}).get("of") != now or voices.changed_since(voices.answer_of(folder, v), registry[v], folder)}
