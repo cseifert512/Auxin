@@ -103,7 +103,8 @@ test("the count under what needs you is of the timber shown that year", () => {
 import { readFileSync, writeFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-const PAGE = readFileSync(new URL("../bower/live.html", import.meta.url), "utf8");
+const lf = (text) => text.split(String.fromCharCode(13)).join("");  // a checkout may give either file Windows line ends
+const PAGE = lf(readFileSync(new URL("../bower/live.html", import.meta.url), "utf8"));
 async function liveBlock() {
   const a = PAGE.indexOf("/* live: begins */"), b = PAGE.indexOf("/* live: ends */");
   const file = join(mkdtempSync(join(tmpdir(), "live-")), "live.mjs");
@@ -113,7 +114,7 @@ async function liveBlock() {
 
 test("the live page carries the view as it stands, in one script with the server's nonce, and puts no text in as markup", () => {
   const view = PAGE.slice(PAGE.indexOf("/* view3d.mjs: begins */") + 24, PAGE.indexOf("/* view3d.mjs: ends */")).replace(/^\n+|\n+$/g, "");
-  assert.equal(view, readFileSync(new URL("../bower/view3d.mjs", import.meta.url), "utf8").replace(/^\n+|\n+$/g, ""), "run python -m bower.report --build-live");
+  assert.equal(view, lf(readFileSync(new URL("../bower/view3d.mjs", import.meta.url), "utf8")).replace(/^\n+|\n+$/g, ""), "run python -m bower.report --build-live");
   assert.equal((PAGE.match(/<script\b/g) || []).length, 1);
   assert.match(PAGE, /<script [^>]*nonce="__NONCE__"/);
   assert.doesNotMatch(PAGE, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function|\son[a-z]+=|https?:\/\/|<img|<link|@import|url\(/);
