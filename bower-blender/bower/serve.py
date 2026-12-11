@@ -35,6 +35,10 @@ try one, take the last change back, look again, or make a move typed as the tabl
     POST /back             take the last change back
     POST /look             run the checks again
     POST /move {"move": "nudge B1 0 0 0.05 0"}   a table move, its folder left out: this folder's, always
+    POST /grow {} | {"check": true}   grow the planting with the table's own grow (`python -m bower.table grow <folder>`), a child in the long work, its lines in /state's
+                           "growing" as they come, then a look; or the simulator's quick check of it, answered in the POST. One at a time; where BOWER_HEAVY_LOCK names a
+                           lock file, refused while another holds it, and held for the run
+    POST /grow/stop        stop the growth run: its process and everything under it killed; the answer says whether the last run's files were left as they were
 
 Each POST goes through the table's own functions and its own parser. A move (and its look), a look
 and a try's checks are each made as a process of its own (`python -m bower.serve --child`,
@@ -70,6 +74,8 @@ import os
 import re
 import secrets
 import shlex
+import signal
+import subprocess
 import sys
 import threading
 import time
@@ -621,6 +627,70 @@ def post_words(path: str, body: dict) -> tuple[str, str, int]:
     return {"/back": "taking the last change back", "/accept": "accepting the cost", "/unaccept": "opening the accepted cost again"}.get(path, f"answering {path}"), "your change", SEEN
 
 
+HEAVY_LOCK_VAR = "BOWER_HEAVY_LOCK"  # where the environment names a lock file for heavy jobs on this machine: a growth run is refused while another holds it, and holds it while it runs
+HEAVY_LOCK_WHO = "design-tool"  # the first line this server writes in that lock, as the sessions on this machine name who holds it
+GROW_LINES_KEPT = 200  # the last lines of a growth run kept; the count of all is kept too
+GROW_LINES_SHOWN = 40  # of those, the last this many in /state
+GROW_CHECK_WAIT_S = 120.0  # the quick check is answered in the POST itself; past this it is said to be still running. A choice of this tool
+REPO_TOP = Path(__file__).resolve().parents[2]  # the repository's top: taken out of every line a growth run prints, so no absolute path is shown
+
+
+class _Tree(subprocess.Popen):
+    """A process whose kill takes its own children with it: the table's grow runs node, which runs the simulator, and killing python alone would leave them growing."""
+
+    def kill(self):
+        if self.poll() is not None:
+            return
+        if os.name == "nt":
+            with contextlib.suppress(OSError, subprocess.SubprocessError):
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(self.pid)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60, **voices._quiet())
+        else:
+            with contextlib.suppress(OSError):
+                os.killpg(self.pid, signal.SIGKILL)
+        if self.poll() is None:
+            with contextlib.suppress(OSError):
+                super().kill()
+
+
+def _tree_flags() -> dict:
+    """How a growth run's process is started so _Tree can stop all of it: in a group of its own (elsewhere than Windows), with no window (Windows)."""
+    return voices._quiet() if os.name == "nt" else {"start_new_session": True}
+
+
+def run_files(folder) -> dict:
+    """The files of the folder's growth run as they stand ({name: [time written, size]}), to tell after a stop whether any was written."""
+    out = {}
+    with contextlib.suppress(OSError):
+        for f in sorted(stems_path(folder).parent.iterdir()):
+            if f.is_file():
+                st = f.stat()
+                out[f.name] = [st.st_mtime_ns, st.st_size]
+    return out
+
+
+def grow_line(raw: str, shown) -> str:
+    """One line a growth run printed, as a person at the page reads it: no absolute path (the repository's top and the folder taken out), no command line."""
+    line = str(raw).rstrip("\r\n")
+    for top in {str(REPO_TOP), REPO_TOP.as_posix()}:
+        line = re.sub(re.escape(top) + r"[\\/]?", "", line, flags=re.IGNORECASE)
+    return Y.page_words(shown(line)).rstrip()
+
+
+def stopped_words(phase: str, seconds: float, before: dict, after: dict) -> str:
+    """What a stopped growth run left, read from its files before and after: as they were, part written, or whole but not looked at."""
+    changed = [k for k in after if before.get(k) != after[k]]
+    if phase == "waiting":
+        return "Stopped before it began: nothing was grown, and the last growth run's files are as they were."
+    if phase == "looking":
+        return f"Stopped after {seconds:.0f} s, once the run was written, while the checks were being asked of it: the grown run is whole; Look again asks the checks."
+    if not changed:
+        return f"Stopped after {seconds:.0f} s: nothing was written, so the last growth run's files are as they were, and the page still shows that run."
+    if "bonds.json" in changed:  # bonds.mjs writes it last
+        return f"Stopped after {seconds:.0f} s, once the run had written all its files: the grown run is whole, but the checks were not asked of it: Look again asks them."
+    return (f"Stopped after {seconds:.0f} s while the run was writing its files: {len(changed)} of the {len(after)} had already been replaced, so what is kept is part this run and part the last. "
+            "Grow again to have one whole run.")
+
+
 class Live:
     """One folder, served: what /state says, kept by version, and the POSTs, one at a time."""
 
@@ -647,6 +717,10 @@ class Live:
         self.long = Work()  # one process at a time for what takes longer (a move and its look, a look, a try's checks), each stopped at once where it is no longer wanted
         self.tries = Y.Tries(self.folder, work=self.work, long=self.long)  # the one try in stages at a time: its mark is part of the version; its checks a process of its own in the long work
         self.since_said = {}  # {"of": the notes' state, "since": what changed since the notes before, as said for them}
+        self.grow = None  # the growth run in hand or the last one: {"id", "check", "phase", "at", "lines", "count", "ended"}; one at a time
+        self.grow_guard = threading.Lock()
+        self.grow_mark = 0  # moves on with every line and phase of a growth run: part of /state's version
+        self.grows = 0
 
     # --- what is said ------------------------------------------------------------------------
 
@@ -729,10 +803,10 @@ class Live:
         now = N.state(self.folder)
         busy = self._busy()
         marks = []
-        for name in (N.NOTES_FILE, "journal.jsonl"):
+        for name in (N.NOTES_FILE, "journal.jsonl", getattr(T, "GROWN_FILE", "grown.json")):  # the table's record of the last growth run too: the page says when it was made
             p = self.folder / name
             marks.append(f"{p.stat().st_mtime_ns}:{p.stat().st_size}" if p.exists() else "-")
-        return hashlib.sha256(json.dumps([now, marks, self.said_key(), busy, self.posted, self.model_ready(now), self.tries.mark, self.work.mark, self.long.mark]).encode()).hexdigest()[:20], now, busy
+        return hashlib.sha256(json.dumps([now, marks, self.said_key(), busy, self.posted, self.model_ready(now), self.tries.mark, self.work.mark, self.long.mark, self.grow_mark]).encode()).hexdigest()[:20], now, busy
 
     def _since(self, found: dict, groups: dict, head: dict) -> str | None:
         """What changed since the notes the page last showed, by whose it is (table.headline's "since"), kept apart from the command line's (key="page") where the table takes a key.
@@ -787,9 +861,9 @@ class Live:
             k = sum(1 for n in found.get("notes") or [] for m in n.get("moves") or [] if isinstance(m, dict) and m.get("command"))
             line = (f"{k} move{'s are' if k != 1 else ' is'} offered but not yet numbered, so none shows below: Look again numbers them, to try or take. " if k else
                     "These notes are from the move's own look, which numbers no move: Look again to see the moves offered. ") + line
-        if fresh and not found.get("unnumbered") and not busy and (older := self._older_checks(s, {u.get("voice") for u in unanswered if isinstance(u, dict)})):  # a voice still answering is not older; a check changed since the notes is, and may offer more
-            line = (f"These notes were made by older checks ({', '.join(older)}): Look again runs the checks as they are now, "
-                    "and may offer moves not shown below. ") + line
+        older = []
+        if fresh and not found.get("unnumbered") and not busy:  # a voice still answering is not older; a check changed since the notes is, and may offer more: said apart (stops "older"), never in the line
+            older = self._older_checks(s, {u.get("voice") for u in unanswered if isinstance(u, dict)})
         titles = dict(T.STOPS)
         out_groups = [{"who": key, "title": group_title(key, titles[key]), "count": len(_rows(groups[key], key)) if key in getattr(T, "OTHERS_SAID", {}) else len(groups[key]), "rows": _rows(groups[key], key)}
                       for key in group_order(groups) if key in titles and groups.get(key)]  # in the order `look --stops` says them; what waits on others counted as it is met, a row a question
@@ -829,7 +903,7 @@ class Live:
             "version": version,
             "busy": busy,
             "fresh": fresh,
-            "stops": {"line": line, "since": since, "groups": out_groups, "echoes": len(echoes),
+            "stops": {"line": line, "since": since, "groups": out_groups, "echoes": len(echoes), "older": list(older),
                       "unanswered": [{"voice": u["voice"], "named": voices.named(u["voice"]) if hasattr(voices, "named") else u["voice"], "how": u["how"], "left_out": u["left_out"],
                                       "asking": self._asking(u["voice"], now), "tool_changed": u["voice"] in tool_changed} for u in unanswered]},
             # asking: a process is in fact working on it now, only then does the page say it is; tool_changed: it answered for this state, but the tool's code changed since (table.headline's
@@ -846,6 +920,7 @@ class Live:
             "trying": self.tries.record(),  # the try in stages, or null
             "order": self._order(s, now),  # the order of putting up, from the assembly voice's kept answer, or null
             "work": self.long.said(now) or self.work.said(now),  # what is being worked out and what waits behind it (one at a time), or null: the long work where there is any
+            "growing": self.growing_said(s, now),  # growing the planting from the page: how many plants, whether a lock is honoured, the last run's time, the run in hand or the last
         }
         record = json.loads(json.dumps(record).replace(json.dumps(self.resolved)[1:-1], json.dumps(str(self.folder))[1:-1]))  # no absolute path in anything said
         self.cache = {version: record}  # one kept: the last
@@ -973,6 +1048,10 @@ class Live:
         if path == "/try/cancel":
             ok = self.tries.cancel(body.get("id"))
             return {"ok": ok, "answer": "Stopped." if ok else f"there is no try {body.get('id')} now", "state": N.state(self.folder)}
+        if path == "/grow":
+            return self.start_grow(body)
+        if path == "/grow/stop":
+            return self.stop_grow()
         spec = self._spec(path, body)  # refused, in words, before anything waits or is stopped
         what_, short_, priority = post_words(path, body)
         kind = "look" if path == "/look" else "move"
@@ -1069,7 +1148,181 @@ class Live:
             return {"path": "/look", "judge": self.start_judging}
         if path == "/move":
             return {"path": "/move", "args": move_args(str(self.folder), body.get("move"))}
-        raise Refused(404, f"there is no {path}: the POSTs are /take, /try, /try/cancel, /ghost, /back, /look, /move, /accept and /unaccept")
+        raise Refused(404, f"there is no {path}: the POSTs are /take, /try, /try/cancel, /ghost, /back, /look, /move, /accept, /unaccept, /grow and /grow/stop")
+
+    # --- growing the planting -------------------------------------------------------------------
+
+    def grow_argv(self, check: bool) -> list:
+        """The table's own grow, the command a designer types (`python -m bower.table grow <folder> [--check]`): never a second way to grow. A test puts a stand-in here."""
+        return [sys.executable, "-m", "bower.table", "grow", str(self.folder), *(["--check"] if check else [])]
+
+    def _grown_kept(self) -> dict:
+        """The table's own record of the last growth run of the folder (table.GROWN_FILE, written by `grow` beside the structure), or {}: the page keeps no record of its own."""
+        try:
+            got = json.loads((self.folder / getattr(T, "GROWN_FILE", "grown.json")).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return got if isinstance(got, dict) else {}
+
+    def growing_said(self, s, now: str) -> dict:
+        """/state's "growing": {"plants": how many the design has, "lock": whether a lock for heavy jobs is honoured, "last_at": when the last growth run was made and "last_s" how long it
+        took, both from the table's own record (null where it holds none), "run": the run in hand or the last ({"id", "check", "phase": waiting|checking|growing|looking|ended, "asked",
+        "at", "lines", "count", "ended"})}."""
+        kept = self._grown_kept()
+        out = {"plants": sum(1 for p in getattr(s, "plants", None) or [] if isinstance(p, dict)), "lock": bool(os.environ.get(HEAVY_LOCK_VAR)),
+               "last_at": kept.get("at") if isinstance(kept.get("at"), str) else None,
+               "last_s": round(float(kept["seconds"])) if isinstance(kept.get("seconds"), (int, float)) and not isinstance(kept.get("seconds"), bool) else None, "run": None}
+        with self.grow_guard:
+            run = self.grow
+            if run is not None:
+                out["run"] = {k: run[k] for k in ("id", "check", "phase", "asked", "at", "count", "ended")}
+                out["run"]["lines"] = list(run["lines"][-GROW_LINES_SHOWN:])
+        return out
+
+    def start_grow(self, body: dict) -> dict:
+        """POST /grow {} (a growth run of the planting: answered at once, its lines in /state as they come) or {"check": true} (the simulator's quick check, nothing grown:
+        answered with its words). Refused, in words, while one is going here, where the design has no plants, and where the environment's lock for heavy jobs is held by another."""
+        check = body.get("check", False)
+        if not isinstance(check, bool) or set(body) - {"check"}:
+            raise Refused(400, "grow takes nothing (a growth run) or {\"check\": true} (the simulator's quick check, nothing grown)")
+        with self.grow_guard:
+            run = self.grow
+            if run is not None and run.get("ended") is None:
+                raise Refused(409, f"Not started: {'the quick check' if run['check'] else 'a growth run'} of this design is already going ({time.time() - run['asked']:.0f} s so far). "
+                                   "Wait for it to end, or stop it: one growth run at a time.")
+            s = T.read(self.folder)
+            if not any(isinstance(p, dict) for p in getattr(s, "plants", None) or []):
+                raise Refused(409, "Not started: this design has no plants yet, so there is nothing to grow. Plant one first.")
+            self.grows += 1
+            run = {"id": f"grow-{self.grows}", "check": check, "phase": "waiting", "asked": round(time.time(), 1), "at": None, "lines": [], "count": 0, "ended": None}
+            lock = None if check else self._take_lock(run["id"], s.name)  # the quick check is no heavy job
+            self.grow = run
+            self.grow_mark += 1
+        worker = threading.Thread(target=self._grow_run, args=(run, lock), daemon=True)
+        worker.start()
+        if not check:
+            return {"ok": True, "growing": run["id"], "answer": "Growing the planting: what it says shows under the button as it comes.", "state": N.state(self.folder)}
+        worker.join(GROW_CHECK_WAIT_S)
+        ended = run.get("ended")
+        if ended is None:
+            return {"ok": True, "growing": run["id"], "answer": "The check is still running: its answer shows under the button when it comes.", "state": N.state(self.folder)}
+        return {"ok": bool(ended["ok"]), "growing": run["id"], "answer": ended["said"], "state": N.state(self.folder)}
+
+    def stop_grow(self) -> dict:
+        """POST /grow/stop: the growth run in hand stopped, its process and everything under it killed at once; what it left is said when it has ended."""
+        with self.grow_guard:
+            run = self.grow
+        if run is None or run.get("ended") is not None:
+            return {"ok": False, "answer": "No growth run is going.", "state": N.state(self.folder)}
+        self.long.stop(lambda j: j.get("grow") == run["id"])
+        for _ in range(1200):  # it ends within moments of its process being killed: waited for, so the answer says what it left
+            if run.get("ended") is not None:
+                break
+            time.sleep(0.05)
+        ended = run.get("ended") or {"said": "Stopping: what it left shows under the button once it has ended."}
+        return {"ok": True, "answer": ended["said"], "state": N.state(self.folder)}
+
+    def _take_lock(self, run_id: str, name: str):
+        """Where the environment names a lock for heavy jobs (BOWER_HEAVY_LOCK): made for this run, never beside another's; (path, its text), or None where none is named."""
+        path = os.environ.get(HEAVY_LOCK_VAR)
+        if not path:
+            return None
+        text = f"{HEAVY_LOCK_WHO}\na growth run of {name} from the design table's page ({run_id}, process {os.getpid()})\n"
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            try:
+                held = Path(path).read_text(encoding="utf-8", errors="replace").strip().splitlines()
+                since = time.strftime("%H:%M", time.localtime(Path(path).stat().st_mtime))
+            except OSError:
+                held, since = [], None
+            who = held[0].strip()[:80] if held and held[0].strip() else "no one"
+            raise Refused(409, f"Not started: another heavy job holds this machine's lock (it names {who}{f', since {since}' if since else ''}). "
+                               "Grow once it has finished: one heavy job at a time on this machine.") from None
+        except OSError as error:
+            raise Refused(409, f"Not started: the lock for heavy jobs on this machine could not be made ({type(error).__name__}), so a growth run might run beside another heavy job.") from None
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        return (path, text)
+
+    @staticmethod
+    def _let_go(lock) -> None:
+        """The lock this run made, removed; a lock whose text is not this run's is never touched."""
+        if not lock:
+            return
+        path, text = lock
+        with contextlib.suppress(OSError):
+            if Path(path).read_text(encoding="utf-8") == text:
+                Path(path).unlink()
+
+    def _grow_phase(self, run: dict, phase: str) -> None:
+        with self.grow_guard:
+            run["phase"] = phase
+            if phase in ("checking", "growing"):
+                run["at"] = round(time.time(), 1)
+            self.grow_mark += 1
+
+    def _grow_run(self, run: dict, lock) -> None:
+        """The run: the table's grow as a child in the long work (one at a time, stoppable, the process and its children killed together), each line kept as it comes; where it grew,
+        the checks asked again by a look as the page's Look again asks them, so the grown leaves are drawn. The lock let go at the end, whatever happened."""
+        check = run["check"]
+        before = run_files(self.folder)
+        began = None
+        code, stopped_in, failed, looked = None, None, None, None
+        what = "asking the simulator whether it would take the planting (nothing grown)" if check else "growing the planting in the simulator (a heavy job)"
+        try:
+            with self.long(what, LOOKING, kind="grow", short="the quick check" if check else "the growth run", grow=run["id"]) as job:
+                began = time.time()
+                self._grow_phase(run, "checking" if check else "growing")
+                process = _Tree(self.grow_argv(check), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=os.getcwd(), env=Y.child_env(),
+                                text=True, encoding="utf-8", errors="replace", **_tree_flags())
+                self.long.attach(job, process)
+                try:
+                    for raw in process.stdout:
+                        line = grow_line(raw, self.shown)
+                        if line.strip():
+                            with self.grow_guard:
+                                run["lines"] = (run["lines"] + [line])[-GROW_LINES_KEPT:]
+                                run["count"] += 1
+                                self.grow_mark += 1
+                finally:
+                    if job.get("stopped"):
+                        process.kill()
+                    with contextlib.suppress(subprocess.TimeoutExpired):
+                        code = process.wait(60)
+                if job.get("stopped"):
+                    raise Y.Stopped()
+                if code == 0 and not check:
+                    self._grow_phase(run, "looking")
+                    looked = self.made_apart(job, {"path": "/look", "judge": self.start_judging})
+        except Y.Stopped:
+            stopped_in = run["phase"]
+        except (OSError, T.TableError, Y.TryError, structure.StructureError) as error:
+            failed = self.shown(str(error))
+        finally:
+            self._let_go(lock)
+        seconds = time.time() - (began or run["asked"])
+        lines = run["lines"]
+        if stopped_in is not None:
+            said, ok = stopped_words(stopped_in, seconds, before, run_files(self.folder)), False
+        elif failed is not None:
+            said, ok = f"Not {'checked' if check else 'grown'}: {failed}", False
+        elif check:
+            said, ok = "\n".join(lines[1:] or lines) or f"The check ended (exit code {code}) and said nothing.", code == 0
+        elif code != 0:
+            said, ok = f"Not grown: the growth run ended without one (exit code {code}). What it said last: {' '.join(lines[-3:]) or 'nothing'}", False
+        elif isinstance(looked, dict) and "error" in looked:
+            said, ok = f"Grown in {seconds:.0f} s, but the checks could not be asked of it: {self.shown(Y.page_words(looked['error']))} Look again asks them.", True
+        else:
+            said, ok = f"Grown in {seconds:.0f} s, and the checks asked again: the grown leaves are drawn (Leaves: grown).", True
+            words = self.shown((looked or {}).get("words") or "")
+            self.answer = said + ("\n\n" + words if words else "")
+            now = (looked or {}).get("now")
+            self.now, self.now_of = (json.loads(self.shown(json.dumps(now))) if isinstance(now, dict) else None), N.state(self.folder)
+        with self.grow_guard:
+            run["ended"] = {"ok": ok, "stopped": stopped_in is not None, "code": code, "seconds": round(seconds, 1), "said": said, "grown": ok and not check}
+            run["phase"] = "ended"
+            self.grow_mark += 1
 
     def child_argv(self, answers: Path, spec: dict) -> list:
         """The command of a move's process: this module, run apart, with what to do (a test puts a stand-in here)."""
@@ -1280,11 +1533,26 @@ def designs(work: Path = WORK, q: str = "", most: int = DESIGNS_MOST) -> dict:
     if q:
         found = [d for d in found if q in d["name"].lower() or q in d["path"].lower()]
     found.sort(key=lambda d: (-d["at"], d["path"]))
-    return {"designs": [{"name": d["name"], "path": d["path"], "changed": time.strftime("%Y-%m-%d %H:%M", time.localtime(d["at"])) if d["at"] else "not known"} for d in found[:most]],
-            "count": len(found), "depth": DESIGNS_DEPTH, "most": most}
+    return {"designs": [{"name": d["name"], "path": d["path"], "changed": time.strftime("%Y-%m-%d %H:%M", time.localtime(d["at"])) if d["at"] else "not known", **_told_apart(base / d["path"])}
+                        for d in found[:most]], "count": len(found), "depth": DESIGNS_DEPTH, "most": most}
 
 
-DESIGNS_KEPT_S = 20.0
+def _told_apart(folder: Path) -> dict:
+    """What tells copies of one design apart, cheaply: {"moves": the lines its journal holds, "grown": whether a growth run beside it is of this very state}."""
+    try:
+        with open(folder / "journal.jsonl", "rb") as f:
+            moves = sum(1 for line in f if line.strip())
+    except OSError:
+        moves = 0
+    try:
+        bonds = stems_path(folder).with_name("bonds.json")
+        grown = bonds.exists() and json.loads(bonds.read_text(encoding="utf-8")).get("of") == N.state(folder)
+    except (OSError, ValueError, AttributeError, T.TableError, structure.StructureError):
+        grown = False
+    return {"moves": moves, "grown": bool(grown)}
+
+
+DESIGNS_KEPT_S = 60.0
 _DESIGNS_KEPT: dict = {}
 
 
@@ -1330,8 +1598,8 @@ def open_design(box: dict, body: dict, work: Path = WORK) -> dict:
     (it changes nothing but its own copy); while a move or a look is being made the open is refused (409), never cut short, for it writes the folder."""
     old = box["live"]
     folder = design_folder(body.get("path"), work)
-    if old.long.count("move") or old.long.count("look"):
-        raise Refused(409, "busy: a move or a look is being made on this design; open another once it has finished")
+    if old.long.count("move") or old.long.count("look") or old.long.count("grow"):
+        raise Refused(409, "busy: a move, a look or a growth run is being made on this design; open another once it has finished (a growth run can be stopped)")
     try:
         new = Live(folder, old.port, old.token)
     except (T.TableError, structure.StructureError, OSError, ValueError) as error:
@@ -1382,7 +1650,9 @@ def handler_for(live):
                     q = (query.get("q") or [""])[0]
                     if len(q) > 80:
                         raise Refused(400, "a search is at most 80 characters")
-                    self._send(200, {**designs(box.get("work", WORK), q), "open": live.folder.resolve().relative_to(Path(box.get("work", WORK)).resolve()).as_posix()
+                    most = (query.get("most") or [str(DESIGNS_MOST)])[0]
+                    most = min(int(most), DESIGNS_MOST) if most.isdigit() and int(most) > 0 else DESIGNS_MOST
+                    self._send(200, {**designs(box.get("work", WORK), q, most), "open": live.folder.resolve().relative_to(Path(box.get("work", WORK)).resolve()).as_posix()
                                      if Path(box.get("work", WORK)).resolve() in live.folder.resolve().parents else None})
                     return
                 if url.path == "/stems":  # the grown run's stems of one phase, read only on asking: never in every /model
@@ -1456,6 +1726,7 @@ def serve(folder, port: int = PORT, token: str | None = None) -> tuple[Threading
     """A server for one folder on 127.0.0.1 (port 0: any free one), not yet serving: call serve_forever on it."""
     live = Live(folder, port, token)
     server = ThreadingHTTPServer(("127.0.0.1", port), handler_for(box := {"live": live, "work": WORK}))
+    threading.Thread(target=lambda: designs(WORK), daemon=True).start()  # the walk of work/ made once now, so the first opening of the list answers at once
     server.box = box  # which design is served now: box["live"] (POST /open changes it); box["work"] where designs are opened from (a test points it at a folder of its own)
     live.port = server.server_address[1]
     return server, live

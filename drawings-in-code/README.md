@@ -463,6 +463,53 @@ distance is chosen within which a stem counts as on a support. `grown.cover` giv
 library's estimate part, any fall with what the simulator did then, and what the simulator was not given. It is said
 only for a run of this very state; a run from before the measure says so and offers the grow.
 
+**The handover a growth run will not show** (`plants.cover`, short `a handover a growth run will not show`). The
+simulator leads a stem from one support to the next only where the two touch: within half of each one's thickness and
+a slack of its own (`pipeline/structure.mjs` `chainGaps`, 25 mm for two 5 mm cables). A gardener ties across a wider
+gap, so the design's route stands and the library's pace is counted along it, but a growth run will stop the stem at
+the gap. One note says so for each such step, waiting on the library, with the gap and what the simulator joins
+within. `grown.cover`, `grown.shade` and `grown.canopy` then name the supports the run did not lead a plant onto
+(`figures.not_led_onto.<support>.<plant>`: `after`, `gap_m`, `joins_within_m`, `grown_m`, `words`), so a grown figure
+is never read as the design's. Where the run holds a plant's stems on the support all the same, come there by some
+other way (`grown_m` above nothing), the words say that and never "leaves it out": on arbour-pl12a P1 is not led from
+C1 onto S4 (120 mm) and still has up to 0.95 m on it.
+
+**What is straight over a place** (`plants.canopy`, `grown.canopy`). For each place with a size, at each phase, a
+grid of 0.02 m over the place in plan, looked at from sitting height up (`pipeline/cover.mjs` `canopyOf`): the share
+with timber over it, with leaf, and with either (`figures.by_phase.<phase>.any_share` `{low, high}`). The leaf is
+each plant's covered stretch by the library's pace, as a band either side of its support, as broad as its side shoots
+and leaves are guessed to reach and thinner toward the tip; low and high are the slow and fast ends. Wires are not
+counted. `grown.canopy` reads the same grid against the grown run's leaf discs. The two part where the run puts
+leaves the estimate's one leading stem does not (side shoots, second leaders, stems off the supports) or grows slower;
+the note says which is above, why, and to lean on the grown run for that state. The estimate is what moves are tried by.
+
+Under a want of canopy (`python -m bower.table want <folder> <id> canopy <place> --by=<phase> --least=<share>`) that
+the slow end does not meet, `plants.canopy` offers what would raise it, each made on a copy and measured by the same
+reading, best first, three at most, each with `would` `{against, before {low, high}, after {low, high}, unit:
+'share'}`: a stop taken off or moved on; a plant led onto a span over the place no plant is given; a new span between
+two timbers, crossing the place where it is barest and touching a wire a plant climbs, with that plant led on or
+another of its kind planted (the span and the plant as one change, `commands`). Every changed plant is held to hold,
+reach (a stop fitted so every stem gets there) and the simulator's join onto the new span; each says whether a growth
+run will show it (`shown_by_growth_run`). The most one adds, and what they give together, are said against the want.
+Where no one move reaches it, spans are added one at a time (at least 0.2 m apart over the place, each with a plant,
+eight at most, 48 tries): a set that reaches the want is offered as one change, its commands in order; one that does
+not is said in the note with what the best set gives and why it stopped (`figures.wants.<id>.set`). A want of shade
+gets no moves yet.
+
+**Hardiness.** Every offer of a kind the design does not have, or of one kind in place of another, carries the kind's
+hardiness rating from its record (`hardiness` `{value, status, source}`, and a short clause in its words); where it is
+rated less hardy than the plant it replaces, by the library's own order, it says so as a fact about two ratings. It is
+never used to drop or rank an offer.
+
+**A figure the library is missing** is one note for all the plants it is missing for (`group` `missing:<figure>`,
+`missing: [<figure>]`), naming each kind, waiting on the library. A kind put in new each year (an annual in the UK by
+the library's record) is said so in every offer that names it, adds nothing at a year's end, is never offered under a
+want of cover, and never given a new bed.
+
+**One new id an offer.** Trials each pick an id free in the design, so two offers could name the same new plant, bed
+or span. Before the answer is given, each new id is renumbered to the next one free across the whole answer, in its
+commands, words and figures (`renameNewIds`), so any offers can be taken together.
+
 **Containers: plants added at height** (`plants.water`, `plants.pot`, `plants.off`; `table/containers.mjs`). A
 structure's `containers` are soil hung on a line or a block, put there by the table's `container` move. A plant whose
 bed names a container starts its route there. On a line, the container is taken at its station along the line's

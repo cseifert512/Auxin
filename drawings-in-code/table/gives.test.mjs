@@ -67,6 +67,11 @@ test('gives: the willows\' calendar is one measure about the whole planting, wit
   assert.ok(Array.isArray(n.figures.months_nothing_in_leaf), 'no evergreen: the months with nothing in leaf are named');
   assert.deepEqual(n.figures.months_in_flower, fm);
   assert.deepEqual(n.figures.months_flower_not_known, []);
+  // which plant flowers when, as a field: each plant its kind's months, sorted; none replanted, none not known
+  const sorted = [...fm].sort((a, b) => a - b);
+  assert.deepEqual(n.figures.flowering_by_plant, { 'PL.A': sorted, 'PL.B': sorted });
+  assert.deepEqual(n.figures.flowering_by_replanted_plant, {});
+  assert.deepEqual(n.figures.flowering_not_known, []);
   assert.equal(n.figures.leaf_months_guessed, true);
   assert.deepEqual([...n.figures.months_nothing_in_leaf, ...n.figures.months_leaf_not_known].every((m) => n.figures.leaf[m - 1] !== 'L'), true);
   assert.equal(n.rows.length, 3);

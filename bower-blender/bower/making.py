@@ -473,7 +473,19 @@ def _binding_note(s: Structure, m: dict, details, joined, where: dict) -> tuple[
                       "command": joined(m, uncut="yes")})
     else:
         text += ". Bound as they lie with nothing cut (a strap or a lashing) cannot be stated yet: the table's join has no way to say it"
-    moves.append({"do": "join", "words": f"Make it in the shop{' instead' if where['stated'] else ''}, glued flank to flank, with nothing cut: then {a} and {b} travel joined, as one piece.", "command": joined(m, made="shop")})
+    import copy
+
+    from . import pieces as P
+
+    s2 = copy.copy(s)
+    s2.meetings = [dict(x, made="shop") if isinstance(x, dict) and x.get("id") == mid else x for x in s.meetings]
+    try:
+        piece = P.joined_piece(s2, mid)  # what travelling joined does to the piece: the travel check's own box of it
+    except Exception:  # noqa: BLE001 - the box is said where it can be measured; the move stands without it
+        piece = None
+    travel = f"{piece['words']}" if piece else f"{a} and {b} then travel joined, as one piece"
+    moves.append({"do": "join", "words": f"Put it together in the shop{' instead' if where['stated'] else ''}, glued flank to flank, with nothing cut: {travel}.", "command": joined(m, made="shop"),
+                  **({"piece_box_m": piece["box_m"]} if piece else {})})
     return text, {"bolts_fit": [{k: f[k] for k in ("bolt", "most")} for f in fit["fit"]]}, moves
 
 
@@ -1096,13 +1108,16 @@ def turn_to_square(s: Structure, meeting_id: str, piece: str, book: Book | None,
             "command": f"{table} reshape {folder_word} {other} --turn={deg:.1f}"}, ""
 
 
-def _ease_offer(line: Member, found: dict, book: Book, folder, s: Structure | None) -> tuple[dict | None, str]:
-    """A move that eases a rib's bend until the line's own boards take it each way: its ends kept, and what holds it between them (`_held`) kept in place where any curve
-    can keep it, tried against this check. Gives (the move, or None, and what the note says of it besides)."""
-    ways = [w for w, *_ in WAYS if found[w]["says"] != "fine"]
+def _ease_offer(line: Member, found: dict, book: Book, folder, s: Structure | None, aim: str = "fine") -> tuple[dict | None, str]:
+    """A move that eases a rib's bend until the line's own boards take it each way (`aim` "fine"), or, where no rule allows its bend, only until it can be laminated at all
+    (`aim` "at_all": each way that says no eased to the tightest any rule allows, the least change that cures the no): its ends kept, and what holds it between them
+    (`_held`) kept in place where any curve can keep it, tried against this check. Gives (the move, or None, and what the note says of it besides)."""
+    at_all = aim == "at_all"
+    ways = [w for w, *_ in WAYS if found[w]["says"] == "no"] if at_all else [w for w, *_ in WAYS if found[w]["says"] != "fine"]
     if not ways:
         return None, ""
-    radii = {w: found[w]["fine_from_radius_m"] for w, *_ in WAYS}
+    radii = ({w: (found[w]["least_radius_m"] if w in ways else (found[w]["radius_m"] or 1e6) / EASE_MARGIN) for w, *_ in WAYS} if at_all  # the other way kept no tighter than it is
+             else {w: found[w]["fine_from_radius_m"] for w, *_ in WAYS})
     radius = max(radii[w] for w in ways)
     sides = {w: s_ for w, s_, *_ in WAYS}
     to = " and ".join(f"{radii[w]:.2f} m in its {sides[w]}" for w in ways)  # what its own boards take, each way it bends too tight
@@ -1115,8 +1130,14 @@ def _ease_offer(line: Member, found: dict, book: Book, folder, s: Structure | No
         return None, f"No change of {which} that keeps its ends was found that eases it to {to}."
     member, anchors = _eased_member(line, got["anchors"])
     then = laminate(member, book)
-    if any(then[w]["says"] != "fine" for w, *_ in WAYS):
+    if at_all and any(then[w]["says"] == "no" for w, *_ in WAYS):
+        return None, f"Eased to {to} by moving its anchors, no rule in the book would allow it still, so that is not offered."
+    if not at_all and any(then[w]["says"] != "fine" for w, *_ in WAYS):
         return None, f"Eased to {to} by moving its anchors, it would still not take its own boards, so that is not offered."
+    if at_all:  # the rest of what the maker judges of one line, tried too: no new no in its twist or its length on the bed
+        new = _line_noes(member, book) - _line_noes(line, book)
+        if new:
+            return None, f"Eased to {to}, it could be laminated, but its {' and '.join(sorted(new))} would then say no, so that is not offered."
     moved = _moved_mm(line, member) / 1000.0
     far = moved > EASE_FAR_M + 1e-9
     shift = []
@@ -1135,12 +1156,48 @@ def _ease_offer(line: Member, found: dict, book: Book, folder, s: Structure | No
     loose = ("" if not worse else " A straight slot would then fit worse: " + "; ".join(f"{mid} in {piece}, {after:.1f} mm of play where it was {before:.1f} mm" for mid, piece, before, after in worse)
              + f" (more than {_play_poor_mm():g} mm, this tool's own figure for a poor fit).")
     kept = f", and {names([x for _, x in shift])} kept where {'it is' if len(shift) == 1 else 'they are'} (within {EASE_HOLD_MM:.0f} mm)" if shift else ""
-    words = (f"Ease {line.id}'s bend: it moves at most {math.ceil(moved * 1000.0 - 1e-6):.0f} mm, a change to its curve. Its anchors moved so it bends nowhere tighter than {to}, its ends kept{kept}; {line_words}. "
-             f"Then it takes {_takes(then)}, {w['glue_lines']} glue lines.{loose} The look is the designer's to judge: try it and look.")
+    cost = "" if not at_all or then["says"] == "fine" else " It still costs: thinner boards than the line's own, which you may accept."
+    margin = f" ({(EASE_MARGIN - 1.0) * 100.0:.0f}% past that, this tool's own margin, so the file's rounding cannot tip it back)"
+    words = (f"Ease {line.id}'s bend{' so it can be laminated at all' if at_all else ''}: it moves at most {math.ceil(moved * 1000.0 - 1e-6):.0f} mm, a change to its curve. Its anchors moved so it bends nowhere tighter than {to}{margin}, its ends kept{kept}; {line_words}. "
+             f"Then it takes {_takes(then)}, {w['glue_lines']} glue lines.{cost}{loose} The look is the designer's to judge: try it and look.")
     move = {"do": "ease", "line": line.id, "way": ways[0] if len(ways) == 1 else "both", "radius_m": round(radius, 3), "radii_m": {w: round(radii[w], 3) for w in ways}, "anchors": anchors, "moved_mm": round(moved * 1000.0, 1), "far": far,
             "held": [x for _, x in shift], "then": {"says": then["says"], **{k: v for k, v in w.items() if k != "rank"}}, "words": words,
             "command": f"python -m bower.table reshape {folder} {line.id} --anchors='{json.dumps(anchors, separators=(',', ':'))}'"}
     return move, ""
+
+
+def _own_boards(w: dict, side: str, own_mm: float) -> str:
+    """The limit a costing way is weighed against, as a person can picture it: the boards the line makes that way of the section (how many, how thick, laid face to face
+    through it), and the tightest radius such boards take without cost (laminate's fine_from_radius_m, by the book's bend.fine_ratio)."""
+    n = w["default"]
+    boards = f"{n} {w['word']} of {own_mm:.0f} mm" if n != 1 else f"one {w['word'][:-1]} of {own_mm:.0f} mm"
+    return (f", where the line would make its {side} of {boards}, glued face to face, and boards that thick bend without cost to "
+            f"{_cm_up(w['fine_from_radius_m']):.2f} m and no tighter")
+
+
+def failing_first(found: dict) -> list:
+    """The ways a rib bends that are not fine, the worst first: a way no rule allows before one that costs, then the one bent tightest against the radius its own boards take.
+    Gives WAYS rows."""
+    rank = {"no": 0, "unknown": 1, "costs": 2}
+    rows = [row for row in WAYS if found[row[0]]["says"] != "fine"]
+    return sorted(rows, key=lambda row: (rank.get(found[row[0]]["says"], 3), found[row[0]]["radius_m"] / max(found[row[0]].get("fine_from_radius_m") or 1e-9, 1e-9)))
+
+
+LAMINATE_SHORT = {  # a laminate note's short words: the way that fails named, no figures (the note's first sentence gives them)
+    ("no", "depth"): "a rib's depth bent tighter than lamellae allow", ("no", "width"): "a rib's width bent tighter than layers allow",
+    ("no", "both"): "a rib bent tighter than allowed, both ways",
+    ("costs", "depth"): "a rib's depth bent tight enough to cost", ("costs", "width"): "a rib's width bent tight enough to cost",
+    ("costs", "both"): "a rib bent costly tight, both ways",
+}
+
+
+def laminate_short(found: dict) -> str | None:
+    """The short words of a line's laminate note, naming the way that gives the note its verdict (both, where both ways do)."""
+    says = found.get("says")
+    sides = [side for way, side, *_ in WAYS if isinstance(found.get(way), dict) and found[way].get("says") == says]
+    if says not in ("no", "costs") or not sides:
+        return None
+    return LAMINATE_SHORT[says, sides[0] if len(sides) == 1 else "both"]
 
 
 def _cm_up(m: float) -> float:
@@ -1168,19 +1225,17 @@ def _in_words(line: Member, found: dict, book: Book, along: list | None = None, 
     """
     along = bends(line) if along is None else along
     said, ease = [], []
-    for way, side, standard, _ in WAYS:
+    for way, side, standard, _ in failing_first(found):  # the way that fails first, so the note's first sentence (and its short) names what fails, with its figure and the limit
         w = found[way]
-        if w["says"] == "fine":
-            continue
         word, size, own = w["word"], w["size_mm"], w["size_mm"] / w["default"]
-        opening = f"In its {side} ({size:.0f} mm) it bends to a radius of {w['radius_m']:.2f} m, tightest {w['at_m']:.1f} m along."
+        opening = f"In its {side} ({size:.0f} mm) it bends to a radius of {w['radius_m']:.2f} m, tightest {w['at_m']:.1f} m along"
         if w["says"] == "costs" and w["by"] == "bend.fine_ratio":
-            said.append(f"{opening} That takes {word} of {w['mm']:.0f} mm, {w['count']} of them, where the line's own would be {w['default']} of {own:.0f} mm.")
+            said.append(f"{opening}{_own_boards(w, side, own)}. That takes {word} of {w['mm']:.0f} mm, {w['count']} of them, where the line's own would be {w['default']} of {own:.0f} mm.")
         elif w["says"] == "costs":
-            said.append(f"{opening} Only the loosest rule in the book allows that, with {w['count']} {word} of {w['mm']:.0f} mm: a maker would call it hard work.")
+            said.append(f"{opening}{_own_boards(w, side, own)}. Only the loosest rule in the book allows that, with {w['count']} {word} of {w['mm']:.0f} mm: a maker would call it hard work.")
         else:
             least = book.value("bend.least_ratio") * book.value("lamella.thinnest_mm") / 1000.0 + size / 2000.0
-            said.append(f"{opening} No rule in the book allows that with any {word}: with the thinnest, {book.value('lamella.thinnest_mm'):.0f} mm, the tightest is {least:.2f} m.")
+            said.append(f"{opening}, where no rule in the book allows tighter than {_cm_up(least):.2f} m with any {word}, even the thinnest of {book.value('lamella.thinnest_mm'):.0f} mm.")
             ease.append(({"do": "ease", "line": line.id, "way": way, "stretches_m": [[round(a, 2), round(b, 2)] for a, b in w["stretches"]], "radius_m": round(least, 3)}, f"ease {line.id}'s bend in its {side} to {_cm_up(least):.2f} m or more, straightening the curve, and it can be laminated at all."))
         spans = _spans(w["stretches"], line.path.length)
         ease.append(({"do": "ease", "line": line.id, "way": way, "stretches_m": [[round(a, 2), round(b, 2)] for a, b in w["stretches"]], "radius_m": round(w["fine_from_radius_m"], 3)}, f"ease {line.id}'s bend in its {side} to {_cm_up(w['fine_from_radius_m']):.2f} m or more ({spans}), straightening the curve, and the line's own {own:.0f} mm {word} do."))
@@ -1191,6 +1246,9 @@ def _in_words(line: Member, found: dict, book: Book, along: list | None = None, 
     keep_said, moves = _keeping(line, found, book, along, folder, s)
     said += keep_said
     eased, why_not = _ease_offer(line, found, book, folder, s) if ease and cures else (None, "")  # the easing is a cure: looked for only on a pass with cures
+    if eased is None and cures and ease and has_scipy() and any(found[w]["says"] == "no" for w, *_ in WAYS):  # no curve its own boards take: the least easing that lets it be laminated at all
+        eased, why_least = _ease_offer(line, found, book, folder, s, aim="at_all")
+        why_not = " ".join(x for x in (why_not, why_least) if x)
     said.append("Or the bend can be eased, at the cost of the curve." if moves else "Easing the bend would do it, at the cost of the curve.")
     if why_not:
         said.append(why_not)
@@ -1317,7 +1375,7 @@ def check(s: Structure, book: Book, step: float = STEP_M, folder=None, cures: bo
                 figures, said = _laminate_said(figures)
             notes[check_id, line.id] = N.note(check_id, line.id, says, text, figures, rests_on, moves) | {"waits_on": waits_on(check_id, says), "kind": KIND_CHECK.get((check_id, says), says)} | (
                 {"figures_said": said} if said else {}) | (
-                {"short": SHORT_CHECK.get((check_id, says)) or SHORT_UNKNOWN} if says in ("no", "costs", "unknown") else {}) | (
+                {"short": (laminate_short({"says": says, **figures}) if check_id == LAMINATE else None) or SHORT_CHECK.get((check_id, says)) or SHORT_UNKNOWN} if says in ("no", "costs", "unknown") else {}) | (
                 {CURES_KEY: CURES_NOT_YET} if not cures and check_id == LAMINATE and says != "fine" else {})  # a first pass: the easing that would be offered was not looked for
 
     counts = {key: {word: 0 for word in N.SAYS} for key in ASKS}
@@ -1370,8 +1428,12 @@ def _laminate_said(figures: dict) -> tuple[dict, dict]:
         key = f"radius_{way}_m"
         figures[key] = w["radius_m"]
         said[key] = {"words": f"the radius it bends to {name}", "unit": "m", "worse": "lower"}
-        if isinstance(w.get("fine_from_radius_m"), (int, float)):
-            said[key].update(limit=w["fine_from_radius_m"], words=f"the radius it bends to {name} (weighed against the radius the book's fine rule, {w.get('by') or 'bend.fine_ratio'}, takes for its size)")
+        if isinstance(w.get("fine_from_radius_m"), (int, float)):  # the limit is always the fine rule's (laminate's ease_to), whichever rule allowed the bend
+            said[key].update(limit=w["fine_from_radius_m"], words=f"the radius it bends to {name} (weighed against the tightest the line's own boards take without cost, by the book's bend.fine_ratio)")
+        if isinstance(w.get("mm"), (int, float)):  # the board it would need that way, which a designer accepts with the cost
+            board = "lamella" if way == "deep" else "layer"
+            figures[f"{board}_mm"] = w["mm"]
+            said[f"{board}_mm"] = {"words": f"the {board} it needs {name}", "unit": "mm", "worse": "lower"}
     deep = figures.get("deep") if isinstance(figures.get("deep"), dict) else {}
     if isinstance(deep.get("at_m"), (int, float)):
         figures["tightest_at_m"] = deep["at_m"]
@@ -1459,6 +1521,19 @@ def _line_key(line: Member, s: Structure, common: str) -> str:
     return hashlib.sha256(json.dumps([common, me, hangs], sort_keys=True, default=repr).encode()).hexdigest()
 
 
+def _line_noes(line: Member, book: Book, step: float = STEP_M) -> set:
+    """Which of the twist and the bed say no of one line, by _line_answer's own rules: {"twist", "length on the bed"} or fewer."""
+    along = bends(line, step)
+    swing, fastest = twist(along)
+    can_twist = book.get("twist.most_deg_per_m") if "twist.most_deg_per_m" in book else None
+    out = set()
+    if swing >= TWIST_WORTH_SAYING_DEG and can_twist and fastest > can_twist.value:
+        out.add("twist")
+    if "bed.length_m" in book and line.path.length > book.get("bed.length_m").value:
+        out.add("length on the bed")
+    return out
+
+
 def _line_answer(line: Member, s: Structure, book: Book, step: float, folder, can_twist, bed, cures: bool = True) -> dict:
     """One line's whole answer, as plain figures: what it weighs, what each check says of it, its paint, and its notes (check, says, text, figures, which figures it rests on, moves)."""
     along = bends(line, step)
@@ -1478,7 +1553,7 @@ def _line_answer(line: Member, s: Structure, book: Book, step: float, folder, ca
     if found["says"] != "fine":
         text, moves = _in_words(line, found, book, along, folder, s, cures)
         figures = {"length_m": round(line.path.length, 3), **{way: {k: (round(v, 4) if isinstance(v, float) else v) for k, v in found[way].items() if k not in ("stretches", "word")} for way, *_ in WAYS},
-                   **{k: v for k, v in weighed.items() if k != "rank"}}
+                   **{k: v for k, v in weighed.items() if k != "rank"}, "failing": [side for _, side, *_ in failing_first(found)]}  # the ways it is not fine, the worst first
         tells.append((LAMINATE, found["says"], text, figures, "rules", moves))
     if twist_says != "fine":
         figures = {"swing_deg": round(swing, 1), "fastest_deg_per_m": round(fastest, 1)}
@@ -2219,6 +2294,26 @@ def _bolts_new_noes(s: Structure, meeting: dict, details, bolt: str, count: int)
     return new
 
 
+def _extend_new_noes(s: Structure, meeting: dict, details, ext: dict) -> list:
+    """The maker's noes that running one timber on (`ext`: pieces._bolt_extend's {"line", "end", "by_mm"}) would make, tried on a copy as the table's extend makes it: the
+    features of that timber and of every timber the meeting joins asked again with no cure tried, each new no as (short, what it is about). The meeting's own no, which the
+    run-on cures, is not new."""
+    from . import meetings as Mt
+    from . import pieces as P
+
+    BOLT_TRIAL_WORK["tried"] += 1
+    s2, _, _ = Mt._extended(s, ext["line"], ext["end"] == "start", ext["by_mm"] / 1000.0)
+    ids = {ext["line"]} | {e.get("line") for e in meeting.get("joins") or []}
+    new = []
+    for lid in sorted(i for i in ids if i):
+        pair = [next((m for m in st.lines if m.id == lid), None) for st in (s, s2)]
+        if None in pair:
+            continue
+        got = [{(x.get("short"), x.get("for"), x.get("with")) for x in P.machine_features(st, line, details=details, cures=False)["faults"] if x.get("says") == "no"} for st, line in zip((s, s2), pair)]
+        new += [(sh, ", ".join(a for a in (f, w) if a)) for sh, f, w in sorted(got[1] - got[0], key=str) if (sh, ", ".join(a for a in (f, w) if a)) not in new]
+    return new
+
+
 def _bolt_moves(fit: dict, command_of, reshape_of=None, tried=None) -> list:
     """One move a bolt that fits, each said as what it is: it fits the wood, and the load is an engineer's to say. `command_of(bolt, count)` gives its join command. Where none
     fits and wider sections were tried that take the smallest bolt, the reshape to them (`reshape_of(line, section)` gives each command), the bolt still to be named after.
@@ -2374,7 +2469,8 @@ def _send(s: Structure, folder, details, cures: bool = True) -> tuple[list, list
         key = (says, text)
         if key not in seen:
             seen.add(key)
-            notes.append(N.note(SEND, about, says, text, figures or {}, (), list(moves)) | {"waits_on": waits_on, "kind": kind} | ({"short": short} if short else {}) | more)
+            missing = list(more.pop("missing", None) or [])  # what a book lacks for it, by name: a field on every note (empty where it lacks nothing), never read off the words
+            notes.append(N.note(SEND, about, says, text, figures or {}, (), list(moves)) | {"waits_on": waits_on, "kind": kind, "missing": missing} | ({"short": short} if short else {}) | more)
 
     def joined(m, **flags):
         ends = " ".join(f"{e['line']}@{float(e['at_m']):.4f}" for e in m["joins"])
@@ -2473,6 +2569,17 @@ def _send(s: Structure, folder, details, cures: bool = True) -> tuple[list, list
                 extra = {"echo_of": MEETINGS_CHECK, "echoes": _echoed(s, x["for"], about, kind_word({"short": P.SHORT["no_face"]}))}
                 if w.get("face_mm"):
                     x = dict(x, text=f"{x['for']}: {m.get('count')} {m.get('with')} at the catalogue's distances want the two to face each other over {w['face_mm']:.0f} mm, seen along the bolt (that they do not is the meetings check's no)")
+            if w.get("extend") and cures:  # a bolt too near a timber's end: that timber run on, tried on a copy for the maker's new noes before it is offered
+                ext = w["extend"]
+                new = _extend_new_noes(s, m, details, ext)
+                command = f"{table} extend {folder_word} {ext['line']} --{ext['end']}={ext['by_mm'] / 1000.0:.3f}"
+                if new:
+                    moves.append({"do": "extend", "words": f"Tried, running {ext['line']} on {ext['by_mm']} mm at its {ext['end']} gives the bolt its end distance but makes a new no ({new[0][0]}: {new[0][1]}), so it is not offered."})
+                else:
+                    moves.append({"do": "extend", "words": f"Run {ext['line']} on {ext['by_mm']} mm at its {ext['end']}, straight on along the way its end points: tried, {m.get('count')} {m.get('with')} then "
+                                  f"{'have' if m.get('count') != 1 else 'has'} the catalogue's end distance, and the maker finds no new no. The longer tip is the designer's to judge by eye.", "command": command})
+            elif kind_of(x) == "bolt_end" and not cures:
+                extra.update(pending)  # a first pass: the run-on is not tried
             if w.get("count"):
                 moves.append({"do": "join", "words": f"Bolt it with {w['count']} {m.get('with')}.", "command": joined(m, **{"with": m.get("with"), "count": w["count"]})})
             if w.get("bolt"):
@@ -2510,7 +2617,7 @@ def _send(s: Structure, folder, details, cures: bool = True) -> tuple[list, list
                     moves.append(turn)
                 elif why:
                     x = dict(x, text=f"{x['text']}. {why.rstrip('.')}")
-        fig = {k: x[k] for k in ("move_mm", "would", "drilled") if k in x}
+        fig = {k: x[k] for k in ("move_mm", "would", "drilled", "fails") if k in x}  # fails: which of the catalogue's distances leaves a bolt no room, a field (pieces._bolt_fails)
         if isinstance(x.get("drilled"), dict):  # a skew or long hole: its two figures a designer reads, named (figures_said)
             d_, said = x["drilled"], {}
             for k, words, book_key in (("off_square_deg", "how far off square it is drilled", P.DRILL_FIGURES[0]), ("length_mm", "how long the hole runs", P.DRILL_FIGURES[1])):
@@ -2521,7 +2628,7 @@ def _send(s: Structure, folder, details, cures: bool = True) -> tuple[list, list
                         said[k].update(limit=d_["book"][book_key], words=f"{words} (weighed against the making book's {book_key})")
             if said:
                 extra = dict(extra, figures_said=said)
-        add(about, x["says"], x["text"], fig, moves, waits_on=x.get("waits_on", "designer"), short=x.get("short"), kind=kind_of(x), **extra)
+        add(about, x["says"], x["text"], fig, moves, waits_on=x.get("waits_on", "designer"), short=x.get("short"), kind=kind_of(x), missing=x.get("missing"), **extra)
     if cures:  # the cables moved together are a trial: a first pass leaves each its own note
         _ends_together(s, notes, cables, details, restrung)
     # what is not stated, of each meeting, cable and foot
@@ -2593,9 +2700,8 @@ def _send(s: Structure, folder, details, cures: bool = True) -> tuple[list, list
             add([tid], "unknown", f"{tid}: no fixing is stated for it", short="a tie's fixing not stated", kind="tie_fixing",
                 moves=[{"do": "tie", "words": f"Name its fixing: {table} tie {folder_word} {tid} ... --with=<{'|'.join(anchors)}>"}])
             continue
-        drilled = [f"Its hole {f['drilled_words'].rstrip('.')}" for fs in feats_of.values() for f in fs if f.get("kind") == "tie" and f.get("for") == tid and f.get("drilled_words")]  # said here, its one unknown
-        add([tid], "unknown", f"{tid}: no fixing is stated, and the catalogue holds none for fixing a timber to a wall or building: what it is, the hole or plate it asks of the timber, and what it carries are the maker's to give"
-            + "".join(f". {d}" for d in drilled), short="a tie's fixing not stated", waits_on="maker", kind="tie_fixing")
+        add([tid], "unknown", f"{tid}: no fixing is stated, and the catalogue holds none for fixing a timber to a wall or building: what it is, the hole or plate it asks of the timber, and what it carries are the maker's to give",
+            short="a tie's fixing not stated", waits_on="maker", kind="tie_fixing", missing=["anchors"])  # how its hole is drilled, if skew or long, is its own note (kind drilled)
     for t in ties:
         named = P.tie_fixing(t)
         if named and named not in (cat.get("anchors") or {}) and named not in (cat.get("fixings") or {}):

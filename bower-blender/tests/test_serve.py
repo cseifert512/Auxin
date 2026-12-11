@@ -6,6 +6,7 @@ A server on port 0 in a thread, asked as a page would ask it. No time is asserte
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import shutil
@@ -18,6 +19,7 @@ import urllib.request
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
+BOOKS_GIVEN = any(__import__("os").environ.get(v) for v in ("BOWER_MAKING_BOOK_DIR", "BOWER_CARE_BOOK_DIR", "BOWER_TRAVEL_BOOK_DIR", "BOWER_DETAILS_BOOK_DIR", "BOWER_STANDING_BOOK_DIR"))  # as the run was started (a test module sets some on import): a real growth run is made only where none was given
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -166,6 +168,8 @@ def test_another_design_is_listed_opened_and_served_from_then_on():
             assert [d["path"] for d in listed["designs"]][0] == "second/posts" and sorted(d["path"] for d in listed["designs"]) == ["a/b/posts", "first/posts", "second/posts"], listed
             assert listed["open"] == "first/posts" and listed["count"] == 3 and all(d["name"] == "posts" and d["changed"] for d in listed["designs"])
             assert [d["path"] for d in json.loads(s.get("/designs?q=second")[1])["designs"]] == ["second/posts"]
+            some = json.loads(s.get("/designs?most=1")[1])
+            assert len(some["designs"]) == 1 and some["count"] == 3 and some["designs"][0]["moves"] == 0 and some["designs"][0]["grown"] is False, some  # the newest at once; moves and grown tell copies apart
             assert json.loads(s.get("/state")[1])["opened"] == "first/posts"
             for path, code in [("../working/posts", 400), ("renamed/other", 400), ("grove/posts", 403), ("deep/a/b/posts", 400), ("nowhere/posts", 404), (str(first), 400)]:
                 got, out = s.post("/open", {"path": path})
@@ -691,7 +695,9 @@ import { readFileSync } from "node:fs";
 const V = await import(process.argv[2]);
 const said = JSON.parse(readFileSync(process.argv[3], "utf8"));
 const sets = V.stemSegments(said.stems, said.plants);
-console.log(JSON.stringify({ segments: sets.reduce((t, x) => t + x.pos.length / 6, 0), order0: sets.filter((x) => x.order0).reduce((t, x) => t + x.pos.length / 6, 0), sets: sets.length }));
+const t0 = Date.now(), tubes = V.stemTubes(said.stems, said.plants), took = Date.now() - t0;
+console.log(JSON.stringify({ segments: sets.reduce((t, x) => t + x.pos.length / 6, 0), order0: sets.filter((x) => x.order0).reduce((t, x) => t + x.pos.length / 6, 0), sets: sets.length,
+  tubes: tubes.length, triangles: tubes.reduce((t, x) => t + x.indices.length / 3, 0), tube_ms: took }));
 """
 
 
@@ -729,7 +735,7 @@ def test_the_real_stems_of_a_grown_folder_are_served_phase_by_phase_and_drawn_as
     seg = json.loads(run.stdout)
     stems = last["phase"]["stems"]
     assert seg["segments"] == sum(max(len(x["points"]) - 1, 0) for x in stems), seg  # each stem of n points gives n - 1 segments
-    print(f"    /stems: {'; '.join(took)}; at {last['phase']['phase']}: {seg['segments']} line segments ({seg['order0']} of stems from the bed), {seg['sets']} sets; the run "
+    print(f"    /stems: {'; '.join(took)}; at {last['phase']['phase']}: {seg['segments']} line segments ({seg['order0']} of stems from the bed, drawn instead as {seg['tubes']} solid tubes of {seg['triangles']} triangles, made in {seg['tube_ms']} ms), {seg['sets']} sets; the run "
           f"{'is' if not last['stale'] else 'is not'} of this state")
 
 
@@ -876,7 +882,7 @@ def test_the_page_folds_and_counts_rows_as_look_stops_does():
     assert rows[0]["about"] == ["S1", "S2", "S3"] and rows[0]["ranges"] == "angle off square: 7 to 62 degrees" and len(rows[0]["each"]) == 3, rows[0]  # the check's own name for the figure; the unnamed "raw" figure is never printed
     assert "ranges" not in rows[1], rows[1]  # a row with no named figure has no ranges, and the page shows none
     read = _page_reads({"rows": rows}, ROW_READS)
-    assert read[0][0].startswith("3: a hole far off square or long (S1, S2 and 1 more)") and read[0][0].endswith("; angle off square: 7 to 62 degrees"), read[0][0]
+    assert read[0][0].startswith("3: a hole far off square or long (S1, S2 and S3)") and read[0][0].endswith("; angle off square: 7 to 62 degrees"), read[0][0]
     assert "angle" not in read[1][0] and "degrees" not in read[1][0], read[1][0]
     assert read[0][1] == ["S1: a hole 7 degrees off square.", "S2: a hole 30 degrees off square.", "S3: a hole 62 degrees off square."], read[0][1]
     lib = [{"says": "unknown", "about": [f"p{k}"], "check": "plants.cover", "text": f"Cover {k} is not said. More.", "missing": ["bend"] + (["leaf"] if k == 1 else [])} for k in (1, 2)]
@@ -969,8 +975,8 @@ def test_the_page_s_list_says_what_look_stops_says_group_by_group():
     assert "Fill in the blank: restring S8 --diameter=<mm>" in lines["designer_blank"], lines
     assert table._decision_words(notes[1]["decision"]) in lines["designer_decision"], lines
     assert lines["designer"].count("1. Stop both routes.") == 1 and "1, as above" in lines["designer"], lines["designer"]  # as `look --stops` says an offer under a later row
-    assert lines["costs"][0] == "accept 1 to 3: 3: a meeting made on site (MT.1, MT.2 and 1 more)", lines["costs"]
-    assert [r["button"] for r in read["now"]["costRows"]] == ["accept 1 to 3"] and read["now"]["costRows"][0]["words"] == "3: a meeting made on site (MT.1, MT.2 and 1 more)", read["now"]
+    assert lines["costs"][0] == "accept 1 to 3: 3: a meeting made on site (MT.1, MT.2 and MT.3)", lines["costs"]  # three names are all named, never "and 1 more"
+    assert [r["button"] for r in read["now"]["costRows"]] == ["accept 1 to 3"] and read["now"]["costRows"][0]["words"] == "3: a meeting made on site (MT.1, MT.2 and MT.3)", read["now"]  # the table's words
 
 
 STAND_IN = r"""
@@ -1183,6 +1189,269 @@ def test_a_job_that_raises_lets_the_work_go_and_what_a_person_looks_at_goes_firs
             assert not s.live.long.held() and s.live.long.inside == 0 and s.live.long.done == 1 and s.live.long.started == 1
             code, raw = s.get("/model")
             assert code == 200 and json.loads(raw)["model"]["bodies"] and s.live.work.done == 1  # the model went after it, in this process
+
+
+T3_ARBOUR = REPO / "work" / "t3-grown" / "arbour"  # the third trial's arbour, grown on today's code with stems (not in git: skipped, and said, where it is not here)
+GROW_STAND_IN = r"""
+import pathlib, subprocess, sys, time
+gate, pids, top, code = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3], int(sys.argv[4])
+print("Growing the stand-in: a heavy job.", flush=True)
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])  # as node runs the simulator under the table's grow: a stop must take it too
+pids.write_text(str(child.pid))
+print("  1 s  y1 grown", flush=True)
+while gate.exists():
+    time.sleep(0.05)
+print("Grown from the folder as it stood in 1 s, written to " + top + "/drawings-in-code/scenes/x/bonds.", flush=True)
+child.kill()
+sys.exit(code)
+"""
+GROW_READS = r"""
+import { readFileSync } from "node:fs";
+const L = await import(process.argv[2]);
+const said = JSON.parse(readFileSync(process.argv[3], "utf8"));
+console.log(JSON.stringify(L.growWords(said.state.growing, said.now)));
+"""
+
+
+def _alive(pid: int) -> bool:
+    import os
+    import subprocess
+    if os.name == "nt":
+        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True).stdout
+        return str(pid) in out.split()
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def _grow_stand_in(live, tmp, code=0):
+    """The table's grow stood in for: it prints, starts a process of its own under it (as node runs the simulator), and waits while the test holds a file (the gate)."""
+    gate, pids = Path(tmp) / "growgate", Path(tmp) / "grandchild.pid"
+    gate.write_text("held", encoding="utf-8")
+    live.grow_argv = lambda check: [sys.executable, "-c", GROW_STAND_IN, str(gate), str(pids), str(serve.REPO_TOP), str(code)]
+    return gate, pids
+
+
+def test_growing_from_the_page_is_guarded_one_at_a_time_stoppable_and_honours_the_lock():
+    """POST /grow on a copy of a real planted folder, the table's grow stood in for: refused without the token, from another page, with a body it does not take, where the design has no
+    plants, while one is going, and while another holds the environment's lock (which is then left as it was); its lines in /state as they come, no absolute path in them; stopped, the
+    process under it is killed too, the lock it made removed, and the answer says the last run's files are as they were; a lock that is not its own is never removed; with no lock named
+    none is made, and a run that ends is timed, the checks asked again by a look, and the page's sentence before the button says how long the last run took."""
+    import os
+
+    if not (T3_ARBOUR / "structure.json").exists():
+        print(f"    skipped: no {T3_ARBOUR.parent.name}/{T3_ARBOUR.name} working copy here")
+        return
+    kept_var = os.environ.pop(serve.HEAVY_LOCK_VAR, None)
+    try:
+        with tempfile.TemporaryDirectory() as bare_tmp:
+            bare = _started(bare_tmp)
+            whole = json.loads((bare / "structure.json").read_text(encoding="utf-8"))
+            whole["plants"] = []  # the two posts with their vine taken out
+            (bare / "structure.json").write_text(json.dumps(whole), encoding="utf-8")
+            with Served(bare) as s:
+                s.live.grow_argv = lambda check: [sys.executable, "-c", "raise SystemExit('never started')"]
+                code, out = s.post("/grow")
+                assert code == 409 and "no plants" in out["answer"] and s.live.long.started == 0, out
+        with tempfile.TemporaryDirectory() as tmp:
+            working = Path(tmp) / "arbour"
+            shutil.copytree(T3_ARBOUR, working)
+            lock = Path(tmp) / "heavy.lock"
+            with Served(working) as s:
+                s.live.start_judging = False
+                assert s.post("/grow", token=False)[0] == 403 and s.post("/grow", origin="http://elsewhere.example")[0] == 403
+                assert s.post("/grow", {"check": "yes"})[0] == 400 and s.post("/grow", {"folder": "../x"})[0] == 400
+                said = json.loads(s.get("/state")[1])["growing"]
+                assert said == {"plants": len(table.read(working).plants), "lock": False, "last_at": None, "last_s": None, "run": None} and said["plants"] > 0, said
+                gate, pids = _grow_stand_in(s.live, tmp)
+                look_gate, log = _stand_in(s.live, tmp)
+                look_gate.unlink()  # the look after a run goes straight through
+                os.environ[serve.HEAVY_LOCK_VAR] = str(lock)
+                lock.write_text("collage\n", encoding="utf-8")
+                code, out = s.post("/grow")
+                assert code == 409 and "names collage" in out["answer"] and lock.read_text(encoding="utf-8") == "collage\n" and s.live.long.started == 0, out
+                lock.unlink()
+                code, out = s.post("/grow")
+                assert code == 200 and out["ok"] and out["growing"], out
+                assert _until(lambda: len((json.loads(s.get("/state")[1])["growing"]["run"] or {}).get("lines") or []) >= 2 and pids.exists())
+                assert lock.read_text(encoding="utf-8").splitlines()[0] == serve.HEAVY_LOCK_WHO
+                code, again = s.post("/grow")
+                assert code == 409 and "already going" in again["answer"], again
+                assert s.post("/grow", {"check": True})[0] == 409
+                raw = s.get("/state")[1].decode("utf-8")
+                state = json.loads(raw)
+                assert state["work"]["doing"]["kind"] == "grow" and state["growing"]["run"]["phase"] == "growing" and state["growing"]["lock"] is True, state["work"]
+                assert str(serve.REPO_TOP) not in raw and serve.REPO_TOP.as_posix() not in raw and str(working.resolve()) not in raw
+                reads = _page_reads({"state": state, "now": time.time()}, GROW_READS)
+                assert reads["show"] and reads["busy"] and reads["line"].startswith("Growing (") and "holds this machine's lock" in reads["before"] and len(reads["lines"]) == 2, reads
+                grandchild = int(pids.read_text())
+                assert _alive(grandchild)
+                code, stopped = s.post("/grow/stop")
+                assert code == 200 and stopped["ok"] and "as they were" in stopped["answer"], stopped
+                ended = json.loads(s.get("/state")[1])["growing"]["run"]["ended"]
+                assert ended["stopped"] and not ended["ok"] and not _running(s.live) and not s.live.long.held(), ended
+                assert _until(lambda: not _alive(grandchild)), "the process under the grow was killed with it"
+                assert not lock.exists()
+                pids.unlink()
+                code, out = s.post("/grow")  # a lock someone else wrote over this run's while it ran is theirs: never removed
+                assert code == 200 and _until(lambda: pids.exists())
+                lock.write_text("collage\n", encoding="utf-8")
+                assert s.post("/grow/stop")[0] == 200 and lock.read_text(encoding="utf-8") == "collage\n"
+                lock.unlink()
+                pids.unlink()
+                del os.environ[serve.HEAVY_LOCK_VAR]
+                before_files = {p.name for p in working.iterdir()}
+                code, out = s.post("/grow")  # no lock named: none made; let through, and looked at
+                assert code == 200 and _until(lambda: pids.exists()) and not lock.exists()
+                gate.unlink()
+                assert _until(lambda: (json.loads(s.get("/state")[1])["growing"]["run"] or {}).get("ended") is not None)
+                state = json.loads(s.get("/state")[1])
+                ended = state["growing"]["run"]["ended"]
+                assert ended["ok"] and ended["grown"] and not ended["stopped"] and log.read_text(encoding="utf-8") == "begin\nend\n", (ended, log.read_text(encoding="utf-8"))
+                assert state["growing"]["last_s"] is None and not [p.name for p in working.iterdir() if p.name not in before_files] and state["answer"].startswith("Grown in "), state["growing"]  # the page keeps no record of its own: the table's grow writes it
+                (working / table.GROWN_FILE).write_text(json.dumps({"at": "2026-12-10T18:35:00+00:00", "rows": 0, "wants_before": {}, "seconds": 41.6}), encoding="utf-8")  # as the table keeps it
+                state = json.loads(s.get("/state")[1])
+                assert state["growing"]["last_s"] == 42 and state["growing"]["last_at"].startswith("2026-12-10"), state["growing"]
+                assert not any(serve.REPO_TOP.as_posix() in x or str(serve.REPO_TOP) in x for x in state["growing"]["run"]["lines"]), state["growing"]["run"]["lines"]
+                reads = _page_reads({"state": state, "now": time.time()}, GROW_READS)
+                assert not reads["busy"] and reads["grown"] and "run nothing else heavy on this machine meanwhile" in reads["before"] and "took 42 s" in reads["before"] and reads["ended"].startswith("Grown in "), reads
+                _grow_stand_in(s.live, tmp, code=1)[0].unlink()  # a run that ends without one
+                assert s.post("/grow")[0] == 200 and _until(lambda: (json.loads(s.get("/state")[1])["growing"]["run"] or {}).get("ended") is not None)
+                ended = json.loads(s.get("/state")[1])["growing"]["run"]["ended"]
+                assert not ended["ok"] and ended["said"].startswith("Not grown") and "exit code 1" in ended["said"], ended
+                print(f"    the sentence before the button: {reads['before']}")
+    finally:
+        os.environ.pop(serve.HEAVY_LOCK_VAR, None)
+        if kept_var is not None:
+            os.environ[serve.HEAVY_LOCK_VAR] = kept_var
+
+
+INFLATE_READS = r"""
+import { readFileSync } from "node:fs";
+const V = await import(process.argv[2]);
+const bodies = JSON.parse(readFileSync(process.argv[3], "utf8"));
+const area = (p, ix) => { let t = 0; for (let k = 0; k < ix.length; k += 3) { const P = (i) => [p[3 * i], p[3 * i + 1], p[3 * i + 2]]; const a = P(ix[k]), b = P(ix[k + 1]), c = P(ix[k + 2]);
+  const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]]; t += Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]) / 2; } return t; };
+console.log(JSON.stringify(bodies.filter((b) => V.THIN.has(b.kind)).map((b) => ({ id: b.id, kind: b.kind, grows: area(V.inflate(b.positions, b.indices, 0.002), b.indices) / area(b.positions, b.indices) }))));
+"""
+
+
+def test_a_tried_span_s_ghost_on_a_real_folder_is_drawn_fatter_never_thinner():
+    """The thirteenth builder's suspicion (a 4 mm span's ghost drawn thinner: inflate taking its outward sign wrongly): the ghost of a span typed on a copy of the third trial's arbour,
+    each thin body in it (the cable) grown by 2 mm all round as the view grows it, has a greater surface than before, so it is drawn fatter."""
+    import subprocess
+
+    if not (T3_ARBOUR / "structure.json").exists():
+        print(f"    skipped: no {T3_ARBOUR.parent.name}/{T3_ARBOUR.name} working copy here")
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        working = Path(tmp) / "arbour"
+        shutil.copytree(T3_ARBOUR, working)
+        with Served(working) as s:
+            code, out = s.post("/ghost", {"move": "span S9 R1@1.0 R2@1.0"})
+        assert code == 200 and out["ok"], out
+        bodies = [b for b in out["ghost"]["bodies"] if b.get("positions")]
+        said = Path(tmp) / "bodies.json"
+        said.write_text(json.dumps(bodies), encoding="utf-8")
+        reads = Path(tmp) / "reads.mjs"
+        reads.write_text(INFLATE_READS, encoding="utf-8")
+        run = subprocess.run(["node", str(reads), (REPO / "bower" / "view3d.mjs").resolve().as_uri(), str(said)], capture_output=True, text=True, encoding="utf-8")
+    assert run.returncode == 0, run.stderr
+    grows = json.loads(run.stdout)
+    assert [g["id"] for g in grows] == ["S9"] and all(g["grows"] > 1.2 for g in grows), grows
+    print(f"    the span's ghost grown by 2 mm all round: its surface x{grows[0]['grows']:.2f}")
+
+
+SHARED_LOCK = REPO.parents[1] / "Auxin-collage" / ".heavy.lock"  # the lock the sessions on this laptop take turns at heavy jobs by (where that checkout is here)
+GROWN_NAME = "arbour-pg14"  # the copy's own structure name, so its run is written to drawings-in-code/scenes/arbour-pg14 and never over the arbour's
+
+
+def _growth_runs(within: str = "") -> list:
+    """The growth runs going on this machine: node processes running grow.mjs or bonds.mjs (only those naming `within` in their command line, where given)."""
+    import os
+    import subprocess
+    if os.name == "nt":
+        out = subprocess.run(["powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Process -Filter \"name='node.exe'\" | ForEach-Object { $_.CommandLine }"],
+                             capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
+    else:
+        out = subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True).stdout
+    return [x for x in out.splitlines() if re.search(r"(grow|bonds)\.mjs", x) and within.lower() in x.lower()]
+
+
+def test_a_real_growth_run_from_the_page_grows_a_copy_of_the_arbour_draws_it_and_a_stop_leaves_the_last_run_as_it_was():
+    """The table's own grow, run from the page on a copy of the third trial's arbour under a name of its own: the quick check answers first; the run holds the machine's shared lock
+    while it runs and lets it go; once it ends the checks are asked again and /model carries the grown layer of this very state; a second run stopped while the simulator grows leaves
+    the first run's files byte for byte as they were, and no growth process of the copy behind. Made once, in the run with the book, and only where no other heavy job is going."""
+    import os
+
+    if not (T3_ARBOUR / "structure.json").exists():
+        print(f"    skipped: no {T3_ARBOUR.parent.name}/{T3_ARBOUR.name} working copy here")
+        return
+    if BOOKS_GIVEN:
+        print("    skipped: a real growth run is made once, in the run with the book")
+        return
+    if shutil.which("node") is None or not table.PLANT_LIBRARY.exists():
+        print("    skipped: Node or the plant library is not installed here")
+        return
+    if SHARED_LOCK.exists():
+        print(f"    skipped: the shared lock for heavy jobs is held ({SHARED_LOCK.read_text(encoding='utf-8', errors='replace').strip()[:60]!r}); try later")
+        return
+    if _growth_runs():
+        print(f"    skipped: another growth run is going on this machine ({len(_growth_runs())}); try later")
+        return
+    kept_var = os.environ.pop(serve.HEAVY_LOCK_VAR, None)
+    with tempfile.TemporaryDirectory() as tmp:
+        working = Path(tmp) / GROWN_NAME
+        shutil.copytree(T3_ARBOUR, working)
+        whole = json.loads((working / "structure.json").read_text(encoding="utf-8"))
+        whole["name"] = GROWN_NAME
+        (working / "structure.json").write_text(json.dumps(whole, indent=1), encoding="utf-8")
+        lock = SHARED_LOCK if SHARED_LOCK.parent.exists() else Path(tmp) / "heavy.lock"
+        os.environ[serve.HEAVY_LOCK_VAR] = str(lock)
+        s = Served(working)
+        try:
+            s.live.start_judging = False
+            code, out = s.post("/grow", {"check": True})
+            assert code == 200 and out["ok"] and "accepts" in out["answer"] and not lock.exists(), out  # the check is no heavy job: no lock
+            t0 = time.time()
+            code, out = s.post("/grow")
+            assert code == 200 and out["ok"], out
+            held = []
+            assert _until(lambda: held.append(lock.exists()) or (json.loads(s.get("/state")[1])["growing"]["run"] or {}).get("ended") is not None, most=12000), "the run ended"
+            took = time.time() - t0
+            state = json.loads(s.get("/state")[1])
+            run = state["growing"]["run"]
+            assert run["ended"]["ok"] and run["ended"]["grown"], run
+            assert any(held) and not lock.exists(), "the shared lock was held while it ran, and let go"
+            stems = json.loads(serve.stems_path(working).read_text(encoding="utf-8"))
+            assert stems["of"] == N.state(working) == state["state"], "the run is of this very state"
+            model = json.loads(s.get("/model")[1])
+            assert model["grown"]["fresh"] and model["grown"]["supports"], model["grown"]
+            reads = _page_reads({"state": state, "now": time.time()}, GROW_READS)
+            assert state["growing"]["last_at"] and ("took" in reads["before"] or "was made on" in reads["before"]) and reads["grown"] and "holds this machine's lock" in reads["before"], reads  # when, from the table's own record
+            before = serve.run_files(working)
+            code, out = s.post("/grow")
+            assert code == 200 and out["ok"], out
+            growing = lambda: any(re.match(r"\s*\d+ s\s", x) for x in (json.loads(s.get("/state")[1])["growing"]["run"] or {}).get("lines") or [])  # noqa: E731 - the simulator saying how far it has grown
+            assert _until(growing, most=6000), json.loads(s.get("/state")[1])["growing"]["run"]["lines"][-5:]
+            code, stopped = s.post("/grow/stop")
+            assert code == 200 and "as they were" in stopped["answer"], stopped
+            assert serve.run_files(working) == before, "the first run's files untouched by the stopped one"
+            assert _until(lambda: not _growth_runs(tmp)), _growth_runs(tmp)
+            assert not lock.exists()
+            print(f"    grown from the page in {took:.0f} s (its lines: {run['count']}), {len(model['grown']['supports'])} supports in the grown layer; written to "
+                  f"drawings-in-code/scenes/{GROWN_NAME}; a second run stopped while it grew: {stopped['answer']}")
+        finally:
+            s.live.long.stop(lambda j: j.get("kind") == "grow")
+            s.__exit__()
+            os.environ.pop(serve.HEAVY_LOCK_VAR, None)
+            if kept_var is not None:
+                os.environ[serve.HEAVY_LOCK_VAR] = kept_var
+            with contextlib.suppress(OSError):  # never left behind by a test that broke: only where it is this process's own
+                if f"process {os.getpid()})" in lock.read_text(encoding="utf-8"):
+                    lock.unlink()
 
 
 if __name__ == "__main__":

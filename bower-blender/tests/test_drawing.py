@@ -2101,24 +2101,24 @@ def test_a_move_that_breaks_a_want_says_so_first():
                        want("covP2", "no", "covP2 (cover of P2.c1, at least 2.75 m by year 3): no: the cable is now 2.71 m long."),
                        want("glue", "fine", "glue (glue lines, at most 500): held. 480."), want("still", "no", "still (x): no.")]}
     words = table.wants_moved_words(before, after, "F")
-    assert words[0] == "2 wants no longer hold: covP1, covP2. Take it back with `back` (python -m bower.table back F), or restate the want (python -m bower.table want F <id> ...).", words[0]
+    assert words[0] == "2 wants no longer hold: covP1, covP2. Take the change back with `back` (python -m bower.table back F).", words[0]  # never an offer to change the want
     assert words[1] == "  covP1 (cover of P1.c1, at least 3.05 m by year 3): no: the cable is now 3.01 m long." and words[2].startswith("  covP2 ")
     assert words[3] == "1 want that said no holds now, or is no longer ruled out: glue." and len(words) == 5
     assert table.wants_moved_words(before, before, "F") == [] and table.wants_moved_words(None, after) == []
-    # broken only because the cable it covers got shorter: the cover as a share of it did not fall, so the want restated as a share is offered
+    # broken only because the cable it covers got shorter: the cover as a share of it did not fall, said as a fact, never as a want restated
     asked = {"what": "cover", "of": "P1.c1", "by": "y3", "least": 3.05, "most": None}
     before["notes"][0]["figures"] = {"want": asked, "from": "plants.cover", "low": 0.0, "high": 3.099}
     after["notes"][0]["figures"] = {"want": asked, "from": "plants.cover", "low": 0.0, "high": 3.01}
     before["notes"][1]["figures"] = {"want": {**asked, "of": "P2.c1", "least": 2.75}, "high": 2.8}
     after["notes"][1]["figures"] = {"want": {**asked, "of": "P2.c1", "least": 2.75}, "high": 2.0}  # the cover fell more than the cable: no offer
     words = table.wants_moved_words({**before, "_lengths": {"P1.c1": 3.099, "P2.c1": 2.8}}, {**after, "_lengths": {"P1.c1": 3.01, "P2.c1": 2.71}, "_want_notes": {"covP1": "the hedge face"}}, "F")
-    assert words[2] == "    covP1 asked 3.05 m of P1.c1, which is now 3.01 m long (it was 3.10 m): as a share it would still be what it was, 98.4% of a cable 0.09 m shorter: 0.09 m less cover than was asked: python -m bower.table want F covP1 cover P1.c1 --least=98.4% --by=y3 --note='the hedge face'", words[2]
-    assert words[3].startswith("  covP2 ") and not any("covP2 asked" in w for w in words)
-    # a cable that lost more than 5% of its length: taking the move back leads, and what restating gives up is said
+    assert words[2] == "    P1.c1 is 0.09 m shorter than it was (3.10 m long, now 3.01 m), and the cover as a share of it did not fall: it was 100%, it is 100%. covP1 asks 3.05 m of it.", words[2]
+    assert words[3].startswith("  covP2 ") and not any("P2.c1 is" in w for w in words)
+    assert not any("python -m bower.table want" in w for w in words)
     after["notes"][1]["figures"]["high"] = 2.41
     words = table.wants_moved_words({**before, "_lengths": {"P1.c1": 3.099, "P2.c1": 2.8}}, {**after, "_lengths": {"P1.c1": 3.01, "P2.c1": 2.41}}, "F")
-    said = next(w for w in words if "covP2 asked" in w)
-    assert "it lost 14% of its length, more than 5% (this tool's own figure), so take the move back first (python -m bower.table back F). Or restate it as a share, which accepts 98.2% of a cable 0.39 m shorter: 0.38 m less cover than was asked: python -m bower.table want F covP2 cover P2.c1 --least=98.2%" in said, said
+    said = next(w for w in words if "P2.c1 is" in w)
+    assert said == "    P2.c1 is 0.39 m shorter than it was (2.80 m long, now 2.41 m), and the cover as a share of it did not fall: it was 100%, it is 100%. covP2 asks 2.75 m of it." and not any("python -m bower.table want" in w for w in words), said
     # a want whose voice has not answered for this state is judged once it has: not yet known, never flipped and flipped back within one move
     waiting = {**after, "notes": after["notes"] + [{"check": "voice.plants", "about": [], "says": "unknown", "text": "still working", "voice": "plants", "unanswered": "waiting", "left_out": 3, "left_out_checks": ["plants.cover"]}]}
     words = table.wants_moved_words(before, waiting, "F")
@@ -2462,26 +2462,14 @@ def test_a_want_by_a_phase_is_taken_at_the_command_line_and_who_made_it_too():
         assert code != 0 and "a phase cannot be called hand or agent" in said, said
 
 
-def test_every_want_command_the_table_prints_is_taken_at_the_command_line_and_reads_back_as_printed():
-    import shlex
-
-    with tempfile.TemporaryDirectory() as tmp:
-        working = _posts(tmp)
-        assert run("phase", str(working), "y3", "3", "Year 3", "--wait=0")[0] == 0
-        asked = {"what": "cover", "of": "P.1", "least": 1.2, "most": 2.0, "by": "y3"}
-        def found(says, high, length):
-            return {"notes": [N.note(table.WANTS_CHECK, ["W.c"], says, f"W.c (cover of P.1): {says}.", figures={"want": asked, "high": high})], "_lengths": {"P.1": length}, "_want_notes": {"W.c": "my own words; with a semicolon"}}
-        lines = table.wants_moved_words(found("fine", 1.5, 3.0), found("no", 1.5, 2.9), folder=working)  # P.1 3% shorter, its cover as a share no less: restated as a share, printed as a command
-        commands = [line[line.index("python -m bower.table want "):] for line in lines if "python -m bower.table want " in line and "<id>" not in line]
-        assert commands, lines  # never vacuous
-        for command in commands:
-            words = [str(working) if w == "<folder>" else w for w in shlex.split(command.replace(str(working), "<folder>"))[3:]]  # as a shell splits it; a Windows folder's backslashes kept
-            code, said = run(*words, "--wait=0")
-            assert code == 0, (command, said)
-            w = next(w for w in table.read(working).wants if w.get("id") == words[2])
-            typed = dict(a[2:].split("=", 1) for a in words if a.startswith("--"))
-            assert w["by"] == typed["by"] == "y3" and w.get("as") == "share" and w.get("note") == "my own words; with a semicolon", (command, w)
-            assert abs(w["least"] * 100.0 - float(typed["least"].rstrip("%"))) < 1e-6 and abs(w["most"] * 100.0 - float(typed["most"].rstrip("%"))) < 1e-6, (command, w)
+def test_a_want_broken_because_its_cable_got_shorter_is_said_as_a_fact_and_no_want_command_is_printed():
+    asked = {"what": "cover", "of": "P.1", "least": 1.2, "most": 2.0, "by": "y3"}
+    def found(says, high, length):
+        return {"notes": [N.note(table.WANTS_CHECK, ["W.c"], says, f"W.c (cover of P.1): {says}.", figures={"want": asked, "high": high})], "_lengths": {"P.1": length}, "_want_notes": {"W.c": "my own words"}}
+    lines = table.wants_moved_words(found("fine", 1.5, 3.0), found("no", 1.5, 2.9), folder="F")  # P.1 0.1 m shorter, its cover as a share no less
+    assert "    P.1 is 0.10 m shorter than it was (3.00 m long, now 2.90 m), and the cover as a share of it did not fall: it was 50%, it is 52%. W.c asks 1.2 m of it." in lines, lines
+    assert not any("bower.table want" in line or "restate" in line for line in lines), lines  # nothing offers changing a want
+    assert "python -m bower.table want " not in table.__doc__.replace("    python -m bower.table want <working folder>", "")  # the usage line is the only want command the table holds
 
 
 def test_forms_a_designer_guessed_are_taken_as_the_tool_prints_them():
@@ -2516,6 +2504,141 @@ def test_forms_a_designer_guessed_are_taken_as_the_tool_prints_them():
         working = _posts(tmp)
         table.nudge(working, "P.1", -1, (0.0, 0.2, 0.0))
         assert table.did_words(table.journal(working)[-1]).startswith("Moved P.1 (its end, 0.20 m towards +Y)"), table.did_words(table.journal(working)[-1])
+
+
+def test_a_block_nothing_may_be_fixed_to_refuses_a_tie_and_says_so_in_parts():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        table.block(working, "WALL", "4,0", "10x0.3", 3.0, turned=90.0, fixing="none", note="the neighbour's")
+        table.block(working, "HOUSE", "-4,0", "10x0.3", 3.0, turned=90.0)
+        assert next(b for b in table.read(working).blocks if b["id"] == "WALL")["fixing"] == "none"
+        assert "nothing of ours to be fixed to it" in table.did_words(table.journal(working)[-2])
+        _refused(lambda: table.tie(working, "T1", "P.1", 2.4, "WALL"), "Nothing of ours may be fixed to WALL: it was stated so", "may be fixed to are HOUSE")
+        assert "WALL  10 by 0.3 m at (4, 0), turned 90 deg, from 0 to 3 m up; nothing of ours may be fixed to it" in table.parts_in_words(table.parts(working))
+        assert next(b for b in table.parts(working)["blocks"] if b["id"] == "WALL")["fixing"] == "none"  # the field, as the page reads it
+        table.block(working, "WALL", "4,0", "10x0.3", 3.0)  # given again without it: kept
+        assert next(b for b in table.read(working).blocks if b["id"] == "WALL")["fixing"] == "none"
+        assert not [n for n in table.look(working, None, registry={})["notes"] if "'fixing'" in n["text"]]  # read, never "a key this table does not read"
+        table.tie(working, "T2", "P.1", 2.4, "HOUSE")
+        _refused(lambda: table.block(working, "HOUSE", "-4,0", "10x0.3", 3.0, fixing="none"), "while ties are fixed to it: T2")
+        _refused(lambda: table.block(working, "WALL", "4,0", "10x0.3", 3.0, fixing="glued"), "fixing is 'none'")
+        code, said = run("block", str(working), "WALL", "--at=4,0", "--size=10x0.3", "--height=3", "--fixing=-", "--wait=0")
+        assert code == 0 and "fixing" not in next(b for b in table.read(working).blocks if b["id"] == "WALL"), said
+        table.tie(working, "T1", "P.1", 2.0, "WALL")
+        assert structure._block_faults({"id": "B", "at": [0, 0], "size": [1, 1], "height_m": 2, "fixing": "none"}) == []
+
+
+def test_a_take_of_two_moves_making_the_same_new_id_is_refused_whole_naming_both():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        table.look(working, a_book(), registry={})
+        before, rows = _files(working), len(table.journal(working))
+        two = [f"python -m bower.table plant {working} n1 a-vine P.bed P.1 --only --unknown-kind", f"python -m bower.table plant {working} n1 a-vine Q.bed Q.1 --only --unknown-kind"]
+        _refused(lambda: table.take_offer(working, two, keep=True, book=a_book()), "would both make a plant called n1, so the second would change the first. Take one, or give the second its own id")
+        _refused(lambda: table.take_offers(working, two, keep=True, book=a_book()), "would both make a plant called n1")
+        _refused(lambda: table.take_offers(working, ["bed B9 --at=1,1 --radius=0.3", "bed B9 --at=2,2 --radius=0.3"], keep=True, book=a_book()), "would both make a bed called B9")
+        assert _files(working) == before and len(table.journal(working)) == rows  # nothing made
+        table.take_offers(working, [two[0], two[1].replace(" n1 ", " n2 ")], keep=True, book=a_book())  # its own id: both made
+        assert {"n1", "n2"} <= {p["id"] for p in table.read(working).plants}
+        _refused(lambda: table.take_offer(working, [two[0].replace("P.1", "P.2"), two[0]], keep=True, book=a_book()), "would both change n1 (a plant already there), so the second would undo what the first did")
+        assert table._new_id_of(["string", "F", "P.1", "--id=c9"], set()) == ("c9", "a cable") and table._new_id_of(["reshape", "F", "P.1"], set()) is None
+
+
+def test_what_a_growth_run_changed_is_hung_on_the_run_never_on_the_last_move():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        table.phase(working, "y5", 5, "Year 5")
+        rows = len(table.journal(working))
+        table._grown_kept(working)  # as grow keeps it once a run has finished
+        kept = json.loads((working / table.GROWN_FILE).read_text(encoding="utf-8"))
+        assert kept["rows"] == rows and isinstance(kept["wants_before"], dict), kept
+        kept.update({"at": "2026-12-11T00:20:00+00:00", "wants_before": {"W.s": "unknown"}})
+        (working / table.GROWN_FILE).write_text(json.dumps(kept), encoding="utf-8")
+        found = {"notes": [N.note(table.WANTS_CHECK, ["W.s"], "no", "W.s (shade of P.bed, at least 60% by y5): no, 11%. More words.")]}
+        said = table._late_broken_wants(working, found)
+        assert said == ["Since the growth run of 11 December 2026 at 00:20 (UTC), W.s no longer holds: W.s (shade of P.bed, at least 60% by y5): no, 11%. Before the run, it was not yet known. The run changed nothing in the design: this is what it grew on it."], said
+        assert not any("last change" in x or "back" in x for x in said)
+        table.phase(working, "y6", 6, "Year 6")  # a change after the run: the run is no longer what came last
+        assert not any("growth run" in x for x in table._late_broken_wants(working, found))
+
+
+def test_two_timbers_stated_to_pass_on_purpose_are_kept_apart_from_the_meetings_copied_and_carried():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        made = table.pass_(working, "X1", [{"line": "P.1", "at_m": 1.0}, {"line": "P.2", "at_m": 0.8}], why="they cross by design")
+        s = table.read(working)
+        assert "X1" in made and s.meetings == [] and next(p for p in s.passes if p["id"] == "X1")["joins"] == [{"line": "P.1", "at_m": 1.0}, {"line": "P.2", "at_m": 0.8}]
+        copy_id = next(i for i in made if i != "X1")  # on each copy of the module, as a meeting is
+        assert {e["line"] for e in next(p for p in s.passes if p["id"] == copy_id)["joins"]} == {"Q.1", "Q.2"}
+        said = table.did_words(table.journal(working)[-1])
+        assert said.startswith("X1: P.1 at 1.00 m and P.2 at 0.80 m pass each other on purpose, not joined (why: they cross by design)"), said
+        assert "Passing on purpose, not joined" in table.parts_in_words(table.parts(working)) and table.parts(working)["passes"]
+        raw = json.loads((working / structure.STRUCTURE_FILE).read_text(encoding="utf-8"))
+        assert [p["id"] for p in raw["passes"]] and "meetings" not in raw  # written as its own field, never a meeting
+        _refused(lambda: table.pass_(working, "X2", [{"line": "P.9", "at_m": 1.0}, {"line": "P.2", "at_m": 0.8}]), "'P.9', which is not a line")
+        _refused(lambda: table.pass_(working, "X2", [{"line": "P.1", "at_m": 99.0}, {"line": "P.2", "at_m": 0.8}]), "off P.1")
+        table.join(working, "M1", [{"line": "P.1", "at_m": 2.0}, {"line": "P.2", "at_m": 1.5}], "bolted")
+        _refused(lambda: table.pass_(working, "X3", [{"line": "P.2", "at_m": 1.55}, {"line": "P.1", "at_m": 2.05}]), "are stated to meet there, in M1")
+        assert "passes stated with it: X1" in _refused(lambda: table.remove(working, "P.1"), "cannot be removed")
+        table.pass_(working, "X1", [{"line": "P.1", "at_m": 1.1}, {"line": "P.2", "at_m": 0.8}])  # given again: its why kept
+        assert next(p for p in table.read(working).passes if p["id"] == "X1")["why"] == "they cross by design"
+        table.extend(working, "P.1", start_m=0.2)  # a timber run on at its start: the pass keeps its place in space
+        assert abs(next(p for p in table.read(working).passes if p["id"] == "X1")["joins"][0]["at_m"] - 1.3) < 1e-6
+        code, said = run("unpass", str(working), "X1", "--wait=0")
+        assert code == 0 and not [p for p in table.read(working).passes if p["id"] in ("X1", copy_id)], said
+        code, said = run("pass", str(working), "X4", "P.1@1.0", "P.2@0.8", "--why=on purpose", "--wait=0")
+        assert code == 0 and "pass each other on purpose" in said, said
+
+
+def test_a_bed_given_again_is_moved_with_its_plants_and_its_copies():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        s = table.read(working)
+        bed = next(b for b in s.beds if b["id"] == "P.bed")
+        copies = {b["id"]: b["at_m"] for b in s.beds if b["id"] != "P.bed"}
+        assert copies, s.beds  # never vacuous: the bed has a copy in another module
+        table.plant(working, "P.vine", "a-vine", "P.bed", "P.1", unknown_kind=True, only=True)
+        x, y = bed["at_m"][0] + 0.12, bed["at_m"][1]
+        made = table.bed(working, "P.bed", f"{x},{y}", None)
+        s = table.read(working)
+        moved = {b["id"]: b for b in s.beds}
+        assert moved["P.bed"]["at_m"][:2] == [x, y] and moved["P.bed"]["radius_m"] == bed["radius_m"], moved
+        assert all(math.dist(moved[c]["at_m"], at) > 0.1 for c, at in copies.items()), (copies, moved)  # each copy moved with it, in its own module
+        assert next(p for p in s.plants if p["id"] == "P.vine")["bed"] == "P.bed" and "P.bed" in made
+        said = table.did_words(table.journal(working)[-1])
+        assert said.startswith("Moved P.bed 0.12 m, its middle from") and "Its plants stay in it, their routes worked out again from where it now is: P.vine" in said, said
+        table.bed(working, "P.bed", None, 0.5)
+        assert next(b for b in table.read(working).beds if b["id"] == "P.bed")["radius_m"] == 0.5
+        _refused(lambda: table.bed(working, "P.bed", f"{x},{y}", 0.5), "is there already", "--at=<x,y> to move it")
+        _refused(lambda: table.bed(working, "P.new", None, None), "bed is given --at=<x,y> and --radius=<m>")
+        code, said = run("bed", str(working), "P.bed", f"--at={x - 0.12},{y}", "--wait=0")
+        assert code == 0 and "Moved P.bed 0.12 m" in said, said
+        assert len(table.read(working).plants) == 1  # nothing unplanted on the way
+
+
+def test_a_want_takes_an_opening_and_months_and_a_refused_one_prints_the_measures_not_the_whole_usage():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        code, said = run("want", str(working), "side-gate", "gate", "structure", "--opening=0.9x2", "--note=everything through the side gate", "--wait=0")
+        if "no measure gives 'gate'" in said:
+            return  # the wants check of this checkout has no gate yet
+        assert code == 0 and "an opening 0.90 m wide and 2.00 m high" in said, said
+        w = next(w for w in table.read(working).wants if w["id"] == "side-gate")
+        assert w["opening_m"] == {"width": 0.9, "height": 2.0} and w["least"] is None and w["most"] is None, w
+        code, said = run("want", str(working), "side-gate", "gate", "structure", "--note=the gate", "--wait=0")  # given again without it: kept
+        assert code == 0 and next(w for w in table.read(working).wants if w["id"] == "side-gate")["opening_m"] == {"width": 0.9, "height": 2.0}, said
+        code, said = run("want", str(working), "side-gate", "gate", "structure", "--opening=wide", "--wait=0")
+        assert code != 0 and "an opening is its width and height in metres" in said and "The measures:" in said, said
+        code, said = run("want", str(working), "x", "whatever", "P.1", "--wait=0")
+        assert code != 0 and "no measure gives 'whatever'" in said and "The measures:" in said and "python -m bower.table take" not in said and "bower/wants.py" not in said, said
+        code, said = run("want", str(working))
+        assert code != 0 and "The measures:" in said and "python -m bower.table draw" not in said, said
+        if getattr(table.wants_module, "months_from", None) and "in-flower" in table.wants_module.WHAT:
+            assert run("phase", str(working), "y3", "3", "Year 3", "--wait=0")[0] == 0
+            code, said = run("want", str(working), "winter-flower", "in-flower", "structure", "--months=Dec-Feb", "--by=y3", "--wait=0")
+            assert code == 0 and "in December, January and February" in said, said
+            assert next(w for w in table.read(working).wants if w["id"] == "winter-flower")["months"] == [12, 1, 2]
+    assert "python -m bower.table want" in table.__doc__ and "bower/wants.py" not in table.__doc__.split("python -m bower.table want ", 1)[1].split("\n", 1)[0]
 
 
 if __name__ == "__main__":  # at the end, so that every test above is run

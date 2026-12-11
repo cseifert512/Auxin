@@ -443,7 +443,7 @@ def test_the_largest_piece_is_read_as_stated_named_by_its_timbers_and_says_where
                "stated": {"pieces": 2, "largest": {"lines": ["T1", "B1a"], "box_m": [8.5, 2.0, 1.0]}, "taken_as_shop": ["MT.1"]},
                "readings": [{"reading": "bolted and bound opened", "pieces": 17, "largest": {"lines": ["B2c"], "box_m": [3.4, 2.4, 1.0]}}]}
     got = one(s, [{"check": "make.travel", "about": ["frame"], "says": "costs", "text": "Words that lead with the road.", "figures": figures}])["piece"]
-    assert got["says"] == "no" and "As stated, its largest piece, the piece of 3 timbers (T2, T3, B3a), is 9.52 m along its longest side" in got["text"], got["text"]
+    assert got["says"] == "no" and "As stated, its largest piece as it travels, the piece of 3 timbers (T2, T3, B3a), is 9.52 m long (the longest side of the box it fills)" in got["text"], got["text"]
     assert "with every stated meeting kept shut, not opened for the road" in got["text"] and "3.40" not in got["text"], got["text"]  # one reading: the design as stated
     assert "the piece make.travel calls hardest to carry is another, the piece of 2 timbers (T1, B1a): 8.50 m long" in got["text"] and "MT.1 does not say where it is made" in got["text"], got["text"]
 
@@ -542,7 +542,14 @@ def test_shade_by_a_year_takes_the_grown_leaves_by_the_same_rule_beside_the_timb
     sun = {**SUN, "figures": {**SUN["figures"], "by_phase": {"y2": {"afternoon_shaded_share": 0.18, "hours_midsummer": 10.0}}}}
     s = frame(want("shady", "shade", "PL.1", "y2", least=0.5))
     short = one(s, [sun, grown(0.4)])["shady"]
-    assert short["says"] == "no" and "not by the one grown run: with the grown leaves falls short" in short["text"] and "The timber alone shades 18%" in short["text"] and "with the grown leaves 40% by the one grown run (20% without them)" in short["text"], short["text"]
+    assert short["says"] == "no" and "not by the one grown run: with the grown leaves shade 40% of it, the want is at least 50%" in short["text"] and "with the grown leaves shade 40% of a midsummer afternoon" in short["text"], short["text"]
+    assert "and the timber alone 20%" in short["text"] and "The timber alone shades 18%" not in short["text"] and "gives it 18%, which is not used here" in short["text"], short["text"]  # the run's own pair; the sky map's count named as another counting
+    assert short["waits_on"] == "designer", short
+    real = {**grown(0.206), "figures": {**grown(0.206)["figures"], "afternoon_shaded_share_without_leaves_by_year": {"y2": 0.167}, "without_leaves_is": "the timber, the wires and the neighbours alone",
+                                        "with_leaves_is": "the timber, the wires and the neighbours with the grown stems and leaves", "counted_by": {"rays": 180, "step_min": 2}}}
+    words = one(s, [sun, real])["shady"]["text"]  # arbour-pl12b's: 18% by the sky map and 17% by the run's rays, once both named "timber alone"
+    assert ("the timber, the wires and the neighbours with the grown stems and leaves shade 21% of a midsummer afternoon (noon to six by the sun) at PL.1, and the timber, the wires and the neighbours alone 17%, "
+            "counted by 180 rays towards the sun from its middle, one each 2 minutes") in words and words.count("18%") == 1 and "counting the timber another way" in words, words
     assert one(s, [sun, grown(0.7)])["shady"]["says"] == "unknown"
     assert "suggests it would hold" in one(s, [sun, grown(0.7)])["shady"]["text"]
     assert one(frame(want("shady", "shade", "PL.1", "y2", least=0.1)), [sun, grown(0.7)])["shady"]["says"] == "fine"  # the timber floor alone reaches it
@@ -572,7 +579,8 @@ def test_a_want_s_note_carries_the_kind_of_its_trouble_in_eight_plain_words_and_
 EVERY = {"cover": ("B", "y2", {"least": 4.0}), "sun": ("PL.1", None, {"least": 20.0}), "shade": ("PL.1", None, {"least": 0.9}), "glue-lines": ("structure", None, {"most": 10}),
          "moves": ("structure", "y2", {"most": 1.0}), "hums": ("structure", "y2", {"least": 50.0}), "largest-piece": ("structure", None, {"most": 2.0}),
          "clear-height": ("PL.1", None, {"least": 2.5}), "apart": ("WALL", None, {"least": 9.0}), "hold-down": ("F.1", None, {"most": 0.0}),
-         "hidden": ("WALL", "y2", {"least": 0.9}), "flowerless-months": ("structure", "y2", {"most": 0})}  # a want of every measure, each asking what the frame cannot be shown to give
+         "hidden": ("WALL", "y2", {"least": 0.9}), "flowerless-months": ("structure", "y2", {"most": 0}),
+         "longest-timber": ("structure", None, {"most": 1.0}), "gate": ("structure", None, {}), "in-flower": ("structure", "y2", {}), "made-on-site": ("structure", None, {"most": 0}), "canopy": ("PL.1", "y2", {"least": 0.9})}  # a want of every measure, each asking what the frame cannot be shown to give
 
 
 def test_every_open_want_says_who_answers_it_as_a_field_carried_from_the_note_whose_figure_it_reads():
@@ -584,6 +592,15 @@ def test_every_open_want_says_who_answers_it_as_a_field_carried_from_the_note_wh
         n = got[f"w-{what}"]
         assert n["says"] in ("no", "unknown"), (what, n["says"], n["text"])
         assert n.get("waits_on") or n.get("missing") or n.get("waits_for_check"), (what, n)
+        assert n.get("waits_on") in wants.WAITERS + ("tool", None) and (n.get("waits_for_check") is None or n["waits_for_check"] == wants.WHAT[what]["voice"]), (what, n)
+    answered = [SUN, MAKING, COVER, travel_note((["B"], [4.0, 2.0, 1.5], [1.5, 2.0])), canopy_note("plants.canopy", {"timber_share": 0.2, "leaf_share": {"low": 0.1, "high": 0.2}, "any_share": {"low": 0.3, "high": 0.4}}),
+                canopy_note("grown.canopy", {"timber_share": 0.2, "leaf_share": 0.1, "any_share": 0.3}), calendar({"P.1": [7]})]
+    got = one(s, answered)  # with figures to read: every one still open says who answers it, a field
+    for what in EVERY:
+        n = got[f"w-{what}"]
+        if n["says"] in ("no", "unknown"):
+            assert n.get("waits_on") or n.get("missing") or n.get("waits_for_check"), (what, n)
+    assert got["w-gate"]["says"] == "no" and got["w-gate"]["waits_on"] == "designer" and got["w-canopy"]["says"] == "no" and got["w-canopy"]["waits_on"] == "designer", (got["w-gate"], got["w-canopy"])
     leaf = {"check": "gives.shade", "about": ["P.1"], "says": "unknown", "waits_on": "library", "text": "Words never read.", "figures": {"missing": "organs.leafAreaIndex", "taxa": ["x"]}}
     shade = one(frame(want("shady", "shade", "PL.1", None, least=0.6)), [SUN, leaf])["shady"]  # the trial's leaf-shade: once filed under nobody, though its reason is the library's
     assert shade["says"] == "unknown" and shade["waits_on"] == "library" and shade["missing"] == ["organs.leafAreaIndex"], shade
@@ -609,7 +626,222 @@ def test_a_refused_want_gets_its_own_usage_and_every_measure_in_one_line_naming_
     assert wants.usage("shade").splitlines()[2].split()[0] == "shade"  # the measure asked about first
 
 
-EXTRA = {}  # fields a want of a measure needs beyond least and most (an opening, months)
+def travel_note(*boxes):
+    """make.travel's note with these pieces: (lines, box_m) or (lines, box_m, least_section_m)."""
+    return {"check": "make.travel", "about": ["frame"], "says": "costs", "text": "Words.",
+            "figures": {"pieces": [{"lines": b[0], "says": "costs", "box_m": b[1], **({"least_section_m": b[2]} if len(b) > 2 else {})} for b in boxes]}}
+
+
+def test_the_largest_piece_says_it_measured_the_box_and_a_timber_s_own_length_is_a_measure_of_its_own():
+    s = frame(want("pieces", "largest-piece", "structure", most=4.0), want("long", "longest-timber", "structure", most=4.0))
+    laminate_b = {"check": "making.laminate", "about": ["B"], "says": "costs", "text": "Words.", "figures": {"length_m": 4.02}}
+    got = one(s, [travel_note((["B"], [3.71, 0.4, 0.1])), laminate_b])  # the trial's [44]: held at 3.71 m while the timber was 4.02 m along its curve
+    assert got["pieces"]["says"] == "fine" and "its largest piece as it travels, B, is 3.71 m long (the longest side of the box it fills); B itself is 4.00 m along its own length, which this does not measure (a want of longest-timber does)" in got["pieces"]["text"], got["pieces"]["text"]
+    assert got["long"]["says"] == "no" and "Its longest timber, B, is 4.02 m along its own length" in got["long"]["text"] and "(making.laminate)" in got["long"]["text"], got["long"]["text"]
+    s.lines.append(straight("C", (-2.0, 1.0, 3.0), (1.0, 1.0, 3.0)))
+    floor = one(s, [travel_note((["B"], [3.71, 0.4, 0.1])), {**laminate_b, "figures": {"length_m": 3.9}}])["long"]
+    assert floor["says"] == "unknown" and "C has no length from the maker's check, so this is a floor" in floor["text"], floor["text"]
+    assert wants.waits_on({"what": "longest-timber", "of": "structure"}, "unknown", [], None) is None and floor["waits_on"] == "designer"
+
+
+def test_a_gate_wants_every_piece_as_it_travels_through_an_opening_either_way_up_its_length_free():
+    assert wants.opening_from("0.9x2") == {"width": 0.9, "height": 2.0} == wants.opening_from("0.9 x 2m")
+    for bad in ("0.9", "wide", "0x2", "1x2x3"):
+        try:
+            wants.opening_from(bad)
+            raise AssertionError(bad)
+        except ValueError as e:
+            assert "opening" in str(e), e
+    gate = dict(want("side-gate", "gate", "structure"), opening_m={"width": 0.9, "height": 2.0})
+    s = frame(gate)
+    assert not wants.problems(s), wants.problems(s)
+    assert wants.problems(frame(want("g", "gate", "structure"))) == ["g: a want of gate gives the opening, its width and height in metres (--opening=0.9x2)"]
+    assert "g: a want of gate asks for an opening, not a least or a most" in wants.problems(frame(dict(gate, id="g", most=2.0)))
+    fits = one(s, [travel_note((["R1"], [3.65, 0.87, 0.10]), (["R4", "B1"], [3.54, 0.73, 1.43]))])["side-gate"]  # on its side, the R4 piece is 1.43 high and 0.73 across
+    assert fits["says"] == "fine" and fits["text"].startswith("side-gate (gate of structure, every piece through an opening 0.90 m wide and 2.00 m high): held."), fits["text"]
+    assert "every piece as it travels passes an opening 0.90 m wide and 2.00 m high; the tightest is the piece of 2 timbers (R4, B1), 3.54 m long, 1.43 m by 0.73 m across, which passes it with 0.17 m to spare" in fits["text"], fits["text"]
+    assert fits["figures"]["want"]["opening_m"] == {"width": 0.9, "height": 2.0} and fits["figures"]["low"] == -0.17
+    boxed = one(s, [travel_note((["R1"], [3.65, 0.87, 0.10]), (["F"], [3.0, 2.2, 1.0]))])["side-gate"]  # its box as laid for a lorry does not fit, and nothing yet says whether it passes turned
+    assert boxed["says"] == "unknown" and boxed["waits_on"] == "tool" and "F, 3.00 m long, 2.20 m by 1.00 m across as laid for a lorry, does not fit an opening 0.90 m wide and 2.00 m high by its box; whether it passes turned is not worked out yet" in boxed["text"], boxed["text"]
+    turned = one(s, [travel_note((["R1"], [3.65, 0.87, 0.10]), (["F"], [3.0, 2.2, 1.0], [0.85, 1.6]))])["side-gate"]
+    assert turned["says"] == "fine" and "which passes it turned (carried straight it needs 0.85 m by 1.60 m) with 0.05 m to spare" in turned["text"], turned["text"]
+    wide = one(s, [travel_note((["R1"], [3.65, 0.87, 0.10]), (["F"], [3.0, 2.2, 1.0], [1.1, 0.95]))])["side-gate"]
+    assert wide["says"] == "no" and "1 of its 2 pieces as they travel does not pass an opening 0.90 m wide and 2.00 m high: not by a straight carry, F needs 1.10 m by 0.95 m and the opening is 0.90 m by 2.00 m, 0.05 m too big" in wide["text"], wide["text"]
+    assert wide["waits_on"] == "designer" and wide["short"] == "through the opening wanted and not held"
+    unsaid = {"check": "make.travel", "about": ["frame"], "says": "unknown", "waits_on": "designer", "text": "Not every meeting says where it is made. More words.",
+              "figures": {"whole": {"box_m": [3.0, 2.5, 2.8]}, "largest_timber": {"box_m": [3.0, 0.3, 0.1], "line": "B"}}}
+    open_ = one(s, [unsaid])["side-gate"]  # never judged from the largest timber alone
+    assert open_["says"] == "unknown" and open_["waits_on"] == "designer" and "make.travel gives no pieces to pass an opening 0.90 m wide and 2.00 m high: Not every meeting says where it is made" in open_["text"], open_["text"]
+    small = one(s, [{**unsaid, "figures": {**unsaid["figures"], "whole": {"box_m": [3.0, 0.5, 0.8]}}}])["side-gate"]
+    assert small["says"] == "fine" and "Everything joined, 3.00 m long, 0.80 m by 0.50 m across as laid for a lorry, passes" in small["text"], small["text"]
+
+
+def test_a_gate_not_passed_lists_only_offers_tried_against_it_with_too_big_and_to_spare():
+    import tempfile
+
+    from bower import structure
+    s = frame(dict(want("side-gate", "gate", "structure"), opening_m={"width": 0.5, "height": 2.0}))
+    s.lines[0] = straight("B", (-2.0, 0.0, 2.2), (2.0, 0.0, 3.0))
+    s.feet = []
+
+    def boxed(t, ws, folder):  # a stand-in for the travel check: the piece's two smaller sides grow with how far its ends differ in height
+        dz = abs(structure.as_filed(t.lines[0]).path.station_at(0.0).point[2] - structure.as_filed(t.lines[0]).path.station_at(structure.as_filed(t.lines[0]).path.length).point[2])
+        note = travel_note((["B"], [4.0, 0.1 + dz, 0.1 + dz], [0.1 + dz, 0.1 + dz]))
+        return {w["id"]: wants._gate(t, w, [note]) for w in ws}
+    real, wants._quick_readings = wants._quick_readings, boxed
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = str(Path(tmp) / s.name)
+            structure.write(s, folder)
+            nudge = lambda dz: f"python -m bower.table nudge {folder} B 0 0 0 {dz}"  # noqa: E731
+            offers = {"check": "make.travel", "about": ["frame"], "says": "costs", "text": "Words.", "figures": {},
+                      "moves": [{"do": "nudge", "line": "B", "words": f"Move B's start {w}.", "command": nudge(dz)} for w, dz in (("down", -0.2), ("up a little", 0.2), ("up", 0.4))]}
+            notes = [travel_note((["B"], [4.0, 0.9, 0.9], [0.9, 0.9])), offers]
+            got = next(n for n in wants.check(s, notes, folder)[1] if n["about"][0] == "side-gate")
+    finally:
+        wants._quick_readings = real
+    assert got["says"] == "no" and "B needs 0.90 m by 0.90 m and the opening is 0.50 m by 2.00 m, 0.40 m too big" in got["text"], got["text"]
+    assert "Move B's start up: the tightest piece through the opening 0.40 m too big to 0.00 m to spare, held" in got["text"], got["text"]
+    assert "0.40 m too big to 0.20 m too big, still does not pass" in got["text"] and "start down" not in got["text"], got["text"]  # only what moves it, and the figure
+
+
+def test_a_gate_tries_travel_s_meetings_made_on_site_and_says_what_the_pieces_then_need_and_what_it_breaks():
+    import tempfile
+
+    from bower import structure
+    s = frame(dict(want("gate", "gate", "structure"), opening_m={"width": 0.5, "height": 1.5}), want("little", "made-on-site", "structure", most=0))
+    s.lines.append(straight("C", (0.0, 0.0, 3.0), (0.0, 0.0, 1.0), depth_axis=(1.0, 0.0, 0.0)))
+    s.meetings = [{"id": "M1", "what": "bolted", "joins": [{"line": "B", "at_m": 2.0}, {"line": "C", "at_m": 0.0}], "made": "shop"}]
+    s.feet = []
+    order = {"check": "site.order", "about": [], "says": "fine", "text": "Words.", "figures": {"steps": [{"joins_made": [], "shop": ["M1"], "ties": []}]}}
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = str(Path(tmp) / s.name)
+        structure.write(s, folder)
+        command = f"python -m bower.table join {folder} M1 B@2 C@0 --what=bolted --made=site"
+        site = {"do": "join", "meeting": "M1", "what": "bolted", "made": "site", "piece": ["B", "C"], "cures": "nothing of travel's", "command": command,
+                "pieces_after": [{"lines": ["B"], "box_m": [4.0, 0.1, 0.1], "least_section_m": [0.1, 0.1]}, {"lines": ["C"], "box_m": [2.0, 0.1, 0.1], "least_section_m": [0.1, 0.1]}],
+                "words": "Make M1 (bolted, B to C) on site: cut in the shop, put together on site."}
+        travel = {**travel_note((["B", "C"], [4.0, 2.0, 0.1], [0.1, 2.0])), "moves": []}
+        travel["figures"]["site_moves"] = [site]
+        got = {n["about"][0]: n for n in wants.check(s, [travel, order], folder)[1]}
+        both = got["gate"]
+        assert both["says"] == "no" and "not by a straight carry, the piece of 2 timbers (B, C) needs 0.10 m by 2.00 m" in both["text"], both["text"]
+        assert [m.get("command") for m in both["moves"]] == [command] and both["moves"][0]["would"] == {"against": "gate", "held": True, "breaks": ["little"]}, both["moves"]
+        assert "Make M1 on site: it breaks little (put together on site 0 meetings to 1 meeting, over the 0 meetings allowed); the tightest piece through the opening " in both["text"] and " too big to " in both["text"], both["text"]  # measured again by the travel check itself, on a copy
+        assert "held; the pieces it makes then need, carried straight: B 0.10 m by 0.10 m and C 0.10 m by 0.10 m" in both["text"], both["text"]
+        assert both["decision"] == {"between": ["gate", "little"], "want": "little"} and "cures" not in both["moves"][0], both  # every move that holds it breaks another want: the designer's choice
+        s.wants = s.wants[:1]
+        alone = next(n for n in wants.check(s, [travel, order], folder)[1] if n["about"][0] == "gate")
+        assert alone["moves"] and "breaks" not in alone["text"] and "decision" not in alone, alone["text"]
+    s = frame(want("short", "largest-piece", "structure", most=5.0))  # a piece too long: B and C in one line, 6 m
+    s.lines.append(straight("C", (2.0, 0.0, 3.0), (4.0, 0.0, 3.0)))
+    s.meetings = [{"id": "M1", "what": "bolted", "joins": [{"line": "B", "at_m": 4.0}, {"line": "C", "at_m": 0.0}], "made": "shop"}]
+    s.feet = []
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = str(Path(tmp) / s.name)
+        structure.write(s, folder)
+        command = f"python -m bower.table join {folder} M1 B@4 C@0 --what=bolted --made=site"
+        site = {"do": "join", "meeting": "M1", "what": "bolted", "made": "site", "command": command, "words": "Make M1 on site.",
+                "pieces_after": [{"lines": ["B"], "box_m": [4.0, 0.1, 0.1], "least_section_m": [0.1, 0.1]}, {"lines": ["C"], "box_m": [2.0, 0.1, 0.1], "least_section_m": [0.1, 0.1]}]}
+        travel = travel_note((["B", "C"], [6.0, 0.1, 0.1], [0.1, 0.1]))
+        travel["figures"]["site_moves"] = [site]
+        piece = next(n for n in wants.check(s, [travel], folder)[1] if n["about"][0] == "short")
+        assert piece["says"] == "no" and [m.get("command") for m in piece["moves"]] == [command], piece["text"]
+        assert "the pieces it makes are then, by the longest side of each one's box: B 4.00 m and C 2.00 m" in piece["text"] and ", held" in piece["text"], piece["text"]
+
+
+def calendar(stands, replanted=None, not_known=()):
+    """gives.calendar's note: months by plant of what stands, of a kind put in new each year, and the plants not known (its months_* rows made from them, as gives.mjs does)."""
+    every = {**stands, **(replanted or {})}
+    months_in = sorted({m for ms in every.values() for m in ms})
+    return {"check": "gives.calendar", "about": sorted(set(every) | set(not_known)), "says": "fine", "text": "Words.",
+            "figures": {"months_in_flower": months_in, "months_flower_not_known": list(range(1, 13)) if not_known else [], "months_nothing_in_flower": [] if not_known else [m for m in range(1, 13) if m not in months_in],
+                        "flowering_by_plant": stands, "flowering_by_replanted_plant": replanted or {}, "flowering_not_known": list(not_known)},
+            "rests_on": [{"id": "cc.taxon.flowering.monthsUK", "value": [3, 4], "status": "book"}]}  # a kind's months it rests on: never read for which plant flowers when
+
+
+def test_a_want_of_months_in_flower_names_each_month_and_the_plants_in_flower_then():
+    assert wants.months_from("Dec-Feb") == [12, 1, 2] == wants.months_from("december, January,feb") == wants.months_from("12,1,2") == wants.months_from("Dec - Feb")
+    assert wants.months_from("Mar-May, Jul") == [3, 4, 5, 7]
+    try:
+        wants.months_from("Decembre")
+        raise AssertionError("not a month")
+    except ValueError as e:
+        assert "'Decembre' is not a month" in str(e), e
+    w = dict(want("winter", "in-flower", "structure", "y2"), months=[12, 1, 2])
+    s = frame(w)
+    s.plants = [{"id": "P.1", "taxon": "cc", "bed": "b"}, {"id": "P.2", "taxon": "ca", "bed": "b"}]
+    assert not wants.problems(s), wants.problems(s)
+    assert wants.problems(frame(dict(w, months=[13]))) == ["winter: a want of in-flower names the months, 1 to 12 or their names (--months=Dec-Feb)"]
+    got = one(s, [calendar({"P.1": [1, 2, 3, 11, 12], "P.2": [3, 4]})])["winter"]
+    assert got["says"] == "fine" and got["text"].startswith("winter (in-flower of structure, something in flower in December, January and February by year 2): held. In flower in December (P.1); January (P.1); February (P.1)"), got["text"]
+    assert got["figures"]["want"]["months"] == [12, 1, 2]
+    spring = one(s, [calendar({"P.1": [11, 12], "P.2": [3, 4]})])["winter"]
+    assert spring["says"] == "no" and "In flower in December (P.1); nothing that stands is in flower in January and February" in spring["text"] and spring["waits_on"] == "designer", spring["text"]
+    annual = one(s, [calendar({"P.1": [11, 12], "P.2": [3, 4]}, replanted={"P.3": [12, 1]})])["winter"]  # a kind put in new each summer: said beside, never holding a month
+    assert annual["says"] == "no" and "In flower in December (P.1; and, put in new each summer, P.3); nothing that stands is in flower in January and February (put in new each summer, P.3 in January, which holds no month by itself)" in annual["text"], annual["text"]
+    only = one(s, [calendar({}, replanted={"P.3": [12, 1, 2]})])["winter"]
+    assert only["says"] == "no" and "Nothing that stands is in flower in December, January and February (put in new each summer, P.3 in December, January and February, which holds no month by itself)" in only["text"], only["text"]
+    maybe = one(s, [calendar({"P.1": [12, 1, 2]}, not_known=["P.2"])])["winter"]
+    assert maybe["says"] == "fine"  # what stands flowers in each: a plant not known cannot take it away
+    open_ = one(s, [calendar({"P.1": [12, 2]}, not_known=["P.2"])])["winter"]
+    assert open_["says"] == "unknown" and open_["waits_on"] == "library" and "not known whether anything that stands is in flower in January: when P.2 flowers is not known" in open_["text"], open_
+    old = one(s, [{**calendar({"P.1": [12, 1, 2]}), "figures": {"months_in_flower": [12, 1, 2]}}])["winter"]  # an older calendar with no plant-by-plant fact: never worked out from the kinds
+    assert old["says"] == "unknown" and "does not say which plant flowers in which month" in old["text"], old["text"]
+
+
+def test_a_want_of_little_made_on_site_counts_the_meetings_put_together_there():
+    order = {"check": "site.order", "about": [], "says": "fine", "text": "Words.", "figures": {"steps": [
+        {"joins_made": [], "shop": ["B1.bound"], "ties": []}, {"joins_made": [{"meeting": "L14"}], "shop": [], "ties": []},
+        {"joins_made": [{"meeting": "L12"}, {"meeting": "M24"}], "shop": [], "ties": [{"tie": "TY1"}]}]}}
+    s = frame(want("little", "made-on-site", "structure", most=2), want("some", "made-on-site", "structure", most=3))
+    got = one(s, [order])
+    assert got["little"]["says"] == "no" and "3 meetings are put together on site (L14, L12, M24); 1 tie is fixed there too; made in the shop: B1.bound" in got["little"]["text"], got["little"]["text"]
+    assert "what is cast or fixed on site for the feet is not counted" in got["little"]["text"] and got["some"]["says"] == "fine"
+    waiting = one(s, [])["little"]
+    assert waiting["says"] == "unknown" and waiting["waits_for_check"] == "assembly", waiting
+
+
+def canopy_note(check, y2, **more):
+    return {"check": check, "about": ["PL.1"], "says": "unknown" if check == "plants.canopy" else "fine", "text": "Words never read.",
+            "figures": {"place": "PL.1", "points": 200, "grid_m": 0.1, "sit_m": 1.2, "by_phase": {"y2": y2}, **more},
+            **({"waits_on": "library", "missing": ["cc.model.sideShoots.lengthM", "cc.model.organs.leafLengthM"]} if check == "plants.canopy" else {})}
+
+
+def test_canopy_over_a_place_judges_timber_and_leaf_together_says_them_apart_and_a_grown_run_by_the_one_run_rule():
+    estimate = canopy_note("plants.canopy", {"timber_share": 0.286, "leaf_share": {"low": 0.239, "high": 0.821}, "any_share": {"low": 0.40, "high": 0.85}})
+    s = frame(want("leafy", "canopy", "PL.1", "y2", least=0.6), want("bare", "canopy", "PL.1", "y2", least=0.3), want("dark", "canopy", "PL.1", "y2", least=0.9))
+    assert not wants.problems(s) and wants.problems(frame(want("x", "canopy", "PL.1", "y2", least=60)))[0].startswith("x: canopy is a share of the place's area, from 0% to 100%, not 6000%")
+    got = one(s, [estimate])
+    leafy = got["leafy"]  # the trial's brief 3: "60% of what is over the bench covered", now sayable
+    assert leafy["says"] == "unknown" and "the ends, 40% and 85%, fall either side of it" in leafy["text"], leafy["text"]
+    assert "timber alone 29%; leaf alone 24% to 82%; timber and leaf together 40% to 85% of its area" in leafy["text"] and "the plant library's guess of how far side shoots and leaves reach" in leafy["text"], leafy["text"]
+    assert leafy["waits_on"] == "library" and leafy["missing"] == ["cc.model.sideShoots.lengthM", "cc.model.organs.leafLengthM"], leafy
+    assert got["bare"]["says"] == "fine" and got["dark"]["says"] == "no"
+    said = "The most one of these adds is 3 to 4 points: PL.1 has 40% to 85% by year 2, leafy wants 60%. Words as the check gives them."
+    span = {"do": "string", "command": "python -m bower.table string work/frame S5 B@1 B@3", "words": "String a new span, S5, over PL.1: more.", "would": {"against": "leafy", "before": {"low": 0.40, "high": 0.85}, "after": {"low": 0.43, "high": 0.88}}}
+    tried = {**estimate, "moves": [span], "figures": {**estimate["figures"], "wants": {"leafy": {"most_one_gives": {"low": 0.43, "high": 0.88}, "short_words": said}}}}
+    text = one(s, [tried])["leafy"]["text"]
+    assert text.endswith("becomes 43% to 88%, one end at least 60%, the other not. " + said), text  # the check's own sentence after the moves, as a field, never rebuilt
+    assert "Words as the check" not in one(s, [{**estimate, "moves": [span]}])["leafy"]["text"]  # absent: nothing
+    grown = canopy_note("grown.canopy", {"timber_share": 0.286, "leaf_share": 0.1, "any_share": 0.35})
+    short = one(s, [estimate, grown])["leafy"]
+    assert short["says"] == "no" and "not by the one grown run: timber and grown leaf together are over 35% of it, the want is at least 60%" in short["text"], short["text"]
+    assert "by the one grown run of this state, what is straight over PL.1 at sitting height: the timber alone 29%; the grown stems and leaves alone 10%; timber and grown leaf together 35% of its area" in short["text"], short["text"]
+    assert short["waits_on"] == "designer" and got["dark"]["waits_on"] == "designer", (short, got["dark"])  # a no, even the estimate's top end short of it, is the design's; never the library's
+    assert "leaf alone" not in short["text"].replace("stems and leaves alone", ""), short["text"]  # the estimate's leaf and the grown leaf never under one name in one note
+    other = canopy_note("grown.canopy", {"timber_share": 0.30, "leaf_share": 0.1, "any_share": 0.35})
+    assert "the timber alone 30%" in one(s, [estimate, other])["leafy"]["text"] and "29%" not in one(s, [estimate, other])["leafy"]["text"]  # the run's timber, not the estimate's beside it
+    unled = dict(grown, figures={**grown["figures"], "not_led_onto": {"S.2": {"P.4": {"after": "C.4"}}}})
+    left = one(s, [estimate, unled])["leafy"]
+    assert left["says"] == "unknown" and "could not lead P.4 onto S.2 from C.4" in left["text"] and "timber and leaf together 40% to 85%" in left["text"], left["text"]  # the estimate stands
+    hopeful = one(s, [estimate, canopy_note("grown.canopy", {"timber_share": 0.286, "any_share": 0.7})])
+    assert hopeful["bare"]["says"] == "unknown" and "suggests it would hold (timber and grown leaf together over 70% of it, the timber alone 29%)" in hopeful["bare"]["text"], hopeful["bare"]["text"]  # a grown leaf is a guess: never held on it alone
+    assert hopeful["bare"]["waits_on"] == "library" and left["waits_on"] == "library", (hopeful["bare"], left)  # the run reaching it, or a band either side, waits on the library's figures
+    assert one(frame(want("low", "canopy", "PL.1", "y2", least=0.25)), [estimate, canopy_note("grown.canopy", {"timber_share": 0.286, "any_share": 0.7})])["low"]["says"] == "fine"  # the timber alone reaches it
+
+
+EXTRA = {"gate": {"opening_m": {"width": 0.01, "height": 0.01}}, "in-flower": {"months": [6]}}  # fields a want of a measure needs beyond least and most (an opening, months)
 
 
 def test_a_grown_figure_judges_nothing_where_the_run_could_not_lead_a_stem_one_rule_for_every_grown_measure():

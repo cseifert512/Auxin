@@ -38,7 +38,7 @@ def test_a_summary_line_is_the_note_s_short_else_a_whole_clause_and_an_echo_is_c
     items.append(note("timber.meet", ["MT.1"], "MT.1: the two (P1, B1) are not side by side there. They miss by 40 mm"))
     items.append(note("plants.cover", ["covP1"], "covP1 (cover of P1.c1, at least 3.05 m by year 3): not reached"))
     got = report.merged(items)
-    assert got[0] == (3, "3: a hole too near a timber's end (B2.c1, B3.c1 and 1 more)"), got
+    assert got[0] == (3, "3: a hole too near a timber's end (B2.c1, B3.c1 and B4.c1)"), got
     assert (1, "the two (P1, B1) are not side by side there (MT.1)") in got and (1, "cover of P1.c1, at least 3.05 m by year 3 (covP1)") in got, got
     assert sum(c for c, _ in got) == 5 and not any("..." in line for _, line in got)
     assert report.clause("it moves 0.63 mm at most. Then more") == "it moves 0.63 mm at most" and report.clause("held by 2.5 kN; bare") == "held by 2.5 kN"
@@ -203,7 +203,7 @@ def _stub_head():
 
 STUB_LINE, STUB_SINCE = _stub_head()
 STATE = {"schema": "bower.live/1", "name": "stub", "opened": "trials/stub", "state": "s1", "version": "v1", "busy": True, "fresh": True, "model_state": "m1", "model_ready": True, "model": None,
-         "stops": {"line": STUB_LINE, "since": STUB_SINCE, "echoes": 1,
+         "stops": {"line": STUB_LINE, "since": STUB_SINCE, "echoes": 1, "older": [],
                    "groups": [{"who": "designer", "title": "Yours, with a move", "count": 2,
                                "rows": [{"short": "a hole too near a timber's end", "count": 2, "about": ["P1.c1", "B1.c1"], "check": "making.send", "word": "no", "text": "", "offers": [1]},
                                         {"short": None, "count": 1, "about": ["P1"], "check": "timber.meet", "word": "unknown", "text": HOSTILE, "offers": [2]}]},
@@ -215,7 +215,8 @@ STATE = {"schema": "bower.live/1", "name": "stub", "opened": "trials/stub", "sta
          "journal": [{"did": "restring", "words": "restring S8", "by": "agent"}], "answer": "covP1 no longer holds.\nglue holds.\n\nThe rest of the table's words.",
          "now": {"line": STUB_LINE, "offers": [{"n": 1, "words": "move the hole 44 mm in from the end", "about": ["P1.c1"], "unjudged": False}], "more_offers": 1, "costs": None, "untried": None, "numbered": True},
          "order": {"head": "2 steps; on the feet as stated none needs a prop.", "fresh": True, "steps": [{"n": 1, "words": f"1. P1 on its foot: stands. {HOSTILE}", "pieces": ["P1"]}, {"n": 2, "words": "2. P2 on its foot: stands.", "pieces": ["P2"]}]},
-         "work": None}  # what the server is working out and what waits behind it (serve.Work.said), or null
+         "work": None,  # what the server is working out and what waits behind it (serve.Work.said), or null
+         "growing": {"plants": 2, "lock": False, "last_at": "2026-12-10T18:35:00+00:00", "last_s": 12, "run": None}}  # growing the planting from the page (serve.Live.growing_said): no run in hand
 
 
 def _box(bid, kind, lo, hi, **more):

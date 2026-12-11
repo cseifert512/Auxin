@@ -387,7 +387,62 @@ def _measured(s: Structure, unit: dict, fig) -> dict:
     low = min(heights)
     rests = sorted({lid for lid, h in zip(whose, heights) if h - low <= ON_BED_M})
     volume = sum(line.width * line.depth * line.path.length for line in lines.values())
-    return {"box": box, "rests_on": rests, "volume_m3": volume}
+    return {"box": box, "rests_on": rests, "volume_m3": volume, "section": least_section(points, box)}
+
+
+SECTION_RINGS_DEG = (5.0, 10.0, 20.0, 30.0, 45.0)  # how far off the piece's own long axis the carrying directions tried lie. A choice of this tool
+SECTION_AROUND = 12  # how many directions on each ring. A choice of this tool
+SECTION_TURN_DEG = 2.0  # the step of the scan of turns of the rectangle round each projection (and every edge of the projection's outline besides). A choice of this tool
+SECTION_WORDS = ("the smallest opening found that the piece passes through carried straight, its two sides in metres, narrower first: found over {n} carrying directions "
+                 "(its own long axis, and rings {rings} degrees off it), each with its outline's rectangle scanned through every {turn:g} degrees of turn and flush with each edge; "
+                 "a search, so an upper bound: a finer search, or turning the piece as it goes, could pass a smaller opening")
+
+
+def _rect2(hull: list, turns: list) -> list:
+    """The rectangles round an outline in a plane, one for each turn (radians) and one flush with each of its edges: each (narrower side, wider side)."""
+    angles = list(turns)
+    for a, b in zip(hull, hull[1:] + hull[:1]):
+        if a != b:
+            angles.append(math.atan2(b[1] - a[1], b[0] - a[0]))
+    out = []
+    for t in angles:
+        c, s_ = math.cos(t), math.sin(t)
+        along = [x * c + y * s_ for x, y in hull]
+        across = [-x * s_ + y * c for x, y in hull]
+        sides = sorted((max(along) - min(along), max(across) - min(across)))
+        out.append((sides[0], sides[1]))
+    return out
+
+
+def least_section(points: list, box: dict) -> dict:
+    """The smallest opening a piece passes through carried straight: {"m": [narrower, wider] in metres, "directions": how many carrying directions were tried, "words"}.
+    Each direction tried is the piece's own long axis (the box's length) or one on a ring round it (SECTION_RINGS_DEG, SECTION_AROUND on each); for each, the points are seen along it and
+    the rectangle round their outline is scanned through turns. The one kept is the one whose wider side is least, then its narrower, of those no larger either way than the box's two
+    smaller sides (the box itself, seen along its length, is always one of them): never larger than box_m's two smaller sides. A search: an upper bound."""
+    pts = _outermost(points)
+    along = _unit(box["along"])
+    side_a = _unit(box["across"])
+    side_b = _unit(box["up"])
+    small = sorted((box["width_m"], box["height_m"]))
+    ways = [along]
+    for ring in SECTION_RINGS_DEG:
+        r = math.radians(ring)
+        for k in range(SECTION_AROUND):
+            t = 2.0 * math.pi * k / SECTION_AROUND
+            ways.append(_unit(tuple(math.cos(r) * u + math.sin(r) * (math.cos(t) * a + math.sin(t) * b) for u, a, b in zip(along, side_a, side_b))))
+    turns = [math.radians(SECTION_TURN_DEG * k) for k in range(int(round(90.0 / SECTION_TURN_DEG)))]
+    best = (small[1], small[0])  # the box itself: its width and height, seen along its length
+    for d in ways:
+        e1 = _unit(_cross(d, (1.0, 0.0, 0.0) if abs(d[0]) < 0.9 else (0.0, 1.0, 0.0)))
+        e2 = _cross(d, e1)
+        hull = _hull2([(_dot(p, e1), _dot(p, e2)) for p in pts])
+        if len(hull) < 3:
+            continue
+        for a, b in _rect2(hull, turns):
+            if a <= small[0] + 1e-9 and b <= small[1] + 1e-9 and (b, a) < best:
+                best = (b, a)
+    rings = ", ".join(f"{r:g}" for r in SECTION_RINGS_DEG)
+    return {"m": [round(best[1], 3), round(best[0], 3)], "directions": len(ways), "words": SECTION_WORDS.format(n=len(ways), rings=rings, turn=SECTION_TURN_DEG)}
 
 
 def _groups(lines: list, joins) -> list:
@@ -663,6 +718,16 @@ def _module(s: Structure, unit: dict, fig, found: list) -> tuple[str, str, dict,
                        f"Made in the shop the largest piece is {head}; made on site it is {alt_head}."), figures, told
 
 
+def _piece_entry(v: tuple, p: dict) -> dict:
+    """One travelling piece as figures another check reads: its timbers, its word, its box as laid on a lorry (long, wide, high, m), the smallest opening it passes carried straight
+    (least_section_m, narrower first, m: an upper bound, its words once in the note's figures as least_section_words) and how many carrying directions that search tried."""
+    out = {"lines": p["lines"], "says": v[0], "box_m": v[2].get("box_m")}
+    if isinstance(p.get("section"), dict):
+        out["least_section_m"] = list(p["section"]["m"])
+        out["least_section_directions"] = p["section"]["directions"]
+    return out
+
+
 def _pieces(s: Structure, unit: dict, hold: dict, fig, count: int, measure, more: list, taken: str = "") -> tuple:
     """How a module travels as the meetings that hold it on the lorry make its pieces: the word, the text ({WHO} for its name), figures to add, the short sentences, the largest piece's
     headline, and the reading in brief (how many pieces, the largest by name). The text leads with the reading as stated, its largest piece named; `taken` is said after "As stated"
@@ -672,7 +737,8 @@ def _pieces(s: Structure, unit: dict, hold: dict, fig, count: int, measure, more
     said = [(_verdict(p, fig), p) for p in shut]
     if len(shut) == 1 and count > 1 and more and more[0].startswith("Assembled whole"):
         more.pop(0)  # the one stated piece is the whole, said below
-    figures["pieces"] = [{"lines": p["lines"], "says": v[0], "box_m": v[2].get("box_m")} for v, p in said]
+    figures["pieces"] = [_piece_entry(v, p) for v, p in said]
+    figures["least_section_words"] = SECTION_WORDS.format(n=1 + len(SECTION_RINGS_DEG) * SECTION_AROUND, rings=", ".join(f"{r:g}" for r in SECTION_RINGS_DEG), turn=SECTION_TURN_DEG)
     biggest = lambda pairs: max(pairs, key=lambda vp: _hardest(vp[1], fig))  # noqa: E731  the largest is the hardest to carry: a long thin trunk before a squat crossing that fills more box
     n = len(shut)
     (word, text, vfig), piece = biggest(said)
@@ -684,7 +750,7 @@ def _pieces(s: Structure, unit: dict, hold: dict, fig, count: int, measure, more
         return word, f"{head}{', ' if n == 1 else '; the largest is '}{_largest_said(big)}.", figures, more, _headline(word, vfig, fig), _reading_said(n, big)
     opened = [measure(piece) for piece in hold["opened"]]
     said_open = [(_verdict(p, fig), p) for p in opened]
-    figures["opened"] = [{"lines": p["lines"], "says": v[0], "box_m": v[2].get("box_m")} for v, p in said_open]
+    figures["opened"] = [_piece_entry(v, p) for v, p in said_open]
     over = [(v, p) for v, p in said if v[0] == "no"]
     more.insert(0, f"With every stated meeting kept shut, the piece {_names(over[0][1]['lines'])} {over[0][0][1][0].lower() + over[0][0][1][1:]}")
     which = "" if n == 1 else f", {len(over)} of which {'fits' if len(over) == 1 else 'fit'} no lorry in the book"
@@ -787,14 +853,90 @@ def _split_cure(s: Structure, unit: dict, fig, found: list, folder) -> dict | No
                 "words": f"Split the piece {names} where it can come apart: state two or more of its meetings made on site (join with --made=site). No single one does it, tried."}
     m, largest, (word, _, vfig) = best
     (la, at_a), (lb, at_b) = M._ends_of(m)
-    keep = "".join(f" --{flag}={m[key]:g}" if isinstance(m.get(key), (int, float)) else f" --{flag}={m[key]}" for flag, key in (("over", "over_m"), ("with", "with"), ("count", "count"), ("holds", "holds")) if m.get(key) is not None)
-    if m.get("cut_share") is not None:
-        keep += f" --cut={m['cut_share']:g}"
-    command = f"python -m bower.table join {folder or s.name} {m['id']} {la}@{at_a:g} {lb}@{at_b:g} --what={m.get('what')}{keep} --made=site"
+    command = _site_command(s, m, folder)
     head = _headline(word, vfig, fig)
     return {"said": f"The cure is to split it: make {m['id']} ({m.get('what')}, {la} to {lb}) on site, not in the shop, and the hardest piece to carry is then {head}, tried.",
             "do": "join", "meeting": m["id"], "made": "site", "command": command,
             "words": f"Split it where {m['id']} joins {la} and {lb}: make that meeting on site, not in the shop, and no piece is then beyond every lorry in the book; the hardest to carry is {head}. Of the meetings tried made on site one at a time, this leaves the easiest hardest piece to carry. Tried against the travel check. {command}"}
+
+
+def _site_command(s: Structure, m: dict, folder) -> str:
+    """The table's command that states a meeting made on site (cut in the shop, put together on site), keeping all else it states."""
+    from . import meetings as M
+
+    (la, at_a), (lb, at_b) = M._ends_of(m)
+    keep = "".join(f" --{flag}={m[key]:g}" if isinstance(m.get(key), (int, float)) else f" --{flag}={m[key]}" for flag, key in (("over", "over_m"), ("with", "with"), ("count", "count"), ("holds", "holds")) if m.get(key) is not None)
+    if m.get("cut_share") is not None:
+        keep += f" --cut={m['cut_share']:g}"
+    return f"python -m bower.table join {folder or s.name} {m['id']} {la}@{at_a:g} {lb}@{at_b:g} --what={m.get('what')}{keep} --made=site"
+
+
+SITE_NOT_OPENED = ("splice",)  # a meeting made for good (a glued scarf): never offered made on site instead, to open a piece
+SITE_WORK = {"tried": 0}  # meetings tried made on site to open a piece (site_moves), in either pass: read by the tests
+SITE_CURES = "nothing of travel's"  # what a move of site_moves cures: it is offered beside the check's answer, for a want (a gate, the pieces) to try, never as a cure of this check's
+
+
+def _site_moves(s: Structure, unit: dict, fig, found: list, folder) -> list:
+    """For every travelling piece of more than one timber, the moves that open it: each meeting inside it made in the shop (a splice aside: made for good) stated made on site instead,
+    as the table's command, with what the piece then becomes (its pieces' box_m and least_section_m). Marked as curing nothing of travel's (`cures`). Not offered where a piece it makes
+    would then fit no lorry in the book (a rule of travel's own). Empty where what travels as one piece is not known (meetings unsaid)."""
+    from dataclasses import replace as _replace
+
+    from . import meetings as M
+
+    hold = held(s, unit, found)
+    if hold["unsaid"]:
+        return []
+    measure = lambda lines: _measure(s, {"id": "piece", "type": None, "lines": lines}, fig)  # noqa: E731
+    out = []
+    for piece in hold["shut"]:
+        if len(piece) < 2:
+            continue
+        inside = set(piece)
+        for m in getattr(s, "meetings", None) or []:
+            ends = M._ends_of(m) if isinstance(m, dict) else None
+            if not ends or not all(line in inside for line, _ in ends) or (m.get("made") or "shop") != "shop" or m.get("what") in SITE_NOT_OPENED:
+                continue
+            SITE_WORK["tried"] += 1
+            trial = _replace(s, meetings=[{**x, "made": "site"} if x is m else x for x in s.meetings])
+            after =[p for p in held(trial, unit, found)["shut"] if set(p) <= inside]
+            if len(after) < 2:
+                continue  # another meeting still holds the piece together: this one alone does not open it
+            said = [(_verdict(measure(p), fig), measure(p)) for p in after]
+            if fig is not None and any(v[0] == "no" for v, _ in said):
+                continue
+            (la, _), (lb, _) = ends
+            entries = [_piece_entry(v, p) for v, p in said]
+            parts = "; ".join(f"{', '.join(e['lines'])} {e['box_m'][0]:.2f} m long, passing an opening of {e['least_section_m'][0]:.2f} by {e['least_section_m'][1]:.2f} m carried straight" for e in entries)
+            command = _site_command(s, m, folder)
+            out.append({"do": "join", "meeting": m["id"], "what": m.get("what"), "made": "site", "piece": list(piece), "cures": SITE_CURES, "command": command, "pieces_after": entries,
+                        "words": (f"Make {m['id']} ({m.get('what')}, {la} to {lb}) on site: cut in the shop, put together on site. The piece {_names(list(piece))} then travels as {len(after)} pieces: {parts}. "
+                                  f"It cures nothing of how the pieces travel by lorry; it is given for what an opening or a size of piece asks. {command}")})
+    return out
+
+
+def _figures_said(figures: dict) -> tuple[dict, dict]:
+    """The figures of a travel note a designer reads and may accept a cost by, named for the table (figures_said, as the maker's notes give them): how many pieces it travels as and
+    its largest piece's three sides and weight, as stated, and as the reading with its bolted and bound meetings opened where the note gives one. Each is put at the top of the figures
+    (a plain number, as the table reads a figure), so that a cost accepted lapses only when one of these changes, never by its sentence. Gives (the figures with those keys, figures_said)."""
+    figures, said = dict(figures), {}
+    readings = [("stated", "", "as stated", figures.get("stated"))] + [("opened", "opened_", "with every bolted and bound meeting opened for the road", r)
+                                                                         for r in figures.get("readings") or [] if isinstance(r, dict) and r.get("reading") == "bolted and bound opened"]
+    for name, prefix, how, reading in readings:
+        if not isinstance(reading, dict) or not isinstance(reading.get("largest"), dict):
+            continue
+        big = reading["largest"]
+        if isinstance(reading.get("pieces"), int):
+            figures[f"{prefix}pieces_count"] = reading["pieces"]
+            said[f"{prefix}pieces_count"] = {"words": f"how many pieces it travels as, {how}", "unit": "pieces", "worse": "higher"}
+        for k, side in enumerate(("long", "wide", "high")):
+            if isinstance(big.get("box_m"), list) and len(big["box_m"]) == 3:
+                figures[f"{prefix}largest_{side}_m"] = big["box_m"][k]
+                said[f"{prefix}largest_{side}_m"] = {"words": f"how {side} its largest piece is as it travels, {how}", "unit": "m", "worse": "higher"}
+        if isinstance(big.get("kg"), (int, float)):
+            figures[f"{prefix}largest_kg"] = big["kg"]
+            said[f"{prefix}largest_kg"] = {"words": f"what its largest piece weighs, {how}", "unit": "kg", "worse": "higher"}
+    return figures, said
 
 
 def _check(s: Structure, bk: Book | None, found: list | None = None, folder=None, cures: bool = True) -> tuple[list, list, dict]:
@@ -847,7 +989,13 @@ def _check(s: Structure, bk: Book | None, found: list | None = None, folder=None
             said = cure.pop("said")
             text = text.rstrip(".") + "; the cure for the piece that fits no lorry is to split it where it comes apart, as its move says."
             more = [said] + more
+        site = _site_moves(s, unit, fig, found, folder)  # in a first pass too: a few boxes, and a want reads them from either
+        if site:
+            figures = {**figures, "site_moves": site}
+        figures, said = _figures_said(figures)
         note = N.note(CHECK, ids, says, text, figures, rests_on=rests, moves=[cure] if cure else ())
+        if said:
+            note["figures_said"] = said
         if splits and not cures:
             note[meetings.CURES_KEY] = meetings.CURES_NOT_YET
         note["more"] = [one for line in more for one in re.split(r"(?<=\.) +(?=[A-Z0-9])", line)]  # each its own short sentence

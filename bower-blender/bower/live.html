@@ -50,6 +50,7 @@ h2 { font-size: 1em; margin: 0.9em 0 0.2em; border-top: 1px solid #e3e3e3; paddi
 #nowtail { border-left: 3px solid #6a4bc4; padding: 0.3em 0.6em; margin: 0.2em 0 0.6em; } #nowtail p { margin: 0.2em 0; } #nowtail p.line { font-weight: 600; }
 #nowtail a { color: #2a56b8; cursor: pointer; text-decoration: underline; } .flash { animation: news 2.4s ease-out; }
 .failed { color: #a00; }
+#v3grow p { margin: 0.25em 0; } #growlines { max-height: 9em; overflow: auto; font-size: 0.8em; white-space: pre-wrap; background: #f4f2ee; padding: 0.3em 0.5em; margin: 0.2em 0; } #growended.failed { color: #a3271b; }
 #orderlist ol.bench { padding-left: 1.4em; margin: 0.1em 0 0.4em; } #orderlist ol.bench button.step { font-size: 0.88em; padding: 0 0.4em; } #orderlist .said { color: #8a4a10; font-size: 0.9em; } #orderlist .benchhead { font-size: 0.9em; color: #555; margin-top: 0.2em; }
 #orderlist { font-size: 0.92em; padding-left: 1.2em; } #orderlist li { margin: 0.2em 0; } #orderlist button.lift { font-size: 0.9em; } #orderlist button.chosen { background: #2673bf; color: #fff; }
 @media (max-width: 800px) { body { display: block; } #left { height: 60vh; border-right: 0; } #right { overflow: visible; } }
@@ -62,6 +63,7 @@ h2 { font-size: 1em; margin: 0.9em 0 0.2em; border-top: 1px solid #e3e3e3; paddi
   <div class="v3years" id="v3yearsbar" style="visibility:hidden"><button type="button" id="v3play">Play</button> <input type="range" id="v3years" min="0" max="0" step="1" value="0" aria-label="the year"> <span id="v3year"></span></div>
   <div class="v3bar"></div>
   <div class="v3line" id="v3leaves" hidden>Leaves: <label><input type="radio" name="leaves" value="estimate" checked> estimate: the library's pace</label> <label><input type="radio" name="leaves" value="grown"> grown: the simulator's run of this design</label></div>
+  <div class="v3line" id="v3grow" hidden><p id="growsay"></p><p><button type="button" id="growcheck">Ask the simulator first whether it takes this planting (a second)</button> <button type="button" id="growit">Grow this planting in the simulator</button> <button type="button" id="growstop" hidden>Stop the growth run</button></p><p id="growline"></p><pre id="growlines" hidden></pre><p id="growended" hidden></p></div>
   <div id="v3say"><p id="v3legend" class="v3line"></p>
   <div id="v3grown" class="v3line" hidden></div>
   <p id="v3line" class="v3line"></p>
@@ -78,6 +80,7 @@ h2 { font-size: 1em; margin: 0.9em 0 0.2em; border-top: 1px solid #e3e3e3; paddi
   <h1 id="name">Bower table</h1>
   <details id="designs"><summary id="designhead">Open another design</summary><input id="designq" placeholder="search by name or folder" aria-label="search the designs"><p id="designsaid"></p><div id="designlist"></div></details>
   <p id="line">Asking the table...</p>
+  <details id="olderchecks" hidden><summary id="oldersaid"></summary><ul id="olderlist"></ul></details>
   <p id="since" hidden></p>
   <div id="tried" hidden><p id="takeleave"><button type="button" id="takeit" disabled>Take it</button> <button type="button" id="leaveit">Leave it</button></p><div id="triedwords"></div><div id="whatchanged" hidden></div><p id="tryingline"></p><p id="older" hidden><span id="olderwords"></span> <button type="button" id="olderlook">Look again</button></p><ol id="stages"></ol></div>
   <ul id="wants" class="wants"></ul>
@@ -521,7 +524,7 @@ export function legendWords(needs, open, of, covers, grown) {  // the key under 
   if (needs) out.push(`Red: no. Amber: not known. Plain: nothing open. ${open} of ${of} timbers have something open.`);
   if (grown) {
     out.push("Grown, the simulator's run of this design: each cable a plant climbs banded from pale to deep green by how much of its length the run as modelled covers that year (how much, not where along it).");
-    if (grown.stems) out.push(`Thin lines: the grown stems, coloured by plant, those from the bed stronger than side shoots${grown.stale ? ", faded: grown from the design as it stood before" : ""}.`);
+    if (grown.stems) out.push(`The grown stems: those from the bed dark and thick, side shoots thin and a lighter green; each plant a slightly different green or brown${grown.stale ? ", faded: grown from the design as it stood before" : ""}.`);
   } else if (covers) out.push("Estimate, the library's pace: solid green, as far as each plant gets at its slow pace; pale see-through green round it, as far at its fast pace.");
   return out.join(" ");
 }
@@ -529,7 +532,12 @@ export function legendWords(needs, open, of, covers, grown) {  // the key under 
 // --- the grown layer: what the simulator's run of this design says, drawn beside the model, never in place of a body ---
 export const GROWN_PALE = [0.86, 0.90, 0.80], GROWN_DEEP = [0.12, 0.42, 0.14];
 export const BAND_RADIUS_M = 0.03;  // a band round a cable, thick enough to be seen round a 5 mm cable
-export const STEM_HUES = [[0.45, 0.30, 0.12], [0.20, 0.45, 0.25], [0.55, 0.20, 0.45], [0.15, 0.35, 0.60], [0.60, 0.45, 0.10], [0.35, 0.25, 0.55], [0.50, 0.15, 0.15], [0.10, 0.50, 0.50]];
+// a stem is a plant: dark greens and browns that read against the pale ground and a grey wall alike; plants told apart by a small shift of hue within them
+export const STEM_HUES = [[0.20, 0.31, 0.09], [0.33, 0.23, 0.11], [0.11, 0.29, 0.15], [0.27, 0.29, 0.08], [0.29, 0.18, 0.09], [0.14, 0.32, 0.21], [0.34, 0.28, 0.12], [0.18, 0.24, 0.08]];
+export const SHOOT_GREEN = [0.30, 0.47, 0.15];
+export function shootColour(c) { return c.map((v, k) => +(v * 0.5 + SHOOT_GREEN[k] * 0.5).toFixed(3)); }  // a side shoot: its plant's colour towards a leaf green, lighter than the stem it grows from, never pale
+export function luminance(c) { const lin = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]); }
+export function contrast(a, b) { const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); }
 export const STALE_ALPHA = 0.3;
 export function shareColour(share) {  // pale (nothing covered) to deep green (all its length), by the share of a cable the run covers
   const t = Number.isFinite(share) ? Math.max(0, Math.min(1, share)) : 0;
@@ -566,6 +574,21 @@ export function tubeAlong(points, r, sides = 6) {  // a thin tube down a polylin
   });
   return { positions, indices };
 }
+export const STEM_TUBE_M = 0.012;  // a stem from the bed is drawn as a solid tube this thick, so it reads through the side shoots, which are thin lines
+export const SHOOT_ALPHA = 0.9;  // side shoots: nearly solid (see-through, they went pale against the pale ground), lighter green than the stems they grow from
+export function stemTubes(stems, plants, r = STEM_TUBE_M) {  // the stems from the bed (order 0) of one phase as tubes, one body a plant: [{plant, colour, positions, indices}]
+  const by = new Map();
+  for (const s of stems || []) {
+    if (s.order !== 0) continue;
+    const pts = (s.points || []).filter((p) => Array.isArray(p) && p.length === 3);
+    if (pts.length < 2) continue;
+    if (!by.has(s.plant)) { const k = Math.max(0, (plants || []).indexOf(s.plant)); by.set(s.plant, { plant: s.plant, colour: STEM_HUES[k % STEM_HUES.length], positions: [], indices: [] }); }
+    const one = by.get(s.plant), t = tubeAlong(pts, r), base = one.positions.length / 3;
+    for (const v of t.positions) one.positions.push(v);
+    for (const i of t.indices) one.indices.push(base + i);
+  }
+  return [...by.values()].filter((x) => x.indices.length);
+}
 export function stemSegments(stems, plants) {  // the stems of one phase as line segments, one set a plant and kind of stem: [{plant, order0, colour, pos: [x, y, z, ...] in pairs}]; plants: the plant ids in order, for their colours
   const sets = new Map();
   for (const s of stems || []) {
@@ -600,7 +623,7 @@ export function start(canvas, model, info, ui) {
   let own = [], years = [], bodies = [], drawn = [], ground = null, view = null, pinned = null, matrix = null, queued = false, year = 0, playing = null;
   let ghostBodies = [], ghostDrawn = [], lit = new Set();
   let onlyYears = null, sayYear = null;  // the years the control stops at (null: all) and who says each (null: the model's own words)
-  let grownOn = null, bandBufs = [], stemBufs = [];  // the grown layer, while it is shown: the estimate's cover is not drawn then
+  let grownOn = null, bandBufs = [], stemBufs = [], tubeBufs = [];  // the grown layer, while it is shown: the estimate's cover is not drawn then
   const fatBufs = new Map();  // thin things drawn grown, made once for each size step
   let armed = null, armTo = null, armBuf = null, groundZ = 0;  // a move that takes two places, waiting for its second click: {from, onHover, onClick, onCancel}
   // taking hold: the picked timber's handles, the one held (by pointer or keys) and how far it has moved
@@ -621,7 +644,7 @@ export function start(canvas, model, info, ui) {
     const on = ui.boxes.needs && ui.boxes.needs.checked, c = needsCount(bodies, info, inYear);
     const covers = bodies.some((b) => seeThrough(b) && shown(b));
     const here = years[year] ? years[year].id : null;
-    ui.legend.textContent = legendWords(on, c.open, c.of, covers, grownOn ? { stems: stemBufs.some((x) => x.phase === here), stale: grownOn.stale } : null);
+    ui.legend.textContent = legendWords(on, c.open, c.of, covers, grownOn ? { stems: stemBufs.some((x) => x.phase === here) || tubeBufs.some((x) => x.phase === here), stale: grownOn.stale } : null);
   };
   const draw = () => {
     queued = false;
@@ -651,12 +674,15 @@ export function start(canvas, model, info, ui) {
       const here = years[year] ? years[year].id : null;
       gl.depthMask(true);
       bandBufs.forEach((x) => { if (x.phase === here) one(x.buf, x.colour, 1.0); });
+      tubeBufs.forEach((x) => { if (x.phase === here) one(x.buf, x.colour, grownOn.stale ? STALE_ALPHA : 1.0); });  // the stems from the bed, solid, so they read through the side shoots
+      gl.depthMask(false);  // the side shoots, faint lines, never hide a stem behind them
       gl.disableVertexAttribArray(loc.n); gl.vertexAttrib3f(loc.n, 0.35, -0.5, 0.8);
       stemBufs.forEach((x) => {
         if (x.phase !== here) return;
         gl.bindBuffer(gl.ARRAY_BUFFER, x.buf.bp); gl.enableVertexAttribArray(loc.p); gl.vertexAttribPointer(loc.p, 3, gl.FLOAT, false, 0, 0);
-        gl.uniform3fv(loc.c, x.order0 ? x.colour : x.colour.map((v) => v + (1 - v) * 0.45)); gl.uniform1f(loc.a, grownOn.stale ? STALE_ALPHA : 1.0); gl.drawArrays(gl.LINES, 0, x.buf.count);
+        gl.uniform3fv(loc.c, shootColour(x.colour)); gl.uniform1f(loc.a, (grownOn.stale ? STALE_ALPHA : 1.0) * SHOOT_ALPHA); gl.drawArrays(gl.LINES, 0, x.buf.count);
       });
+      gl.enableVertexAttribArray(loc.n);
       gl.depthMask(false);
     }
     const grown = 1.25 ** Math.round(Math.log(pxToM(view, h) * FAT_PX) / Math.log(1.25));  // how far out a thin thing is drawn, in steps, so it is not made again at every turn of the wheel
@@ -747,7 +773,7 @@ export function start(canvas, model, info, ui) {
     redraw();
   };
   const grown = (layer) => {  // the grown layer ({supports: /model's grown supports, stems: {phase, stems, plants, stale} or null, marks: [{id, at, label, notes}]}), or null for the estimate; drawn of the year shown only
-    free(bandBufs.map((x) => x.buf)); free(stemBufs.map((x) => x.buf)); bandBufs = []; stemBufs = [];
+    free(bandBufs.map((x) => x.buf)); free(stemBufs.map((x) => x.buf)); free(tubeBufs.map((x) => x.buf)); bandBufs = []; stemBufs = []; tubeBufs = [];
     const marksKey = (x) => JSON.stringify(((x && x.marks) || []).map((m) => [m.id, m.at, m.label, m.notes]));
     const remark = marksKey(grownOn) !== marksKey(layer);
     grownOn = layer || null;
@@ -759,7 +785,8 @@ export function start(canvas, model, info, ui) {
     if (layer) {
       bandBufs = bandsOf(layer.supports).map((b) => { const t = tubeAlong(b.points, BAND_RADIUS_M); const f = flat(t.positions, t.indices); return { phase: b.phase, colour: b.colour, buf: upload(f.pos, f.nrm) }; }).filter((x) => x.buf.count);
       const st = layer.stems;
-      if (st && st.phase) stemBufs = stemSegments(st.stems, st.plants).map((x) => ({ phase: st.phase, colour: x.colour, order0: x.order0, buf: upload(new Float32Array(x.pos), new Float32Array(x.pos.length).fill(1)) }));
+      if (st && st.phase) tubeBufs = stemTubes(st.stems, st.plants).map((x) => { const f = flat(x.positions, x.indices); return { phase: st.phase, colour: x.colour, buf: upload(f.pos, f.nrm) }; });
+      if (st && st.phase) stemBufs = stemSegments(st.stems, st.plants).filter((x) => !x.order0).map((x) => ({ phase: st.phase, colour: x.colour, order0: x.order0, buf: upload(new Float32Array(x.pos), new Float32Array(x.pos.length).fill(1)) }));
     }
     redraw();
   };
@@ -977,8 +1004,9 @@ export const KIND_WORDS = { hole: "a hole", notch: "a notch", end_cut: "an end c
 export const WAITING_BUTTONS = "#takeit, #back, #look, #makemove, #olderlook, #keepit, button[data-do='take'], button[data-accept], button[data-unaccept], button[data-fill='make']";  // what waits while a move is made (it changes the design, or looks at it whole); a try, leaving one, the view and the order never wait
 export const NUMBERED_TRIES = "button[data-do='try'], button[data-do='upto']";  // a try of an offer by its number: the number is the last look's, so it waits while a move changes the design (a typed move or a drag can still be tried)
 export const STATE_PATHS = ["/take", "/move", "/back"];  // the POSTs that change the design itself
-export function namesSaid(names, most = 2) {  // as the table says names (table._names_said): "A", "A and B", "A, B and 3 more"
-  return names.length <= most ? names.join(" and ") : `${names.slice(0, most).join(", ")} and ${names.length - most} more`;
+export function namesSaid(names, most = 2) {  // as the table says names (table._names_said): "A", "A and B", "A, B and C" (never "and 1 more"), "A, B and 2 more"
+  if (names.length <= most + 1) return names.length <= 2 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  return `${names.slice(0, most).join(", ")} and ${names.length - most} more`;
 }
 export function rowWords(row) {  // one row of what stops it, as `look --stops` prints it: "accept 1 to 22: 22: a meeting made on site (MT.1, MT.2 and 20 more)", else "[no] P10, C2.c1: the note's own words"
   const about = row.about || [], lead = row.accept_words ? `accept ${row.accept_words}: ` : "";
@@ -1174,7 +1202,14 @@ export function designsSaid(answer) {  // above the list: how many match, how ma
   const n = answer.count, shown = answer.designs.length;
   return n === 0 ? "No design matches." : `${n} design${n === 1 ? "" : "s"}${shown < n ? `, the newest ${shown} shown: search to find another` : ""} (folders under work/ to ${answer.depth} deep whose name is the design's own; work/grove is left out), newest first.`;
 }
-export function designRow(d) { return `${d.name}: work/${d.path}, changed ${d.changed}`; }
+export function designRow(d) {  // one design to open, with what tells copies of it apart: its moves, and whether a growth run is of it as it stands
+  const moves = Number.isInteger(d.moves) ? `, ${d.moves} move${d.moves === 1 ? "" : "s"}` : "";
+  return `${d.name}: work/${d.path}, changed ${d.changed}${moves}${d.grown ? ", grown" : ""}`;
+}
+export const DESIGNS_FIRST = 12;  // listed at once on opening the fold, newest first; a search looks through them all
+export function olderSaid(older) {  // the short line over the fold of checks changed since the notes were made
+  return (older || []).length ? `Some answers here are from before the tool last changed: Look again asks them afresh (which: ${older.length})` : "";
+}
 export function lookWhy(state) {  // beside Look again: the checks it would answer, that answered for this state but by the tool's code since changed (/state stops.unanswered[i].tool_changed); never a working mark
   const named = [...new Set(((state && state.stops && state.stops.unanswered) || []).filter((u) => u.tool_changed === true && u.asking !== true).map((u) => u.named).filter(Boolean))];
   return named.length ? `asks again ${named.length > 1 ? "the checks" : "the check"} of ${andList(named)}: ${named.length > 1 ? "they" : "it"} answered, but the tool itself has changed since` : "";
@@ -1463,6 +1498,28 @@ export function grownYearWords(grown, y) {  // the year control's words while gr
     (unled ? `; on ${unled} of the ${here.length} the run left out a plant it did not lead onto it, so the figure there is not a reading of the design` : "");
 }
 export const ESTIMATE_WORDS ="Shown: estimate, the library's pace (how far each plant would get, slow and fast), not a grown run.";
+export function took(seconds) {  // a span of time in words with its unit: "40 s", "3 min 20 s"
+  const s = Math.max(0, Math.round(Number(seconds) || 0));
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ""}`;
+}
+export function growWords(growing, nowS) {  // growing the planting from the page (/state's "growing"), at nowS (seconds, the server's clock): {show, before, busy, line, lines, ended, endedOk, grown}
+  const g = growing || {}, run = g.run || null, going = !!(run && !run.ended);
+  const when = g.last_at && !Number.isNaN(Date.parse(g.last_at)) ? (() => { const d = new Date(g.last_at); return `${d.getDate()} ${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.getMonth()]} at ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; })() : "";
+  const timed = Number.isFinite(g.last_s) ? `a heavy job: the last growth run of this design${when ? `, on ${when},` : ""} took ${took(g.last_s)}` :
+    `a heavy job of some minutes (${when ? `the last growth run of this design was made on ${when}, but how long it took was not kept` : "no growth run of this design is on record with its time"})`;
+  const heavy = g.lock ? "while it runs it holds this machine's lock for heavy jobs, and it is refused while another job holds that lock" : "run nothing else heavy on this machine meanwhile";
+  const before = `A growth run grows this planting year by year in the plant simulator. It is ${timed}; ${heavy}. Nothing in the design changes; when it ends the checks are asked again and the grown leaves are drawn here.`;
+  const since = (t) => (Number.isFinite(t) && Number.isFinite(nowS) ? ` (${took(nowS - t)} so far)` : "");
+  let line = "";
+  if (going) {
+    const what = run.check ? "the quick check" : "the growth run";
+    line = run.phase === "waiting" ? `Waiting to begin ${what}${since(run.asked)}: one long job at a time on this server.` :
+      run.phase === "checking" ? `Asking the simulator whether it would take this planting${since(run.at)}.` :
+      run.phase === "looking" ? `Grown; now asking the checks of the grown run${since(run.at)}.` : `Growing${since(run.at)}. What it says, as it comes:`;
+  }
+  const ended = run && run.ended ? String(run.ended.said || "") : "";
+  return { show: (g.plants || 0) > 0, before, busy: going, line, lines: run && !run.check ? (run.lines || []).map(String) : [], ended, endedOk: !!(run && run.ended && run.ended.ok), grown: !!(run && run.ended && run.ended.grown), id: run ? run.id : null };
+}
 export function withBeds(model, beds) {  // every bed drawn: the model draws a marker only where a plant grows, so a bed with none is given /model's marker for it, to be picked and planted in
   if (!model || model.error || !Array.isArray(beds) || !beds.length) return model;  // a model that could not be made stays empty, so the view says why instead of drawing the beds alone
   const marked = new Set((model.bodies || []).filter((b) => b.kind === "plant").map((b) => b.of));
@@ -1506,6 +1563,10 @@ if (typeof document !== "undefined") {
   async function refreshGrown() {  // the grown layer or the estimate, said under the view; never both drawn without saying which
     const any = grownSupports().length > 0;
     q("v3leaves").hidden = !any;
+    if (growPending && any && model && model.grown && model.grown.fresh) {  // a growth run from the page has just ended: its grown leaves shown once the model carries them
+      growPending = null; leaves = "grown";
+      document.querySelectorAll("input[name='leaves']").forEach((r) => { r.checked = r.value === "grown"; });
+    }
     if (!any && leaves === "grown") leaves = "estimate";
     if (!view) return;
     const yearsKey = leaves === "grown" ? `grown:${modelState}` : "estimate";
@@ -1537,9 +1598,10 @@ if (typeof document !== "undefined") {
   }
   let designsAsked = 0;
   async function listDesigns() {  // the designs this server can open, asked when the fold is opened and as one types a search
-    const mine = ++designsAsked;
+    const mine = ++designsAsked, typed = q("designq").value.trim();
+    if (!q("designlist").children.length) q("designsaid").textContent = "Looking for designs under work/...";
     try {
-      const r = await fetch(withToken(`/designs?q=${encodeURIComponent(q("designq").value.trim())}`));
+      const r = await fetch(withToken(`/designs?q=${encodeURIComponent(typed)}${typed ? "" : `&most=${DESIGNS_FIRST}`}`));
       const j = await r.json();
       if (mine !== designsAsked) return;
       q("designsaid").textContent = designsSaid(j);
@@ -1664,6 +1726,8 @@ if (typeof document !== "undefined") {
     if (doing) q("busy").textContent = line || doingLine(doing.words, (Date.now() - doing.at) / 1000);
     else if (line) q("busy").textContent = line;
     if (tryWaits()) q("tryingline").textContent = line + (tried.record ? ` ${tryingLine(tried.record, (Date.now() - tried.at) / 1000, state && state.state)}` : "");
+    const g = state && state.growing;
+    if (g && g.run && !g.run.ended) q("growline").textContent = growWords(g, Date.now() / 1000).line;  // the seconds so far, counted on between polls
   }, 1000);
   async function post(path, body) {
     buttons(true);
@@ -1887,12 +1951,54 @@ if (typeof document !== "undefined") {
     if (a) { const n = a.dataset.accept.split(",").map(Number); leave(); post("/accept", { n: n.length === 1 ? n[0] : n }); return; }
     pressOffer(e.target.closest("button[data-n]"));
   });
+  let growSeen, growPending = null, growAnswer = "";  // the last growth run whose end was seen; one ended since, whose grown leaves are to be shown; a refusal to say under the buttons
+  function showGrow(g) {  // under Leaves: what a growth run is, the buttons, its lines as they come, what it ended with
+    const w = growWords(g, Date.now() / 1000);
+    q("v3grow").hidden = !w.show;
+    if (growSeen === undefined) growSeen = w.busy ? null : w.id;  // a run that ended before the page opened switches nothing
+    else if (w.id && w.id !== growSeen && !w.busy) { growSeen = w.id; if (w.grown) { growPending = w.id; refreshGrown(); } }  // a run seen to end, grown: its leaves shown as soon as the model has them
+    if (!w.show) return;
+    q("growsay").textContent = w.before;
+    q("growit").disabled = q("growcheck").disabled = w.busy;
+    q("growstop").hidden = !w.busy || !!(g.run && g.run.check);
+    q("growline").textContent = w.line;
+    const pre = q("growlines"), atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 4, text = w.lines.join("\n");
+    pre.hidden = !w.lines.length;
+    if (pre.textContent !== text) { pre.textContent = text; if (atEnd) pre.scrollTop = pre.scrollHeight; }  // follows the newest line unless the person scrolled up to read
+    const ended = w.busy ? "" : growAnswer || w.ended;
+    q("growended").hidden = !ended;
+    q("growended").textContent = ended;
+    q("growended").classList.toggle("failed", !!ended && (growAnswer ? true : !w.endedOk));
+  }
+  q("growit").addEventListener("click", async () => {
+    growAnswer = ""; q("growit").disabled = q("growcheck").disabled = true;
+    const j = await ask("/grow", {});
+    if (!j.ok && !j.growing) growAnswer = j.answer || "The growth run could not be begun.";  // refused: said in words under the buttons
+    await poll(); showGrow(state && state.growing);
+  });
+  q("growcheck").addEventListener("click", async () => {
+    growAnswer = ""; q("growit").disabled = q("growcheck").disabled = true;
+    q("growended").hidden = false; q("growended").classList.remove("failed"); q("growended").textContent = "Asking the simulator...";
+    const j = await ask("/grow", { check: true });
+    if (!j.growing) growAnswer = j.answer || "The simulator could not be asked.";
+    await poll(); showGrow(state && state.growing);
+  });
+  q("growstop").addEventListener("click", async () => {
+    q("growstop").disabled = true; q("growline").textContent = "Stopping the growth run...";
+    await ask("/grow/stop", {});
+    q("growstop").disabled = false;
+    await poll(); showGrow(state && state.growing);
+  });
   function render(s) {
+    showGrow(s.growing);
     document.title = `${s.name || "Bower"}${s.opened ? ` (work/${s.opened})` : ""}: the table`;  // which design is open, and from which folder
     q("designhead").textContent = designHead(s);
     q("name").textContent = s.name || "Bower table";
     q("line").textContent = (s.stops && s.stops.line) || "";
-    q("lookwhy").textContent = lookWhy(s);  // Look again is what answers a check whose tool has changed since it answered
+    q("lookwhy").textContent = lookWhy(s);
+    const older = (s.stops && s.stops.older) || [];  // checks changed since these notes: one short line, which they are behind a fold
+    q("olderchecks").hidden = !older.length; q("oldersaid").textContent = olderSaid(older);
+    q("olderlist").replaceChildren(...older.map((x) => el("li", { text: x })));  // Look again is what answers a check whose tool has changed since it answered
     const since = (s.stops && s.stops.since) || "";  // what changed since the notes before: how a person sees that a take was progress
     if (since !== q("since").textContent) {
       q("since").textContent = since; q("since").hidden = !since;

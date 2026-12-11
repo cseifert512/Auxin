@@ -169,7 +169,7 @@ def test_a_bend_no_rule_allows_is_still_no_and_hard_work_is_still_said():
     book = a_book()
     found = making.check(_alone(_arc(radius=0.7, length=1.5)), book)[1]
     note = _laminate_note(found, "a")
-    assert note["says"] == "no" and "No rule in the book allows that" in note["text"] and "cannot be counted" in note["text"]
+    assert note["says"] == "no" and "where no rule in the book allows tighter than" in note["text"] and "cannot be counted" in note["text"]
     found = making.check(_alone(_arc(radius=1.0)), book)[1]
     assert "Only the loosest rule in the book allows that" in _laminate_note(found, "a")["text"] and "hard work" in _laminate_note(found, "a")["text"]
 
@@ -992,7 +992,7 @@ def test_every_note_says_who_it_waits_on():
 
     from bower import assembly
 
-    allowed = {"maker", "designer", "engineer", "site", None}  # as the rules name them
+    allowed = {"maker", "designer", "engineer", "site", "tool", None}  # as the rules name them; "tool": a gap of this tool's own, which no one else can answer
     s = _curved_through_a_skew()
     making_notes = making.check(s, a_book())[1]
     send_notes = making.send_check(s, None, None, details=a_catalogue())[1]
@@ -1001,7 +1001,8 @@ def test_every_note_says_who_it_waits_on():
         assert "waits_on" in n and n["waits_on"] in allowed, n
         assert (n["waits_on"] is None) == (n["says"] == "fine"), n
     assert {n["waits_on"] for n in send_notes} == {"designer"}  # the poor fit and the lap's cut: both the table's to change
-    assert {n["waits_on"] for n in order_notes if n["says"] != "fine" and n["kind"] != "lift_unknown"} == {"designer", "engineer"}  # with no travel book, what lifts a piece waits on the site
+    assert {n["waits_on"] for n in order_notes if n["says"] != "fine" and n["kind"] not in ("lift_unknown", "arrives_sideways")} == {"designer", "engineer"}
+    assert {n["waits_on"] for n in order_notes if n["kind"] == "arrives_sideways"} <= {"designer", "tool"}  # the tool's own gap, the designer's where a tried move cures it  # with no travel book, what lifts a piece waits on the site
 
 
 def test_the_facing_stretch_is_a_plain_measure_the_meetings_check_can_call():
@@ -1376,6 +1377,120 @@ def test_a_narrow_bolt_no_whose_would_count_is_none_means_no_count_of_that_bolt_
     (no,) = [n for n in notes if n["about"][:1] == ["L.1"] and n["says"] == "no" and n["short"] == pieces.SHORT["narrow"]]
     assert no["figures"]["would"]["count"] is None
     assert not [k for k in range(1, s.meetings[0]["count"] + 5) if pieces.bolt_holes(s, dict(s.meetings[0], count=k), cat)["fits"]]  # one, two, ... six: none fits
+
+
+def test_a_laminate_note_opens_on_the_way_that_fails_with_its_figure_and_limit():
+    """Third designer's trial [28]: "[no] In its depth (140 mm) it bends to a radius of 1.91 m" hid that the width (60 mm) was what failed, at 0.62 m. The note's first sentence
+    and its short name the way that fails, with its radius and the book's limit; the way that only costs comes after; `failing` lists the ways as a field, worst first."""
+    a = Anchor((0.0, 0.0, 0.0), (0.0, 0.0, -0.5), (0.0, 0.0, 1.2), (1.0, 0.0, 0.0))
+    b = Anchor((0.8, 0.6, 1.6), (0.3, 0.6, 1.4), (1.3, 0.6, 1.8), (0.0, 0.0, 1.0))
+    s = Structure("two-ways", [Member("R", "primary", 0.06, 0.14, BezierPath((a, b)), family="rib")])
+    book = a_book()
+    found = making.laminate(s.lines[0], book)
+    assert (found["says"], found["deep"]["says"], found["wide"]["says"]) == ("no", "costs", "no")  # the case: its depth costs, its width fails
+    _, notes, _ = making.check(s, book)
+    (note,) = [n for n in notes if n["check"] == making.LAMINATE]
+    least = math.ceil((book.value("bend.least_ratio") * book.value("lamella.thinnest_mm") / 1000.0 + 0.03) * 100.0 - 1e-6) / 100.0
+    first = note["text"].split(". ")[0]
+    assert first.startswith(f"In its width (60 mm) it bends to a radius of {found['wide']['radius_m']:.2f} m") and f"no rule in the book allows tighter than {least:.2f} m" in first, first
+    assert note["text"].index("In its depth") > note["text"].index("In its width")
+    assert note["short"] == "a rib's width bent tighter than layers allow" and note["kind"] == "too_tight"
+    assert note["figures"]["failing"] == ["width", "depth"]
+    assert making.laminate_short({"says": "costs", "deep": {"says": "costs"}, "wide": {"says": "costs"}}) == "a rib bent costly tight, both ways"
+    assert all(len(w.split()) <= 8 for w in making.LAMINATE_SHORT.values())
+
+
+def test_a_cost_accepted_on_a_laminate_note_stands_when_only_its_words_change_and_lapses_when_a_figure_it_names_moves():
+    """A laminate cost is accepted by the figures its note names (figures_said: each way's radius, where it is tightest, glue lines, lamellae, the boards it needs), never by its
+    sentence: the same timber with its note reworded keeps the yes; a radius that moves asks again. Each figure named is a plain number in its figures, the limit the fine rule's."""
+    from bower import table
+
+    a = Anchor((0.0, 0.0, 0.0), (0.0, 0.0, -0.5), (0.0, 0.0, 0.8), (1.0, 0.0, 0.0))
+    b = Anchor((0.8, 0.2, 1.6), (0.3, 0.2, 1.4), (1.3, 0.2, 1.8), (0.0, 0.0, 1.0))
+    s = Structure("costs", [Member("R", "primary", 0.06, 0.14, BezierPath((a, b)), family="rib")])
+    _, notes, _ = making.check(s, a_book())
+    (note,) = [n for n in notes if n["check"] == making.LAMINATE]
+    assert note["says"] == "costs"
+    said = note["figures_said"]
+    assert {"radius_deep_m", "radius_wide_m", "tightest_at_m", "lamellae", "lamella_mm", "layer_mm"} <= set(said), sorted(said)
+    _figures_said_hold(note)
+    assert all("bend.fine_ratio" in said[k]["words"] for k in ("radius_deep_m", "radius_wide_m"))
+    assert "glued face to face, and boards that thick bend without cost to" in note["text"]
+    entry = {"note": table._key_dict(note), "says": "costs", "words": "In its depth it bends.", "figures": ["9.99 m"], "said": {k: d["value"] for k, d in table._said_figures(note).items()}, "by": "agent"}
+    reworded = dict(note, text="Said another way entirely, with 1.23 m and 4 mm in it.")
+    table._accepted_marks([entry], [reworded])
+    assert reworded.get("accepted") and not reworded.get("accepted_lapsed"), reworded.get("accepted_lapsed")
+    moved = json.loads(json.dumps(note))
+    moved["figures"]["radius_deep_m"] = round(moved["figures"]["radius_deep_m"] + 0.2, 4)
+    table._accepted_marks([entry], [moved])
+    assert moved.get("accepted_lapsed") and not moved.get("accepted")
+
+
+def test_a_bend_no_rule_allows_is_offered_the_least_easing_that_lets_it_be_laminated_as_a_command_tried():
+    """Third designer's trial [33][35][40]: "Ease R2's bend ... to 0.82 m or more" came as words, and the designer eased by trial and error. Where no curve the line's own
+    boards take is found, the least easing that lets it be laminated at all is offered as a reshape command: its ends kept, made on a copy, the no gone and no new no
+    of the maker's on that line; the words say how far the furthest point moves and the margin past the limit."""
+    if not making.has_scipy():
+        print("    passed over: this Python has no scipy, so no easing is searched")
+        return
+    a = Anchor((0.0, 0.0, 0.0), (0.0, 0.0, -0.5), (0.0, 0.0, 1.2), (1.0, 0.0, 0.0))
+    b = Anchor((0.8, 0.6, 1.6), (0.3, 0.6, 1.4), (1.3, 0.6, 1.8), (0.0, 0.0, 1.0))
+    line = Member("R", "primary", 0.06, 0.14, BezierPath((a, b)), family="rib")
+    book = a_book()
+    _, notes, _ = making.check(Structure("two-ways", [line]), book)
+    (note,) = [n for n in notes if n["check"] == making.LAMINATE]
+    eased = [m for m in note["moves"] if m.get("do") == "ease" and m.get("command")]
+    assert eased, (note["text"], note["moves"])
+    move = eased[0]
+    assert move["command"].startswith("python -m bower.table reshape two-ways R --anchors='[[")
+    anchors = json.loads(move["command"].split("--anchors=", 1)[1].strip("'"))  # the printed command, read back
+    assert anchors[0][0] == list(a.co) and anchors[-1][0] == list(b.co)  # its ends kept
+    then = making.laminate(making._reshaped(line, move, book), book)
+    assert all(then[w]["says"] != "no" for w, *_ in making.WAYS), then
+    assert "moves at most" in move["words"] and "this tool's own margin" in move["words"]
+    if "so it can be laminated at all" in move["words"]:
+        assert not making._line_noes(making._reshaped(line, move, book), book) - making._line_noes(line, book)
+
+
+def _bolted_near_an_end(past=0.04):
+    """A 100 x 140 timber along x, and another across it on top, ending `past` metres beyond the first's centre line: bolted there with one M12, which asks 84 mm to an end."""
+    a = replace(_straight_for_shop("A", (0.0, 0.0, 0.0), (2.0, 0.0, 0.0)), width=0.1)
+    b = replace(_straight_for_shop("B", (1.0, -1.0, 0.14), (1.0, past, 0.14)), width=0.1)
+    s = Structure("near-an-end", [a, b])
+    s.meetings = [{"id": "M.1", "what": "bolted", "with": "M12", "count": 1, "joins": [{"line": "A", "at_m": 1.0}, {"line": "B", "at_m": 1.0}]}]
+    return s
+
+
+def test_a_bolt_too_near_an_end_names_that_end_and_its_figures_and_offers_the_run_on_that_cures_it_tried():
+    """Third designer's trial [57]: "the two face each other over 153 mm: room for 0 M12 ..., would fit: a facing stretch of 96 mm" hid the real cause, the bolt too near R4's
+    end. The no names the distance that fails (the end distance, of which timber's end, what it has and what the catalogue asks), as fields, and the run-on that cures it is
+    offered as a command, tried on a copy: as printed, it makes the bolt fit."""
+    from bower import meetings
+
+    s, cat = _bolted_near_an_end(), _narrow_catalogue()
+    holes = pieces.bolt_holes(s, s.meetings[0], cat)
+    assert holes["fits"] is False and holes["would"]["face_mm"] is None  # a longer facing stretch is not what is short
+    fl = holes["fails"]
+    assert (fl["distance"], fl["line"], fl["end"], fl["figure"], fl["wants_mm"]) == ("end", "B", "end", "end_mm", 84.0) and 38 <= fl["has_mm"] <= 42, fl
+    ext = holes["would"]["extend"]
+    assert ext["line"] == "B" and ext["end"] == "end" and ext["by_mm"] >= 84 - fl["has_mm"], ext
+    (fault,) = [f for f in pieces.machine_features(s, s.lines[1], details=cat)["faults"] if f["for"] == "M.1"]
+    assert fault["short"] == "a bolt too near a timber's end" and fault["fails"] == fl
+    assert fault["text"].startswith(f"M.1: the best place for its M12 is {fl['has_mm']} mm from B's end, where the catalogue asks 84 mm to an end for an M12 (end_mm). Across, the wood is there"), fault["text"]
+    assert f"Run B on {ext['by_mm']} mm at its end and 1 M12 fits" in fault["text"]
+    _, notes = making._send(s, None, cat)
+    (no,) = [n for n in notes if n["about"][:1] == ["M.1"] and n.get("kind") == "bolt_end"]
+    assert no["figures"]["fails"] == fl
+    (move,) = [m for m in no["moves"] if m.get("do") == "extend"]
+    assert move["command"].endswith(f" extend near-an-end B --end={ext['by_mm'] / 1000.0:.3f}"), move
+    by = float(move["command"].rsplit("=", 1)[1])  # the printed figure, typed back in
+    s2, _, fallen = meetings._extended(s, "B", False, by)
+    assert not fallen and pieces.bolt_holes(s2, s2.meetings[0], cat)["fits"] is True
+    assert not [n for n in making._send(s2, None, cat)[1] if "M.1" in n["about"] and n["says"] == "no"]
+    _, first = making._send(s, None, cat, cures=False)  # the first pass says the figure, offers nothing untried
+    (no1,) = [n for n in first if n["about"][:1] == ["M.1"] and n.get("kind") == "bolt_end"]
+    assert not [m for m in no1["moves"] if m.get("do") == "extend"] and "whether that makes another no is tried" in no1["text"]
+    assert no1.get(making.CURES_KEY) == making.CURES_NOT_YET
 
 
 def _anchored_catalogue(**more):
@@ -2461,13 +2576,35 @@ def test_a_hole_drilled_far_off_square_or_longer_than_its_timber_is_deep_says_th
         assert sorted(tuple(n["about"]) for n in ends) == [("S1", "A"), ("S1", "B"), ("S1", "C")]  # the span's two end holes leave A and C skew: each hole its own note, never one note of them all
         (thread,) = [n for n in making._send(skew, None, unsized)[1] if "B" in n["about"] and n["says"] in ("unknown", "no")]  # no size given: the size and the drilling are one unknown
         assert thread["kind"] == "thread_hole" and "has no diameter" in thread["text"] and "It is drilled 22 degrees off square to its width+ face and runs 65 mm through wood 60 mm deep" in thread["text"] and "drill.longest_mm" in thread["text"], thread["text"]
+        assert one["missing"] == list(pieces.DRILL_FIGURES) and thread["missing"] == ["fixings.eye-10.thread_hole_mm", *pieces.DRILL_FIGURES]  # what the books lack, as a field (third designer's trial, B5)
+        assert all(isinstance(n.get("missing"), list) for n in making._send(skew, None, unsized)[1])  # every note carries it, empty where nothing is lacking
         pieces.making_book = lambda: a_book(**{"drill.most_off_square_deg": 30, "drill.longest_mm": 400})  # a book that allows it: nothing said
         assert not [n for n in making._send(skew, None, sized)[1] if n["kind"] == "drilled"]
         pieces.making_book = lambda: a_book(**{"drill.most_off_square_deg": 10, "drill.longest_mm": 400})  # one that does not: a no, past its figure
         (no,) = [n for n in making._send(skew, None, sized)[1] if n["kind"] == "drilled" and "B" in n["about"]]
         assert no["says"] == "no" and "more than the 10 degrees off square the making book allows a drill" in no["text"], no["text"]
+        assert no["missing"] == []
     finally:
         pieces.making_book = was
+
+
+def test_a_bare_tie_whose_hole_is_skew_is_two_notes_its_fixing_and_its_drilling_each_naming_what_its_book_lacks():
+    """Third designer's trial B5: a tie's fixing not stated and the skew hole it needs are two things, two notes, each with `missing` as a field, so the table never reads
+    the drill's figures off a tie's words and prints them on the tie's row."""
+    s = _tied_to_a_wall()
+    for t in s.ties:
+        t["point"] = [t["point"][0] + 0.4, t["point"][1], t["point"][2]]  # each tie leaves A about 42 degrees off square
+    was = pieces.making_book
+    pieces.making_book = lambda: None
+    try:
+        notes = making._send(s, None, a_catalogue())[1]
+    finally:
+        pieces.making_book = was
+    for tid in ("T1", "T2", "T3"):
+        (fix,) = [n for n in notes if n["about"] == [tid] and n["kind"] == "tie_fixing"]
+        assert fix["missing"] == ["anchors"] and "drill" not in fix["text"], fix
+        drilled = [n for n in notes if tid in n["about"] and n["kind"] == "drilled"]
+        assert len(drilled) == 1 and drilled[0]["missing"] == list(pieces.DRILL_FIGURES) and drilled[0]["waits_on"] == "maker", drilled
 
 
 def _figures_said_hold(n: dict, book_words=("book",)) -> None:
@@ -2657,7 +2794,9 @@ def test_a_binding_made_on_site_offers_the_catalogue_s_bolts_that_fit_and_taking
         assert not pieces.bolt_holes(s, dict(s.meetings[0], **{"with": "M16", "count": 1}), details)["fits"]
         assert not any(m.get("command") and "--uncut" in m["command"] for m in note["moves"]) or making.join_takes_uncut()
         shop = [m for m in note["moves"] if m.get("command", "").endswith("--made=shop")]
-        assert len(shop) == 1 and "travel joined" in shop[0]["words"]
+        assert len(shop) == 1 and shop[0]["words"].startswith("Put it together in the shop instead") and "then travel as one piece" in shop[0]["words"], shop  # where it is put together, and what travelling joined makes
+        box = shop[0]["piece_box_m"]
+        assert len(box) == 3 and box == sorted(box, reverse=True) and f"{box[0]:.2f} by {box[1]:.2f} by {box[2]:.2f} m (the travel check's box)" in shop[0]["words"]
         s2 = _taken(folder, bolts[0]["command"], record)
         assert s2.meetings[0]["made"] == "site" and s2.meetings[0]["with"] in offered and s2.meetings[0]["count"] == 2
         after = making.send_check(s2, folder=folder, details=details)[1]

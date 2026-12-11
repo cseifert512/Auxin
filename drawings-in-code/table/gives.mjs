@@ -312,6 +312,11 @@ export async function speak(folder, { library = null, grown = null } = {}) {
         months_leaf_not_known: leafRow.map((c, i) => (c === '?' ? i + 1 : null)).filter(Boolean),
         leaf_months_guessed: leafGuessed.length > 0,
         not_known: [...new Set([...flowerUnknown, ...leafUnknown].map((k) => k.id))],
+        // the fact a want of named months reads, plant by plant (months 1 to 12, the RHS's): what stands; a kind put in
+        // new each year under its own key, flowering in each year it is put in; a plant whose kind's record gives no months
+        flowering_by_plant: Object.fromEntries(years.filter(({ y }) => y.flowerKnown && y.habit !== 'replanted').flatMap(({ k, y }) => k.plants.map((pid) => [pid, [...y.fm.value].sort((a, b) => a - b)]))),
+        flowering_by_replanted_plant: Object.fromEntries(years.filter(({ y }) => y.flowerKnown && y.habit === 'replanted').flatMap(({ k, y }) => k.plants.map((pid) => [pid, [...y.fm.value].sort((a, b) => a - b)]))),
+        flowering_not_known: [...years.filter(({ y }) => !y.flowerKnown).flatMap(({ k }) => k.plants), ...notHeld.flatMap((k) => k.plants)],
       },
       rests_on: rests,
     });

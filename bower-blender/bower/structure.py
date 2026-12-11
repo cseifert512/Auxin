@@ -147,8 +147,8 @@ SCHEMA = "bower.structure/1"
 TIMBER_SCHEMA = "bower.centrelines/1"  # bower/snapshot.py's CENTRELINE_SCHEMA
 STRUCTURE_FILE, TIMBER_FILE = "structure.json", "centrelines.json"
 AXES = {"up": "+Z", "north": "+Y"}
-KINDS = ("places", "feet", "beds", "cables", "plants", "modules", "views", "phases", "living_members", "bonds", "meetings", "sensors", "blocks", "wants", "ties", "containers", "routes")  # each a list of things with IDs
-LATER_KINDS = ("phases", "living_members", "bonds", "meetings", "sensors", "blocks", "wants", "ties", "containers", "routes")  # written only where there are any, so a structure without them is written as it was before they came
+KINDS = ("places", "feet", "beds", "cables", "plants", "modules", "views", "phases", "living_members", "bonds", "meetings", "sensors", "blocks", "wants", "ties", "containers", "routes", "passes")  # each a list of things with IDs
+LATER_KINDS = ("phases", "living_members", "bonds", "meetings", "sensors", "blocks", "wants", "ties", "containers", "routes", "passes")  # written only where there are any, so a structure without them is written as it was before they came
 TO_COME = ("features", "temporaries")
 SENSOR_READS = ("movement", "strain", "moisture", "sap", "temperature", "light")  # what a sensor on the structure reads
 MEETING_WHATS = ("lap", "bolted", "bound", "splice")  # what the designer says holds two timbers together
@@ -205,6 +205,7 @@ class Structure:
     blocks: list = field(default_factory=list)  # what is not ours: a wall, a building, a kerb, as a box (see block_box); never in a module, never copied
     ties: list = field(default_factory=list)  # a line held to a block (a wall, a building) at a station: {"id", "line", "at_m", "to": block id, "point": [x, y, z] on the block, "holds": pin or stiff, "why"}
     containers: list = field(default_factory=list)  # soil above the ground for adding plants at height, taken off when they have joined those below: {"id", "on": {"line", "at_m", "side"} or {"block", "point"}, "volume_l", "size_mm", "from", "until", "until_bond", "why"}: what waters it is said by a route's serves, nowhere else
+    passes: list = field(default_factory=list)  # two timbers stated to pass each other on purpose, not joined: {"id", "joins": [{"line", "at_m"}, {"line", "at_m"}] (as a meeting's), "why"}; never a meeting, so no check reads it as a joint
     routes: list = field(default_factory=list)  # a conduit through or on the members (water, nutrient, sensor, power): {"id", "what", "from", "along": [{"line", "from_m", "to_m", "as", "face"}], "serves", "diameter_mm"}
     wants: list = field(default_factory=list)  # what the design is for, as a figure some measure gives (bower/wants.py judges them)
     line_phases: dict = field(default_factory=dict)  # line id -> {"from": phase id or None, "until": phase id or None}: when it is there (see present)
@@ -494,6 +495,8 @@ def _fault_words(s: Structure) -> list[str]:
         out += [f"{container.get('id')}: {fault}" for fault in container_faults(s, container, known, filed, blocks)]
     for route in s.routes:
         out += [f"{route.get('id')}: {fault}" for fault in route_faults(route, known, filed)]
+    for passing in s.passes:
+        out += [f"{passing.get('id')}: {fault}" for fault in pass_faults(passing, filed)]
 
     home = {}
     for module in s.modules:
@@ -1103,6 +1106,30 @@ def bond_record(s: Structure, bond: dict) -> dict:
     }
 
 
+PASS_KEYS = ("id", "joins", "why")
+
+
+def pass_faults(passing: dict, filed: dict) -> list[str]:
+    """What does not hold together in a stated pass (two timbers that pass each other on purpose, not joined): its two ends, as a meeting's, each on its line; its why, words."""
+    joins = passing.get("joins")
+    if not isinstance(joins, list) or len(joins) != 2 or not all(isinstance(end, dict) for end in joins):
+        return ["a pass names exactly two places, each {\"line\": ..., \"at_m\": ...}"]
+    out = []
+    for end in joins:
+        line, at = end.get("line"), end.get("at_m")
+        if line not in filed:
+            out.append(f"passes {line!r}, which is not a line of this structure")
+        elif not _number(at):
+            out.append(f"its place on {line} says no distance along it (at_m)")
+        elif not -ON_LINE_M <= at <= filed[line].path.length + ON_LINE_M:
+            out.append(f"its place at {at:g} m is off {line}, which runs {filed[line].path.length:.3f} m")
+    if not out and joins[0]["line"] == joins[1]["line"]:
+        out.append(f"both its places are on {joins[0]['line']}: a pass is of two timbers")
+    if passing.get("why") is not None and not isinstance(passing["why"], str):
+        out.append("its why is words, or left out")
+    return out
+
+
 def meeting_faults(meeting: dict, filed: dict) -> list[str]:
     """What does not hold together in a stated meeting. Two timbers stated to meet that are far apart are not a fault here: the meetings check says so."""
     out = []
@@ -1621,8 +1648,9 @@ def _place_box_faults(place: dict) -> list:
 
 
 PLACE_HEADROOM_M = 2.2  # the headroom of a place that says none. A choice of this tool, not a rule
-BLOCK_KEYS = ("id", "at", "size", "turned", "height_m", "base_m", "note")
-WANT_KEYS = ("id", "what", "of", "by", "least", "most", "note", "as")  # what each means, and whether it holds together, is bower/wants.py's to say
+BLOCK_KEYS = ("id", "at", "size", "turned", "height_m", "base_m", "note", "fixing")
+BLOCK_FIXINGS = ("none",)  # a block's "fixing": "none" where nothing of ours may be fixed to it (never tied to, never counted as holding anything); left out, nothing is said
+WANT_KEYS = ("id", "what", "of", "by", "least", "most", "note", "as", "opening_m", "months")  # what each means, and whether it holds together, is bower/wants.py's to say
 
 
 TIE_KEYS = ("id", "line", "at_m", "to", "point", "holds", "why", "with")  # with: the anchor that fixes it, an id of the book of details (pieces.tie_fixing reads it)
@@ -1761,6 +1789,8 @@ def _block_faults(block: dict) -> list:
         out.append("a block has a height above the ground (height_m)")
     if block.get("base_m") is not None and not (_number(block["base_m"]) and (not _number(block.get("height_m")) or block["base_m"] < block["height_m"])):
         out.append("base_m is the height its underside stands at, below its top, or left out")
+    if block.get("fixing") is not None and block["fixing"] not in BLOCK_FIXINGS:
+        out.append(f"fixing is {' or '.join(repr(f) for f in BLOCK_FIXINGS)} (nothing of ours may be fixed to it), or left out, not {block['fixing']!r}")
     return out
 
 

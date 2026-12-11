@@ -601,6 +601,7 @@ def _every_kind(tmp: str) -> Path:
     table.bond(working, "P.BD1", [{"living": "P.LM1", "at_m": 1.0}, {"living": "P.LM2", "at_m": 0.8}], "crossed", "tied", "left", [{"state": "held", "by": "y0"}, {"state": "tested", "by": "y10", "test": {"what": "pulled apart"}}])
     table.sense(working, "SN1", "P.1", "movement", at_m=1.2)
     table.join(working, "P.MT1", [{"line": "P.1", "at_m": 0.6}, {"line": "P.2", "at_m": 0.4}], "bolted")
+    table.pass_(working, "P.X1", [{"line": "P.1", "at_m": 1.6}, {"line": "P.2", "at_m": 1.2}], why="they pass on purpose")
     table.block(working, "wall", (0.0, -1.5), "6x0.3", 3.0)
     table.tie(working, "TT1", "P.1", 1.5, "wall")
     table.place(working, "PL1", "1.5,-0.6", "1x1")
@@ -1172,7 +1173,7 @@ def test_costs_are_accepted_by_a_range_as_a_row_prints_it_and_a_moves_tail_print
             assert "31 to 52" in str(error), str(error)
     costs = [N.note("making.send", [f"MT.{i}"], "costs", f"MT.{i}: made on site.") | {"short": "a meeting made on site", "kind": "site", "accept_n": i} for i in range(1, 4)]
     tail = table.now_words({"notes": costs, "offers": []}, "F")
-    assert "  accept 1 to 3: 3: a meeting made on site (MT.1, MT.2 and 1 more)  [making.send]" in tail and not any(line.startswith("  (1)") for line in tail), tail  # the folded rows, as look --stops prints them
+    assert "  accept 1 to 3: 3: a meeting made on site (MT.1, MT.2 and MT.3)  [making.send]" in tail and not any(line.startswith("  (1)") for line in tail), tail  # the folded rows, as look --stops prints them
     more = table._note_words(costs[0], more=True)
     assert any("--note=making.send:site:MT.1" in line for line in more) and not any("--note=" in line for line in table._note_words(costs[0])), more  # its name to accept it by: under --more only
 
@@ -1230,6 +1231,12 @@ def test_how_sorted_is_a_tool_makers_switch_at_the_command_line():
         refused = run("--how-sorted")
         assert refused.returncode != 0 and "--how-sorted goes with --stops" in refused.stderr, refused.stderr
         assert "--how-sorted, a switch for the tool's makers" in table.__doc__
+
+
+def test_names_are_never_said_as_and_one_more():
+    assert table._names_said(["A"]) == "A" and table._names_said(["A", "B"]) == "A and B"
+    assert table._names_said(["A", "B", "C"]) == "A, B and C"  # the one left over is named
+    assert table._names_said(["A", "B", "C", "D"]) == "A, B and 2 more"
 
 
 if __name__ == "__main__":

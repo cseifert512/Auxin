@@ -33,6 +33,14 @@ import { coverKey, coverNow, fallsIn, simulatorSaid, stemsNow, supportsOf, whatT
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
 
+/**
+ * Minutes between the rays a place's afternoon shade is counted by (one ray from its middle towards the sun each step).
+ * The library's sun path steps 20 minutes by default: 18 rays an afternoon, each ray 1/18 of the figure, too coarse for
+ * timber 150 mm round (on the third designer's arbour, 11% by 18 rays where 2-minute rays give about 16%). A counting
+ * choice, not a figure about plants; the cost is a ray more per segment of timber, wire and stem.
+ */
+export const AFTERNOON_STEP_MIN = 2;
+
 /** The simulator's modules this reads, from the Horti-code-ture folder beside this one or HORTI_DIR. */
 export async function openSimulator(dir = process.env.HORTI_DIR ?? resolve(root, '../Horti-code-ture')) {
   const core = (file) => import(pathToFileURL(resolve(dir, 'packages/core/src', file)).href);
@@ -400,8 +408,9 @@ export async function bondsReport(folder, { plantingYear = PLANTING_YEAR_ASSUMED
     const lat = structure.site?.latitude_deg;
     const north = typeof structure.site?.north_deg === 'number' ? structure.site.north_deg : 0;
     const bearingDeg = (360 - (north % 360)) % 360;
-    const afternoonSun = typeof lat === 'number' ? S.sun.sunPath({ latitudeDeg: lat, bearingDeg }, S.sun.MID_MONTH_DOY[lat >= 0 ? 5 : 11]).filter((x) => x.hour >= 12 && x.hour < 18) : [];
+    const afternoonSun = typeof lat === 'number' ? S.sun.sunPath({ latitudeDeg: lat, bearingDeg }, S.sun.MID_MONTH_DOY[lat >= 0 ? 5 : 11], AFTERNOON_STEP_MIN).filter((x) => x.hour >= 12 && x.hour < 18) : [];
     report.hides = {
+      afternoon_sun: { rays: afternoonSun.length, step_min: AFTERNOON_STEP_MIN },
       ...hidesOf({ structure, centrelines: inputs.read.centrelines, growth, dayOf: (iso) => Math.round((Date.parse(`${iso}T00:00:00Z`) - start) / 86_400_000), yearOfPhase: (n) => plantingYear + n - 1, afternoonSun, silhouette: S.view.leafSilhouetteAreaM2, projection: S.lightModel.LIGHT_MODEL.leafProjection.value }),
       run: 'as modelled',
       seed,

@@ -910,6 +910,31 @@ MADE_WHY = {
 }
 
 
+MADE_SAID = {  # where a meeting is made, said as both things a designer means by it: where it is cut (every notch and hole is cut in the shop) and where it is put together
+    "shop": "cut and put together in the shop, so its timbers travel joined",
+    "site": "cut in the shop and put together on site, so its timbers travel apart",
+}
+
+
+def joined_piece(s: Structure, meeting_id: str) -> dict | None:
+    """The piece a meeting's timbers travel in, as the structure says where its meetings are made (made_all: those put together in the shop hold their timbers together):
+    {"lines", "box_m": [longest, middle, shortest] of the travel check's own box, "words"}; None where the meeting is not one of two timbers."""
+    from . import travel as T
+
+    where = made_all(s)
+    m = next((x for x in s.meetings if isinstance(x, dict) and x.get("id") == meeting_id), None)
+    if m is None or len(m.get("joins") or []) != 2:
+        return None
+    shop = {k for k, v in where.items() if v["made"] == "shop"}  # made_all's answer, read here as everywhere else
+    pairs = [tuple(e["line"] for e in x["joins"]) for x in s.meetings if isinstance(x, dict) and len(x.get("joins") or []) == 2 and x.get("id") in shop]
+    group = next(g for g in T._groups([x.id for x in s.lines], pairs) if m["joins"][0]["line"] in g)
+    box = T._measured(s, {"lines": group}, None)["box"]
+    dims = sorted((box["length_m"], box["width_m"], box["height_m"]), reverse=True)
+    names = group[0] if len(group) == 1 else ", ".join(group[:-1]) + " and " + group[-1]
+    return {"lines": group, "box_m": [round(x, 3) for x in dims],
+            "words": f"{names} then travel as one piece, {dims[0]:.2f} by {dims[1]:.2f} by {dims[2]:.2f} m (the travel check's box)"}
+
+
 def made_all(s: Structure) -> dict:
     """Where each meeting is made, by its id: the one answer every reader in the maker's files asks (made_where for one). Each {"made": "shop" or "site", "stated": bool,
     "why": words}. As the meeting states (`made`); where it does not say, as the travel check takes it: within one travel piece (travel.units), in the shop; between two, on site."""
@@ -1381,7 +1406,7 @@ def _bolts_in_way(meeting: dict, bolt: dict, axis, pts: list, ends: list, others
     return list(dict.fromkeys(said))
 
 
-def bolt_holes(s: Structure, meeting: dict, details: dict | None, trying: bool = False) -> dict:
+def bolt_holes(s: Structure, meeting: dict, details: dict | None, trying: bool = False, extend: bool | None = None) -> dict:
     """Where a stated bolted meeting's bolts go, in site coordinates, worked out the same whichever timber asks: one line each, square through both timbers.
 
     Crossing timbers are bolted square to both (along the common normal) within the patch the
@@ -1487,6 +1512,10 @@ def bolt_holes(s: Structure, meeting: dict, details: dict | None, trying: bool =
             # and meetings.py skips asking for fewer of that bolt on the strength of it. Held by test_making's test_a_narrow_bolt_no_whose_would_count_is_none_means_...;
             # change this meaning only after telling the meetings builder.
             out["would"] = {"count": len(pts) or None, "bolt": smaller[0]["id"] if smaller else None, "face_mm": float(math.ceil(need - 1e-6))}
+            out["fails"] = _bolt_fails(face, la, lb, bolt, count)
+            if out["fails"]["distance"] == "end":  # the wood is there across, but every place for a bolt is too near an end: a longer facing stretch is not the cure, a timber run on at that end is
+                out["would"]["face_mm"] = None
+                out["would"]["extend"] = _bolt_extend(s, meeting, details, out["fails"]) if (not trying if extend is None else extend) else None  # geometry alone: the piece's own features ask it on either pass
             most = float(face["side"][inside].max()) if inside.any() else 0.0
             if inside.any() and fs["face_m"] >= BOLT_FACE_ECHO_M and most < edge / 1000.0 - 1e-9:  # too narrow across, seen along the bolt: no longer stretch makes room
                 out["would"]["face_mm"] = None
@@ -1581,6 +1610,57 @@ def bolt_holes(s: Structure, meeting: dict, details: dict | None, trying: bool =
         smaller = sorted((b for b in details["bolts"].values() if b.get("edge_mm") is not None and b["edge_mm"] <= least * 1000.0 and b["hole_mm"] < bolt["hole_mm"]), key=lambda b: -b["hole_mm"])
         out["would"] = {"count": fewer, "bolt": smaller[0]["id"] if smaller else None}
     return out
+
+
+BOLT_EXTEND_MOST_M = 0.3  # a timber is tried run on at most this far at one end to give a bolt its end distance: this tool's own limit on what it calls a small change
+BOLT_EXTEND_STEP_M = 0.005  # and in steps this long past the first try, which is the shortfall itself
+BOLT_DISTANCE_WORDS = {"end": "end distance", "edge": "edge distance", "spacing": "spacing between bolts"}
+BOLT_DISTANCE_FIGURE = {"end": "end_mm", "edge": "edge_mm", "spacing": "spacing_mm"}
+
+
+def _bolt_fails(face: dict, la, lb, bolt: dict, count: int) -> dict:
+    """Which of the catalogue's distances leaves no room for `count` of `bolt` where two crossing timbers face each other (`face`, _facing's): {"distance": "face" (they do not
+    face each other), "edge" (no place keeps the edge distance to both timbers' sides), "end" (places keep it, but none keeps the end distance), or "spacing" (some fit, not
+    `count` with the spacing between them), "bolt", "figure": the catalogue's field, "wants_mm", "has_mm": the most any place keeps, and for "end", "line" and "end" ("start" or
+    "end"): the timber and the end of it nearest that best place}. Figures in whole millimetres, the shortfall never rounded away (has_mm rounded down)."""
+    edge = float(bolt["edge_mm"])
+    end_mm = float(bolt.get("end_mm", edge))
+    inside = face["inside"]
+    out = {"bolt": bolt["id"]}
+    if not inside.any():
+        return out | {"distance": "face", "figure": None, "wants_mm": None, "has_mm": 0}
+    side_ok = inside & (face["side"] >= edge / 1000.0 - 1e-9)
+    if not side_ok.any():
+        return out | {"distance": "edge", "figure": "edge_mm", "wants_mm": edge, "has_mm": math.floor(float(face["side"][inside].max()) * 1000.0 + 1e-6)}
+    if not (side_ok & (face["end"] >= end_mm / 1000.0 - 1e-9)).any():
+        idx = np.flatnonzero(side_ok)
+        i = int(idx[np.argmax(face["end"][idx])])
+        ends = [min(float(face["s"][k][i]), line.path.length - float(face["s"][k][i])) for k, line in enumerate((la, lb))]
+        k = 0 if ends[0] <= ends[1] else 1
+        line = (la, lb)[k]
+        return out | {"distance": "end", "figure": "end_mm", "wants_mm": end_mm, "has_mm": math.floor(float(face["end"][i]) * 1000.0 + 1e-6), "line": line.id,
+                      "end": "start" if float(face["s"][k][i]) < line.path.length / 2.0 else "end"}
+    return out | {"distance": "spacing", "figure": "spacing_mm", "wants_mm": float(bolt.get("spacing_mm", 2.0 * edge)), "has_mm": None, "count": count}
+
+
+def _bolt_extend(s: Structure, meeting: dict, details: dict, fails: dict) -> dict | None:
+    """The least run-on of the timber whose end leaves a bolt short of its end distance (`fails`, _bolt_fails' "end") that makes room for the meeting's bolts as stated, tried on a
+    copy as the table's `extend` makes it (everything stated along the timber kept in its place): {"line", "end", "by_mm"}, or None where none up to BOLT_EXTEND_MOST_M does."""
+    at_start = fails["end"] == "start"
+    first = max(0.001, (fails["wants_mm"] - fails["has_mm"] + 1.0) / 1000.0)
+    k = 0
+    while True:
+        by = math.ceil((first + BOLT_EXTEND_STEP_M * k) * 1000.0 - 1e-6) / 1000.0
+        if by > BOLT_EXTEND_MOST_M + 1e-9:
+            return None
+        BOLT_WORK["extend"] = BOLT_WORK.get("extend", 0) + 1
+        s2, _, fallen = M._extended(s, fails["line"], at_start, by)
+        m2 = next((x for x in s2.meetings if isinstance(x, dict) and x.get("id") == meeting.get("id")), None)
+        if m2 is not None and not fallen:
+            h = bolt_holes(s2, m2, details, trying=True)
+            if h["fits"] and h.get("clear") is not False:
+                return {"line": fails["line"], "end": fails["end"], "by_mm": round(by * 1000.0)}
+        k += 1
 
 
 def _across(s: Structure, meeting: dict, details: dict, a, b, axis, most: float, edge_mm: float, trying: bool) -> dict:
@@ -1808,6 +1888,7 @@ SHORT = {  # the kind of each trouble the maker's check finds, in plain words: t
     "curve_fit": "a notch cut to the curve",
     "no_face": "bolted with nothing to bolt through",
     "short_face": "too short an overlap for its bolts",
+    "bolt_end": "a bolt too near a timber's end",
     "edge": "bolts too near an edge or each other",
     "narrow": "a timber too narrow for its bolts",
     "lap_face": "a channel across a lap's face",
@@ -1847,12 +1928,12 @@ def _drilled_said(f: dict, line, book) -> dict | None:
     past = ([f"more than the {held[DRILL_FIGURES[0]]:g} degrees off square the making book allows a drill"] if skew and held[DRILL_FIGURES[0]] is not None and deg > held[DRILL_FIGURES[0]] else []) + \
            ([f"longer than a drill's {held[DRILL_FIGURES[1]]:g} mm reach in the making book"] if long_mm is not None and held[DRILL_FIGURES[1]] is not None and long_mm > held[DRILL_FIGURES[1]] else [])
     if past:
-        return {"says": "no", "text": " and ".join(what) + ": " + " and ".join(past) + ".", "figures": figures}
+        return {"says": "no", "text": " and ".join(what) + ": " + " and ".join(past) + ".", "figures": figures, "missing": []}
     lacking = [k for k, v in held.items() if v is None]  # a skew hole is a long one too: both are named where the book lacks them
     if not lacking:
         return None  # within what the book allows a drill
     names = {DRILL_FIGURES[0]: f"how far off square a hole may be drilled ({DRILL_FIGURES[0]})", DRILL_FIGURES[1]: f"a drill's longest reach ({DRILL_FIGURES[1]})"}
-    return {"says": "unknown", "figures": figures,
+    return {"says": "unknown", "figures": figures, "missing": lacking,  # the making book's figures it lacks, by name: a field, never read off the words
             "text": " and ".join(what) + ": the making book holds no figure for " + " or for ".join(names[k] for k in lacking)
                     + f", so whether a drill can make it is the maker's to say (a hole more than {HOLE_SQUARE_SAY_DEG:g} degrees off square is said to be skew: this tool's own figure)."}
 BOLT_FACE_ECHO_M = 0.02  # under this the meetings check says a bolted meeting has nothing to bolt through (its BOLT_FACE_LEAST_M): the fact is its own
@@ -2301,6 +2382,7 @@ def threaded_hole(s: Structure, cable: dict, line, origin, rot, details: dict | 
         whence = (f"fixing {fixing} in the book of details gives no thread_hole_mm, nor a thread_clearance_mm to add to the cable's {cable.get('diameter_mm')} mm" if entry_ is not None else
                   f"{cid} names no fixing in the book of details to read it from" if not fixing or details is None or fixing not in ((details or {}).get("fixings") or {}) else "")
         faults.append({"for": cid, "with": lid, "piece": lid, "at_m": f["at_m"], "says": "unknown", "waits_on": "maker", "short": SHORT["thread_hole"], "threaded": True,
+                       "missing": [f"fixings.{fixing}.thread_hole_mm"] if entry_ is not None else [],  # the book of details' field it lacks, by name; no fixing named, none to name
                        "text": f"{lid}: the hole for {cid}, threaded through it {where:.2f} m along, has no diameter: {whence}. The maker names the hole a cable passes through."})
     else:
         k = _keeps(f, details)
@@ -2408,7 +2490,7 @@ def machine_features(s: Structure, line, origin=None, rot=None, details: dict | 
         if (st["what"] == "bolted" or st.get("with") is not None) and not bolts:
             continue  # what lies on the piece besides any meeting's bolts: what a bolt layout keeps clear of (_bolt_others)
         if st["what"] == "bolted" or st.get("with") is not None:
-            holes = bolt_holes(s, st, details, trying=not cures)  # without cures, no wider section is tried for a bolt short of wood
+            holes = bolt_holes(s, st, details, trying=not cures, extend=True)  # the run-on that gives a bolt its end distance is geometry, worked out on either pass; whether it makes a new no is the send check's trial  # without cures, no wider section is tried for a bolt short of wood
             if holes["why"]:
                 not_here.append(f"{st['id']}: {holes['why']}, so its holes are not given")
                 continue
@@ -2429,6 +2511,19 @@ def machine_features(s: Structure, line, origin=None, rot=None, details: dict | 
                 faults.append({"for": st["id"], "says": "no", "short": SHORT["narrow"], "lines": [e["line"] for e in st["joins"]], "would": would,
                                "text": f"{st['id']}: {x['line']} is {x['band_mm']:.0f} mm across" + (f" (and {widths})" if widths else "") + ", seen along the bolt:" + f" {'an' if bolt['id'][:1].upper() in 'AEFHILMNORSX' else 'a'} {bolt['id']} wants {x['wants_mm']:g} mm of wood from its middle to each side "
                                f"(the catalogue's) and has {x['has_mm']:.0f}, however long the two face each other" + (f"; would fit, tried: {' or '.join(fits_)}" if fits_ else "; no smaller bolt in the catalogue fits")})
+            elif holes["fits"] is False and "room" in holes and (holes.get("fails") or {}).get("distance") == "end":
+                would, fl = holes["would"], holes["fails"]
+                n_, plural = st["count"], st["count"] != 1
+                ext = would.get("extend")
+                cure = (f". Run {ext['line']} on {ext['by_mm']} mm at its {ext['end']} and {n_} {bolt['id']} {'fit' if plural else 'fits'}, tried for the bolt"
+                        + ("" if cures else " (whether that makes another no is tried when the whole design is looked at)") if ext else
+                        f". Run on up to {BOLT_EXTEND_MOST_M * 1000.0:.0f} mm at its {fl['end']} (this tool's own limit), {fl['line']} still gives {n_} {bolt['id']} no room")
+                faults.append({"for": st["id"], "says": "no", "short": SHORT["bolt_end"], "face_m": round(holes["face_m"], 4), "fails": fl,
+                               "lines": [e["line"] for e in st["joins"]], "would": would,
+                               "text": (f"{st['id']}: the best place for its {bolt['id']} is {fl['has_mm']} mm from {fl['line']}'s {fl['end']}" if not plural else
+                                        f"{st['id']}: no place for its {n_} {bolt['id']} keeps the end distance; the best is {fl['has_mm']} mm from {fl['line']}'s {fl['end']}")
+                                       + f", where the catalogue asks {fl['wants_mm']:g} mm to an end for {'an' if bolt['id'][:1].upper() in 'AEFHILMNORSX' else 'a'} {bolt['id']} (end_mm). "
+                                       f"Across, the wood is there: the two face each other over {holes['face_m'] * 1000.0:.0f} mm" + cure})
             elif holes["fits"] is False and "room" in holes:
                 would = holes["would"]
                 face_mm = holes["face_m"] * 1000.0
@@ -2589,14 +2684,13 @@ def machine_features(s: Structure, line, origin=None, rot=None, details: dict | 
             continue
         f["drilled"] = said["figures"]
         mine = next((x for x in faults if x.get("short") == SHORT["thread_hole"] and x.get("for") == f.get("for") and x.get("piece") == lid), None)
-        if mine is not None:  # its size waits on the maker already: said in that note, never a second
+        if mine is not None:  # its size waits on the maker already: one hole, one maker's unknown, said in that note, never a second
             mine["text"] = mine["text"].rstrip(".") + ". It " + said["text"]
             mine["drilled"] = said["figures"]
-        elif f["kind"] == "tie" and not f.get("fixing") and not (details or {}).get("anchors"):
-            f["drilled_words"] = said["text"]  # its fixing waits on the maker already (the maker's check's tie note): said there
-        else:
+            mine["missing"] = list(dict.fromkeys((mine.get("missing") or []) + said["missing"]))
+        else:  # a tie's hole too: its fixing not stated is the designer's (the tie's own note), the drilling the fabricator's, so two notes
             faults.append({"for": f.get("for"), "with": lid, "piece": lid, "at_m": f["at_m"], "says": said["says"], "waits_on": "maker", "short": SHORT["drilled"], "drilled": said["figures"],
-                           "text": f"{lid}: the {'tie' if f['kind'] == 'tie' else 'hole'} for {f.get('for')} at {f['at_m']:.2f} m " + said["text"]})
+                           "missing": said["missing"], "text": f"{lid}: the {'tie' if f['kind'] == 'tie' else 'hole'} for {f.get('for')} at {f['at_m']:.2f} m " + said["text"]})
     feats.sort(key=lambda f: (f["at_m"], f["kind"]))
     faults += clashes(lid, length, feats, details)
     return {"schema": FEATURES_SCHEMA, "frame": "the piece's own: origin at its start, x along the chord, z the normal of its best plane; points in mm, directions as unit vectors", "features": feats, "not_here": not_here, "faults": faults}

@@ -430,7 +430,7 @@ export function legendWords(needs, open, of, covers, grown) {  // the key under 
   if (needs) out.push(`Red: no. Amber: not known. Plain: nothing open. ${open} of ${of} timbers have something open.`);
   if (grown) {
     out.push("Grown, the simulator's run of this design: each cable a plant climbs banded from pale to deep green by how much of its length the run as modelled covers that year (how much, not where along it).");
-    if (grown.stems) out.push(`Thin lines: the grown stems, coloured by plant, those from the bed stronger than side shoots${grown.stale ? ", faded: grown from the design as it stood before" : ""}.`);
+    if (grown.stems) out.push(`The grown stems: those from the bed dark and thick, side shoots thin and a lighter green; each plant a slightly different green or brown${grown.stale ? ", faded: grown from the design as it stood before" : ""}.`);
   } else if (covers) out.push("Estimate, the library's pace: solid green, as far as each plant gets at its slow pace; pale see-through green round it, as far at its fast pace.");
   return out.join(" ");
 }
@@ -438,7 +438,12 @@ export function legendWords(needs, open, of, covers, grown) {  // the key under 
 // --- the grown layer: what the simulator's run of this design says, drawn beside the model, never in place of a body ---
 export const GROWN_PALE = [0.86, 0.90, 0.80], GROWN_DEEP = [0.12, 0.42, 0.14];
 export const BAND_RADIUS_M = 0.03;  // a band round a cable, thick enough to be seen round a 5 mm cable
-export const STEM_HUES = [[0.45, 0.30, 0.12], [0.20, 0.45, 0.25], [0.55, 0.20, 0.45], [0.15, 0.35, 0.60], [0.60, 0.45, 0.10], [0.35, 0.25, 0.55], [0.50, 0.15, 0.15], [0.10, 0.50, 0.50]];
+// a stem is a plant: dark greens and browns that read against the pale ground and a grey wall alike; plants told apart by a small shift of hue within them
+export const STEM_HUES = [[0.20, 0.31, 0.09], [0.33, 0.23, 0.11], [0.11, 0.29, 0.15], [0.27, 0.29, 0.08], [0.29, 0.18, 0.09], [0.14, 0.32, 0.21], [0.34, 0.28, 0.12], [0.18, 0.24, 0.08]];
+export const SHOOT_GREEN = [0.30, 0.47, 0.15];
+export function shootColour(c) { return c.map((v, k) => +(v * 0.5 + SHOOT_GREEN[k] * 0.5).toFixed(3)); }  // a side shoot: its plant's colour towards a leaf green, lighter than the stem it grows from, never pale
+export function luminance(c) { const lin = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]); }
+export function contrast(a, b) { const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); }
 export const STALE_ALPHA = 0.3;
 export function shareColour(share) {  // pale (nothing covered) to deep green (all its length), by the share of a cable the run covers
   const t = Number.isFinite(share) ? Math.max(0, Math.min(1, share)) : 0;
@@ -475,6 +480,21 @@ export function tubeAlong(points, r, sides = 6) {  // a thin tube down a polylin
   });
   return { positions, indices };
 }
+export const STEM_TUBE_M = 0.012;  // a stem from the bed is drawn as a solid tube this thick, so it reads through the side shoots, which are thin lines
+export const SHOOT_ALPHA = 0.9;  // side shoots: nearly solid (see-through, they went pale against the pale ground), lighter green than the stems they grow from
+export function stemTubes(stems, plants, r = STEM_TUBE_M) {  // the stems from the bed (order 0) of one phase as tubes, one body a plant: [{plant, colour, positions, indices}]
+  const by = new Map();
+  for (const s of stems || []) {
+    if (s.order !== 0) continue;
+    const pts = (s.points || []).filter((p) => Array.isArray(p) && p.length === 3);
+    if (pts.length < 2) continue;
+    if (!by.has(s.plant)) { const k = Math.max(0, (plants || []).indexOf(s.plant)); by.set(s.plant, { plant: s.plant, colour: STEM_HUES[k % STEM_HUES.length], positions: [], indices: [] }); }
+    const one = by.get(s.plant), t = tubeAlong(pts, r), base = one.positions.length / 3;
+    for (const v of t.positions) one.positions.push(v);
+    for (const i of t.indices) one.indices.push(base + i);
+  }
+  return [...by.values()].filter((x) => x.indices.length);
+}
 export function stemSegments(stems, plants) {  // the stems of one phase as line segments, one set a plant and kind of stem: [{plant, order0, colour, pos: [x, y, z, ...] in pairs}]; plants: the plant ids in order, for their colours
   const sets = new Map();
   for (const s of stems || []) {
@@ -509,7 +529,7 @@ export function start(canvas, model, info, ui) {
   let own = [], years = [], bodies = [], drawn = [], ground = null, view = null, pinned = null, matrix = null, queued = false, year = 0, playing = null;
   let ghostBodies = [], ghostDrawn = [], lit = new Set();
   let onlyYears = null, sayYear = null;  // the years the control stops at (null: all) and who says each (null: the model's own words)
-  let grownOn = null, bandBufs = [], stemBufs = [];  // the grown layer, while it is shown: the estimate's cover is not drawn then
+  let grownOn = null, bandBufs = [], stemBufs = [], tubeBufs = [];  // the grown layer, while it is shown: the estimate's cover is not drawn then
   const fatBufs = new Map();  // thin things drawn grown, made once for each size step
   let armed = null, armTo = null, armBuf = null, groundZ = 0;  // a move that takes two places, waiting for its second click: {from, onHover, onClick, onCancel}
   // taking hold: the picked timber's handles, the one held (by pointer or keys) and how far it has moved
@@ -530,7 +550,7 @@ export function start(canvas, model, info, ui) {
     const on = ui.boxes.needs && ui.boxes.needs.checked, c = needsCount(bodies, info, inYear);
     const covers = bodies.some((b) => seeThrough(b) && shown(b));
     const here = years[year] ? years[year].id : null;
-    ui.legend.textContent = legendWords(on, c.open, c.of, covers, grownOn ? { stems: stemBufs.some((x) => x.phase === here), stale: grownOn.stale } : null);
+    ui.legend.textContent = legendWords(on, c.open, c.of, covers, grownOn ? { stems: stemBufs.some((x) => x.phase === here) || tubeBufs.some((x) => x.phase === here), stale: grownOn.stale } : null);
   };
   const draw = () => {
     queued = false;
@@ -560,12 +580,15 @@ export function start(canvas, model, info, ui) {
       const here = years[year] ? years[year].id : null;
       gl.depthMask(true);
       bandBufs.forEach((x) => { if (x.phase === here) one(x.buf, x.colour, 1.0); });
+      tubeBufs.forEach((x) => { if (x.phase === here) one(x.buf, x.colour, grownOn.stale ? STALE_ALPHA : 1.0); });  // the stems from the bed, solid, so they read through the side shoots
+      gl.depthMask(false);  // the side shoots, faint lines, never hide a stem behind them
       gl.disableVertexAttribArray(loc.n); gl.vertexAttrib3f(loc.n, 0.35, -0.5, 0.8);
       stemBufs.forEach((x) => {
         if (x.phase !== here) return;
         gl.bindBuffer(gl.ARRAY_BUFFER, x.buf.bp); gl.enableVertexAttribArray(loc.p); gl.vertexAttribPointer(loc.p, 3, gl.FLOAT, false, 0, 0);
-        gl.uniform3fv(loc.c, x.order0 ? x.colour : x.colour.map((v) => v + (1 - v) * 0.45)); gl.uniform1f(loc.a, grownOn.stale ? STALE_ALPHA : 1.0); gl.drawArrays(gl.LINES, 0, x.buf.count);
+        gl.uniform3fv(loc.c, shootColour(x.colour)); gl.uniform1f(loc.a, (grownOn.stale ? STALE_ALPHA : 1.0) * SHOOT_ALPHA); gl.drawArrays(gl.LINES, 0, x.buf.count);
       });
+      gl.enableVertexAttribArray(loc.n);
       gl.depthMask(false);
     }
     const grown = 1.25 ** Math.round(Math.log(pxToM(view, h) * FAT_PX) / Math.log(1.25));  // how far out a thin thing is drawn, in steps, so it is not made again at every turn of the wheel
@@ -656,7 +679,7 @@ export function start(canvas, model, info, ui) {
     redraw();
   };
   const grown = (layer) => {  // the grown layer ({supports: /model's grown supports, stems: {phase, stems, plants, stale} or null, marks: [{id, at, label, notes}]}), or null for the estimate; drawn of the year shown only
-    free(bandBufs.map((x) => x.buf)); free(stemBufs.map((x) => x.buf)); bandBufs = []; stemBufs = [];
+    free(bandBufs.map((x) => x.buf)); free(stemBufs.map((x) => x.buf)); free(tubeBufs.map((x) => x.buf)); bandBufs = []; stemBufs = []; tubeBufs = [];
     const marksKey = (x) => JSON.stringify(((x && x.marks) || []).map((m) => [m.id, m.at, m.label, m.notes]));
     const remark = marksKey(grownOn) !== marksKey(layer);
     grownOn = layer || null;
@@ -668,7 +691,8 @@ export function start(canvas, model, info, ui) {
     if (layer) {
       bandBufs = bandsOf(layer.supports).map((b) => { const t = tubeAlong(b.points, BAND_RADIUS_M); const f = flat(t.positions, t.indices); return { phase: b.phase, colour: b.colour, buf: upload(f.pos, f.nrm) }; }).filter((x) => x.buf.count);
       const st = layer.stems;
-      if (st && st.phase) stemBufs = stemSegments(st.stems, st.plants).map((x) => ({ phase: st.phase, colour: x.colour, order0: x.order0, buf: upload(new Float32Array(x.pos), new Float32Array(x.pos.length).fill(1)) }));
+      if (st && st.phase) tubeBufs = stemTubes(st.stems, st.plants).map((x) => { const f = flat(x.positions, x.indices); return { phase: st.phase, colour: x.colour, buf: upload(f.pos, f.nrm) }; });
+      if (st && st.phase) stemBufs = stemSegments(st.stems, st.plants).filter((x) => !x.order0).map((x) => ({ phase: st.phase, colour: x.colour, order0: x.order0, buf: upload(new Float32Array(x.pos), new Float32Array(x.pos.length).fill(1)) }));
     }
     redraw();
   };

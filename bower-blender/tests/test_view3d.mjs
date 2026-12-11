@@ -179,6 +179,9 @@ test("the live page's rows, lines and the order of the wants", async () => {
   assert.equal(L.lookWhy(changed), "asks again the check of sun and shade: it answered, but the tool itself has changed since");  // said beside Look again, which answers it
   assert.equal(L.busyLine({ busy: false, ...changed }), "");  // and never a working mark for it
   assert.equal(L.lookWhy({ stops: { unanswered: [] } }), "");
+  assert.equal(L.olderSaid(["sun and shade", "where timbers meet"]), "Some answers here are from before the tool last changed: Look again asks them afresh (which: 2)");  // short; the checks behind a fold
+  assert.equal(L.olderSaid([]), "");
+  assert.match(PAGE, /<details id="olderchecks" hidden><summary id="oldersaid"><\/summary><ul id="olderlist"><\/ul><\/details>/);
   assert.equal(L.busyLine({ busy: false }), "");
   assert.deepEqual(L.splitAnswer("covP1 no longer holds.\nglue holds.\n\nthe rest"), ["covP1 no longer holds.\nglue holds.", "the rest"]);
   assert.deepEqual(L.wantsInOrder([{ answer: "fine" }, { answer: "not known" }, { answer: "no" }]).map((w) => w.answer), ["no", "not known", "fine"]);
@@ -260,6 +263,18 @@ test("a thin thing tried or picked is drawn grown by a few pixels: a tube of rad
   for (const faces of [indices, indices.map((_, k) => indices[k - (k % 3) + [0, 2, 1][k % 3]])]) {  // and the same wound inward
     const out = V.inflate(positions, faces, 0.01);
     for (let v = 0; v < 16; v++) near(Math.hypot(out[3 * v], out[3 * v + 1]), 0.012, 2e-3);
+  }
+  // an open tube (no end caps) that sags along a 4 m span, its first point in the middle ring: the sign of the volume its faces close is a guess there; it must still grow, never shrink
+  const rings = 9, sag = (k) => [k * 0.5, 0, -0.3 * Math.sin(Math.PI * k / (rings - 1))];
+  const at = (k, i) => { const [x, , z] = sag(k); return [x, 0.002 * Math.cos(i * Math.PI / 4), z + 0.002 * Math.sin(i * Math.PI / 4)]; };
+  const open = [], openFaces = [];
+  for (const k of [4, ...[...Array(rings).keys()].filter((k) => k !== 4)]) for (let i = 0; i < 8; i++) open.push(...at(k, i));
+  const slot = (k) => (k === 4 ? 0 : k < 4 ? k + 1 : k);  // where ring k was put: the middle ring first
+  for (let k = 0; k + 1 < rings; k++) for (let i = 0; i < 8; i++) { const j = (i + 1) % 8, a = 8 * slot(k), b = 8 * slot(k + 1); openFaces.push(a + i, a + j, b + j, a + i, b + j, b + i); }
+  const radius = (p, v, k) => { const [x, , z] = sag(k); return Math.hypot(p[3 * v + 1], p[3 * v + 2] - z); };
+  for (const faces of [openFaces, openFaces.map((_, k) => openFaces[k - (k % 3) + [0, 2, 1][k % 3]])]) {
+    const out = V.inflate(open, faces, 0.01);
+    for (let k = 1; k + 1 < rings; k++) for (let i = 0; i < 8; i++) assert.ok(radius(out, 8 * slot(k) + i, k) > 0.011, `ring ${k} drawn thinner: ${radius(out, 8 * slot(k) + i, k)} m`);
   }
   near(V.pxToM({ distance: 10 }, 800) * 800, 2 * 10 * Math.tan(V.FOV / 2));
   assert.ok(V.THIN.has("cable") && V.THIN.has("tie") && V.THIN.has("route") && !V.THIN.has("timber"));
@@ -513,7 +528,20 @@ test("the grown layer: a band a cable by how much the run covers, the stems as l
   const sets = V.stemSegments([{ plant: "p2", order: 0, points: [[0, 0, 0], [0, 0, 1], [0, 0, 2]] }, { plant: "p2", order: 2, points: [[0, 0, 1], [0.2, 0, 1.1]] }, { plant: "p1", order: 0, points: [[1, 0, 0]] }], ["p1", "p2"]);
   assert.deepEqual(sets.map((x) => [x.plant, x.order0, x.pos.length]), [["p2", true, 12], ["p2", false, 6]]);  // a stem of one point draws nothing; side shoots apart from the stems from the bed
   assert.deepEqual(sets[0].colour, V.STEM_HUES[1]);  // coloured by the plant's place among the plants
-  assert.match(V.legendWords(false, 0, 0, true, { stems: true, stale: true }), /^Grown, the simulator's run of this design: .*how much, not where.*Thin lines: the grown stems.*faded/);
+  const tubes = V.stemTubes([{ plant: "p2", order: 0, points: [[0, 0, 0], [0, 0, 1], [0, 0, 2]] }, { plant: "p2", order: 0, points: [[1, 0, 0], [1, 0, 1]] }, { plant: "p2", order: 1, points: [[0, 0, 1], [0.2, 0, 1.1]] }], ["p1", "p2"]);
+  assert.deepEqual(tubes.map((x) => [x.plant, x.positions.length / 3, x.indices.length / 3]), [["p2", 18 + 12, 24 + 12]]);  // the stems from the bed as solid tubes, one body a plant; side shoots stay lines
+  assert.deepEqual(tubes[0].colour, V.STEM_HUES[1]); assert.ok(V.SHOOT_ALPHA >= 0.85);
+  // a stem is a plant: dark green or brown against the pale ground and a grey wall, lit (x1) and in shade (x0.58, the shader's least); side shoots lighter, never paler than the wall
+  const ground = [0.98, 0.98, 0.97], wall = [0.7, 0.7, 0.7], shaded = wall.map((v) => v * 0.58);
+  for (const c of V.STEM_HUES) {
+    const s = V.shootColour(c);
+    assert.ok(V.contrast(c, ground) >= 7 && V.contrast(c, wall) >= 3.5 && V.contrast(c.map((v) => v * 0.58), shaded) >= 2.4, c);  // the stem from the bed, a tube shaded as the wall is
+    assert.ok(V.contrast(s, ground) >= 4.5 && V.contrast(s, wall) >= 2.2, s);  // a side shoot, a line drawn unshaded
+    assert.ok(V.luminance(s) > V.luminance(c) && V.luminance(s) < V.luminance(wall), s);
+    assert.ok(c[2] < Math.max(c[0], c[1]) && c[2] <= c[1], c);  // greens and browns: never blue or violet
+  }
+  near(Math.hypot(tubes[0].positions[0], tubes[0].positions[1]), V.STEM_TUBE_M);
+  assert.match(V.legendWords(false, 0, 0, true, { stems: true, stale: true }), /^Grown, the simulator's run of this design: .*how much, not where.*The grown stems: those from the bed dark and thick, side shoots thin and a lighter green.*faded/);
   assert.ok(!/Estimate/.test(V.legendWords(false, 0, 0, true, { stems: false })));  // never both
   assert.match(V.legendWords(false, 0, 0, true, null), /^Estimate, the library's pace: /);
   const L = await liveBlock();
@@ -564,6 +592,8 @@ test("the page says which design is open and lists the others to open, in words;
   const L = await liveBlock();
   assert.equal(L.designHead({ name: "arbour", opened: "t3-grown/arbour" }), "Open: arbour, work/t3-grown/arbour. Open another design");
   assert.equal(L.designRow({ name: "arbour", path: "t3-grown/arbour", changed: "2026-12-10 18:35" }), "arbour: work/t3-grown/arbour, changed 2026-12-10 18:35");
+  assert.equal(L.designRow({ name: "arbour", path: "t3-grown/arbour", changed: "2026-12-10 18:35", moves: 54, grown: true }), "arbour: work/t3-grown/arbour, changed 2026-12-10 18:35, 54 moves, grown");  // copies told apart
+  assert.match(PAGE, /\$\{typed \? "" : `&most=\$\{DESIGNS_FIRST\}`\}/); assert.equal(L.DESIGNS_FIRST, 12);  // the newest listed at once on opening, before anything is typed
   assert.equal(L.designsSaid({ designs: new Array(200).fill({}), count: 368, depth: 3 }), "368 designs, the newest 200 shown: search to find another (folders under work/ to 3 deep whose name is the design's own; work/grove is left out), newest first.");
   assert.equal(L.designsSaid({ designs: [], count: 0, depth: 3 }), "No design matches.");
   assert.equal(L.stateFault(500, "arbour: is in a folder called 'hedgescreen'"), "This design could not be read: arbour: is in a folder called 'hedgescreen'. Open another design below, or put it right and the page shows it again.");

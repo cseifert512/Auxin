@@ -529,6 +529,30 @@ def _card_and_take(s, _started, a_book):
         assert "would take" in T.try_moves(working, [f"python -m bower.table restring {working} X --to=T.2@1.0"], wait_s=0.0, book=a_book())
 
 
+T3_ARBOUR = REPO / "work" / "t3-grown" / "arbour"  # the third trial's arbour (not in git: skipped, and said, where it is not here)
+
+
+def test_a_note_an_older_look_wrote_without_its_kind_is_never_listed_as_both_came_and_went():
+    """The same note listed as both came and went in a stage of the plants, the sun or what it gives: the plants', sun's and gives' real notes of the arbour, set against themselves as an
+    older look wrote them (neither kind nor short name), came and went the same words (1, 1 and 4 rows before the fix). Now none is listed as both, and a note that is in truth new still
+    comes, and one in truth gone still goes."""
+    if not (T3_ARBOUR / "voice.plants.json").exists():
+        print(f"    skipped: no {T3_ARBOUR.parent.name}/{T3_ARBOUR.name} working copy here")
+        return
+    for v in ("plants", "sun", "gives"):
+        notes = json.loads((T3_ARBOUR / f"voice.{v}.json").read_text(encoding="utf-8"))["notes"]
+        older = [{k: x for k, x in n.items() if k not in ("kind", "short")} for n in notes]
+        ch = Y.changes(older, json.loads(json.dumps(notes)))
+        assert not [c for c in ch["came"] if c in ch["went"]] and not ch["came"] and not ch["went"], (v, ch["came"][:2], ch["went"][:2])
+        shown = [n for n in notes if n.get("says") != "fine"]
+        if shown:
+            new, gone = shown[0], shown[-1]
+            ch = Y.changes([n for n in older if n["text"] != new["text"]], json.loads(json.dumps(notes)))
+            assert Y._words(new) in ch["came"] or len(ch["came"]) > Y.SHOWN_MOST, (v, ch["came"])
+            ch = Y.changes(older, [n for n in notes if n["text"] != gone["text"]])
+            assert Y._words({**gone, "kind": None, "short": None}) in ch["went"] or len(ch["went"]) > Y.SHOWN_MOST, (v, ch["went"])
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:

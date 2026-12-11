@@ -1198,34 +1198,41 @@ def _cut_back(s: Structure, folder, m: dict, end_line, other) -> tuple:
             why = f"cutting the end of {end_line} back, along it, by as much as {_cut_most(s, end_line, other) * 1000:.0f} mm does not take it out of {other}, so stopping it short does not part them"
         return None, why[0].upper() + why[1:] + "."
 
-    cut, anchors = shortened
-    mm = math.ceil(cut * 1000.0)
+    cut, trial, moved, fallen = shortened
+    mm = round(cut * 1000.0)
     end_len = structure.as_filed(next(x for x in s.lines if x.id == end_line)).path.length
     mine = next(e for e in m["between"] if e["line"] == end_line)
+    at_start = mine["to_m"] < next(x for x in s.lines if x.id == end_line).path.length - END_REACH_M
     at_end = 0.0 if mine["at_m"] <= end_len / 2.0 else round(end_len, 4)  # measured from the end itself, so that the stretch is told from it
     info = _facing(s, {"id": "?", "what": "bolted", "joins": [{"line": e["line"], "at_m": at_end if e["line"] == end_line else e["at_m"]} for e in (a, b)]})
     after = max(0.0, info["from_end"][1] - cut) if info["from_end"] else info["face"]
     if after is not None and after < BOLT_FACE_LEAST_M:  # cut back, it would butt the other's side: seen along a bolt they would not face each other
         seen = "not face each other at all" if after <= 0.0 else f"face each other over only {_mm(after)}"
         return None, f"Stopping the end of {end_line} {mm} mm short would leave it butting {other}'s side, and seen along a bolt the two would then {seen}: room for no bolt."
-    command = f"python -m bower.table reshape {folder} {end_line} --anchors='{json.dumps(anchors, separators=(',', ':'))}'"
-    head = (f"No kind of meeting this check knows fits here as drawn: the end of {end_line} runs {_mm(-m['gap_m'])} into {other} at {_deg(m['angle_deg'])}, which a lap does not fit (an end is in it) "
-            f"and a bolt cannot hold (they are in each other's space). Stop the end of {end_line} {mm} mm short, along it, and it meets {other} face to face: then it can be stated bolted.")
-    in_way = _in_the_way(s, end_line, anchors)
-    if in_way:  # the table would refuse the cut: say what stands in the way, offer the move that clears it where there is one, and give the cut to make after it
-        mine = next(e for e in m["between"] if e["line"] == end_line)
-        at_start = not mine["to_m"] >= structure.as_filed(next(x for x in s.lines if x.id == end_line)).path.length - END_REACH_M
-        clear = _clearing_bonds(s, folder, end_line, cut, in_way) if at_start else []
-        if clear and not _in_the_way(_with_bonds(s, clear), end_line, anchors):
-            first = clear[0]
-            words = (f"{head} The table would refuse the cut as things stand, because what hangs on that end would no longer be on {end_line}: {'; '.join(in_way)}. "
-                     f"Cutting the start of {end_line} moves the start of each stem along it with it, so {first['bond']} is first restated {first['shift_mm']} mm nearer that start along {first['living']}, "
-                     f"which keeps it where it is once the end is cut: {first['command']} Then cut the end: {command}")
-            return {"do": "bond", "bond": first["bond"], "command": first["command"], "then": command, "line": end_line, "short_mm": mm, "at": m["at"], "in_the_way": in_way, "words": words}, None
-        words = (f"{head} But the table would refuse the cut as things stand, because what hangs on that end would no longer be on {end_line}: {'; '.join(in_way)}. "
-                 f"Move that first (or shorten it), then cut the end: {command}")
+    end_word = "start" if at_start else "end"
+    command = f"python -m bower.table extend {folder} {end_line} --{end_word}={-mm / 1000.0:g}"
+    head = (f"No kind of meeting this check knows fits here as drawn: the {end_word} of {end_line} runs {_mm(-m['gap_m'])} into {other} at {_deg(m['angle_deg'])}, which a lap does not fit (an end is in it) "
+            f"and a bolt cannot hold (they are in each other's space). Cut {end_line} back {mm} mm at its {end_word}, along its own curve, everything stated along it kept where it is, "
+            f"and it meets {other} face to face: then it can be stated bolted.")
+    in_way = [f"{who} (at {where:.3f} m along {line})" for who, line, where in dict.fromkeys(fallen)]
+    if in_way:  # the table would refuse the cut: say what stands in the way, and the cut to make once it is moved; no command, since the table would not take it as things stand
+        words = (f"{head} But the table would refuse the cut as things stand, because it would leave off the piece what is stated on that stretch: {'; '.join(in_way)}. "
+                 f"Move that first (or shorten it), then cut the {end_word}: {command}")
         return {"line": end_line, "short_mm": mm, "at": m["at"], "in_the_way": in_way, "words": words}, None
-    return {"do": "reshape", "line": end_line, "short_mm": mm, "at": m["at"], "command": command, "words": f"{head} {command}"}, None
+    harm = _harm(s, trial, moved, (end_line, other))
+    if harm:
+        return None, f"Cutting {end_line} back {mm} mm at its {end_word} would part it from {other}, but " + "; ".join(harm) + "."
+    tried = f"Tried against this check, the stems' room and the table's own rules{_bent_too()}."
+    lines = {x.id: x for x in s.lines}
+    la, lb = _line(lines[end_line]), _line(lines[other])
+    here = _pair_at(trial, end_line, other, m["at"], _reach(la, lb) + la.diag + lb.diag)
+    kinds = [what for what, _ in _kinds(here, trial)] if here is not None else []
+    if "bolted" not in kinds:
+        return None, f"Cutting {end_line} back {mm} mm at its {end_word} parts it from {other}, but no bolted meeting this check takes is then found there."
+    ea, eb = here["between"]
+    and_then = f"python -m bower.table join {folder} MT.{ea['line']}.{eb['line']} {ea['line']}@{ea['at_m']:.4f} {eb['line']}@{eb['at_m']:.4f} --what=bolted"
+    return {"do": "extend", "line": end_line, "end": end_word, "by_m": -mm / 1000.0, "short_mm": mm, "at": m["at"], "command": command, "then": "bolted", "and_then": and_then,
+            "words": f"{head} {tried} {command} State it then, or it stays a meeting nothing holds: {and_then}"}, None
 
 
 # --- a nudge, tried -------------------------------------------------------------------------
@@ -1997,38 +2004,6 @@ def _cures(s: Structure, folder, st: dict, m: dict) -> list:
     return [{"at": m["at"], "words": f"No cure for {sid} passes its trial: " + "; ".join(w.rstrip(".") for w in why_not) + ". Move one of the timbers, or take the meeting away."}]
 
 
-def _clearing_bonds(s: Structure, folder, end_line: str, cut: float, in_way: list) -> list:
-    """For a cut at the start of a line: each bond named in the way, restated with its end on a stem along that line moved back by the cut, so that it stays where it is once the line's start (and the stem's with it) moves: [{bond, living, shift_mm, joins, command}]."""
-    members = {x.get("id"): x for x in s.living_members if isinstance(x, dict)}
-    out = []
-    for bond in s.bonds:
-        if not isinstance(bond, dict) or not any(f.split(":", 1)[0] == bond.get("id") for f in in_way):
-            continue
-        joins, moved = [], None
-        for j in bond.get("joins") or []:
-            member = members.get(j.get("living"))
-            if member is not None and member.get("along") == end_line and float(member.get("from_m") or 0.0) < cut and isinstance(j.get("at_m"), (int, float)):
-                shift = cut - float(member.get("from_m") or 0.0)
-                j = {**j, "at_m": round(max(0.0, j["at_m"] - shift), 4)}
-                moved = (member["id"], shift)
-            joins.append(j)
-        if moved is None or bond.get("note") or not all(isinstance(p, dict) and p.get("state") and p.get("by") for p in bond.get("plan") or []):  # a note the command cannot carry: not restated
-            continue
-        ends = " ".join(f"{j['living'] if j.get('living') else 'line:' + str(j.get('line'))}@{j['at_m']:.4f}" for j in joins)
-        plan = ",".join(f"{p['state']}@{p['by']}" for p in bond["plan"])
-        test = next((p["test"]["what"] for p in bond["plan"] if isinstance(p.get("test"), dict) and p["test"].get("what")), None)
-        command = (f"python -m bower.table bond {folder} {bond['id']} {ends} --how={bond.get('how')} --held={bond.get('held_by')} --bark={bond.get('bark')} --plan={plan}"
-                   + (f' --test="{test}"' if test else ""))
-        out.append({"bond": bond["id"], "living": moved[0], "shift_mm": math.ceil(moved[1] * 1000.0), "joins": joins, "command": command})
-    return out
-
-
-def _with_bonds(s: Structure, clear: list) -> Structure:
-    """The structure with some bonds restated as `_clearing_bonds` gives them."""
-    new = {c["bond"]: c["joins"] for c in clear}
-    return replace(s, bonds=[{**b, "joins": new[b["id"]]} if isinstance(b, dict) and b.get("id") in new else b for b in s.bonds])
-
-
 def _cut_most(s: Structure, end_line: str, other: str) -> float:
     """The most `_shortened` will cut back an end: half the line, or four times the two sections' larger sides."""
     lines = {x.id: x for x in s.lines}
@@ -2048,30 +2023,30 @@ def _in_the_way(s: Structure, line_id: str, anchors: list) -> list[str]:
 
 
 def _shortened(s: Structure, m: dict, end_line: str, other: str, cut: float):
-    """The end of a line moved back along it by a cut, as anchors the table's reshape takes (each [point, left handle, right handle, the way the section faces]),
-    with the cut grown until this check finds the two no longer in each other's space there: (cut, anchors), or None where no cut up to a section's width does it."""
+    """The end of a line cut back along its own curve by the table's `extend` (a figure below nothing), everything stated along it kept where it is, with the cut grown until this check
+    finds the two no longer in each other's space there: (cut, the structure so cut, the lines it moved, what would fall off the piece as [(id, line, where)]), or None where no cut up to
+    `_cut_most` does it. The cut is offered as `extend <line> --start=-<m>` or `--end=-<m>`: a command a designer reads, never a list of anchors."""
     lines = {x.id: x for x in s.lines}
-    member, there = lines[end_line], lines[other]
+    member = lines[end_line]
     (mine,) = [e for e in m["between"] if e["line"] == end_line][:1]
     at_end = mine["to_m"] >= member.path.length - END_REACH_M
-    k = len(member.path.anchors) - 1 if at_end else 0
-    st = member.path.station_at(member.path.length if at_end else 0.0)
+    _cut_memo = {}
 
-    def cut_to(c: float):  # the anchors with the end moved back by c, and whether the two are then still in each other's space there, and whether they still meet
-        way = tuple(-t * c if at_end else t * c for t in st.tangent)
-        anchors = list(member.path.anchors)
-        old = anchors[k]
-        anchors[k] = Anchor(*(tuple(p + w for p, w in zip(v, way)) for v in (old.co, old.handle_left, old.handle_right)), old.depth_axis)
-        trial = replace(member, path=BezierPath(anchors))
-        found = [x for x in _between(_Line(trial), _line(there), NEAR_M, TOUCH_M) if math.dist(x["at"], m["at"]) < PIECE_M + c]
-        return anchors, any(x["gap_m"] < -TOUCH_M for x in found), bool(found)
+    def cut_to(c: float):  # the structure with the end cut back by c, and whether the two are then still in each other's space there, and whether they still meet
+        key = round(c, 7)
+        if key not in _cut_memo:
+            trial, moved, fallen = _extended(s, end_line, not at_end, -c)
+            there = {x.id: x for x in trial.lines}
+            found = [x for x in _between(_Line(there[end_line]), _line(there[other]), NEAR_M, TOUCH_M) if math.dist(x["at"], m["at"]) < PIECE_M + c]
+            _cut_memo[key] = ((trial, moved, fallen), any(x["gap_m"] < -TOUCH_M for x in found), bool(found))
+        return _cut_memo[key]
 
     def still_in(c: float) -> bool:
         return cut_to(c)[1]
 
-    def tried(c: float):  # the anchors, where this check then finds the two meeting and clear of each other there; else None (still in, or cut too far: they part and nothing is left to bolt)
-        anchors, into, met = cut_to(c)
-        return anchors if met and not into else None
+    def tried(c: float):  # the cut structure, where this check then finds the two meeting and clear of each other there; else None (still in, or cut too far: they part and nothing is left to bolt)
+        made, into, met = cut_to(c)
+        return made if met and not into else None
 
     # the box test (`_stop_short`) can find an end clear that the search finds in the other timber: the search is what is offered against, so the cut is found by it
     most = _cut_most(s, end_line, other)
@@ -2092,8 +2067,11 @@ def _shortened(s: Structure, m: dict, end_line: str, other: str, cut: float):
         anchors = tried(hi)
         if anchors is None:
             return None
-    filed = [[[round(c, 6) + 0.0 for c in v] for v in (a.co, a.handle_left, a.handle_right)] + ([[round(c, 6) + 0.0 for c in a.depth_axis]] if a.depth_axis is not None else []) for a in anchors]
-    return hi, filed
+    hi = math.ceil(hi * 1000.0) / 1000.0  # to the millimetre the command gives, and tried at that figure
+    made = tried(hi)
+    if made is None:
+        return None
+    return (hi, *made)
 
 
 BOLT_FACE_LEAST_M = 0.02  # the least stretch over which two bolted timbers face each other, seen along the bolt: a hole and wood round it. A choice of this tool
@@ -2946,6 +2924,28 @@ def notch_by(s: Structure, lid: str, mid, trials=()) -> str | None:
     return None if cut is None else cut[2]
 
 
+UNDER_GROUND_M = 0.001  # how far below the ground a timber's centreline may dip, made, before an offer that does it is refused: a millimetre, for rounding. A choice of this tool
+
+
+def _under_ground(s: Structure, trial: Structure) -> list:
+    """Each timber that a trial puts further under the ground than the design had it, with how far its centreline then goes below: [(line, metres)]. The ground is flat at its level."""
+    level = s.site.get("ground", {}).get("level_m", 0.0) if isinstance(s.site, dict) else 0.0
+    was = {x.id: x.path for x in s.lines}
+
+    def lowest(path) -> float:
+        return min(st.point[2] for st in path.stations(0.02))
+
+    out = []
+    for x in trial.lines:
+        if was.get(x.id) is x.path:
+            continue
+        low = lowest(x.path)
+        before = lowest(was[x.id]) if x.id in was else level
+        if low < level - UNDER_GROUND_M and low < before - UNDER_GROUND_M:
+            out.append((x.id, level - low))
+    return out
+
+
 def _finish(s: Structure, folder, notes: list) -> None:
     """Each offer made whole: one of two commands carries them both (`commands`) and says first, in one line, that it is two moves made as one change; and each offer is tried, as the
     table would make it, against the wants this table measures itself, those it breaks named in its own words and sorted after the offers that break none."""
@@ -2989,6 +2989,16 @@ def _finish(s: Structure, folder, notes: list) -> None:
                     mv["moved_fixings"] = [r.split()[5] for r in restrings]
                     mv["words"] = (f"{count} moves, made as one change and judged once at the end: " + ", then ".join(_verb(c) for c in commands)
                                    + f". First move {said}, so the lap is not cut where a cable is fixed; tried whole, every move made, and the room and reach checks say nothing new against the moved fixing. " + words)
+            if "command" in mv and mv.get("do") not in ("restring",):
+                made = s
+                for c in commands:
+                    made = _apply(made, c) if made is not None else None
+                under = _under_ground(s, made) if made is not None else []
+                if under:  # never offered: a timber put under the ground is not a design anyone can take
+                    mv["words"] = (f"Not offered to take: made, it would put {', '.join(f'{lid} {_mm(d)}' for lid, d in under)} under the ground. " + mv["words"])
+                    for k2 in ("command", "commands", "and_then"):
+                        mv.pop(k2, None)
+                    continue
             if not wants:
                 continue
             if rest is None:
@@ -3007,6 +3017,64 @@ def _finish(s: Structure, folder, notes: list) -> None:
                 mv["words"] = f"It breaks {'a want' if len(broke) == 1 else str(len(broke)) + ' wants'}: " + "; ".join(w for _, w in broke) + ". " + mv["words"]
         if any(mv.get("breaks_wants") for mv in moves):
             n["moves"] = sorted(moves, key=lambda mv: bool(mv.get("breaks_wants")))
+
+
+def _passes(s: Structure) -> list:
+    """The places the designer states two timbers pass each other on purpose (structure "passes", each {id, joins: two {line, at_m}, why}: `pass` at the table), kept apart from the
+    meetings so that nothing reads them as a joint."""
+    return [p for p in (getattr(s, "passes", None) or []) if isinstance(p, dict)]
+
+
+def _pass_offer(s: Structure, folder, m: dict, taken: set) -> dict:
+    """Under "did you mean them to meet?", the answer no: the command that states the two pass there on purpose, with the clear gap it would be stating. Words only where the table
+    does not yet take the move (said so)."""
+    (a, b) = m["between"]
+    base = "PS." + str(m.get("id", "found.?")).removeprefix("found.")
+    pid = next(name for name in [base] + [f"{base}{c}" for c in "abcdefghijklmnopqrstuvwxyz"] if name not in taken)
+    clear = f"they pass {_mm(m['gap_m'])} clear there, {a['at_m']:.2f} m along {a['line']} and {b['at_m']:.2f} m along {b['line']}"
+    if not _table_has("pass"):
+        return {"words": f"If they pass each other on purpose: {clear}. Saying so waits on the tool: the table does not yet take a statement that two timbers pass each other."}
+    taken.add(pid)
+    command = f"python -m bower.table pass {folder} {pid} {a['line']}@{a['at_m']:.4f} {b['line']}@{b['at_m']:.4f}"
+    return {"do": "pass", "pass": pid, "clear_m": round(m["gap_m"], 4), "command": command,
+            "words": f"If they pass each other on purpose, say so: {clear}, and this check then holds them to it, saying no should they ever touch. {command}"}
+
+
+def _pass_note(s: Structure, folder, m: dict, ps: dict, figures: dict, taken: set, cures: bool) -> dict:
+    """The note of a found meeting where a pass is stated: fine with the clear gap where they are clear, no where they touch or run into each other, with this check's cures."""
+    (a, b) = m["between"]
+    why = f": {ps['why']}" if isinstance(ps.get("why"), str) and ps["why"].strip() else ""
+    about = [ps["id"]] + list(dict.fromkeys([a["line"], b["line"]]))
+    figures = {**figures, "pass": ps["id"], "clear_m": round(m["gap_m"], 4)}
+    where = f"{a['at_m']:.2f} m along {a['line']} and {b['at_m']:.2f} m along {b['line']}"
+    if m["gap_m"] > TOUCH_M:
+        text = f"{a['line']} and {b['line']} pass {_mm(m['gap_m'])} clear of each other, {where}, as {ps['id']} states they do on purpose{why}."
+        return _short(_placed(N.note(CHECK, about, "fine", text, figures), m), "timbers stated to pass each other")
+    met = "touch" if m["gap_m"] >= -TOUCH_M else f"run {_mm(-m['gap_m'])} into each other"
+    text = (f"{ps['id']} states that {a['line']} and {b['line']} pass each other there, but they {met}, {where}: they meet, so they do not pass. "
+            f"Move one of them clear, or take the statement away (unpass) and say how they are held.")
+    offers = _judged(lambda: _offer(s, folder, m, taken), m) if cures else None
+    command = f"python -m bower.table unpass {folder} {ps['id']}" if _table_has("unpass") else None
+    moves = [{"words": f"Take {ps['id']} away and state the meeting instead" + (f": {command}" if command else "."), **({"do": "unpass", "command": command} if command else {})}] + (offers or [])
+    note = _short(_placed(N.note(CHECK, about, "no", text, figures, moves=moves), m), "timbers stated to pass that meet")
+    if offers is None:
+        note[CURES_KEY] = CURES_NOT_YET
+    return note
+
+
+def _pass_far(s: Structure, ps: dict, ends, swept: set) -> dict:
+    """The note of a stated pass where the search finds the two nowhere near each other at that place: it holds, the gap said; or no, where the place cannot be read."""
+    (la, at_a), (lb, at_b) = ends
+    about = [ps["id"]] + [x for x in (la, lb) if x in swept]
+    if la not in swept or lb not in swept:
+        return _short(N.note(CHECK, about, "no", f"{ps['id']} states that {la} and {lb} pass each other, but {' and '.join(x for x in (la, lb) if x not in swept)} cannot be measured here."),
+                      "timbers stated to pass that cannot be measured")
+    apart, why = _apart_at(s, ends)
+    if why or apart is None:
+        return _short(N.note(CHECK, about, "no", f"{ps['id']} states that {la} at {at_a:.2f} m and {lb} at {at_b:.2f} m pass each other, but {why or 'how far apart they are cannot be measured'}."),
+                      "timbers stated to pass that cannot be measured")
+    text = f"{la} and {lb} pass about {_mm(apart) if apart < 1 else f'{apart:.2f} m'} clear of each other at {at_a:.2f} m along {la} and {at_b:.2f} m along {lb}, as {ps['id']} states they do on purpose."
+    return _short(N.note(CHECK, about, "fine", text, {"pass": ps["id"], "clear_m": round(apart, 4)}), "timbers stated to pass each other")
 
 
 @kinded
@@ -3028,7 +3096,7 @@ def check(s: Structure, found: list | None = None, folder=None, only=None, cures
     _FAULTS.clear()  # kept only for the length of one look: a structure changed in place is never served what was kept of it
     _REST.clear()
     stated = _stated(s)
-    taken = set(structure.things(s)) | {m.get("id") for m in stated}
+    taken = set(structure.things(s)) | {m.get("id") for m in stated} | {p.get("id") for p in _passes(s)}
     notes, said, met = [], {}, {}
     swept = set()
     for m in s.lines:
@@ -3045,6 +3113,7 @@ def check(s: Structure, found: list | None = None, folder=None, only=None, cures
         said.setdefault(line_id, []).append((lo, hi, says))
         met[line_id] = N.worst([w for w in (met.get(line_id), says) if w])
 
+    passed = set()  # the stated passes a found meeting answered
     claimed = {}  # found id -> the stated meeting at its place
     done, copies = {}, _copy_map(s)  # the moves worked out for each found meeting, so that a copy of it is not tried again
     for st in stated:
@@ -3137,6 +3206,14 @@ def check(s: Structure, found: list | None = None, folder=None, only=None, cures
             figures["notch_m"] = [round(LAP_SHARE * depth, 4), round((1 - LAP_SHARE) * depth, 4)]
             figures["lap"] = m["lap"]
         text, figures = _while(s, m, text, figures)
+        ps = next((p for p in _passes(s) if (ends := _ends_of(p)) and _at_place(ends, m)), None)
+        if ps is not None:  # stated to pass each other on purpose: held to it, the clear gap printed
+            passed.add(ps["id"])
+            note = _pass_note(s, folder, m, ps, figures, taken, cures)
+            notes.append(note)
+            for end in m["between"]:
+                heard(end["line"], end["from_m"], end["to_m"], note["says"])
+            continue
         between = _filled_by(s, m, found) if m["word"] == "near" else None
         if between:  # a third timber lies between the two and meets both there: three stacked, not a near miss
             says, moves = "fine", []
@@ -3146,7 +3223,7 @@ def check(s: Structure, found: list | None = None, folder=None, only=None, cures
         elif m["word"] == "near":
             text, more = _near_miss(s, m)
             figures.update(more)
-            moves = [{"words": f"If they are not meant to meet, draw them at least {_mm(figures['reach_m'])} apart."}]
+            moves = [_pass_offer(s, folder, m, taken), {"words": f"If they are not meant to meet, draw them at least {_mm(figures['reach_m'])} apart."}]
         twin = _twin(m, done, copies) if m["word"] == "near" or m["gap_m"] < -TOUCH_M else None
         if between:  # nothing to cure
             offers = []
@@ -3164,6 +3241,11 @@ def check(s: Structure, found: list | None = None, folder=None, only=None, cures
         notes.append(note)
         for end in m["between"]:
             heard(end["line"], end["from_m"], end["to_m"], says)
+    for ps in _passes(s):  # a pass stated where the search finds nothing: the two are further apart than it looks, so it holds, the gap said
+        ends = _ends_of(ps)
+        if ps.get("id") in passed or ends is None or (comp is not None and not any(line in comp for line, _ in ends)):
+            continue
+        notes.append(_pass_far(s, ps, ends, swept))
     counts = {word: 0 for word in N.SAYS}
     paint = {}
     for line in s.lines:

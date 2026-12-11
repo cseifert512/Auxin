@@ -284,3 +284,67 @@ export function fallsIn(run, phases, byPhase) {
   }
   return out;
 }
+
+// --- the canopy over a place: a plan projection ---------------------------------------------------------------------
+
+/** The spacing of the points a place's canopy is read at, m: a counting choice, not a figure about plants. */
+export const CANOPY_GRID_M = 0.02;
+
+/**
+ * The share of a place with something straight over it: the place's own rectangle (at, size [along, across], turned
+ * degrees anticlockwise from +X) in points CANOPY_GRID_M apart, each looking straight up from `fromZ`; a layer is a list
+ * of segments [p0, p1, radius m], and a point has it over it where a segment's part above fromZ passes within its radius
+ * in plan. The segments are binned on the grid first (each marks only the points within its own plan reach), so the
+ * cost is the segments and the points each covers, not segments times points. Gives { points, grid_m, share: {layer},
+ * any(layers) }, any being the share with at least one of the layers named over it.
+ */
+export function canopyOf(place, fromZ, layers, grid = CANOPY_GRID_M) {
+  const [w, d] = place.size;
+  const nu = Math.max(1, Math.round(w / grid));
+  const nv = Math.max(1, Math.round(d / grid));
+  const [gu, gv] = [w / nu, d / nv];
+  const turn = ((typeof place.turned === 'number' ? place.turned : 0) * Math.PI) / 180;
+  const [c, s] = [Math.cos(turn), Math.sin(turn)];
+  const local = (p) => { const x = p[0] - place.at[0]; const y = p[1] - place.at[1]; return [c * x + s * y, -s * x + c * y]; };
+  const marks = {};
+  for (const [name, segs] of Object.entries(layers)) {
+    const m = new Uint8Array(nu * nv);
+    for (const [a, b, r] of segs) {
+      if (Math.max(a[2], b[2]) < fromZ || !(r > 0)) continue;
+      // the part of it above the place's eye height
+      let [p, q] = [a, b];
+      if (Math.min(a[2], b[2]) < fromZ) {
+        const t = (fromZ - a[2]) / (b[2] - a[2]);
+        const cut = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), fromZ];
+        [p, q] = a[2] < fromZ ? [cut, b] : [a, cut];
+      }
+      const [pu, pv] = local(p);
+      const [qu, qv] = local(q);
+      const i0 = Math.max(0, Math.floor((Math.min(pu, qu) - r + w / 2) / gu));
+      const i1 = Math.min(nu - 1, Math.floor((Math.max(pu, qu) + r + w / 2) / gu));
+      const j0 = Math.max(0, Math.floor((Math.min(pv, qv) - r + d / 2) / gv));
+      const j1 = Math.min(nv - 1, Math.floor((Math.max(pv, qv) + r + d / 2) / gv));
+      const [du, dv] = [qu - pu, qv - pv];
+      const L2 = du * du + dv * dv;
+      for (let i = i0; i <= i1; i++) {
+        const u = -w / 2 + (i + 0.5) * gu;
+        for (let j = j0; j <= j1; j++) {
+          const v = -d / 2 + (j + 0.5) * gv;
+          const t = L2 > 0 ? Math.max(0, Math.min(1, ((u - pu) * du + (v - pv) * dv) / L2)) : 0;
+          if (Math.hypot(pu + t * du - u, pv + t * dv - v) <= r) m[i * nv + j] = 1;
+        }
+      }
+    }
+    marks[name] = m;
+  }
+  const points = nu * nv;
+  const count = (names) => { let k = 0; for (let x = 0; x < points; x++) if (names.some((n) => marks[n]?.[x])) k++; return k; };
+  // whether a point in plan (x, y) has one of the layers named over it, read at the grid point it falls in; false off the place
+  const over = (names, p) => {
+    const [u, v] = local(p);
+    const i = Math.floor((u + w / 2) / gu);
+    const j = Math.floor((v + d / 2) / gv);
+    return i >= 0 && i < nu && j >= 0 && j < nv && names.some((n) => marks[n]?.[i * nv + j]);
+  };
+  return { points, grid_m: r3(Math.max(gu, gv)), share: Object.fromEntries(Object.keys(layers).map((n) => [n, r3(count([n]) / points)])), any: (names) => r3(count(names) / points), over };
+}

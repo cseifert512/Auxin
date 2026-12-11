@@ -557,6 +557,36 @@ def _laid_words(d, down, north) -> str:
     return f"on its {COMPASS[int((bearing + 22.5) // 45) % 8]} side" + (f", tilted {t} degree{'s' if t != 1 else ''}" if t >= 1 else "")
 
 
+def _arrives_words(piece: str, mid: str, v, down, north) -> tuple[str, str | None]:
+    """How a piece comes into a lap, as a person pictures it: coming down so many degrees from plumb (0 to 90), or rising into it from below so many degrees from straight up,
+    and the compass way it moves across; gives (the words, the compass way or None where it moves straight up or down)."""
+    import math
+
+    import numpy as np
+
+    v = np.asarray(v, dtype=float)
+    ang = math.degrees(math.acos(max(-1.0, min(1.0, float(np.dot(v, down))))))
+    flat = v - float(np.dot(v, down)) * down
+    towards = None
+    if np.linalg.norm(flat) > 0.05:
+        east = np.cross(north, -down)
+        towards = COMPASS[int((math.degrees(math.atan2(float(np.dot(flat, east)), float(np.dot(flat, north)))) % 360.0 + 22.5) // 45) % 8]
+    way = "" if towards is None else f", moving towards the {towards}"
+    if ang > 95.0:
+        return f"{piece} has to rise into {mid} from below, {180.0 - ang:.0f} degrees from straight up{way},", towards
+    if ang >= 85.0:
+        return f"{piece} comes into {mid} sideways, {ang:.0f} degrees from plumb{way},", towards
+    return f"{piece} comes down into {mid} {ang:.0f} degrees from plumb{way},", towards
+
+
+def _folder_words(folder) -> str:
+    """The folder as a move's command names it: from bower-blender where it is inside it, else as given by name (never an absolute path)."""
+    try:
+        return Path(folder).resolve().relative_to(REPO_ROOT / "bower-blender").as_posix()
+    except ValueError:
+        return Path(folder).name
+
+
 BENCH_TRIES_MOST = 20000  # partial orders of laying a shop piece's timbers that are tried before the search stops and says so: a choice of this tool
 SHORT.update({"bench_order": "no order lays a shop piece's laps"})
 WORK["bench"] = 0  # partial orders of laying tried, all shop pieces: counted, as the rest
@@ -911,7 +941,7 @@ def arrivals(s: Structure, found: dict) -> tuple[list, dict]:
             reasons = {}
             for mid, _ in sorted(shop):
                 reasons.setdefault(why[mid], []).append(mid)
-            text = (f"{_names(group)}: made in the shop. Laid {laid}, {'its one lap drops' if len(each) == 1 else 'each of its laps drops'} in within {most} degree{'s' if most != 1 else ''} of straight down ("
+            text = (f"{_names(group)}: cut and put together in the shop, travelling as one piece. Laid {laid}, {'its one lap drops' if len(each) == 1 else 'each of its laps drops'} in within {most} degree{'s' if most != 1 else ''} of straight down ("
                     + ", ".join(f"{mid} {v:.0f}" for mid, v in sorted(each.items())) + "). Where "
                     + "; ".join(f"{_names(mids)} {'is' if len(mids) == 1 else 'are'} made: {r}" for r, mids in reasons.items()) + ".")
             # the order of laying its timbers: each laid makes its laps in one motion; of the two ways up it may lie, the one fewer timbers come up into from below
@@ -928,7 +958,7 @@ def arrivals(s: Structure, found: dict) -> tuple[list, dict]:
             if no:
                 over = sorted({k for st in bench["steps"] if st["over_mm"] > 1e-9 for k in st["laps"]})
                 n = N_.note(CHECK, [p_ for p_ in group] + over, "no", no, figures["shop"][-1]["bench"], [],
-                            [{"do": "join", "words": f"Make one of {_names(over)} on site (join ... --made=site)"
+                            [{"do": "join", "words": f"Put one of {_names(over)} together on site, still cut in the shop (join ... --made=site), so its timbers travel apart"
                               + (f", or change which timber lies over which so that one of {_names(sorted({p_ for p_, _m, _o in bench['opposed']}))} lies against both the others on the same face." if bench["opposed"] else ".")}])
                 n.update({"waits_on": "designer", "kind": "bench_order", "short": SHORT["bench_order"]})
                 notes.append(n)
@@ -944,12 +974,15 @@ def arrivals(s: Structure, found: dict) -> tuple[list, dict]:
             ways = [(mid, motion(laps[mid][1], piece)) for mid in mids]
             for mid, v in ways:
                 ang = plumb(v)
-                figures["site"].append({"step": k + 1, "piece": piece, "lap": mid, "arrives": [round(float(x), 4) for x in v], "from_plumb_deg": round(ang, 1), "on_foot": piece in (st.get("feet") or [])})
+                said, towards = _arrives_words(piece, mid, v, down, north)
+                figures["site"].append({"step": k + 1, "piece": piece, "lap": mid, "arrives": [round(float(x), 4) for x in v], "from_plumb_deg": round(ang, 1), "on_foot": piece in (st.get("feet") or []),
+                                        "rises": ang > 95.0, "off_vertical_deg": round(min(ang, 180.0 - ang), 1), "towards": towards})  # from_plumb_deg 0 to 180 from straight down; the rest as a person pictures it
                 if piece in (st.get("feet") or []) and ang > ARRIVE_MOST_DEG:
-                    n = N_.note(CHECK, [piece, mid], "unknown", f"{piece} arrives {ang:.0f} degrees from plumb into {mid} while landing on its foot (step {k + 1}): whether its foot takes that is not stated. "
-                                f"More than {ARRIVE_MOST_DEG:g} degrees from plumb is asked about: this tool's own figure. {mid} is made on site: {why[mid]}.", figures["site"][-1], [],
-                                [{"do": "foot", "words": f"State how {piece}'s foot takes a piece arriving {ang:.0f} degrees from plumb (slid on from the side), or make {mid} in the shop."}])
-                    n.update({"waits_on": "designer", "kind": "arrives_sideways", "short": SHORT["arrives_sideways"]})
+                    rises = (" A piece lowered onto its foot cannot rise into a lap: as the order puts it up, it cannot go in that way." if ang > 95.0 else "")
+                    n = N_.note(CHECK, [piece, mid], "unknown", f"{said} while it lands on its foot (step {k + 1}).{rises} How a foot takes a piece coming in so far from plumb cannot be stated "
+                                f"yet: a gap of this tool's own. Over {ARRIVE_MOST_DEG:g} degrees is asked about: this tool's own figure. {mid} is put together on site, cut in the shop: {why[mid]}.",
+                                figures["site"][-1], [])
+                    n.update({"waits_on": "tool", "kind": "arrives_sideways", "short": SHORT["arrives_sideways"]})  # check() tries making the lap in the shop, and where that cures it, offers it: the designer's then
                     notes.append(n)
             if len(ways) < 2:
                 continue
@@ -966,7 +999,7 @@ def arrivals(s: Structure, found: dict) -> tuple[list, dict]:
                 n = N_.note(CHECK, [piece] + sorted(got), "no", f"{piece} makes {_names(sorted(got))} at once (step {k + 1}), and no one motion meets them: "
                             f"the best leaves {said}, more than the fit at {', '.join(over)} ({_poor_mm_words()} mm, this tool's own figure, or the play its own way in leaves where that is more). "
                             "So no one motion is cut: each lap is cut for its own way in.", fig, [],
-                            [{"do": "join", "words": f"Make one of {', '.join(sorted(got))} in the shop, or put {piece} up before the pieces it laps, so each lap is made on its own way in."}])
+                            [{"do": "join", "words": f"Put one of {', '.join(sorted(got))} together in the shop, cut there too, so its timbers travel joined; or put {piece} up before the pieces it laps, so each lap is made on its own way in."}])
                 n.update({"waits_on": "designer", "kind": "one_motion", "short": SHORT["one_motion"]})
             else:
                 n = N_.note(CHECK, [piece] + sorted(got), "fine", f"{piece} makes {', '.join(sorted(got))} at once (step {k + 1}): one motion, {plumb(best):.0f} degrees from plumb, meets them. "
@@ -975,6 +1008,59 @@ def arrivals(s: Structure, found: dict) -> tuple[list, dict]:
                 n.update({"measure": True, "waits_on": None, "kind": "one_motion"})
             notes.append(n)
     return notes, figures
+
+
+WORK["shop_tried"] = 0  # laps tried made in the shop, the order worked out again for each, to cure a piece coming into one from the side: counted, as the rest
+
+
+def _sideways_tried(s: Structure, book: Book, folder, most_mm, plants, way_notes: list) -> None:
+    """For each piece that comes into a lap from the side while it lands on its foot (arrives_sideways), the lap made in the shop instead, tried: the order and the
+    arrivals worked out again on a copy. Where that piece then makes no lap from the side and no other no or unknown comes, the move is offered (`join ... --made=shop`)
+    and the note waits on the designer; otherwise a move of words only says what the trial found, and the note stays this tool's own gap. Changes the notes in place."""
+    import copy
+
+    from . import pieces as P
+
+    side = [n for n in way_notes if n.get("kind") == "arrives_sideways" and len(n.get("about") or []) == 2]
+    if not side:
+        return
+    before = {(n.get("kind"), tuple(n["about"])) for n in way_notes if n["says"] in ("no", "unknown")}
+    meetings = {m.get("id"): m for m in s.meetings if isinstance(m, dict)}
+    word = s.name if folder is None else _folder_words(folder)
+    tried = {}
+    for n in side:
+        piece, mid = n["about"]
+        m = meetings.get(mid)
+        if m is None:
+            continue
+        if mid not in tried:
+            WORK["shop_tried"] += 1
+            s2 = copy.copy(s)
+            s2.meetings = [dict(x, made="shop") if isinstance(x, dict) and x.get("id") == mid else x for x in s.meetings]
+            try:
+                f2 = order(s2, book, most_mm, plants)
+                n2, _ = arrivals(s2, f2)
+                after = {(x.get("kind"), tuple(x["about"])): x.get("short") or x.get("kind") for x in n2 if x["says"] in ("no", "unknown")}
+                tried[mid] = ({k: v for k, v in after.items() if k not in before}, after, f2.get("never") or [], P.joined_piece(s2, mid))
+            except Exception as error:  # noqa: BLE001 - a trial the tool cannot work out is said, never the whole order lost
+                tried[mid] = f"{type(error).__name__}"
+        r = tried[mid]
+        others = sorted(e["line"] for e in m.get("joins") or [] if isinstance(e, dict))
+        joined = " and ".join(others)
+        if isinstance(r, tuple) and ("arrives_sideways", (piece, mid)) not in r[1] and not r[0] and not r[2]:
+            ends = " ".join(f"{e['line']}@{float(e['at_m']):.4f}" for e in m["joins"])
+            n["moves"] = [{"do": "join", "command": f"python -m bower.table join {word} {mid} {ends} --what=lap --made=shop",
+                           "words": f"Put {mid} together in the shop as well as cut it there: "
+                                    + (f"{r[3]['words']}." if r[3] else f"{joined} then travel joined.")
+                                    + f" Tried: the order then lands no piece on its foot from the side into {mid}, and nothing new is asked."}]
+            if r[3]:
+                n["moves"][0]["piece_box_m"] = r[3]["box_m"]
+            n["waits_on"] = "designer"
+        else:
+            found = ("this tool could not work out the order with it (" + r + ")" if isinstance(r, str) else
+                     f"{piece} still comes into {mid} from the side" if ("arrives_sideways", (piece, mid)) in r[1] else
+                     "then " + "; ".join(sorted({f"{v}: {', '.join(a)}" for (_, a), v in r[0].items()})) + ", would be asked" if r[0] else "a piece could then never be placed")
+            n["moves"] = [{"do": "join", "words": f"Making {mid} in the shop was tried: {found}, so it is not offered. Nothing at the table states the order of putting up."}]
 
 
 def check(s: Structure, book: Book | None, folder=None, *, most_mm, plants=None) -> tuple[list, list, dict]:
@@ -1106,6 +1192,7 @@ def check(s: Structure, book: Book | None, folder=None, *, most_mm, plants=None)
                 n["at"] = [round(c, 4) for c in first.path.anchors[0].co]
             notes.append(n)
     way_notes, way_figures = arrivals(s, found)  # how each lap is made: in the shop, laid; on site, how each piece arrives
+    _sideways_tried(s, book, folder, most_mm, plants, way_notes)
     notes[0]["figures"] = dict(notes[0].get("figures") or {}, laps=way_figures)
     counted = {x for case in FEET for x in ends[case]} | set(found["never"])
     for n in way_notes:

@@ -91,7 +91,18 @@ WHAT = {
                "reads": "the share of the neighbour's face hidden from each eye by a year, from one grown run: with leaves in June and in January (a guess), by timber and stems alone (a floor)"},
     "flowerless-months": {"check": "gives.calendar", "voice": "gives", "of": "structure", "unit": "months",
                           "reads": "months of the year with nothing in flower (months_nothing_in_flower)"},
+    "longest-timber": {"check": "making.laminate", "voice": None, "of": "structure", "unit": "m",
+                       "reads": "the length of its longest timber along its own centreline, as the maker's check reads it (length_m)"},
+    "gate": {"check": "make.travel", "voice": None, "of": "structure", "unit": "m", "asks": "opening_m",
+             "reads": "whether every piece as it travels passes an opening (opening_m width and height): the two smaller sides of its box, either way up; its length is not limited (pieces box_m)"},
 }
+WHAT["in-flower"] = {"check": "gives.calendar", "voice": "gives", "of": "structure", "unit": "months", "by": True, "asks": "months",
+                     "reads": "whether something the design plants and that stands is in flower in each named month, and which (flowering_by_plant; a kind put in new each year said beside, flowering_by_replanted_plant; plants not known, flowering_not_known)"}
+WHAT["made-on-site"] = {"check": "site.order", "voice": "assembly", "of": "structure", "unit": "meetings",
+                        "reads": "meetings put together on site, in the order of putting up (steps joins_made)"}
+WHAT["canopy"] = {"check": "plants.canopy", "voice": "plants", "of": "place", "unit": "share", "by": True,
+                  "reads": "the share of the place's own rectangle with timber or leaf straight over it at sitting height, by a year (by_phase any_share low and high; timber_share and leaf_share said apart); a grown run's grown.canopy where there is one"}
+ASKS_INSTEAD = {"gate": "an opening", "in-flower": "months"}  # measures whose want is not a least or a most but a field of its own (WHAT[...]["asks"]): judged as "past it by at most nothing"
 
 
 MEASURE_LINES = {  # each measure in one line a designer reads: what it is of, and how its figure is given
@@ -107,6 +118,11 @@ MEASURE_LINES = {  # each measure in one line a designer reads: what it is of, a
     "hold-down": "of a foot: kilonewtons the foot must be held down by, at most, in its own weight and a steady wind",
     "hidden": "of a block, by a year: the share of its face hidden from each eye by the grown planting, typed 60% or 0.6",
     "flowerless-months": "of the structure, by a year: months of the year with nothing in flower, a count",
+    "longest-timber": "of the structure: metres along its own length of its longest timber, curve and all (largest-piece is the box a piece travels in)",
+    "gate": "of the structure, with --opening=<width>x<height> in metres and no least or most: every piece as it travels passes the opening (its length is not limited)",
+    "in-flower": "of the structure, by a year, with --months=<months> (Dec-Feb, or December,January, or 12,1,2) and no least or most: something planted is in flower in each",
+    "made-on-site": "of the structure: meetings of timbers put together on site, a count",
+    "canopy": "of a place, by a year: the share of its area with timber or leaf straight over it at sitting height, typed 60% or 0.6",
 }
 WANT_USAGE = ("python -m bower.table want <working folder> <id> <measure> <of> [--by=<phase>] [--least=<n>] [--most=<n>] [--note=<words>]   "
               "what the design is for, as a figure a measure gives; given again, it is changed. unwant <working folder> <id> takes it away")
@@ -202,7 +218,12 @@ def _faults(s: Structure, want, seen: set = frozenset()) -> list[str]:
     for word, v in (("least", least), ("most", most)):
         if v is not None and not _num(v):
             out.append(f"its {word} is a number or null, not {v!r}")
-    if least is None and most is None:
+    instead = ASKS_INSTEAD.get(what)
+    if instead:  # a want of its own field, never a least or a most
+        out += _asks_faults(what, want)
+        if least is not None or most is not None:
+            out.append(f"a want of {what} asks for {instead}, not a least or a most")
+    elif least is None and most is None:
         out.append("it gives neither a least nor a most, so it asks for nothing")
     elif _num(least) and _num(most) and least > most:
         out.append(f"its least ({said(least)}) is more than its most ({said(most)})")
@@ -214,11 +235,85 @@ def _faults(s: Structure, want, seen: set = frozenset()) -> list[str]:
         elif any(_num(v) and not 0.0 <= v <= 1.0 for v in (least, most)):
             out.append(f"a share of its length is from 0% to 100%, not {', '.join(f'{v * 100:g}%' for v in (least, most) if _num(v) and not 0.0 <= v <= 1.0)}")  # typed with % always (the table makes a share only so)
     if unit == "share" and any(_num(v) and not 0.0 <= v <= 1.0 for v in (least, most)):
-        of_what = "the neighbour's face" if what == "hidden" else "the afternoon"
+        of_what = {"hidden": "the neighbour's face", "canopy": "the place's area"}.get(what, "the afternoon")
         out.append(f"{what} is a share of {of_what}, from 0% to 100%, not {', '.join(_share_misread(v) for v in (least, most) if _num(v) and not 0.0 <= v <= 1.0)}")
     if want.get("note") is not None and not isinstance(want.get("note"), str):
         out.append("its note is words, or left out")
     return out
+
+
+ASKED_FIELDS = ("opening_m", "months")  # the fields a want of its own field carries, kept on its note's figures
+
+
+def _as_judged(want: dict) -> dict:
+    """A want as it is judged: one of its own field (an opening) wants its figure, how far past the field, to be at most nothing; any other as it is."""
+    if want.get("what") in ASKS_INSTEAD:
+        return {**want, "least": None, "most": 0.0}
+    return want
+
+
+def _asked_words(want: dict) -> str:
+    """What a want of its own field asks, in words: "every piece through an opening 0.90 m wide and 2.00 m high"."""
+    if want.get("what") == "gate":
+        o = want.get("opening_m") or {}
+        return f"every piece through an opening {_fmt(o.get('width'), 'm')} wide and {_fmt(o.get('height'), 'm')} high"
+    if want.get("what") == "in-flower":
+        return f"something in flower in {_month_names(want.get('months') or [])}"
+    return str(want.get("what"))
+
+
+def _asks_faults(what: str, want: dict) -> list[str]:
+    """What is wrong with the field a want of its own field asks for (an opening): in words; empty where nothing is."""
+    if what == "in-flower":
+        m = want.get("months")
+        if not isinstance(m, list) or not m or not all(isinstance(x, int) and not isinstance(x, bool) and 1 <= x <= 12 for x in m):
+            return ["a want of in-flower names the months, 1 to 12 or their names (--months=Dec-Feb)"]
+    if what == "gate":
+        o = want.get("opening_m")
+        if not isinstance(o, dict) or not _num(o.get("width")) or not _num(o.get("height")):
+            return ["a want of gate gives the opening, its width and height in metres (--opening=0.9x2)"]
+        if o["width"] <= 0 or o["height"] <= 0:
+            return [f"an opening is wider and higher than nothing, not {o['width']:g} m by {o['height']:g} m"]
+    return []
+
+
+def months_from(text: str) -> list[int]:
+    """Months as typed, "Dec-Feb", "12,1,2", "December, January" or "dec,jan,feb": a list of month numbers in the order given, a range running on over the year's end.
+    ValueError in words where one is not a month."""
+    def one(word: str) -> int:
+        w = word.strip().rstrip(".").lower()
+        if w.isdigit() and 1 <= int(w) <= 12:
+            return int(w)
+        for k, name in enumerate(MONTHS):
+            if len(w) >= 3 and name.lower().startswith(w):
+                return k + 1
+        raise ValueError(f"{word.strip()!r} is not a month: give months as names (December), their first three letters (Dec) or numbers 1 to 12, and a range as Dec-Feb")
+    out = []
+    for part in [p for p in re.split(r"[,;\s]+", re.sub(r"\s*[-–]\s*", "-", str(text or "").strip())) if p]:
+        ends = part.split("-")
+        if len(ends) == 2:
+            a, b = one(ends[0]), one(ends[1])
+            got = [(a - 1 + k) % 12 + 1 for k in range((b - a) % 12 + 1)]
+        elif len(ends) == 1:
+            got = [one(ends[0])]
+        else:
+            raise ValueError(f"{part!r} is not a month or a range of months (Dec-Feb)")
+        out += [m for m in got if m not in out]
+    if not out:
+        raise ValueError("no months given: give them as Dec-Feb, or December,January,February, or 12,1,2")
+    return out
+
+
+def opening_from(text: str) -> dict:
+    """An opening as typed, "0.9x2" (width by height, metres; "0.9 x 2" and "0.9X2" too): {"width", "height"}. ValueError in words where it is not one."""
+    parts = re.split(r"\s*[xX×]\s*", str(text or "").strip().removesuffix("m").strip())
+    try:
+        w, h = (float(p.strip().removesuffix("m")) for p in parts)
+    except ValueError:
+        raise ValueError(f"an opening is its width and height in metres, typed 0.9x2, not {text!r}") from None
+    if not (w > 0 and h > 0 and math.isfinite(w) and math.isfinite(h)):
+        raise ValueError(f"an opening is wider and higher than nothing, not {text!r}")
+    return {"width": w, "height": h}
 
 
 def _share_misread(v: float) -> str:
@@ -237,7 +332,7 @@ def _fmt(v: float, unit: str) -> str:
         return "no end" if v > 0 else "nothing"
     if unit == "share":
         return f"{v * 100:.0f}%"
-    if unit in ("glue lines", "months"):
+    if unit in ("glue lines", "months", "meetings"):
         return f"{v:.0f} {unit}" if v != 1 else f"1 {unit[:-1]}"
     if unit == "mm":
         return f"{v:.1f} mm"
@@ -649,10 +744,110 @@ def _travel(s, want, mine):
             caveat += f"; the piece make.travel calls hardest to carry is another, {_piece_words(other)}: {_fmt(hardest['box_m'][0], 'm')} long"
         if unmade:
             caveat += f"; {', '.join(unmade)} {'does' if len(unmade) == 1 else 'do'} not say where {'it is' if len(unmade) == 1 else 'they are'} made, and {'is' if len(unmade) == 1 else 'are'} taken as made in the shop"
-        return {"lo": whole, "hi": whole, "words": f"as stated, its largest piece{named} is {_fmt(whole, 'm')} along its longest side", "caveat": caveat, "at": None, "lines": lines}
+        return {"lo": whole, "hi": whole, "words": f"as stated, its largest piece as it travels{named} is {_fmt(whole, 'm')} long (the longest side of the box it fills){_along(s, lines)}",
+                "caveat": caveat, "at": None, "lines": lines}
     return {"lo": least_end, "hi": whole, "band": (least_end, whole), "at": None,
-            "words": f"its largest piece as it travels is between {_fmt(least_end, 'm')} (its largest timber) and {_fmt(whole, 'm')} (the whole) along its longest side",
+            "words": f"its largest piece as it travels is between {_fmt(least_end, 'm')} (its largest timber) and {_fmt(whole, 'm')} (the whole) long, the longest side of the box it fills{_along(s, [m.id for m in s.lines])}",
             "caveat": "nothing says how all its timbers are held to each other"}
+
+
+def _past(box, opening: dict) -> float:
+    """How far a box's two smaller sides are past an opening, the better way up: the most either side is over (negative: the room to spare). Its longest side is not limited."""
+    _, b, c = sorted((float(x) for x in box), reverse=True)
+    w, h = opening["width"], opening["height"]
+    return min(max(b - w, c - h), max(b - h, c - w))
+
+
+def _gate(s, want, mine):
+    """Whether every piece as it travels passes the want's opening: the piece that fits worst, with its three sides, from make.travel's pieces (box_m)."""
+    o = want["opening_m"]
+    door = f"an opening {_fmt(o['width'], 'm')} wide and {_fmt(o['height'], 'm')} high"
+    pieces, band = [], None
+    for n in mine:
+        f = n.get("figures") or {}
+        if isinstance(f.get("pieces"), list) and f["pieces"]:
+            pieces += [p for p in f["pieces"] if isinstance(p, dict) and isinstance(p.get("box_m"), list) and len(p["box_m"]) == 3 and all(_num(x) for x in p["box_m"])]
+        else:
+            w, t = (f.get("whole") or {}).get("box_m"), (f.get("largest_timber") or {}).get("box_m")
+            if isinstance(w, list) and isinstance(t, list) and len(w) == len(t) == 3:
+                band = (dict(f["largest_timber"], lines=[f["largest_timber"].get("line") or "its largest timber"]), dict(f["whole"], lines=["the whole"]))
+    def sides(p):
+        a, b, c = sorted((float(x) for x in p["box_m"]), reverse=True)
+        return f"{_fmt(a, 'm')} long, {_fmt(b, 'm')} by {_fmt(c, 'm')} across"
+    def through(p):
+        """(how it passes, how far past): "box" its box as laid for a lorry fits (an upper bound, so it passes); "turned" its least section fits; "no" that does not;
+        "unknown" its box does not fit and no least section is given yet."""
+        e = _past(p["box_m"], o)
+        if e <= EPS:
+            return "box", e
+        ls = p.get("least_section_m")
+        if isinstance(ls, list) and len(ls) == 2 and all(_num(x) for x in ls):
+            a, b = float(ls[0]), float(ls[1])
+            e2 = min(max(a - o["width"], b - o["height"]), max(a - o["height"], b - o["width"]))
+            return ("turned" if e2 <= EPS else "no"), e2
+        return "unknown", e
+    caveat = ("make.travel's box of each piece as stated, every stated meeting kept shut, laid for a lorry, so a box that fits the opening either way up passes; "
+              "where it does not, the least section a piece passes through carried straight; its length is not limited, and turning it as it goes through is not worked out")
+    if pieces:
+        read = [(p, *through(p)) for p in pieces]
+        rank = {"no": 3, "unknown": 2, "turned": 1, "box": 0}
+        worst, how, e = max(read, key=lambda r: (rank[r[1]], r[2]))
+        who = _piece_words(worst.get("lines") or [])
+        out = {"lo": e, "hi": e, "at": None, "lines": list(worst.get("lines") or []), "gate": True, "caveat": caveat}
+        if how == "no":
+            a, b = worst["least_section_m"]
+            bad = sum(r[1] == "no" for r in read)
+            out["words"] = (f"as stated, {bad} of its {len(pieces)} pieces as they travel {'does' if bad == 1 else 'do'} not pass {door}: not by a straight carry, {who} needs "
+                            f"{_fmt(a, 'm')} by {_fmt(b, 'm')} and the opening is {_fmt(o['width'], 'm')} by {_fmt(o['height'], 'm')}, {_fmt(e, 'm')} too big")
+        elif how == "unknown":
+            out["words"] = f"as stated, {who}, {sides(worst)} as laid for a lorry, does not fit {door} by its box; whether it passes turned is not worked out yet"
+            out["judged"] = ("unknown", "not known: its box as laid for a lorry does not fit, and whether it passes turned is not worked out yet")
+            out["waits_on"] = "tool"
+        else:
+            turned = [r[0] for r in read if r[1] == "turned"]
+            out["words"] = (f"as stated, every piece as it travels passes {door}; the tightest is {who}, {sides(worst)}, which passes "
+                            + (f"it turned (carried straight it needs {_fmt(worst['least_section_m'][0], 'm')} by {_fmt(worst['least_section_m'][1], 'm')}) with {_fmt(-e, 'm')} to spare" if how == "turned"
+                               else f"it with {_fmt(-e, 'm')} to spare")
+                            + (f"; passing only turned as well: {', '.join(_piece_words(p.get('lines') or []) for p in turned if p is not worst)}" if [p for p in turned if p is not worst] else ""))
+        return out
+    if band:  # nothing says where some meetings are made: no pieces to judge, unless everything joined passes
+        t, w = band
+        e = _past(w["box_m"], o)
+        if e <= EPS:
+            return {"lo": e, "hi": e, "at": None, "gate": True, "caveat": "make.travel's box of the whole, laid for a lorry; not every meeting says where it is made, so there are no pieces, but a box that fits the opening either way up passes",
+                    "words": f"everything joined, {sides(w)} as laid for a lorry, passes {door} with {_fmt(-e, 'm')} to spare, so every piece does"}
+    said = next((n for n in mine if n.get("text")), None)
+    return f"make.travel gives no pieces to pass {door}: {_first(said.get('text')) if said else 'it said nothing'}"
+
+
+def _longest(s, want, mine):
+    """The longest timber along its own length, from the maker's laminate check (length_m of each timber it reads); a floor where some timber has no length from it."""
+    lengths = {}
+    for n in mine:
+        f = n.get("figures") or {}
+        if (n.get("about") or [None])[0] is not None and _num(f.get("length_m")):
+            lengths[n["about"][0]] = float(f["length_m"])
+    if not lengths:
+        return f"making.laminate gives no timber's length: {_first(mine[0].get('text')) if mine else 'it said nothing'}"
+    gone = set(_gone_by(s, want.get("by")))
+    left = [m.id for m in s.lines if m.id not in lengths and m.id not in gone]
+    lengths = {k: v for k, v in lengths.items() if k not in gone}
+    x = max(lengths, key=lengths.get)
+    v = lengths[x]
+    words = f"its longest timber, {x}, is {_fmt(v, 'm')} along its own length"
+    if left:
+        return {"lo": v, "hi": math.inf, "words": words, "caveat": f"{', '.join(left)} {'has' if len(left) == 1 else 'have'} no length from the maker's check, so this is a floor", "at": None, "floor": True, "lines": [x]}
+    return {"lo": v, "hi": v, "words": words, "caveat": "measured along the centreline as drawn, end to end, not the box it travels in", "at": None, "lines": [x]}
+
+
+def _along(s: Structure, lines: list) -> str:
+    """What the box of a piece does not say: the longest of its timbers along its own curve, where that is longer than its box ("; R1 itself is 4.02 m along its curve")."""
+    got = [(x, _length_and_point(s, x)[0]) for x in lines or []]
+    got = [(x, v) for x, v in got if _num(v)]
+    if not got:
+        return ""
+    x, v = max(got, key=lambda g: g[1])
+    return f"; {f'{x} itself' if len(lines) == 1 else f'the longest timber in it, {x},'} is {_fmt(v, 'm')} along its own length, which this does not measure (a want of longest-timber does)"
 
 
 def _by_phase(s: Structure, notes: list, by) -> dict | None:
@@ -760,6 +955,120 @@ def _calendar(s, want, mine):
     return {"lo": v, "hi": v, "words": f"nothing is in flower in {_fmt(v, 'months')} of the year" + (f" ({_month_names(months)})" if months else ""), "caveat": "the flowering months as the plant library gives them", "at": None}
 
 
+def _in_flower(s, want, mine):
+    """Whether something the design plants is in flower in each month the want names, and which plants: read off gives.calendar's plant-by-plant fact (FLOWERING: what
+    stands, by plant; a kind put in new each year, by plant; the plants whose months are not known). A plant put in new each year is said beside and holds no month by itself."""
+    if len(mine) > 1:
+        return "gives.calendar speaks of more than one planting, and the want is of the structure"
+    note = mine[0]
+    f = note.get("figures") or {}
+    stands, again, unknown = (f.get(k) for k in FLOWERING)
+    if not isinstance(stands, dict):
+        return f"the plants' calendar does not say which plant flowers in which month, so it cannot be read month by month: {_first(note.get('text')) or 'it said nothing'}"
+    month_of = lambda by: {m: [str(p) for p, ms in (by or {}).items() if isinstance(ms, list) and m in ms] for m in want["months"]}  # noqa: E731 - the plants in flower in each named month
+    standing, replanted = month_of(stands), month_of(again if isinstance(again, dict) else {})
+    unknown = [str(p) for p in unknown or []]
+    held = [m for m in want["months"] if standing[m]]
+    short = [m for m in want["months"] if not standing[m] and not unknown]
+    open_ = [m for m in want["months"] if not standing[m] and unknown]
+
+    def beside(m):
+        return f"; and, put in new each summer, {', '.join(replanted[m])}" if replanted[m] else ""
+    said = []
+    if held:
+        said.append("in flower in " + "; ".join(f"{MONTHS[m - 1]} ({', '.join(standing[m])}{beside(m)})" for m in held))
+    if short:
+        plants = list(dict.fromkeys(p for m in short for p in replanted[m]))
+        new = [f"{p} in {_month_names([m for m in short if p in replanted[m]])}" for p in plants]
+        said.append(f"nothing that stands is in flower in {_month_names(short)}" + (f" (put in new each summer, {'; '.join(new)}, which holds no month by itself)" if new else ""))
+    if open_:
+        said.append(f"not known whether anything that stands is in flower in {_month_names(open_)}: when {', '.join(unknown)} {'flowers' if len(unknown) == 1 else 'flower'} is not known")
+    lo, hi = float(len(short)), float(len(short) + len(open_))
+    return {"lo": lo, "hi": hi, **({"band": (lo, hi)} if open_ else {}), "at": None, "words": "; ".join(said),
+            "caveat": "the flowering months as the plant library gives them for each kind, the same every year once planted (the calendar does not change with the years as modelled)",
+            "months_short": short}
+
+
+FLOWERING = ("flowering_by_plant", "flowering_by_replanted_plant", "flowering_not_known")  # gives.calendar's fact a want of named months reads: months by plant of what stands, of a kind put in new each year, and the plants whose months are not known
+
+
+def _place_note(notes: list, check: str, place: str):
+    return next((n for n in notes if isinstance(n, dict) and n.get("check") == check and isinstance(n.get("figures"), dict)
+                 and (n["figures"].get("place") == place or (n.get("about") or [None])[0] == place)), None)
+
+
+def _canopy(s, want, mine):
+    """What is straight over a place, by a year, from the plants' estimate (plants.canopy): timber and leaf together judge it, low and high; timber and leaf said apart."""
+    place, by = want["of"], want["by"]
+    note = _place_note(mine, WHAT["canopy"]["check"], place)
+    if note is None:
+        return f"plants.canopy said nothing of {place}"
+    b = (note["figures"].get("by_phase") or {}).get(by)
+    span = _span((b or {}).get("any_share")) if isinstance(b, dict) else None
+    if span is None:
+        return f"plants.canopy gives no share over {place}{_year(s, by)}: {_first(note.get('text'))}"
+    timber, leaf = b.get("timber_share"), _span(b.get("leaf_share"))
+    said = ([f"timber alone {_fmt(timber, 'share')}"] if _num(timber) else []) + ([f"leaf alone {_span_words(leaf, 'share')}"] if leaf else []) + [f"timber and leaf together {_span_words(span, 'share')}"]
+    lo, hi = span
+    mine_ = {"waits_on": "designer"} if _judge(lo, hi, want) == "no" else {}  # even the estimate's top end misses it: the design must change, as for cover; a band either side waits on the library (its note says)
+    return {"lo": lo, "hi": hi, **({"band": (lo, hi)} if hi - lo > EPS else {}), **mine_, "at": note.get("at"), "timber": timber if _num(timber) else None,
+            "words": f"{_year(s, by).strip()} what is straight over {place} at sitting height: {'; '.join(said)} of its area",
+            "caveat": "a plan of the place seen from straight above, wires not counted; the spread from low to high is the plant library's guess of how far side shoots and leaves reach"}
+
+
+GROWN_CANOPY = "grown.canopy"
+
+
+def _grown_canopy(s, want: dict, reading, notes: list):
+    """Canopy by a year where a grown run of this state gives it: judged by the one-grown-run rule beside the timber alone (a floor), both said; the estimate is kept to stand where the run judges nothing."""
+    if want.get("by") is None:
+        return reading
+    note = _place_note(notes, GROWN_CANOPY, want["of"])
+    b = ((note or {}).get("figures") or {}).get("by_phase", {}).get(want["by"]) if note else None
+    if not isinstance(b, dict) or not _num(b.get("any_share")):
+        return reading
+    timber = b.get("timber_share") if _num(b.get("timber_share")) else None  # the run's own counting of the timber, never the estimate's beside it: one name, one figure
+    floors = [("the timber alone", float(timber))] if _num(timber) else []
+    says, verdict = _by_guess(want, floors, [("the grown run", float(b["any_share"]))])
+    together = _fmt(b["any_share"], "share")
+    if says == "no" and not verdict.startswith("not held, even"):  # the run's timber and leaf together short of it: said with the figure, as a grown cover's no is
+        verdict = f"not by the one grown run: timber and grown leaf together are over {together} of it, the want is {_wanted(want, 'share')}"
+    elif says == "unknown" and guesses_reach(want, b["any_share"]):
+        verdict = f"the one grown run suggests it would hold (timber and grown leaf together over {together} of it" + (f", the timber alone {_fmt(timber, 'share')}" if _num(timber) else "") + f"); {GUESS_WORDS}"
+    said = ([f"the timber alone {_fmt(timber, 'share')}"] if _num(timber) else []) + ([f"the grown stems and leaves alone {_fmt(b['leaf_share'], 'share')}"] if _num(b.get("leaf_share")) else []) + [f"timber and grown leaf together {together}"]
+    lo = float(timber) if _num(timber) else 0.0
+    return {"lo": lo, "hi": 1.0, "judged": (says, verdict), "at": (reading.get("at") if isinstance(reading, dict) else None), "grown_notes": [note],
+            **({"waits_on": {"no": "designer", "unknown": "library"}[says]} if says in ("no", "unknown") else {}),  # a grown no is the design's; a run reaching it waits on the library's provisional figures, never on another run
+            "words": f"{_year(s, want['by']).strip()} by the one grown run of this state, what is straight over {want['of']} at sitting height: {'; '.join(said)} of its area",
+            "caveat": "the grown leaf is a guess from one grown run on provisional assumptions; the timber alone is a floor; a plan seen from straight above, wires not counted"}
+
+
+def guesses_reach(want: dict, v) -> bool:
+    """Whether a guessed figure reaches what is wanted (meets its least, within its most)."""
+    return _num(v) and (want.get("least") is None or v >= want["least"] - EPS) and (want.get("most") is None or v <= want["most"] + EPS)
+
+
+def _on_site(s, want, mine):
+    """Meetings put together on site, from the order of putting up (site.order's steps, joins_made), with the ties fixed there said beside; feet cast on site are not counted."""
+    note = next((n for n in mine if isinstance((n.get("figures") or {}).get("steps"), list)), None)
+    if note is None:
+        said = next((n for n in mine if n.get("text")), None)
+        return f"site.order gives no order of putting up: {_first(said.get('text')) if said else 'it said nothing'}"
+    made, ties, shop = [], [], []
+    for st in note["figures"]["steps"]:
+        if not isinstance(st, dict):
+            continue
+        made += [j["meeting"] for j in st.get("joins_made") or [] if isinstance(j, dict) and j.get("meeting") and j["meeting"] not in made]
+        ties += [str(t.get("tie") or t.get("id") or t) if isinstance(t, dict) else str(t) for t in st.get("ties") or []]
+        shop += [str(x) for x in st.get("shop") or [] if str(x) not in shop]
+    v = float(len(made))
+    words = (f"{_fmt(v, 'meetings')} {'is' if len(made) == 1 else 'are'} put together on site" + (f" ({', '.join(made)})" if made else "")
+             + (f"; {len(ties)} {'tie is' if len(ties) == 1 else 'ties are'} fixed there too" if ties else "")
+             + (f"; made in the shop: {', '.join(shop)}" if shop else ""))
+    return {"lo": v, "hi": v, "at": None, "words": words,
+            "caveat": "meetings only, as the order of putting up has them; what is cast or fixed on site for the feet is not counted, because the book of details does not say which shoe is cast"}
+
+
 MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
 
 
@@ -772,14 +1081,18 @@ def _month_names(months: list) -> str:
 
 CURES_KEY, CURES_NOT_YET = "cures", "not looked for yet"  # on a want's note from a first pass (cures=False): its offers were not tried yet, as the meetings and making checks mark theirs
 LOOKED_FOR = "Moves that would move it are being looked for: each offer of the checks that feed it is tried against it in the look's second pass."
-TRIED = ("glue-lines", "largest-piece", "clear-height", "apart", "hold-down")  # the figures measured again here with an offer made on a copy: the table's own quick measures (meetings._want_readings) and a foot's hold-down (standing's feet and wind alone)
+TRIED = ("glue-lines", "largest-piece", "clear-height", "apart", "hold-down", "gate")  # the figures measured again here with an offer made on a copy: the table's own quick measures (meetings._want_readings, and the gate's travel here), and a foot's hold-down (standing's feet and wind alone)
 TRIALS_MOST = 30  # trials one want may take in one look, its own figure as it stands counted, whether worked out or kept: a count of work, said where it is reached
 TOGETHER_MOST = 4  # moves of one kind made together, at most, where one is not enough
 WORK = {"tried": 0, "kept": 0, "brought": 0, "others": 0}  # trials worked out afresh, trials served from what the folder keeps, offers asked what they leave unstated, and the other wants read again with an offer made: read by the tests, which count work
 KEPT_FILE = "wants.kept.json"  # each trial's figure, by the state it was made on: a look of the same state asks none again
 FIGURE_CODE = ("wants", "travel", "standing", "meetings", "making", "pieces", "places", "blocks", "structure", "notes")  # the code a trial's figure turns on: kept figures go when it changes
 BOOK_VARIABLES = ("BOWER_MAKING_BOOK_DIR", "BOWER_CARE_BOOK_DIR", "BOWER_TRAVEL_BOOK_DIR", "BOWER_DETAILS_BOOK_DIR", "BOWER_STANDING_BOOK_DIR")
-NOUN = {"largest-piece": "largest piece", "glue-lines": "glue lines", "clear-height": "headroom over {of}", "apart": "room from {of}", "hold-down": "hold-down of {of}"}  # a tried figure, named
+NOUN = {"largest-piece": "largest piece", "glue-lines": "glue lines", "clear-height": "headroom over {of}", "apart": "room from {of}", "hold-down": "hold-down of {of}", "gate": "the tightest piece through the opening",
+        "made-on-site": "put together on site"}  # a tried figure, named
+SITE_MOVES = "site_moves"  # on make.travel's figures: each meeting inside a travelling piece that could be made on site instead, with what the piece then becomes (pieces_after), curing nothing of travel's own
+SITE_MOVES_FOR = ("gate", "largest-piece")  # the wants that try them: a size of piece, or an opening it must pass
+COUNTED = ("made-on-site",)  # other wants a trial says it breaks without measuring again: their figure is a count the moves change by what they state (a meeting made on site, as pieces.made_all reads it)
 COUNTS = {2: "two", 3: "three", 4: "four"}
 _MISSING, _OVER = object(), object()
 
@@ -855,6 +1168,22 @@ def _made(s: Structure, folder, commands: list, scratch_too: bool = False):
     return made()
 
 
+def _quick_readings(t: Structure, wants_list: list, folder) -> dict:
+    """The quick measures' readings of a structure, {want id: reading or None}: the table's own (meetings._want_readings), and a gate's from the travel check run here."""
+    from . import meetings as M
+
+    gates = [w for w in wants_list if w.get("what") == "gate"]
+    out = M._want_readings(t, [w for w in wants_list if w.get("what") != "gate"], folder) if len(gates) < len(wants_list) else {}
+    if gates:
+        from . import travel
+
+        said = [n for n in travel.check(t, travel.book(), None, folder=folder, cures=False)[1] if n.get("check") == WHAT["gate"]["check"]]
+        for w in gates:
+            got = _gate(t, w, said) if said else None
+            out[w["id"]] = got if isinstance(got, dict) else None
+    return out
+
+
 def _measure(s: Structure, folder, want: dict, commands: list):
     """The want's own reading with these moves made on a copy: asked only of what the want reads, with no cure looked for. None where it cannot be made or read."""
     try:
@@ -868,10 +1197,8 @@ def _measure(s: Structure, folder, want: dict, commands: list):
                 mine = [n for n in said.get("notes") or [] if n.get("check") == WHAT["hold-down"]["check"]]
                 got = _feet(t, want, mine) if mine else None
         else:
-            from . import meetings as M
-
             with _made(s, folder, commands) as (t, _):
-                got = None if t is None else M._want_readings(t, [want], folder).get(want["id"])  # the travel, making, places and blocks checks with cures off
+                got = None if t is None else _quick_readings(t, [want], folder).get(want["id"])  # the travel, making, places and blocks checks with cures off
     except Exception:  # noqa: BLE001 - a trial that cannot be made or read: not tried, and counted so
         return None
     return got if isinstance(got, dict) else None
@@ -915,6 +1242,9 @@ def _figure(want: dict, was: dict, now: dict, way: int, unit: str) -> str:
     noun = NOUN[want["what"]].format(of=want["of"]) + (" at most" if was.get("band") and way < 0 else " at least" if was.get("band") else "")
     limit = want.get("most") if way < 0 else want.get("least")
     tail = "held" if _judge(now["lo"], now["hi"], want) == "fine" else f"still {'over' if way < 0 else 'under'} {_fmt(limit, unit)}"
+    if want["what"] == "gate":  # its figure is how far past the opening: said as too big or room to spare
+        past = lambda v: f"{_fmt(v, 'm')} too big" if v > EPS else f"{_fmt(-v, 'm')} to spare"  # noqa: E731
+        return f"{noun} {past(_end(want, was, way))} to {past(_end(want, now, way))}, {'held' if tail == 'held' else 'still does not pass'}"
     return f"{noun} {_fmt(_end(want, was, way), unit)} to {_fmt(_end(want, now, way), unit)}, {tail}"
 
 
@@ -937,6 +1267,20 @@ def _named(command: str, move: dict | None, about: list) -> str:
     if move:
         return _short(move, about)
     return f"{verb} {_id_of(command)}".strip()
+
+
+def _pieces_after(want: dict, mv: dict | None) -> str:
+    """What the pieces a meeting made on site leaves then need, from the travel check's own figures of the move (pieces_after): for a gate, the opening each passes carried straight;
+    for the largest piece, how long each is. Empty where the move gives none."""
+    after = [p for p in ((mv or {}).get("pieces_after") or []) if isinstance(p, dict) and p.get("lines")]
+    if not after:
+        return ""
+    if want["what"] == "gate":
+        got = [f"{_piece_words(p['lines'])} {_fmt(p['least_section_m'][0], 'm')} by {_fmt(p['least_section_m'][1], 'm')}" for p in after
+               if isinstance(p.get("least_section_m"), list) and len(p["least_section_m"]) == 2 and all(_num(x) for x in p["least_section_m"])]
+        return f"; the pieces it makes then need, carried straight: {', '.join(got[:-1]) + ' and ' + got[-1] if len(got) > 1 else got[0]}" if got else ""
+    got = [f"{_piece_words(p['lines'])} {_fmt(max(p['box_m']), 'm')}" for p in after if isinstance(p.get("box_m"), list) and p["box_m"] and all(_num(x) for x in p["box_m"])]
+    return f"; the pieces it makes are then, by the longest side of each one's box: {', '.join(got[:-1]) + ' and ' + got[-1] if len(got) > 1 else got[0]}" if got else ""
 
 
 def _site_joins(s: Structure, folder, lines: list, chosen: set) -> list:
@@ -974,11 +1318,9 @@ def _measure_others(s: Structure, folder, wants_list: list, commands: list) -> d
     feet = [w for w in wants_list if w["what"] == "hold-down"]
     try:
         if quick:
-            from . import meetings as M
-
             with _made(s, folder, commands) as (t, _):
                 if t is not None:
-                    out.update({k: v for k, v in M._want_readings(t, quick, folder).items() if isinstance(v, dict)})
+                    out.update({k: v for k, v in _quick_readings(t, quick, folder).items() if isinstance(v, dict)})
         if feet:
             from . import standing
 
@@ -1037,7 +1379,8 @@ def _tried(want: dict, reading: dict, notes: list, s: Structure, folder, wants_a
     for n in notes:
         if not isinstance(n, dict) or n.get("check") == CHECK or not any(str(n.get("check", "")).startswith(f) for f in feeds):
             continue
-        for mv in n.get("moves") or []:
+        site = (n.get("figures") or {}).get(SITE_MOVES) if what in SITE_MOVES_FOR and isinstance(n.get("figures"), dict) else None  # travel's meetings that could be made on site: they cure nothing of its own, so they are kept out of its moves, for a want of a size to try
+        for mv in list(n.get("moves") or []) + [m for m in site or [] if isinstance(m, dict)]:
             if not isinstance(mv, dict) or mv.get("do") == "want":
                 continue
             commands = [c for c in mv.get("commands") or [] if isinstance(c, str)] or ([mv["command"]] if isinstance(mv.get("command"), str) else [])
@@ -1091,7 +1434,7 @@ def _tried(want: dict, reading: dict, notes: list, s: Structure, folder, wants_a
             together = (chosen, cur, mv0, n0)
     tried = TRIALS_MOST - left[0]
     cost = f"{tried} {'trial' if tried == 1 else 'trials'}, at most {TRIALS_MOST} a want" + ("; stopped there, so not every offer, or every one together, was tried" if over else "")
-    others = [w for w in (wants_all or []) if isinstance(w, dict) and w.get("id") != want["id"] and w.get("what") in TRIED and not _faults(s, w)
+    others = [_as_judged(w) for w in (wants_all or []) if isinstance(w, dict) and w.get("id") != want["id"] and w.get("what") in TRIED and not _faults(s, w)
               and (w["what"] != "hold-down" or what == "hold-down")]  # the other wants a trial can read again; a foot's only where this want's trials make the scratch copy standing asks of anyway
 
     def readings(commands):
@@ -1105,14 +1448,40 @@ def _tried(want: dict, reading: dict, notes: list, s: Structure, folder, wants_a
             kept.put(key, got)
         return got if isinstance(got, dict) else {}
 
+    counted = [(w, r) for w in (wants_all or []) if isinstance(w, dict) and w.get("id") != want["id"] and w.get("what") in COUNTED and not _faults(s, w)
+               for r in [READ[w["what"]](s, w, [n for n in notes if isinstance(n, dict) and n.get("check") == WHAT[w["what"]]["check"]])] if isinstance(r, dict)]
+
+    def count_after(commands):
+        """Each counted want's figure with these moves made: its own reading, and as many more meetings as the moves turn from the shop to the site."""
+        if not counted:
+            return {}
+        t = _in_memory(s, list(commands))
+        if t is None:
+            return {}
+        try:
+            from . import pieces
+
+            change = sum(v.get("made") == "site" for v in pieces.made_all(t).values()) - sum(v.get("made") == "site" for v in pieces.made_all(s).values())
+        except Exception:  # noqa: BLE001 - where each meeting is made cannot be read: nothing claimed of it
+            return {}
+        return {w["id"]: (r, {**r, "lo": r["lo"] + change, "hi": r["hi"] + change}) for w, r in counted}
+
     def breaks_of(commands, mv):
         """Each other want the move takes from held to not held, in words with both figures; and any the table's own judging of it found."""
         was, now, out = readings([]), readings(commands), []
+        for w, _ in counted:
+            b, a = count_after(commands).get(w["id"], (None, None))
+            if isinstance(b, dict) and w.get("most") is not None and _judge(b["lo"], b["hi"], w) == "fine" and _judge(a["lo"], a["hi"], w) != "fine":
+                u = WHAT[w["what"]]["unit"]
+                out.append(f"it breaks {w['id']} ({NOUN[w['what']]} {_fmt(b['hi'], u)} to {_fmt(a['hi'], u)}, over the {_fmt(w.get('most'), u)} allowed)")
         for w in others:
             b, a = was.get(w["id"]), now.get(w["id"])
             if isinstance(b, dict) and isinstance(a, dict) and _judge(b["lo"], b["hi"], w) == "fine" and _judge(a["lo"], a["hi"], w) != "fine":
                 u, w_way = WHAT[w["what"]]["unit"], _way(w, a)
                 limit = w.get("most") if w_way < 0 else w.get("least")
+                if w["what"] in ASKS_INSTEAD:
+                    out.append(f"it breaks {w['id']} ({_figure(w, b, a, w_way, u)})")
+                    continue
                 out.append(f"it breaks {w['id']} ({NOUN[w['what']].format(of=w['of'])} {_fmt(_end(w, b, w_way), u)} to {_fmt(_end(w, a, w_way), u)}, "
                            f"{'over the' if w_way < 0 else 'under the'} {_fmt(limit, u)} {'allowed' if w_way < 0 else 'asked'})")
         return out + _judged_breaks(mv, want["id"], {w["id"] for w in others})
@@ -1128,11 +1497,13 @@ def _tried(want: dict, reading: dict, notes: list, s: Structure, folder, wants_a
         name = name[:1].upper() + name[1:]
         tail = f" ({COUNTS.get(len(chosen), len(chosen))} moves, made as one change and judged once at the end)"
         entries.append((chosen, name, _figure(want, base, cur, way, unit), tail, None,
-                        {"do": _verb_of(chosen[0])[0], "command": chosen[0], "commands": chosen, "from_check": n0.get("check"), "tried_against": want["id"]}))
+                        {"do": _verb_of(chosen[0])[0], "command": chosen[0], "commands": chosen, "from_check": n0.get("check"), "tried_against": want["id"],
+                         "would": {"against": want["id"], "held": _judge(cur["lo"], cur["hi"], want) == "fine"}}))
     for commands, mv, n, r in moved[:OFFERED - len(entries)]:
         name = _named(commands[0], mv, n.get("about") or []) if len(commands) == 1 else _short(mv, n.get("about") or [])
-        entries.append((commands, name[:1].upper() + name[1:], _figure(want, base, r, way, unit), "", mv,
-                        {**{x: y for x, y in mv.items() if x not in ("n", "copy_of", "copies")}, "from_check": n.get("check"), "tried_against": want["id"]}))
+        entries.append((commands, name[:1].upper() + name[1:], _figure(want, base, r, way, unit) + _pieces_after(want, mv), "", mv,
+                        {**{x: y for x, y in mv.items() if x not in ("n", "copy_of", "copies", "cures")}, "from_check": n.get("check"), "tried_against": want["id"],
+                         "would": {"against": want["id"], "held": _judge(r["lo"], r["hi"], want) == "fine"}}))
     entries = [(e, breaks_of(e[0], e[4])) for e in entries]
     entries.sort(key=lambda eb: bool(eb[1]))  # an offer that breaks another want after every one that breaks none
     shown, carried, said_before = [], [], []
@@ -1142,6 +1513,7 @@ def _tried(want: dict, reading: dict, notes: list, s: Structure, folder, wants_a
         shown.append(f"{name}: {first}{figure}{tail}{leaves}")
         move["words"] = (f"{name}{tail}, tried against {want['id']}: {first}{figure}{leaves}." if mv is None
                          else f"{name}, tried against {want['id']}: {first}{figure}{leaves}. {mv.get('words') or ''}".strip())
+        move["would"]["breaks"] = [b.split(" ")[2].rstrip(",") for b in broken if b.startswith("it breaks ")]  # the other wants it takes from held, by id: a decision between two things asked for where every move that holds this one breaks another
         carried.append(move)
     kept.save()
     if shown:
@@ -1160,7 +1532,7 @@ def _tried(want: dict, reading: dict, notes: list, s: Structure, folder, wants_a
 
 OFFERED = 3  # how many offered moves a want carries as its own, best first
 FEEDS = {"glue-lines": ("making.",), "moves": ("standing.",), "hums": ("standing.",), "largest-piece": ("make.", "making."), "hold-down": ("standing.",),
-         "cover": ("plants.", "living."), "sun": ("sun.",), "shade": ("sun.",), "clear-height": ("place.",), "apart": ("site.",), "flowerless-months": ("gives.",)}  # the checks whose offers feed each figure, by the start of their ids
+         "cover": ("plants.", "living."), "sun": ("sun.",), "shade": ("sun.",), "clear-height": ("place.",), "apart": ("site.",), "flowerless-months": ("gives.",), "longest-timber": ("making.", "make."), "gate": ("make.", "making."), "in-flower": ("gives.", "plants."), "made-on-site": ("site.", "make.", "making."), "canopy": ("plants.", "living.")}  # the checks whose offers feed each figure, by the start of their ids
 
 
 def _way(want: dict, reading: dict) -> int:
@@ -1185,7 +1557,7 @@ def _short(move: dict, about: list) -> str:
 
 
 def _change(v: float, unit: str) -> str:
-    counted = unit in ("glue lines", "months")
+    counted = unit in ("glue lines", "months", "meetings")
     word = ("fewer" if counted else "less") if v < 0 else "more"
     return f"{_fmt(abs(v), unit)} {word}"
 
@@ -1295,7 +1667,8 @@ def _against(want: dict, reading: dict, notes: list, s: Structure | None, wants_
     if shown:
         more = len(listed) - len(shown)
         text = f"{head}{'m' if head else 'M'}oves the {' and '.join(map(str, checks))} check{'s' if len(checks) > 1 else ''} tried against it, best first: " + "; ".join(shown) + "." + (f" {more} more move it less." if more > 0 else "")
-        return text, carried
+        short = _short_words(want, notes)
+        return text + (f" {short}" if short else ""), carried
     if tried_words:
         return f"None of the moves tried against it moves it: {tried_words.rstrip('.')}.", []
     band, least = reading.get("band"), want.get("least")
@@ -1314,6 +1687,18 @@ def _against(want: dict, reading: dict, notes: list, s: Structure | None, wants_
     elif cover and "guesses" in str(reading.get("caveat") or ""):
         text += f" It rests on guesses, and {WHAT[what]['check']} names no figure: the plants' check is to say which."
     return text.strip(), []
+
+
+def _short_words(want: dict, notes: list) -> str:
+    """What the offering check says of how far its tried moves fall short of a want, as it gives it (plants.canopy's figures.wants[<id>].short_words): read as a field, never rebuilt; empty where absent."""
+    if want.get("what") != "canopy":
+        return ""
+    for n in notes:
+        if isinstance(n, dict) and n.get("check") == WHAT["canopy"]["check"] and isinstance(n.get("figures"), dict):
+            got = (n["figures"].get("wants") or {}).get(want["id"]) if isinstance(n["figures"].get("wants"), dict) else None
+            if isinstance(got, dict) and isinstance(got.get("short_words"), str) and got["short_words"].strip():
+                return got["short_words"].strip()
+    return ""
 
 
 def offered(want: dict, reading, notes: list, s: Structure | None = None, folder=None, wants_all: list | None = None) -> tuple[str, list]:
@@ -1454,15 +1839,25 @@ def _with_leaves(s, want: dict, reading, notes: list):
     if not _num(guess):
         return reading
     bare = (f.get("afternoon_shaded_share_without_leaves_by_year") or {}).get(want["by"])
-    says, verdict = _by_guess(want, [("the timber alone", reading["lo"])], [("with the grown leaves", float(guess))])
-    more = f"; with the grown leaves {_fmt(guess, 'share')} by the one grown run" + (f" ({_fmt(bare, 'share')} without them)" if _num(bare) else "")
-    return {**reading, "judged": (says, verdict), "words": reading["words"] + more, "grown_notes": [note],
-            "caveat": reading["caveat"] + "; with leaves is a guess from one grown run (each leaf a disc of the library's size)"}
+    alone = str(f.get("without_leaves_is") or "the timber alone")  # what the run's figure without leaves counts, in its own words
+    with_ = str(f.get("with_leaves_is") or "with the grown leaves")
+    floor = float(bare) if _num(bare) else reading["lo"]  # the run's own pair, one counting: the sky map's figure for the timber is another counting, never set beside it under one name
+    says, verdict = _by_guess(want, [(alone, floor)], [(with_, float(guess))])
+    if says == "no" and verdict.startswith("not by"):
+        verdict = f"not by the one grown run: {with_} shade {_fmt(guess, 'share')} of it, the want is {_wanted(want, 'share')}"
+    rays = f.get("counted_by") if isinstance(f.get("counted_by"), dict) else {}
+    counted = f", counted by {rays['rays']} rays towards the sun from its middle, one each {rays.get('step_min')} minutes" if _num(rays.get("rays")) else ""
+    words = (f"by the one grown run of this state, {with_} shade {_fmt(guess, 'share')} of a midsummer afternoon (noon to six by the sun) at {want['of']}"
+             + (f", and {alone} {_fmt(bare, 'share')}" if _num(bare) else "") + counted)
+    sky = f"; sun.place, counting the timber another way (from the library's sky map, in patches of sky), gives it {_fmt(reading['lo'], 'share')}, which is not used here" if _num(bare) else ""
+    return {**reading, "judged": (says, verdict), "words": words, "grown_notes": [note], "lo": floor,
+            **({"waits_on": {"no": "designer", "unknown": "library"}[says]} if says in ("no", "unknown") else {}),  # judged by a grown run: never waits on one
+            "caveat": f"with the grown leaves is a guess from one grown run (each leaf a disc of the library's size); without them is a floor{sky}"}
 
 
 READ = {"cover": _cover, "sun": lambda s, w, m: _sun(s, w, m, False), "shade": lambda s, w, m: _sun(s, w, m, True), "glue-lines": _glue,
         "moves": lambda s, w, m: _living(s, w, m, False), "hums": lambda s, w, m: _living(s, w, m, True), "largest-piece": _travel,
-        "clear-height": _clear, "apart": _apart, "hold-down": _feet, "flowerless-months": _calendar, "hidden": _hidden}
+        "clear-height": _clear, "apart": _apart, "hold-down": _feet, "flowerless-months": _calendar, "hidden": _hidden, "longest-timber": _longest, "gate": _gate, "in-flower": _in_flower, "made-on-site": _on_site, "canopy": _canopy}
 
 
 def _waiting(kind: dict, notes: list) -> str:
@@ -1483,7 +1878,7 @@ def _waiting(kind: dict, notes: list) -> str:
 
 MEASURE_WORDS = {"cover": "cover", "sun": "sun", "shade": "shade", "glue-lines": "few glue lines", "moves": "little movement",
                  "hums": "a safe frequency", "largest-piece": "pieces that travel", "clear-height": "headroom", "apart": "room from neighbours",
-                 "hold-down": "feet held down", "hidden": "a neighbour hidden", "flowerless-months": "something in flower"}  # what a want asks for, in plain words
+                 "hold-down": "feet held down", "hidden": "a neighbour hidden", "flowerless-months": "something in flower", "longest-timber": "timbers short enough", "gate": "through the opening", "in-flower": "flowers when asked", "made-on-site": "little site work", "canopy": "cover overhead"}  # what a want asks for, in plain words
 WAITERS = ("designer", "growth", "library", "maker", "engineer", "site")
 COVER_SHORT = {"estimate": "cover asked for, not grown yet", "no": "cover short even growing fastest", "grown no": "cover grown, and short",
                "grown band": "cover grown, the runs either side of it", "grown one": "cover grown, one run only", "not led": "cover grown, a stem not led onto it"}  # a cover want's trouble, by what judged it
@@ -1492,7 +1887,15 @@ COVER_SHORT = {"estimate": "cover asked for, not grown yet", "no": "cover short 
 def figures_said(want: dict, reading: dict, unit: str, figures: dict) -> dict:
     """The figures of a want's note a folded row may give the range of, each with its plain name and unit (a share printed as a percent): low and high where they are figures,
     never the end a floor or a ceiling leaves open; never the want's own least or most."""
-    if want.get("what") == "cover" and not reading.get("grown") and reading.get("ceiling"):
+    if want.get("what") == "canopy" and not reading.get("grown_notes"):
+        words = {"low": "timber and leaf over it together, the least", "high": "timber and leaf over it together, the most"}
+    elif want.get("what") == "in-flower":
+        words = {"low": "named months with nothing in flower"} if not reading.get("band") else \
+            {"low": "named months with nothing in flower", "high": "and with those not known"}
+    elif want.get("what") == "gate":
+        words = {"low": "how far the tightest piece is past the opening, less than nothing where it passes"} if not reading.get("band") else \
+            {"low": "how far its largest timber is past the opening", "high": "how far the whole is past the opening"}
+    elif want.get("what") == "cover" and not reading.get("grown") and reading.get("ceiling"):
         words = {"high": "the most the stems can cover by then"}  # its low end is nothing by construction
     elif reading.get("grown"):
         words = ({"low": "least of the grown runs", "high": "most of the grown runs"} if reading.get("band")
@@ -1520,6 +1923,12 @@ def short_of(want: dict, says: str, waits: str | None) -> str | None:
     return f"{words} wanted, not known yet" if waits != "library" else f"{words} wanted, no library figure"
 
 
+def _near(want: dict, mine: list) -> list:
+    """The notes of a want's measure about its thing (named in `about`, or the place their figures are of), or all of them for a want of the structure."""
+    of = want.get("of")
+    return [n for n in mine if of in (n.get("about") or []) or ((n.get("figures") or {}).get("place") == of if isinstance(n.get("figures"), dict) else False)] or (mine if of == "structure" else [])
+
+
 def waits_on(want: dict, says: str, mine: list, waiting: str | None) -> str | None:
     """Who a want's open note waits on, from what it rests on: the notes of the measure about its thing (their own waits_on, the most of them), else
     a growth run where the figures wait for one, the plant library where they rest on its guesses, the designer where it is not held."""
@@ -1527,7 +1936,7 @@ def waits_on(want: dict, says: str, mine: list, waiting: str | None) -> str | No
         return None
     kind = WHAT.get(want.get("what"), {})
     plants = kind.get("voice") == "plants" or str(kind.get("check", "")).startswith(("plants.", "grown."))
-    near = [n for n in mine if want.get("of") in (n.get("about") or [])] or (mine if want.get("of") == "structure" else [])
+    near = _near(want, mine)
     votes = [n.get("waits_on") for n in near if n.get("waits_on") in WAITERS and (plants or n.get("waits_on") != "library")]
     if votes:
         return max(WAITERS, key=votes.count)
@@ -1542,7 +1951,7 @@ def waits_on(want: dict, says: str, mine: list, waiting: str | None) -> str | No
 
 
 RELATED = {"shade": ("gives.shade", "grown.shade"), "sun": ("gives.shade",)}  # checks besides the measure's own that say why its figure is open: what leaves add to shade waits on the plant library's leaf area index (gives.shade)
-WAITS_ELSE = {"cover": "growth", "sun": "growth", "shade": "growth", "hidden": "growth", "flowerless-months": "library", "in-flower": "library",
+WAITS_ELSE = {"canopy": "library", "cover": "growth", "sun": "growth", "shade": "growth", "hidden": "growth", "flowerless-months": "library", "in-flower": "library",
               "moves": "engineer", "hums": "engineer", "hold-down": "engineer", "glue-lines": "maker",
               "largest-piece": "designer", "longest-timber": "designer", "gate": "designer", "made-on-site": "designer", "clear-height": "designer", "apart": "designer"}  # who answers an open want where no note says: what settles each measure's figure
 
@@ -1562,8 +1971,8 @@ def answered_by(want: dict, says: str, who: str | None, mine: list, notes: list,
     if says not in ("no", "unknown"):
         return {}
     what = want.get("what")
-    near = [n for n in mine if want.get("of") in (n.get("about") or [])] or (mine if want.get("of") == "structure" else [])
-    related = [n for n in notes if isinstance(n, dict) and n.get("check") in RELATED.get(what, ()) and n.get("says") in ("no", "unknown")
+    near = _near(want, mine)
+    related =[n for n in notes if isinstance(n, dict) and n.get("check") in RELATED.get(what, ()) and n.get("says") in ("no", "unknown")
                and (want.get("of") in (n.get("about") or []) or (n.get("figures") or {}).get("place") in (None, want.get("of")))]
     if not who and says == "unknown":
         votes = [n.get("waits_on") for n in related if n.get("waits_on") in WAITERS]
@@ -1599,6 +2008,7 @@ def check(s: Structure, notes: list, folder=None, cures: bool = True) -> tuple[l
             out.append(note)
             counts["unknown"] += 1
             continue
+        asked, want = want, _as_judged(want)  # a want of its own field (an opening, months) is judged as its figure past it by at most nothing
         kind = WHAT[want["what"]]
         about = [wid, want["of"]]
         mine = [n for n in notes if isinstance(n, dict) and n.get("check") == kind["check"]]
@@ -1614,6 +2024,8 @@ def check(s: Structure, notes: list, folder=None, cures: bool = True) -> tuple[l
             reading, unit = estimate, estimate_unit
         if want["what"] == "shade":
             reading = _with_leaves(s, want, reading, notes)
+        if want["what"] == "canopy":
+            reading = _grown_canopy(s, want, reading, notes)
         unled = False
         if isinstance(reading, dict) and reading.get("grown_notes"):  # every figure read from a grown run goes through the one rule (grown_judges)
             first_says = reading["judged"][0] if reading.get("judged") else _judge(reading["lo"], reading["hi"], want)
@@ -1627,8 +2039,8 @@ def check(s: Structure, notes: list, folder=None, cures: bool = True) -> tuple[l
                     reading = why
             elif left_out:
                 reading = {**reading, "held_without": left_out}
-        head = f"{wid} ({want['what']} of {want['of']}, {_wanted(want, unit)}{' of its length' if want.get('as') == 'share' else ''}{_year(s, want.get('by'))})"
-        carried, said_as = [], {}
+        head = f"{wid} ({want['what']} of {want['of']}, {_asked_words(asked) if want['what'] in ASKS_INSTEAD else _wanted(want, unit)}{' of its length' if want.get('as') == 'share' else ''}{_year(s, want.get('by'))})"
+        carried, said_as, decision = [], {}, None
         if isinstance(reading, str):
             says, text, figures, at = "unknown", f"{head}: not known, {reading}.", {}, None
         else:
@@ -1652,7 +2064,7 @@ def check(s: Structure, notes: list, folder=None, cures: bool = True) -> tuple[l
             if reading.get("stopped") and says != "fine":  # not held where a plant on it is stopped by choice: said why, the verdict as it is
                 caveat = f"; {reading['stopped']}" + caveat
             text = f"{head}: {verdict}. {reading['words'][0].upper()}{reading['words'][1:]}{caveat} ({kind['check']})."
-            figures = {"want": {k2: want.get(k2) for k2 in ("what", "of", "by", "least", "most", "as") if k2 != "as" or want.get("as") is not None}, "from": kind["check"],
+            figures = {"want": {k2: asked.get(k2) for k2 in ("what", "of", "by", "least", "most", "as", *ASKED_FIELDS) if k2 in ("what", "of", "by", "least", "most") or asked.get(k2) is not None}, "from": kind["check"],
                        "low": None if math.isinf(reading["lo"]) else round(reading["lo"], 6), "high": None if math.isinf(reading["hi"]) else round(reading["hi"], 6)}
             if reading.get("band"):
                 figures["band"] = [round(x, 6) for x in reading["band"]]
@@ -1671,9 +2083,14 @@ def check(s: Structure, notes: list, folder=None, cures: bool = True) -> tuple[l
                 else:
                     said, carried = offered(want, reading, notes, s, folder, wants)
                 text += f" {said}" if said else ""
+                holding = [m for m in carried if isinstance(m.get("would"), dict) and m["would"].get("against") == wid and m["would"].get("held")]
+                if holding and all(m["would"].get("breaks") for m in holding):  # every move that holds it breaks another want: the designer's to choose, never the tool's to offer changing a want
+                    decision = {"between": [wid, holding[0]["would"]["breaks"][0]], "want": holding[0]["would"]["breaks"][0]}
         note = N.note(CHECK, about, says, text, figures, phase=want.get("by"), moves=carried)
         if isinstance(reading, dict) and said_as:
             note["figures_said"] = said_as
+        if decision:
+            note["decision"] = decision
         if isinstance(reading, str) and kind["voice"] and (not mine or "wait for the check of" in reading):
             note["waits_for_check"] = kind["voice"]  # the check that runs apart it waits for, as voices knows it: the table reads this, never the words
         if isinstance(reading, dict) and says in ("no", "unknown") and pending:
@@ -1683,6 +2100,8 @@ def check(s: Structure, notes: list, folder=None, cures: bool = True) -> tuple[l
         if grown_here:  # judged by a grown run: never waits on a growth run; a no is the designer's; a band either side waits on the library's range for a year's growth
             note["rests_on"] = reading["rests_on"]
             who = {"no": "designer", "unknown": "library"}.get(says)
+        if isinstance(reading, dict) and reading.get("waits_on") in WAITERS + ("tool",) and says in ("no", "unknown"):
+            who = reading["waits_on"]  # the reading's own: a figure the tool does not work out yet
         if unled and says == "unknown":
             who = "library"  # the simulator's limit, to be lifted in the plant library: another run would leave the same stem off
         answer = answered_by(want, says, who, mine, notes, waiting=bool(note.get("waits_for_check")))

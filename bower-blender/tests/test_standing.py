@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import sys
 import shutil
 import tempfile
@@ -1202,6 +1203,40 @@ def test_where_a_bond_would_let_the_trees_take_part():
         assert set(best["figures"]["takes_over"]) <= set(summary["figures"]["handed_over"]), (best["figures"], summary["text"])
 
 
+def test_an_offer_under_a_movement_or_frequency_want_is_tried_against_that_want():
+    # the wants check lists under a `moves` or `hums` want only offers whose would.against is that want, with its own figure (its year, its bound, the kindest case) before and after
+    from bower import wants as W
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "first").mkdir()
+        s = _crossing_willows(Path(tmp))
+    s = replace(s, wants=[{"id": "still", "what": "moves", "of": "timber-alone", "by": "y10", "least": None, "most": 0.01},
+                          {"id": "lively", "what": "hums", "of": "trees-at-most", "by": "y10", "least": 100.0, "most": None},
+                          {"id": "calm", "what": "hums", "of": "structure", "by": "y10", "least": 1.0, "most": None}])  # met already: nothing tried against it
+    said = {"living": standing.living(s, [], GREEN, BOOK)}
+    said["spare"] = standing.spare(s, [], GREEN, BOOK, folder="tripod")
+    said["bonds"] = standing.bonds(s, [], GREEN, BOOK, folder="tripod", spare_notes=said["spare"][1])
+    before = standing._want_figure(said["living"][1], s.wants[1])
+    standing.wants_tried(s, [], GREEN, BOOK, said, "tripod")
+    moves = [m for n in said["bonds"][1] for m in n["moves"]]
+    lively = {m["command"]: m for m in moves if (m.get("would") or {}).get("against") == "lively"}
+    assert lively and not [m for m in moves if (m.get("would") or {}).get("against") in ("still", "calm")], [m.get("would") for m in moves]  # a bond does nothing to the timber alone
+    for m in lively.values():
+        w = m["would"]
+        assert w["unit"] == "Hz" and w["before"] == round(before["upper"], 4) and w["after"] > w["before"], w
+    tried = next(n for n in said["bonds"][1] if n.get("wants_tried"))["wants_tried"]
+    assert set(tried) == {"still", "lively"} and tried["still"]["cured"] == 0 and tried["lively"]["cured"] == len(lively) and "made on a copy" in tried["still"]["words"], tried
+    # taken, the want's figure is what the offer said
+    best = max(lively.values(), key=lambda m: m["would"]["after"])
+    taken = replace(s, bonds=list(s.bonds) + [standing._bond_of(best)])
+    assert abs(standing._want_figure(standing.living(taken, [], GREEN, BOOK)[1], s.wants[1])["upper"] - best["would"]["after"]) < 1e-3
+    # and the wants check lists it under that want, and says of the other that nothing tried moves it
+    _, notes, _ = W.check(s, said["living"][1] + said["bonds"][1])
+    by = {n["about"][0]: n for n in notes}
+    assert "Moves the standing.bonds check tried against it" in by["lively"]["text"] and "None of the moves tried against it moves it: " in by["still"]["text"], (by["lively"]["text"], by["still"]["text"])
+    assert standing._join_of("python -m bower.table join work/pass MT.3 A@3.1623 B@3.1623 --what=bolted") == {"id": "MT.3", "what": "bolted", "joins": [{"line": "A", "at_m": 3.1623}, {"line": "B", "at_m": 3.1623}]}
+    print(f"    {by['lively']['text'].split('best first: ')[1][:200]}")
+
+
 def test_stems_that_never_come_near():
     lines = [bar("P.A", (0.0, 0.0, 0.0), (0.0, 0.0, 3.0), ("a0", "a1")), bar("P.B", (5.0, 0.0, 0.0), (5.0, 0.0, 3.0), ("b0", "b1"))]
     stock = {"diameter_mm": 30, "length_m": 3.5, "age_years": 3, "standing": {"status": "given", "source": "a test"}}
@@ -1390,7 +1425,7 @@ def test_what_does_most_against_the_wind():
         s = _tripod(Path(tmp), gone=False)
         n = standing.wind(s, [], BOOK, "tripod")[1][0]
     moves = [m for m in n["moves"] if m["do"] == "foot"]
-    assert moves and all("--holds=stiff" in m["command"] and m["would"]["moves"] < 0 and m["would"]["against"].endswith("as a sheet") and " -> " in m["words"].split(". ")[0] for m in moves), n["moves"]
+    assert moves and all("--holds=stiff" in m["command"] and m["would"]["moves"] < 0 and m["would"]["against"].endswith("as a sheet") and "->" not in m["words"] and "of what it can take in bending, where it was" in m["words"].split(". ")[0] for m in moves), n["moves"]
     assert "On pinned feet it still stands" in n["text"] and "What would help most against the wind as a sheet, best first: " in n["text"], n["text"]
     shares = [m["would"]["share_after"] for m in n["moves"]]
     assert shares == sorted(shares), shares  # best first: the least bent as a sheet
@@ -1546,6 +1581,33 @@ def test_each_figure_a_try_weighs_has_its_limit_and_which_way_is_worse_in_the_sa
     print(f"    {len(before)} figures weighed, e.g. {next(iter(before.values()))}")
 
 
+def test_the_people_containers_and_timber_checks_weigh_their_figures_in_the_same_fields():
+    # each a list of {"of", "what", "value", "limit", "worse", "unit"}, one per timber, named the same before and after a move, so a try can set one against the other
+    def weighed(s):
+        out = {}
+        for n in standing.people(s, [], BOOK, "post")[1] + standing.containers(s, [], BOOK, "post")[1] + standing.check(s, [], folder="post")[1][:1]:
+            for w in n["figures"].get("weighed") or []:
+                out[n["check"], w["of"], w["what"]] = w
+        return out
+    s = _post_with_a_container()
+    s.lines = s.lines + [upright("Q", 1.0, 0.0, 2.0, width=0.08, depth=0.1)]
+    s.feet = s.feet + [foot("Q", 1.0)]
+    before = weighed(s)
+    checks = {c for c, _, _ in before}
+    assert checks == {standing.PEOPLE, standing.CONTAINERS, standing.CHECK}, checks
+    for w in before.values():
+        assert set(standing.WEIGHED_FIELDS) <= set(w) and w["limit"] == 1.0 and w["worse"] == "higher" and w["unit"] == "share" and isinstance(w["value"], float), w
+    assert {of for c, of, _ in before if c == standing.PEOPLE} == {"P", "Q"}, before  # every timber, not only the worst
+    lean = next(w for (c, of, what), w in before.items() if c == standing.PEOPLE and of == "P" and "leaning on" in what and "at best" in what)
+    n = standing.people(s, [], BOOK, "post")[1][0]
+    assert abs(lean["value"] - n["figures"]["bounds"]["best"]["leaned"]["share"]) < 1e-4, (lean, n["figures"]["bounds"]["best"]["leaned"])  # the worst leaning is P's
+    s.lines = [replace(m, depth=0.15) if m.id == "P" else m for m in s.lines]
+    after = weighed(s)
+    assert set(before) == set(after), set(before) ^ set(after)
+    assert after[standing.PEOPLE, "P", lean["what"]]["value"] < lean["value"]
+    print(f"    {len(before)} figures weighed, e.g. {lean['of']}, {lean['what']}: {lean['value']}")
+
+
 def test_the_same_answer_under_two_hash_seeds():
     import subprocess
     with tempfile.TemporaryDirectory() as tmp:
@@ -1655,9 +1717,9 @@ def test_the_piece_bent_most_and_its_section():
         assert most["line"] == "P" and most["at_m"] == 0.0 and most["cantilever"], most
     assert "Bent most: bare, P" in n["text"] and "bending as a cantilever from the ground" in n["text"] and "not joints" in n["text"] and "no tie is tried" in n["text"], n["text"]
     (move,) = n["moves"]
-    assert move["do"] == "reshape" and move["command"].startswith("python -m bower.table reshape post P --section=") and move["words"].startswith("P at "), move
+    assert move["do"] == "reshape" and move["command"].startswith("python -m bower.table reshape post P --section=") and move["words"].startswith("P made ") and " mm by " in move["words"].split(":")[0], move
     w = move["would"]
-    assert w["share_after"] < w["share_before"] and w["moves"] < 0 and " -> " in move["words"].split(".")[0] and "as a sheet" in move["words"].split(".")[0]
+    assert w["share_after"] < w["share_before"] and w["moves"] < 0 and "->" not in move["words"] and "taken as a solid sheet" in move["words"] and " mm by " in move["words"] and "x1" not in move["words"].split(": python")[0], move["words"]
     # the work: one frame for the wind and one for each section tried (two); every foot held, three factorisations (two whiskers and a clean solve);
     # every foot a pin, two (it falls, so no clean solve); and one for each section tried
     assert work == {"assembled": 3, "factorised": 7, "solved": work["solved"], "modes": 0, "largest": work["largest"]}, work
@@ -1721,7 +1783,7 @@ def test_a_tie_offered_to_a_wall_within_reach():
         assert m["command"] == f"python -m bower.table tie post T1 P@{m['at_m']:.2f} --to=wall" and m["to"] == "wall", m
         w = m["would"]
         assert w["share_after"] < w["share_before"] and w["against"].endswith("as a sheet") and set(w["tie_kn"]) == {"pulled_kn", "pushed_kn", "sheared_kn"}
-        assert " -> " in m["words"].split(". ")[0] and "the tie pulled" in m["words"]
+        assert "->" not in m["words"] and "of what it can take in bending, where it was" in m["words"].split(". ")[0] and "the tie is pulled at most" in m["words"], m["words"]
     shares = [m["would"]["share_after"] for m in n["moves"]]
     assert shares == sorted(shares), shares  # best first
     assert "A tie is tried where a block stands within 1.5 m" in n["text"] and "cannot yet state" not in n["text"], n["text"]
@@ -1784,6 +1846,93 @@ def test_a_post_tied_to_a_wall():
         (tie_feet,) = [n_ for n_ in got["notes"] if n_["check"] == standing.FEET and n_["about"] == ["T1"]]  # what the tie carries under its own weight, a measure
         assert tie_feet["text"].startswith("T1 (P at 2.40 m to the wall, a pin) under its own weight: ") and tie_feet["waits_on"] is None, tie_feet
 
+
+def test_nothing_is_tied_to_a_block_where_nothing_of_ours_may_be_fixed():
+    # a block stated "fixing": "none" (block ... --fixing=none): never offered a tie, never counted as holding, and said so where a tie was within reach
+    barred = [dict(WALL, fixing="none")]
+    book = _windy_book(1000.0)
+    s = _post_by_a_wall()
+    s.blocks = barred
+    n = standing.wind(s, [], book, "post")[1][0]
+    assert not [m for m in n["moves"] if m["do"] == "tie"] and n["figures"]["tried"]["ties"] == 0 and n["figures"]["tried"]["barred"] == ["wall"], n["moves"]
+    assert "No tie from P is tried to the wall, where nothing of ours may be fixed to it (it was stated so)" in n["text"], n["text"]
+    assert "A tie is tried where" not in n["text"] and "a tie to the wall" not in n["text"], n["text"]  # never named as a cure
+    assert "the blocks wall" in n["text"] or "the block wall beside it would change the wind" in n["text"], n["text"]  # it still shelters it
+    if not any(m["would"]["share_after"] < 1.0 for m in n["moves"]) and n["says"] != "fine":
+        assert "Without a tie to the wall, nothing this check tries brings it within" in n["text"], n["text"]
+    # a tie stated to it before it was barred holds nothing: every figure as if it were not there, and a no of the designer's with the untie
+    tied = _post_by_a_wall([{"id": "T1", "line": "P", "at_m": 2.4, "to": "wall", "holds": "pin"}])
+    tied.blocks = barred
+    assert standing.block_ties(tied) == [] and standing.stated_barred_ties(tied)[0]["id"] == "T1"
+    held = standing.wind(tied, [], book, "post")[1]
+    assert held[0]["figures"]["sheet"]["share_of_strength"] == n["figures"]["sheet"]["share_of_strength"] and len(held) == 1, held[0]["text"]  # no "held to the wall" note either
+    (no,) = standing.barred_tie_notes(tied, "post", [])
+    assert no["says"] == "no" and no["waits_on"] == "designer" and standing.short_of(no) == "tied where nothing may be fixed" and no["about"] == ["T1", "wall"] and no["moves"][0]["command"] == "python -m bower.table untie post T1", no
+    assert "not counted as holding anything" in no["text"] and "nothing of ours may be fixed to it" in no["text"], no["text"]
+    # people and containers offer no tie to it either
+    p = standing.people(s, [], BOOK, "post")[1][0]
+    assert not [m for m in p.get("moves", []) if m.get("do") == "tie"], p.get("moves")
+    # a foot past a hold-down want, with only a barred wall beside it: no tie tried, that said, and what else would hold it
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp) / "portal"
+        portal = _portal_by_a_wall(0.2)
+        portal.blocks = [dict(b_, fixing="none") for b_ in portal.blocks]
+        structure.write(portal, folder, replace=True, sound=False)
+        a = standing.answer(folder, part="is")
+        (f,) = [x for x in a["notes"] if x["check"] == standing.FEET and x["about"] == ["P1.foot"]]
+        assert not [m for m in f["moves"] if m["do"] == "tie"] and f["figures"]["barred_blocks"] == ["wall"], f["moves"]
+        assert "stands only the wall, where nothing of ours may be fixed to it" in f["text"] and "an anchor in the ground" in f["text"], f["text"]
+        assert f["waits_on"] == "engineer", f.get("waits_on")  # what else would hold it is an engineer's to size: a field, not words
+        assert not [x for x in a["notes"] for m in x.get("moves") or [] if m.get("do") == "tie"]  # nowhere in the answer
+        structure.write(tied, Path(tmp) / "post", replace=True, sound=False)  # through the voice: the stated tie is the designer's no, once
+        got = standing.answer(Path(tmp) / "post", part="is")
+        assert [(x["says"], x["moves"][0]["do"]) for x in got["notes"] if x["about"][:1] == ["T1"]] == [("no", "untie")], [(x["check"], x["about"]) for x in got["notes"]]
+    print(f"    {n['text'].split('No tie from ')[1].split('.')[0]}")
+    print(f"    {f['text'].split('No tie is tried')[1][:200]}")
+
+
+
+def _crook(k: float = 1.12):
+    """One post 60 x 140 mm that rises 1.6 m and bends over in its depth to a radius near the maker's least (0.84 m at 140 mm deep, past it at 220 mm), a wall beside it."""
+    from bower.centreline import Anchor, BezierPath
+    from bower.member import Member
+
+    anchors = [Anchor((0.0, 0.0, 0.0), (0.0, 0.0, -0.5), (0.0, 0.0, 0.9), (1.0, 0.0, 0.0)), Anchor((k, 0.0, 1.6), (0.2 * k, 0.0, 1.6), (k + 0.5, 0.0, 1.6), (0.0, 0.0, 1.0))]
+    return structure.Structure("crook", [Member("P", "primary", 0.06, 0.14, BezierPath(anchors))], feet=[foot("P", 0.0)], blocks=[dict(WALL)])
+
+
+def test_a_section_that_makes_a_new_no_of_the_maker_s_comes_last_and_says_so_first():
+    # [34 offer 8] "fatten two ribs to 60x220" made a rib bend tighter than lamellae allow: a section is weighed against the maker's own laminate rule before it is offered
+    from bower import pieces
+
+    s = _crook()
+    deeper, wider = standing.section_breaks(s, {"P": (0.06, 0.22)}), standing.section_breaks(s, {"P": (0.1, 0.14)})
+    if pieces.making_book() is None:  # no book of making figures: nothing is said either way
+        assert deeper == [] and wider == []
+        return
+    assert deeper == [{"check": "making.laminate", "of": "P", "before": "costs", "after": "no"}] and wider == [], (deeper, wider)
+    n = standing.wind(s, [], _windy_book(1000.0), "crook")[1][0]
+    sections = [m for m in n["moves"] if m["do"] == "reshape"]
+    assert sections and all("--section=60x220" not in m["command"] for m in sections) and not any(m["would"].get("breaks") for m in n["moves"]), [m["command"] for m in n["moves"]]  # the one that makes no new no is chosen
+    # where every section tried makes one: it is listed only where it cures, after every move that makes none, and says so first
+    real = standing.section_breaks
+    try:
+        standing.section_breaks = lambda s_, secs: [{"check": "making.laminate", "of": l, "before": "costs", "after": "no"} for l in secs]
+        calm = standing.wind(s, [], _windy_book(1000.0), "crook")[1][0]
+        n = standing.wind(s, [], _windy_book(4000.0), "crook")[1][0]
+    finally:
+        standing.section_breaks = real
+    assert calm["figures"]["sheet"]["share_of_strength"] < 1.0 and not any(m["would"].get("breaks") for m in calm["moves"]), calm["moves"]  # nothing to cure: never one that breaks
+    assert n["figures"]["sheet"]["share_of_strength"] >= 1.0, n["text"]
+    kinds = [bool(m["would"].get("breaks")) for m in n["moves"]]
+    assert True in kinds and False in kinds and kinds == sorted(kinds), [m["words"][:80] for m in n["moves"]]  # a tie makes none, and comes first
+    for m in n["moves"]:
+        if m["would"].get("breaks"):
+            assert m["words"].startswith("Cures this but makes a new no, since P would then bend tighter than any lamellae allow") and m["would"]["share_after"] < 1.0, m
+            assert m["would"]["breaks"][0]["of"] == "P" and m["would"]["breaks"][0]["after"] == "no"
+    said = n["text"].split("best first: ")[1]
+    assert said.index("cures this but makes a new no") > said.index("P tied to the wall"), said
+    print(f"    {[m for m in n['moves'] if m['would'].get('breaks')][0]['words'][:160]}")
 
 
 def test_someone_leans_on_a_post():
@@ -1927,6 +2076,42 @@ def test_a_container_on_a_post():
     # the work: a frame with it and one without, each in two bounds; a frame for each offer tried (a station, the other face, a section), one factorisation each
     assert work == {"assembled": 5, "factorised": 7, "solved": work["solved"], "modes": 0, "largest": work["largest"]}, work
     print(f"    {n['text'].split(' What would')[0]}")
+
+
+SHORTHAND = re.compile(r"->|→|\b\d+(?:\.\d+)?\s*x\s*\d+")  # an arrow, or a section as "100x140": a command's form, never a designer's words
+
+
+def _without_commands(words: str, move: dict) -> str:
+    """A move's words with every command it gives taken out: a command keeps its own form (--section=100x140)."""
+    for c in [move.get("command")] + list(move.get("commands") or []):
+        if c:
+            words = words.replace(c, "")
+    return words
+
+
+def test_no_offer_words_of_any_standing_check_carry_an_arrow_or_a_section_in_shorthand():
+    # every note's text and every offer's words, across the checks that offer: wind (ties, sections, feet), people (section, tie), containers (station, face, tie, section), feet (hold-down ties), stating
+    thin_by_wall = structure.Structure("post", [upright("P", 0.0, 0.0, 3.0, width=0.04, depth=0.05)], feet=[foot("P", 0.0)], blocks=[dict(WALL)])
+    potted = _post_with_a_container()
+    potted.blocks = [dict(WALL)]
+    notes = (standing.wind(_post_by_a_wall(), [], _windy_book(1000.0), "post")[1] + standing.people(thin_by_wall, [], BOOK, "post")[1]
+             + standing.containers(potted, [], BOOK, "post")[1] + standing.check(_ell(None), [], folder="ell")[1])
+    with tempfile.TemporaryDirectory() as tmp:
+        structure.write(_portal_by_a_wall(0.2), Path(tmp) / "portal", replace=True, sound=False)
+        notes += standing.answer(Path(tmp) / "portal")["notes"]
+    offered = {n["check"] for n in notes for m in n.get("moves") or [] if m.get("words")}
+    assert {standing.WIND, standing.PEOPLE, standing.CONTAINERS, standing.FEET, standing.STATING} <= offered, offered
+    kinds = {(n["check"], m.get("do")) for n in notes for m in n.get("moves") or []}
+    assert {(standing.PEOPLE, "tie"), (standing.PEOPLE, "reshape"), (standing.CONTAINERS, "tie"), (standing.CONTAINERS, "reshape"), (standing.CONTAINERS, "container")} <= kinds, kinds
+    for n in notes:
+        assert not SHORTHAND.search(n["text"]), (n["check"], SHORTHAND.search(n["text"]).group(0), n["text"])
+        for m in n.get("moves") or []:
+            words = _without_commands(m.get("words") or "", m)
+            assert not SHORTHAND.search(words), (n["check"], m.get("do"), words)
+    people = next(n for n in notes if n["check"] == standing.PEOPLE)
+    print(f"    {next(m for m in people['moves'] if m['do'] == 'tie')['words'].split(' python -m')[0]}")
+    pot = next(n for n in notes if n["check"] == standing.CONTAINERS)
+    print(f"    {next(m for m in pot['moves'] if m['do'] == 'reshape')['words'].split(' python -m')[0]}")
 
 
 def test_every_check_asked_alone_gives_the_note_it_gives_with_the_rest():

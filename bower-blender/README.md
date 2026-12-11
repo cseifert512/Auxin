@@ -845,7 +845,8 @@ what it is a figure of, a year, and a least or a most (`want`; held as `"wants":
 "what", "of", "by", "least", "most", "note"}]`): `cover` of a cable by a year, `sun` or
 `shade` of a place, `glue-lines` of the structure, `moves` and `hums` in a year and bound,
 `largest-piece`, `clear-height` of a place, `apart` from a neighbour, `hold-down` of a foot,
-`flowerless-months`. `wants.held` (bower/wants.py) judges each only from the measure's
+`flowerless-months`, and since 10 December `longest-timber`, `gate`, `in-flower`,
+`made-on-site` and `canopy` (below). `wants.held` (bower/wants.py) judges each only from the measure's
 figures, never its words, and is printed first in a look under "What it is for". Its
 answers keep the measure's own limits: a floor (the timber alone shades 28% of the
 afternoon; leaves add an amount nobody knows) can say no to a most and never fine to a
@@ -886,11 +887,11 @@ order given. A move that would break another want says so first, with both figur
 comes last. Where none was tried it says "No move has been tried against this want
 yet." and lists nothing; where the check tried and nothing moved the figure, it says
 what was tried. Nothing is gathered untried any more: a cover want once listed a move
-that by its own words changed nothing. Known gaps: no move is tried against a want of
-sun, shade or what is hidden (the first two are moved only by timber and cables, the
-last only by growing it again), nor against `moves` and `hums`: the standing check's
-older figures for those are of another case (every joint stiff, no year, no bound), not
-the want's, so they are no longer listed. A want waiting for a check carries
+that by its own words changed nothing. Since 10 December the standing check tries its
+joins and bonds against a want of `moves` or `hums`, and the plants' check tries spans,
+plants and stops against a want of `canopy`. Known gaps: no move is tried against a want
+of sun, shade or what is hidden (the first two are moved only by timber and cables, the
+last only by growing it again). A want waiting for a check carries
 `"waits_for_check"`, and every want note names its readable figures in `figures_said`.
 
 `hidden` is what a screen is for: "hidden of wall, at least 60% by year 5". It is judged
@@ -921,10 +922,10 @@ about the design: such a want stays on the library's estimate and says which ste
 not be led on from which support. A want held even without those stems stays held and
 says so, since a stem left out only takes cover away. Since 10 December that rule is one
 function every measure that reads a grown figure goes through (`wants.grown_judges`), so
-a new measure cannot forget it; it bites for shade once the plants' grown shade note
-names the stems the run could not lead on, which it does not yet (so a shade want can
-still read no from a run that left supports bare: the fault the arbour drawn from
-nothing ended on). Every want left open says who answers it as a field (`waits_on`,
+a new measure cannot forget it. The plants' grown notes of shade, of what is hidden and
+of canopy name those stems too, so a shade want no longer reads no from a run that left
+supports bare (the fault the arbour drawn from nothing ended on): it reads unknown, "not
+ruled out, and not shown". Every want left open says who answers it as a field (`waits_on`,
 `missing` or `waits_for_check`), taken from the note of the check whose figure it reads.
 A share typed as a bare number is refused in words ("shade is a share of the afternoon,
 from 0% to 100%, not 6000% (a number without % is a fraction of the whole, so 60 is
@@ -1034,6 +1035,74 @@ found: no way to state a gate every piece must pass, the months something must f
 or a wall nothing may be fixed to; ties to that wall offered again and again; two offers
 taken together making two plants of one name. Each is being mended in the check it
 belongs to.
+
+**What that trial changed (10 December).** New things a designer can say:
+
+- `want <f> <id> gate structure --opening=<width>x<height>`: every piece as it travels
+  passes an opening. Held where every piece's travelling box fits, either way round; else
+  by the smallest rectangle the piece passes carried straight (`least_section_m`, which
+  the travel check now gives for each piece, an upper bound over 61 directions): "held,
+  turned", or no, "not by a straight carry". Moves that open a piece on site
+  (`figures.site_moves` on the travel note, never among its offers) are tried against it,
+  and against a want of the largest piece, each said with what the pieces then need.
+- `want <f> <id> in-flower structure --months=Dec-Feb [--by=<year>]`: something planted
+  is in flower in each month named, read from the calendar's plant-by-plant fields
+  (`flowering_by_plant`); a plant put in new each year is said beside and holds no month.
+- `want <f> <id> made-on-site structure --most=<n>`: meetings put together on site, a
+  count (feet are not counted: the book has no field saying which shoe is cast on site).
+- `want <f> <id> longest-timber structure --most=<m>`: metres along a timber's own
+  length, curve and all.
+- `want <f> <id> canopy <place> --by=<year> --least=<share>`: the share of a place's
+  area with timber or leaf straight overhead at sitting height. The plants' check
+  estimates it on a grid (`plants.canopy`: timber alone, leaf alone as a band from slow
+  to fast, and the two together, never under one name; wires are not counted) and a
+  growth run measures it (`grown.canopy`). A no because even the estimate's top end falls
+  short is the designer's; a band that straddles the want is unknown, the library's.
+- `block <f> <id> ... --fixing=none`: a neighbour nothing of ours may be fixed to. No tie
+  to it is tried or offered again, and a tie already stated to it is a no with the move
+  that takes it off.
+- `pass <f> <id> <line>@<m> <line>@<m> [--why=<words>]` (and `unpass`): two timbers that
+  pass each other on purpose, so the near miss is no longer asked about. Held apart from
+  the meetings (`"passes"` in `structure.json`); refused where the two are stated to meet.
+
+How many timbers there are, whether two are alike and how curved it is are the look, and
+are never a want.
+
+What the checks now say that they did not:
+
+- **Before a growth run,** every handover on a plant's route (wire to span, span to span)
+  says whether a real stem can cross it and, apart, whether the simulator will show it.
+  After one, no want is judged no by a grown figure for a support the run could not lead
+  a stem onto.
+- **Under a canopy want** the plants' check lists moves it tried, each measured again: a
+  new span where the place is barest with a plant led onto it, a plant onto a span no
+  plant is given, a stop taken off. Where no one move reaches the want it adds spans one
+  at a time, kept 0.2 m apart, and offers a set that reaches it as one change; where none
+  does it says what the best set gives and what stopped it. The grown canopy and the
+  estimate are said side by side with why they part (a tapering band along one leading
+  stem against a disc for each leaf where the stems ran).
+- **The maker** names which catalogue distance leaves a bolt no room and offers the
+  shortest run-on of the timber that cures it (`extend`); opens a laminate note on the
+  way that fails first; says how a piece arrives as a person pictures it ("comes down
+  into L14 59 degrees from plumb, moving towards the south-east"); offers putting a lap
+  together in the shop where that cures it, with the size of the joined piece; and
+  offers easing a bend that cannot be laminated at all.
+- **The meetings check** offers running a timber on and then joining it where an end
+  stops short, and offers `pass` where two timbers come close and are not meant to meet.
+- **The standing checks** say everything without arrows or "100x140", and try their
+  joins and bonds against a want of how far it moves or how it hums.
+- **Two offers taken together** can no longer make two things of one name: a take of two
+  offers that would give the same new id is refused in words.
+
+What two growth runs of that arbour then settled: with its spans as drawn, the run could
+lead no stem onto them (the simulator's limit, not the design's). With the spans moved by
+hand to touch the ribs' wires every stem was led on, and the design still falls short of
+its brief: 43% canopy over the bench by year 5 and 21% of the afternoon shaded, against
+60% asked, on a guessed leaf size. The tool now says that before a run and offers what it
+can; on this arbour the best it finds is 39% to 50%, stopped by how many stems the
+library lets share a cable. Known gaps: no move makes a span touch a rib's wire (it needs
+a wire fixed to a wire, which neither the table nor the maker knows); nothing is tried
+against a want of shade.
 
 **Waiting for a voice.** At the command line `look`, `take` and every move wait for the
 checks that run as processes of their own (`--wait=<seconds>` shortens it; `0` never
@@ -1520,10 +1589,24 @@ year control stops only at the years the run measured, its label the run's own f
 12.7 m); on 4 of the 8 the run left out a plant it did not lead onto it, so the figure
 there is not a reading of the design"). A run of an older state of the design is drawn
 faded and said to be so. Where the simulator said something of a cable (a stem that found
-no way on), a mark half way along it lists the words. Known gaps, from looking at a real
-arbour in a browser: the stems are too pale to read against the ground and a wall, and
-those from the bed cannot be told from side shoots; the fold lists nothing until
-something is typed.
+no way on), a mark half way along it lists the words. The stems are drawn in greens, those
+from the bed dark and thick, side shoots thin and lighter, each plant a slightly
+different green or brown, and the fold that opens another design lists the twelve
+changed most lately before anything is typed.
+
+**Growing it from the page.** Under "Leaves", where the design has plants, a box says
+what a growth run is and that it is a heavy job, with two presses. "Ask the simulator
+first whether it takes this planting" answers in a second and grows nothing ("The
+simulator accepts the plan of arbour: its 6 plants can be grown as planted, from 2027 for
+5 years."). "Grow this planting in the simulator" runs `python -m bower.table grow
+<folder>` as a process of its own (`POST /grow`, stopped by `POST /grow/stop`, which
+ends the simulator under it too), shows the run's own lines as they come, asks the checks
+again when it ends and switches the view to the grown stems ("Grown in 25 s, and the
+checks asked again: the grown leaves are drawn"). One growth run at a time; where the
+server was started with `BOWER_HEAVY_LOCK` naming a lock file the run holds it while it
+goes, is refused while another job holds it, and never removes a lock that is not its
+own. A stop says what was written: nothing (the last run's files are as they were), or
+which files, or that the run is whole and only the checks were not asked.
 
 The page it serves (`bower/live.html`) has the model on the left, turning (drag to turn;
 right-drag, middle-drag or shift to slide; the wheel comes nearer where the pointer is;
@@ -1814,8 +1897,17 @@ down.
 A figure a standing note weighs carries its limit and which way is worse in one shape
 (`figures["weighed"]`, a list of `{"of", "what", "value", "limit", "worse", "unit"}`), on
 the wind and feet notes and on a hold offer's `"would"`, so that a try can set before
-against after ("123% to 152% of its strength: worse"). The people, containers and timber
-checks carry none yet.
+against after ("123% to 152% of its strength: worse"). Since 10 December the people,
+containers and timber checks carry it too, one figure a timber, named the same before
+and after a move. A want of how far it moves or of how it hums is now met with moves
+tried against it: each join or bond the sieve offers is made on a copy, the sieve run
+again, and listed under the want only where it brings the want's own figure nearer
+("32.3 Hz by year 10 becomes 34.7 Hz, short of the 100.0 Hz asked"); where none does it
+says so ("None of the moves tried against it moves it"). A block stated as one nothing of
+ours may be fixed to is never offered a tie, and a tie already stated to it holds
+nothing and comes with the move that takes it off. No offer's words carry an arrow or
+"100x140": a section is said "100 mm by 140 mm" and a change "65% of what it can take in
+bending, where it was 126%".
 
 **Which timbers could come out, and when** (`standing.spare`). The brief's idea is timber
 first and the trees taking over part of the job, so some timber can go. The sieve takes

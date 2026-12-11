@@ -334,6 +334,111 @@ def test_the_book_is_read_from_the_folder_its_variable_names_and_with_none_every
             os.environ[travel.BOOK_VARIABLE] = was
 
 
+def _section_of(lines: list) -> tuple[dict, dict]:
+    m = travel._measured(Structure("one", lines), {"id": "one", "type": None, "lines": [x.id for x in lines]}, None)
+    return m["section"], m["box"]
+
+
+def test_the_least_section_of_a_straight_timber_is_its_own_section_and_of_a_flat_arch_its_width_by_its_rise():
+    post = Member("P", "primary", 0.10, 0.14, straight("P", (0.0, 0.0, 0.0), (3.0, 0.0, 0.0), (0.0, 1.0, 0.0)).path)
+    section, _ = _section_of([post])
+    assert abs(section["m"][0] - 0.10) < 0.005 and abs(section["m"][1] - 0.14) < 0.005, section
+    assert section["directions"] == 1 + len(travel.SECTION_RINGS_DEG) * travel.SECTION_AROUND and "upper bound" in section["words"] and str(section["directions"]) in section["words"]
+    arch = Member("A", "primary", SIDE, SIDE, BezierPath((Anchor((0.0, 0.0, 0.0), (-1.0, 0.0, -0.8), (1.0, 0.0, 0.8), (0.0, 1.0, 0.0)),
+                                                         Anchor((3.0, 0.0, 0.0), (2.0, 0.0, 0.8), (4.0, 0.0, -0.8), (0.0, 1.0, 0.0)))))
+    rise = max(st.point[2] for st in arch.path.stations(0.01))
+    section, box = _section_of([arch])
+    assert abs(section["m"][0] - SIDE) < 0.01 and abs(section["m"][1] - (rise + SIDE)) < 0.03, (section, rise)
+    assert section["m"][0] <= min(box["width_m"], box["height_m"]) + 1e-9 and section["m"][1] <= max(box["width_m"], box["height_m"]) + 1e-9
+
+
+def test_every_travelling_piece_carries_its_least_section_never_larger_than_its_box_two_smaller_sides():
+    seen = 0
+    for s in (stated(frame(2.0)), stated(frame(6.0), what="bolted"), stated(frame(2.0), made="site"), Structure("frame", frame(2.0) + [straight("T", (5.0, 0.0, 0.0), (5.0, 0.0, 4.0))])):
+        for n in travel.check(s, a_book())[1]:
+            entries = list(n["figures"].get("pieces") or []) + list(n["figures"].get("opened") or [])
+            for e in entries:
+                a, b = e["least_section_m"]
+                small = sorted(e["box_m"])[:2]
+                assert a <= b and a <= small[0] + 0.001 and b <= small[1] + 0.001, e
+                seen += 1
+            if entries:
+                assert "upper bound" in n["figures"]["least_section_words"]
+    assert seen >= 3, seen
+
+
+def _arbour_branch() -> Structure:
+    """R4 and its branch B1 of the third designer's arbour (100 by 140 mm ribs), bound flank to flank in the shop (B1.bound): one piece 0.73 m across as it travels."""
+    def rib(line_id, anchors):
+        return Member(line_id, "primary", 0.10, 0.14, BezierPath(tuple(Anchor(*a) for a in anchors)), family="rib")
+    r4 = [((-3.0, -2.5, 0.0), (-3.05633, -2.52633, -0.442), (-2.94367, -2.47367, 0.442), (0.897351, 0.41875, -0.139316)),
+          ((-2.831, -2.421, 1.326), (-2.87983, -2.44383, 1.028), (-2.78217, -2.39817, 1.624), (0.891717, 0.416116, -0.17801)),
+          ((-2.707, -2.363, 1.788), (-2.76183, -2.38867, 1.65133), (-2.65217, -2.33733, 1.92467), (0.828556, 0.386577, -0.405034)),
+          ((-2.502, -2.267, 2.146), (-2.5835, -2.305, 2.03867), (-2.4205, -2.229, 2.25333), (0.694741, 0.323902, -0.642202)),
+          ((-2.218, -2.135, 2.432), (-2.32217, -2.18367, 2.3515), (-2.11383, -2.08633, 2.5125), (0.519733, 0.242558, -0.819172)),
+          ((-1.877, -1.975, 2.629), (-1.99667, -2.03083, 2.57767), (-1.75733, -1.91917, 2.68033), (0.328529, 0.152801, -0.932052)),
+          ((-1.5, -1.8, 2.74), (-1.62567, -1.85833, 2.703), (-1.44158, -1.77288, 2.7572), (0.233986, 0.108736, -0.96614)),
+          ((-1.32473, -1.71865, 2.7916), (-1.38315, -1.74577, 2.7744), (-1.28091, -1.69831, 2.8045), (0.233986, 0.108736, -0.96614)),
+          ((-1.19328, -1.65763, 2.8303), (-1.2371, -1.67797, 2.8174), (-1.14947, -1.63729, 2.8432), (0.233986, 0.108736, -0.96614))]
+    b1 = [((-2.93367, -2.35784, 0.89192), (-2.93367, -2.35784, 0.89192), (-2.92953, -2.3559, 0.92495), (0.897617, 0.418843, -0.137311)),
+          ((-2.92107, -2.35195, 0.99097), (-2.92533, -2.35394, 0.95796), (-2.9168, -2.34995, 1.02397), (0.897124, 0.418616, -0.14117)),
+          ((-2.90804, -2.34586, 1.08993), (-2.91247, -2.34793, 1.05696), (-2.90361, -2.34378, 1.12291), (0.896381, 0.418273, -0.146796)),
+          ((-2.89438, -2.33947, 1.1888), (-2.89908, -2.34166, 1.15587), (-2.88969, -2.33728, 1.22173), (0.895196, 0.417727, -0.155335)),
+          ((-2.87973, -2.33262, 1.28749), (-2.88485, -2.33501, 1.25464), (-2.87461, -2.33023, 1.32034), (0.893078, 0.416747, -0.169511)),
+          ((-2.86353, -2.32505, 1.38588), (-2.86918, -2.32769, 1.35313), (-2.85788, -2.32241, 1.41861), (0.890183, 0.415407, -0.187114)),
+          ((-2.84553, -2.31663, 1.48386), (-2.85198, -2.31965, 1.45131), (-2.73529, -2.2651, 2.04048), (0.885274, 0.413126, -0.21358)),
+          ((-2.8, -1.35, 2.45), (-2.71862, -1.91116, 2.39424), (-2.8, -1.35, 2.45), (0.873913, 0.171916, -0.454666))]
+    s = Structure("arbour", [rib("R4", r4), rib("B1", b1)])
+    s.meetings = [{"id": "B1.bound", "joins": [{"line": "R4", "at_m": 1.2}, {"line": "B1", "at_m": 0.3}], "what": "bound", "over_m": 0.6, "made": "shop"}]
+    return s
+
+
+def test_a_piece_of_two_timbers_carries_the_move_that_opens_it_made_on_site_curing_nothing_of_travels_and_taken_as_printed(tmp_path):
+    from bower import table as T
+    s = _arbour_branch()
+    (note,) = travel.check(s, a_book(), folder="F")[1]
+    (piece,) = note["figures"]["pieces"]
+    assert sorted(piece["lines"]) == ["B1", "R4"] and abs(piece["least_section_m"][0] - 0.73) < 0.02, piece
+    (mv,) = note["figures"]["site_moves"]
+    assert mv["cures"] == travel.SITE_CURES and mv["meeting"] == "B1.bound" and mv["command"].endswith("--made=site") and not note["moves"]  # never a cure, never a move of the note's
+    assert "cut in the shop, put together on site" in mv["words"] and mv["command"] in mv["words"]
+    after = mv["pieces_after"]
+    assert sorted(x for e in after for x in e["lines"]) == ["B1", "R4"] and len(after) == 2
+    assert all(e["least_section_m"][0] < piece["least_section_m"][0] and e["least_section_m"][1] <= piece["least_section_m"][1] for e in after), after
+    first = travel.check(s, a_book(), folder="F", cures=False)[1][0]
+    assert first["figures"]["site_moves"] == note["figures"]["site_moves"]  # a first pass gives them too
+    folder = tmp_path / "arbour"
+    structure.write(s, folder)
+    T._move(T._command_args(folder, mv["command"], offered=True))  # the table takes it as printed
+    made = structure.read(folder, sound=False)
+    assert [m["made"] for m in made.meetings if m["id"] == "B1.bound"] == ["site"]
+    assert not travel.check(made, a_book())[1][0]["figures"].get("site_moves")  # opened, nothing more to open
+    spliced = _arbour_branch()
+    spliced.meetings = [{**spliced.meetings[0], "what": "splice"}]
+    spliced.meetings[0].pop("over_m")
+    assert not travel.check(spliced, a_book())[1][0]["figures"].get("site_moves")  # a splice is made for good: never opened
+
+
+def test_a_cost_accepted_from_travel_lapses_only_when_a_figure_it_names_changes_never_by_its_sentence():
+    from bower import table as T
+    (note,) = travel.check(stated(frame(2.0)), a_book())[1]
+    assert note["says"] == "costs" and set(note["figures_said"]) >= {"pieces_count", "largest_long_m", "largest_wide_m", "largest_high_m", "largest_kg"}, note.get("figures_said")
+    for k, d in note["figures_said"].items():
+        assert isinstance(note["figures"][k], (int, float)) and d["unit"] and d["words"], (k, d)  # a plain number at the top, its name and unit
+    said = T._said_figures(note)
+    entry = {"note": T._key_dict(note), "says": "costs", "words": "x", "figures": [], "said": {k: d["value"] for k, d in said.items()}, "by": "test"}
+    T.ACCEPTED_BY_WORDS.clear()
+    reworded = json.loads(json.dumps(note))
+    reworded["text"] = "As stated, it travels by a quite different sentence, 7 pieces and 99 m."
+    T._accepted_marks([entry], [reworded])
+    assert reworded.get("accepted") and not reworded.get("accepted_lapsed") and not T.ACCEPTED_BY_WORDS, reworded  # the words changed, no figure it names did
+    (bigger,) = travel.check(stated(frame(2.4)), a_book())[1]
+    T._accepted_marks([entry], [bigger])
+    assert bigger.get("accepted_lapsed") and "accepted at" in bigger["accepted_lapsed"] and " m" in bigger["accepted_lapsed"] and not T.ACCEPTED_BY_WORDS, bigger.get("accepted_lapsed")
+    (opened,) = travel.check(stated(frame(8.0), what="bolted", made="shop"), a_book())[1]  # fits no lorry shut; goes with its bolts opened, the reading its word comes from
+    assert [r["reading"] for r in opened["figures"]["readings"]] == ["bolted and bound opened"] and {"opened_pieces_count", "opened_largest_long_m"} <= set(opened["figures_said"]), opened.get("figures_said")
+
+
 if __name__ == "__main__":
     import inspect
     import tempfile

@@ -65,17 +65,17 @@ Pure Python (no bpy).
     python -m bower.table unaccept <working folder> <n> | --note=...   take a yes back (n: its place among the costs accepted, as look --stops gives it)
     python -m bower.table take <working folder> '<command>' ['<command>' ...] [--keep]   whole commands in quotes, as a note gives them, made with the same guards; several are made in order as ONE change, judged once at the end and taken back by one back
     python -m bower.table place <working folder> <id> --at=<x,y> --size=<w>x<d> [--turned=<deg>] [--headroom=<m>] [--note=]   what the design is for: a box on the ground; and unplace <folder> <id>
-    python -m bower.table block <working folder> <id> --at=<x,y> --size=<w>x<d> --height=<m> [--turned=<deg>] [--base=<m>] [--note=]   a neighbour, not ours (a wall, a building); and unblock <folder> <id> [--with] (--with takes the ties to it too)
+    python -m bower.table block <working folder> <id> --at=<x,y> --size=<w>x<d> --height=<m> [--turned=<deg>] [--base=<m>] [--fixing=none] [--note=]   a neighbour, not ours (a wall, a building); --fixing=none: nothing of ours may be fixed to it (no tie to it; --fixing=- takes that back); and unblock <folder> <id> [--with] (--with takes the ties to it too)
     python -m bower.table tie <working folder> <tie id> <line>@<m> --to=<block id> [--at=<x,y,z>] [--holds=pin|stiff] [--with=<anchor id>] [--why=<words>]   a line held to a block at a station (--at left out: the nearest point of the block's faces; --with: the anchor that fixes it, of the book of details, which `details` lists); its copies get their own; and untie <folder> <tie id>
     python -m bower.table container <working folder> <id> <line>@<m> --volume=<litres> [--side=<face> --size=WxDxH --from=<phase> --until=<phase> --until-bond=<bond> --why=]   soil hung at height for adding plants, taken off when they have joined those below (or --on-block=<block> --at=x,y,z in place of <line>@<m>); its copies get their own; and uncontainer <folder> <id>. A plant's bed may name a container
     python -m bower.table route <working folder> <id> --what=water|nutrient|sensor|power --along=<line>:<from>-<to>[:channel|bore|clipped][@<face>][,<line>:...] --serves=<id,id> [--from=x,y,z --diameter=<mm>]   a conduit through or on the members, each stretch following on from the last within 0.3 m; and unroute <folder> <id>
     python -m bower.table extend <working folder> <line> --start=<m> | --end=<m> [--with]   run a timber on at one end, straight along its way there (below nothing cuts it back); everything stated along it keeps its place in space (--with takes what would fall off a cut)
-    python -m bower.table want <working folder> <id> <what> <of> [--by=<phase>] [--least=<n>] [--most=<n>] [--note=]   (a percent on cover is a share of what is to be covered, 100% to its end)   what it is for, as a figure a measure gives (bower/wants.py says which); and unwant <folder> <id>
+    python -m bower.table want <working folder> <id> <measure> <of> [--by=<phase>] [--least=<n>] [--most=<n>] [--opening=<width>x<height>] [--months=<months>] [--note=]   what it is for, as a figure a measure gives (a want refused prints each measure in a line; a percent on cover is a share of what is to be covered, 100% to its end; --opening, metres, for gate; --months, as Dec-Feb or 12,1,2, for in-flower); and unwant <folder> <id>
     python -m bower.table try <working folder> <n> [<n> ...] | '<command>' ['<command>' ...] [--each] [--wait=]   a command whole or short ('reshape R4 --turn=30'); several are made in order, each on top of the last, or with --each each alone, a line each: what moves would do, made on a scratch copy and thrown away: the folder is not touched
     python -m bower.table foot <working folder> <foot> --holds=stiff|pin [--what=<words>] [--shoe=<id>] [--why=<words>] | --unstated   what holds a foot (its copies follow)
     python -m bower.table unmodule <working folder> <module>   the module's lines and what hangs on them stand by themselves; its copies stay, as lines of their own
     python -m bower.table new <working folder> [--name=<words>] [--latitude=<deg>] [--north=<deg>]   begin from nothing: flat ground and a site
-    python -m bower.table bed <working folder> <id> --at=<x,y> --radius=<m> [--module=<id>] [--depth=<m>]   and unbed <folder> <id>
+    python -m bower.table bed <working folder> <id> --at=<x,y> --radius=<m> [--module=<id>] [--depth=<m>]   --at is its middle; a bed that is there already is moved (--at) or resized (--radius), its plants and their routes kept, its copies with it; and unbed <folder> <id>
     python -m bower.table view <working folder> <id> --from=<x,y,z> --to=<x,y,z> [--lens=<mm>] [--phase=<id>] [--note=]   and unview <folder> <id>
     python -m bower.table module <working folder> <type> <line,line,...> --copies='[{"id":"B","at":[x,y,0],"turned":180}]' [--id=A]
     python -m bower.table stays <working folder> <line> [--from=<phase>] [--until=<phase>] | --always   when a line is there (on its copies too)
@@ -100,6 +100,7 @@ Pure Python (no bpy).
     python -m bower.table remove <working folder> <line> [--with]
     python -m bower.table join <working folder> <meeting id> <line>@<at_m> <line>@<at_m> --what=lap|bolted|bound|splice [--over=<m>] [--made=shop|site] [--cut=half|first|second|<share 0 to 1>] [--with=<bolt id> --count=<n>] [--holds=stiff|pin|unstated] [--fit=curve|slot] [--uncut=yes|clear] [--why=<words>] [--note=<words>]   (--uncut=yes: of a binding, bound as the two lie with nothing cut, a strap or a lashing, and no bolt; --cut: of a lap, the share of the pass cut out of the first timber; --fit=curve: of a lap, the notch's walls follow the crossing timber instead of straight sides: five-axis work the fabricator must confirm; --with: a bolt of the book of details. Given again, what is not given is kept; --<name>=- takes one away)
     python -m bower.table unjoin <working folder> <meeting id>    and its copies
+    python -m bower.table pass <working folder> <id> <line>@<m> <line>@<m> [--why=<words>]   two timbers that pass close on purpose, not joined (the answer to "did you mean them to meet?" when they are not to): refused where they are stated to meet there; on each copy too; and unpass <folder> <id>
     python -m bower.table site <working folder> [--latitude=<degrees> --north=<degrees clockwise from +Y>]
     python -m bower.table back <working folder>          take the last change back
     python -m bower.table freeze <working folder> <new frozen folder>
@@ -1389,6 +1390,8 @@ def take_offer(folder, offer, by: str | None = None, keep: bool = False, book: B
     with held(folder, by or "agent", "take"):  # `by`, where given, is written with each row too; left out, each move says its own
         for command in commands:
             _command_args(folder, command)  # each refused, in words, before anything is looked at
+        if len(commands) > 1:
+            _same_new_ids(folder, [{"n": "", "command": c} for c in commands])
         found = N.read(folder)
         if found is None or not N.fresh(folder, found):
             found = look(folder, book, ask=False, numbered=False)
@@ -1576,6 +1579,43 @@ def _cannot_both(folder, chosen: list, refused: dict):
     return None
 
 
+MAKES_BY_ID = {"plant": "a plant", "bed": "a bed", "block": "a block", "want": "a want", "tie": "a tie", "span": "a cable", "join": "a meeting", "draw": "a line", "branch": "a line",
+               "place": "a place", "container": "a container", "route": "a route", "sense": "a sensor", "view": "a view", "phase": "a phase", "train": "a stem", "bond": "a bond"}  # the moves whose third word is the id of what they make (string's is its --id=)
+
+
+def _new_id_of(args: list, there: set) -> tuple[str, str] | None:
+    """The id a move would make that the design does not have yet, and what it is, as (id, "a plant"); None for a move that makes nothing new by name."""
+    name = args[0] if args else None
+    if name == "string":
+        made = next((a.split("=", 1)[1] for a in args[3:] if a.startswith("--id=")), None)
+        kind = "a cable"
+    else:
+        made = args[2] if name in MAKES_BY_ID and len(args) > 2 and not args[2].startswith("--") else None
+        kind = MAKES_BY_ID.get(name)
+    return (made, kind) if made and (there is None or made not in there) else None
+
+
+def _same_new_ids(folder, chosen: list) -> None:
+    """Refused whole, before anything is made: two of the moves taken together that would each make, or each state anew, a thing of the same id (the second would silently undo or change what the first did). Moves of one offer are its own steps, and are not set against each other."""
+    there = set(structure.things(read(folder)))
+    first = {}
+    for offer in chosen:
+        mine = set()
+        for command in offer.get("commands") or [offer["command"]]:
+            made = _new_id_of(_command_args(folder, command, offered=True), None)
+            if made is None or made[0] in mine:
+                continue
+            mine.add(made[0])
+            label = str(offer["n"]) if offer.get("n") else f"'{_short_command(offer['command'])}'"
+            if made[0] in first:
+                was, kind = first[made[0]]
+                both = f"offers {was} and {label}" if offer.get("n") and was.isdigit() else f"moves {was} and {label}"
+                if made[0] in there:
+                    raise TableError(f"Nothing was made: {both} would both change {made[0]} ({kind} already there), so the second would undo what the first did. Take one of them")
+                raise TableError(f"Nothing was made: {both} would both make {kind} called {made[0]}, so the second would change the first. Take one, or give the second its own id")
+            first[made[0]] = (label, made[1])
+
+
 def take_offers(folder, numbers=(), check: str | None = None, by: str | None = None, keep: bool = False, book: Book | None = None) -> list:
     """Make several moves offered in ONE look, in order, with no look between: those numbered, or every one offered by a check. Give back (n, what the move gave back) for each.
 
@@ -1622,6 +1662,7 @@ def take_offers(folder, numbers=(), check: str | None = None, by: str | None = N
                     _command_args(folder, command, offered=True)
             except TableError as error:
                 raise TableError(f"move {offer['n']} cannot be taken: {error}. None were made") from None
+        _same_new_ids(folder, chosen)
         breaking = [o for o in chosen if o.get("breaks_wants")] if not keep else []  # an offer that says it breaks a want is not made unless taken saying keep: the want may rest on a check that has not finished for the move, which the guard cannot wait for
         if breaking:
             rest = [str(o["n"]) for o in chosen if not o.get("breaks_wants") and o["n"]]
@@ -2180,7 +2221,7 @@ CHECK_READS = {  # what of the structure each in-process check reads (top-level 
     "making.send": ("lines", "meetings", "cables", "ties", "feet", "modules", "phases", "containers", "routes", "living_members", "bonds", "sensors", "site"),
     "room": ("lines", "meetings", "cables", "ties", "feet", "modules", "phases", "blocks", "places", "beds", "plants", "living_members", "bonds", "sensors", "containers", "routes", "site"),
     "reach": ("lines", "meetings", "cables", "ties", "feet", "modules", "phases", "blocks", "places", "beds", "plants", "living_members", "bonds", "sensors", "containers", "routes", "site"),
-    "meetings": ("lines", "meetings", "modules", "phases", "site"),
+    "meetings": ("lines", "meetings", "passes", "modules", "phases", "site"),
     "travel": ("lines", "meetings", "cables", "ties", "feet", "modules", "phases", "containers", "routes", "site"),
     "places": None,
     "blocks": None,
@@ -2526,9 +2567,9 @@ def _natural(name) -> list:
 
 
 def _names_said(names: list, most: int = 2) -> str:
-    """Names in words: "A", "A and B", or the first `most` and "and N more"."""
+    """Names in words: "A", "A and B", or the first `most` and "and N more"; never "and 1 more": where one is left over, it is named ("A, B and C")."""
     names = list(names)
-    if len(names) <= most:
+    if len(names) <= most + 1:
         return " and ".join(names) if len(names) <= 2 else ", ".join(names[:-1]) + " and " + names[-1]
     return ", ".join(names[:most]) + f" and {len(names) - most} more"
 
@@ -3591,7 +3632,7 @@ def reshape(folder, line_id: str, anchors=None, depth_towards=None, by: str = "a
         if other in lines and line_id in homes and other in homes:
             new[other] = _carried(path, homes[line_id], homes[other], sense)
     hangs = _hanging(s, set(new))
-    own = set(new) | set(hangs["cables"]) | set(hangs["members"]) | set(hangs["bonds"]) | set(hangs["meetings"]) | set(hangs["sensors"]) | set(hangs["ties"]) | set(hangs["containers"]) | set(hangs["routes"])
+    own = set(new) | set(hangs["cables"]) | set(hangs["members"]) | set(hangs["bonds"]) | set(hangs["meetings"]) | set(hangs["passes"]) | set(hangs["sensors"]) | set(hangs["ties"]) | set(hangs["containers"]) | set(hangs["routes"])
     seen = _replace(s, lines=[_replace(m, path=new[m.id]) if m.id in new else m for m in s.lines])
     entry["faces"] = _faces_words(seen, line_id)
     on_faces = [c for c in s.cables if isinstance(c, dict) and c.get("line") == line_id and c.get("side") in structure.SIDES] + [x for x in s.living_members if isinstance(x, dict) and x.get("along") == line_id and x.get("side") in structure.SIDES]
@@ -3627,7 +3668,7 @@ def _kept_along(s: Structure, new: dict) -> tuple[dict, str]:
         if abs(moved - value) > most[0]:
             most = (abs(moved - value), who, value, moved)
         return moved
-    for kind, key in (("cables", "cables"), ("living_members", "living_members"), ("bonds", "bonds"), ("meetings", "meetings"), ("sensors", "sensors"), ("ties", "ties"), ("containers", "containers"), ("routes", "routes")):
+    for kind, key in (("cables", "cables"), ("living_members", "living_members"), ("bonds", "bonds"), ("meetings", "meetings"), ("passes", "passes"), ("sensors", "sensors"), ("ties", "ties"), ("containers", "containers"), ("routes", "routes")):
         for x in getattr(s, key):
             if not isinstance(x, dict):
                 continue
@@ -3639,7 +3680,7 @@ def _kept_along(s: Structure, new: dict) -> tuple[dict, str]:
                 for fix in y.get("fixings") or []:
                     if isinstance(fix, dict):
                         fix["at_m"] = at(line_id, fix.get("at_m"), y["id"])
-            for end in (y.get("ends") if kind == "cables" else y.get("joins") if kind in ("bonds", "meetings") else None) or []:
+            for end in (y.get("ends") if kind == "cables" else y.get("joins") if kind in ("bonds", "meetings", "passes") else None) or []:
                 if isinstance(end, dict) and end.get("line") in scale:
                     end["at_m"] = at(end["line"], end.get("at_m"), y["id"])
             if kind == "sensors" and y.get("on") in scale:
@@ -3672,7 +3713,7 @@ def _resectioned(folder, s: Structure, line_id: str, section: str, by: str) -> l
     # what the description then finds faulty about any of them refuses it, in words, through `own`
     things = {i: ("lines", structure.as_filed(_replace(lines[i], width=width, depth=depth)), None) for i in ids}
     hangs = _hanging(s, set(ids))
-    own = set(ids) | {i for kind in ("cables", "members", "bonds", "meetings", "sensors", "ties", "containers", "routes") for i in hangs[kind]}
+    own = set(ids) | {i for kind in ("cables", "members", "bonds", "meetings", "passes", "sensors", "ties", "containers", "routes") for i in hangs[kind]}
     words = f"{line_id}" + (f" and its cop{'y' if len(ids) == 2 else 'ies'} {', '.join(ids[1:])}" if len(ids) > 1 else "") + f": its section is now {width * 1000:g} x {depth * 1000:g} mm (was {old.width * 1000:g} x {old.depth * 1000:g}), its curve and facing kept"
     return _put(folder, s, {}, {"by": by, "did": "resection", "thing": line_id, "words": words}, things, pairs, own=own)
 
@@ -3751,16 +3792,52 @@ def _said_on_last_row(folder, words: str) -> None:
     structure._put_in_place(part, Path(folder) / JOURNAL_FILE)
 
 
-def _late_broken_wants(folder, found: dict) -> list:
-    """Wants that held, or were not yet known, before the last change and say no now: said first, with the way back. A want resting on a voice that answered after the change is caught here."""
+GROWN_FILE = "grown.json"  # the last growth run made here: when, after how many changes, and what each want said just before it ({"at", "rows", "wants_before"})
+
+
+def _grown_kept(folder) -> None:
+    """A growth run has just finished: keep when, after how many changes, and what each want said before it, so the next look hangs what the run changed on the run, never on the last move."""
     rows = journal(folder) if Path(folder, JOURNAL_FILE).exists() else []
-    if not rows or not isinstance(rows[-1].get("wants_before"), dict) or found is None:
+    found = N.read(folder) or {}
+    before = {next(iter(n.get("about") or []), None): n.get("says") for n in found.get("notes") or [] if isinstance(n, dict) and n.get("check") == WANTS_CHECK}
+    before.pop(None, None)
+    (Path(folder) / GROWN_FILE).write_text(json.dumps({"at": _now(), "rows": len(rows), "wants_before": before}), encoding="utf-8")
+
+
+def _grown_since(folder, rows: list) -> dict | None:
+    """The growth run made since the last change, as _grown_kept kept it; None where none was (or a change came after it)."""
+    try:
+        grown = json.loads((Path(folder) / GROWN_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return grown if isinstance(grown, dict) and grown.get("rows") == len(rows) and isinstance(grown.get("wants_before"), dict) else None
+
+
+def _when_said(at: str) -> str:
+    """A stamp as a person reads it: "11 December 2026 at 00:20 (UTC)"."""
+    try:
+        t = datetime.fromisoformat(str(at))
+    except ValueError:
+        return str(at)
+    return f"{t.day} {MONTH_NAMES[t.month - 1]} {t.year} at {t:%H:%M} (UTC)"
+
+
+def _late_broken_wants(folder, found: dict) -> list:
+    """Wants that held, or were not yet known, before the last change and say no now: said first, with the way back. A want resting on a voice that answered after the change is caught here.
+    Where a growth run came after the last change, what it changed is hung on the run ("Since the growth run of ..."), against what each want said just before it, and no back is offered: the run is not a move."""
+    rows = journal(folder) if Path(folder, JOURNAL_FILE).exists() else []
+    grown = _grown_since(folder, rows)
+    if found is None or (grown is None and (not rows or not isinstance(rows[-1].get("wants_before"), dict))):
         return []
-    was = rows[-1]["wants_before"]
+    was = grown["wants_before"] if grown is not None else rows[-1]["wants_before"]
     out = []
     for n in found.get("notes") or []:
         wid = next(iter(n.get("about") or []), None)
         if n.get("check") == WANTS_CHECK and n.get("says") == "no" and wid in was and was[wid] != "no":
+            if grown is not None:
+                out.append(f"Since the growth run of {_when_said(grown.get('at'))}, {wid} no longer holds: {_first_sentence(str(n.get('text', '')))} "
+                           f"Before the run, it {'held' if was[wid] == 'fine' else 'was not yet known'}. The run changed nothing in the design: this is what it grew on it.")
+                continue
             out.append(f"Since the last change ({_first_sentence(did_words(rows[-1]).splitlines()[0]).rstrip('.:')}), {wid} no longer holds: {_first_sentence(str(n.get('text', '')))} "
                        f"Before it, it {'held' if was[wid] == 'fine' else 'was not yet known'}. python -m bower.table back {folder} takes that change back.")
     return out
@@ -4227,6 +4304,7 @@ def grow(folder, options=(), out=None) -> int:
     if code != 0:
         print(f"The grow stopped (exit code {code}): the plants' voice was not asked again.", file=out)
         return code
+    _grown_kept(folder)
     plants = {v: voices.VOICES[v] for v in ("plants",) if v in voices.VOICES}
     voices.ask(folder, plants, read(folder))
     print("Asked the plants' voice again, so what the grown run hides and shades is of this run: python -m bower.table look shows it.", file=out)
@@ -4375,13 +4453,14 @@ def _hanging(s: Structure, gone_lines: set) -> dict:
     climbed = along
     plants = {p["id"]: [step for step in p.get("climbs") or [] if step not in climbed] for p in s.plants if isinstance(p, dict) and any(step in climbed for step in p.get("climbs") or [])}
     meetings = [m["id"] for m in s.meetings if isinstance(m, dict) and any(isinstance(e, dict) and e.get("line") in gone_lines for e in m.get("joins") or [])]
+    passes = [p["id"] for p in s.passes if isinstance(p, dict) and any(isinstance(e, dict) and e.get("line") in gone_lines for e in p.get("joins") or [])]
     sensors = [x["id"] for x in s.sensors if isinstance(x, dict) and x.get("on") in gone_lines | set(members) | set(bonds)]
     ties = [t["id"] for t in s.ties if isinstance(t, dict) and t.get("line") in gone_lines]
     containers = [c["id"] for c in s.containers if isinstance(c, dict) and (c.get("on") or {}).get("line") in gone_lines]
     routes = [r["id"] for r in s.routes if isinstance(r, dict) and any(isinstance(x, dict) and x.get("line") in gone_lines for x in r.get("along") or [])]
-    gone = gone_lines | set(feet) | set(cables) | set(members) | set(bonds) | set(meetings) | set(sensors) | set(ties) | set(containers) | set(routes)
+    gone = gone_lines | set(feet) | set(cables) | set(members) | set(bonds) | set(meetings) | set(passes) | set(sensors) | set(ties) | set(containers) | set(routes)
     modules = {m["id"]: [x for x in m["members"] if x not in gone] for m in s.modules if isinstance(m, dict) and isinstance(m.get("members"), list) and any(x in gone for x in m["members"])}
-    return {"feet": feet, "cables": cables, "members": members, "bonds": bonds, "meetings": meetings, "sensors": sensors, "ties": ties, "containers": containers, "routes": routes, "plants": plants, "modules": modules}
+    return {"feet": feet, "cables": cables, "members": members, "bonds": bonds, "meetings": meetings, "passes": passes, "sensors": sensors, "ties": ties, "containers": containers, "routes": routes, "plants": plants, "modules": modules}
 
 
 @_locked
@@ -4404,7 +4483,7 @@ def remove(folder, line_id: str, take_with: bool = False, by: str = "agent") -> 
     hangs = _hanging(s, {line_id})
     if not take_with:
         told = []
-        for kind, words in (("cables", "cables strung on it"), ("members", "living members along it"), ("bonds", "bonds to it or to those members"), ("meetings", "meetings stated with it"), ("sensors", "sensors on it or on those"), ("ties", "ties holding it to a block"), ("containers", "containers hung on it"), ("routes", "routes along it")):
+        for kind, words in (("cables", "cables strung on it"), ("members", "living members along it"), ("bonds", "bonds to it or to those members"), ("meetings", "meetings stated with it"), ("passes", "passes stated with it"), ("sensors", "sensors on it or on those"), ("ties", "ties holding it to a block"), ("containers", "containers hung on it"), ("routes", "routes along it")):
             if hangs[kind]:
                 told.append(f"{words}: {', '.join(hangs[kind])}")
         if hangs["plants"]:
@@ -4417,7 +4496,7 @@ def remove(folder, line_id: str, take_with: bool = False, by: str = "agent") -> 
     hangs = _hanging(s, gone_lines)
     trained = {m.get("plant") for m in s.living_members if isinstance(m, dict) and m.get("id") not in hangs["members"]}
     things = {}
-    for kind, ids in (("sensors", hangs["sensors"]), ("living_members", hangs["members"]), ("bonds", hangs["bonds"]), ("meetings", hangs["meetings"]), ("cables", hangs["cables"]), ("feet", hangs["feet"]), ("ties", hangs["ties"]), ("containers", hangs["containers"]), ("routes", hangs["routes"])):
+    for kind, ids in (("sensors", hangs["sensors"]), ("living_members", hangs["members"]), ("bonds", hangs["bonds"]), ("meetings", hangs["meetings"]), ("passes", hangs["passes"]), ("cables", hangs["cables"]), ("feet", hangs["feet"]), ("ties", hangs["ties"]), ("containers", hangs["containers"]), ("routes", hangs["routes"])):
         things.update({i: (kind, None, None) for i in ids})
     in_gone = [p["id"] for p in s.plants if isinstance(p, dict) and p.get("bed") in hangs["containers"]]
     if in_gone:
@@ -4448,7 +4527,7 @@ def _carried_meeting(s: Structure, meeting: dict, pairs: dict, homes: dict, line
     Only a meeting whose two lines are in one module has copies. A distance along a copy drawn
     from its other end is measured from that end, so it is the same place on the timber.
     """
-    if structure.meeting_faults(meeting, lines):
+    if (structure.meeting_faults if "what" in meeting else structure.pass_faults)(meeting, lines):  # a pass (no "what") is carried as a meeting is
         return []
     ends = meeting["joins"]
     here = [homes.get(end["line"]) for end in ends]
@@ -4486,7 +4565,7 @@ KEPT_NAMES = {"cut_share": "cut", "uncut": "nothing cut (bound as they lie)", "a
               "until_bond": "until bond", "base_m": "underside", "turned": "turn", "headroom_m": "headroom", "point": "point on the block", "lens_mm": "lens", "year": "year",
               "season": "season", "at_m": "station", "diameter_mm": "diameter", "serves": "what it serves", "what": "words", "shoe": "shoe", "volume_l": "volume",
               "from_m": "start", "fit": "notch fit", "to_m": "end", "gap_m": "gap", "after": "after", "tie_every_m": "ties every", "counts": "target", "how": "how", "held_by": "held by",
-              "bark": "bark", "plan": "plan", "fixing": "fixing", "surface": "surface", "through": "through"}
+              "bark": "bark", "plan": "plan", "fixing": "fixing", "surface": "surface", "through": "through", "opening_m": "opening", "months": "months"}
 
 
 def _keep_unsaid(thing: dict, had: dict | None, keys, clear=()) -> list:
@@ -4636,18 +4715,18 @@ def join(folder, meeting_id: str, ends, what: str, over_m: float | None = None, 
     return _put(folder, s, {}, entry, things, pairs, own=set(things))
 
 
-def _stated_with_copies(s: Structure, thing: dict) -> tuple[dict, dict | None]:
-    """A stated meeting and its copies in every other module where both its lines have copies, for `_put`: (things, which is whose copy, or None where it has none). Refused, in words, where it does not hold together."""
+def _stated_with_copies(s: Structure, thing: dict, kind: str = "meetings") -> tuple[dict, dict | None]:
+    """A stated meeting (or, with kind "passes", a stated pass) and its copies in every other module where both its lines have copies, for `_put`: (things, which is whose copy, or None where it has none). Refused, in words, where it does not hold together."""
     meeting_id = thing["id"]
     pairs, homes, known = _pairs(s), structure.home(s), structure.things(s)
     lines = {m.id: structure.as_filed(m) for m in s.lines}
-    wrong = structure.meeting_faults(thing, lines)
+    wrong = (structure.pass_faults if kind == "passes" else structure.meeting_faults)(thing, lines)
     if wrong:
         raise TableError(f"{meeting_id}: " + "; ".join(wrong))
-    things = {meeting_id: ("meetings", thing, None)}
+    things = {meeting_id: (kind, thing, None)}
     kept = {}
     for other, _ in pairs.get(meeting_id, ()):
-        if other in known and known[other][0] == "meetings":
+        if other in known and known[other][0] == kind:
             module = homes.get(((known[other][1].get("joins") or [{}])[0]).get("line"))
             if module is not None:
                 kept[module["id"]] = other
@@ -4657,10 +4736,10 @@ def _stated_with_copies(s: Structure, thing: dict) -> tuple[dict, dict | None]:
         for joins, module_id, here_id in carried:
             copy_id = kept.pop(module_id, None) or _copy_id(meeting_id, here_id, module_id, taken)
             taken.add(copy_id)
-            things[copy_id] = ("meetings", {**copy.deepcopy(thing), "id": copy_id, "joins": joins}, None)
+            things[copy_id] = (kind, {**copy.deepcopy(thing), "id": copy_id, "joins": joins}, None)
             group.append((copy_id, 1))
         for other in kept.values():
-            things[other] = ("meetings", None, None)
+            things[other] = (kind, None, None)
             pairs.pop(other, None)
             for likes in pairs.values():
                 likes[:] = [pair for pair in likes if pair[0] != other]
@@ -4668,6 +4747,49 @@ def _stated_with_copies(s: Structure, thing: dict) -> tuple[dict, dict | None]:
     else:
         pairs = None
     return things, pairs
+
+
+PASS_AT_MEETING_M = 0.15  # a pass whose two places are each within this of a stated meeting's two ends is at that meeting. A choice of this tool
+
+
+def _pass_words(thing: dict) -> str:
+    """A stated pass in words: "X1: R1 at 2.10 m and R3 at 1.40 m pass each other on purpose, not joined (why: ...)"."""
+    places = " and ".join(f"{e.get('line')} at {e.get('at_m'):.2f} m" for e in thing.get("joins") or [] if isinstance(e, dict) and isinstance(e.get("at_m"), (int, float)))
+    return f"{thing['id']}: {places} pass each other on purpose, not joined" + (f" (why: {thing['why']})" if thing.get("why") else "")
+
+
+@_locked
+def pass_(folder, pass_id: str, ends, why: str | None = None, by: str = "agent", clear=()) -> list:
+    """State that two timbers pass each other close ON PURPOSE, not joined, at a distance along each (`ends`, two {"line", "at_m"}, as a meeting's): the answer to "did you mean them to meet?". Kept as "passes", never among the meetings, so nothing reads it as a joint; copied with modules as a meeting is. Given again, it is changed (its why kept unless said).
+    Refused, in words, where a line is not there, a place is off its line, or the two already have a stated meeting at that place."""
+    s = read(folder)
+    _new_or_same(s, pass_id, "passes")
+    thing = {"id": pass_id, "joins": [{"line": e["line"], "at_m": round(float(e["at_m"]), 4)} for e in ends]}
+    if why:
+        thing["why"] = why
+    was = next((p for p in s.passes if isinstance(p, dict) and p.get("id") == pass_id), None)
+    kept = _keep_unsaid(thing, was, ("why",), clear)
+    pair = [e["line"] for e in thing["joins"]]
+    for m in s.meetings:
+        joins = m.get("joins") if isinstance(m, dict) else None
+        if not (isinstance(joins, list) and len(joins) == 2 and all(isinstance(e, dict) for e in joins)):
+            continue
+        for a, b in ((joins[0], joins[1]), (joins[1], joins[0])):
+            if [a.get("line"), b.get("line")] == pair and all(isinstance(x.get("at_m"), (int, float)) and abs(x["at_m"] - e["at_m"]) <= PASS_AT_MEETING_M for x, e in zip((a, b), thing["joins"])):
+                raise TableError(f"{pass_id}: {pair[0]} and {pair[1]} are stated to meet there, in {m.get('id')} (a {m.get('what')}): they cannot also pass each other there. unjoin {m.get('id')} first, if they are not to meet")
+    things, pairs = _stated_with_copies(s, thing, "passes")
+    words = _pass_words(thing) + (f"; and on each copy: {', '.join(i for i in things if i != pass_id)}" if len(things) > 1 else "")
+    return _put(folder, s, {}, {"by": by, "did": "pass", "thing": pass_id, "words": words, **({"kept_as_was": _kept_words(kept, thing)} if kept else {})}, things, pairs, own=set(things))
+
+
+@_locked
+def unpass(folder, pass_id: str, by: str = "agent") -> list:
+    """Take a stated pass away, with its copies: the two timbers are then asked about again (did you mean them to meet?)."""
+    s = read(folder)
+    if not any(isinstance(p, dict) and p.get("id") == pass_id for p in s.passes):
+        raise TableError(f"{pass_id!r} is not a pass stated in {s.name}: its passes are {', '.join(p.get('id') for p in s.passes if isinstance(p, dict)) or 'none'}")
+    things, pairs = _gone_with_copies(s, "passes", pass_id)
+    return _put(folder, s, {}, {"by": by, "did": "unpass", "thing": pass_id}, things, pairs)
 
 
 @_locked
@@ -5470,8 +5592,9 @@ def _named_elsewhere(s: Structure, thing_id: str, kind: str) -> None:
 
 
 @_locked
-def block(folder, block_id: str, at, size, height_m: float, turned: float | None = None, base_m: float | None = None, note: str | None = None, by: str = "agent", clear=()) -> list:
-    """Put a neighbour: a solid that is not ours (a wall, a building), as a box on the ground at `at` (x,y), of `size` (width x depth), `height_m` tall, its underside at `base_m`. Never in a module and never copied. Given again, it is changed."""
+def block(folder, block_id: str, at, size, height_m: float, turned: float | None = None, base_m: float | None = None, note: str | None = None, by: str = "agent", clear=(), fixing: str | None = None) -> list:
+    """Put a neighbour: a solid that is not ours (a wall, a building), as a box on the ground at `at` (x,y) (its middle), of `size` (width x depth), `height_m` tall, its underside at `base_m`. Never in a module and never copied. Given again, it is changed.
+    `fixing`: "none" where nothing of ours may be fixed to it (kept as "fixing": "none"; no tie may be made to it, and the checks never count it as holding anything); kept when given again, taken off by clear={"fixing"}."""
     s = read(folder)
     _named_elsewhere(s, block_id, "blocks")
     try:
@@ -5483,13 +5606,18 @@ def block(folder, block_id: str, at, size, height_m: float, turned: float | None
         made["base_m"] = float(base_m)
     if note:
         made["note"] = note
+    if fixing is not None:
+        made["fixing"] = fixing
     had = next((b for b in s.blocks if isinstance(b, dict) and b.get("id") == block_id), None)
-    kept = [k for k in _keep_unsaid(made, had, ("turned", "base_m", "note"), clear) if not (k == "turned" and not made["turned"])]  # given again, what is not given again is kept
+    kept = [k for k in _keep_unsaid(made, had, ("turned", "base_m", "note", "fixing"), clear) if not (k == "turned" and not made["turned"])]  # given again, what is not given again is kept
     if made["turned"] is None:
         made["turned"] = 0.0
     wrong = structure._block_faults(made)
     if wrong:
         raise TableError(f"{block_id}: " + "; ".join(wrong))
+    ties = [t["id"] for t in s.ties if isinstance(t, dict) and t.get("to") == block_id]
+    if made.get("fixing") == NO_FIXING and ties:
+        raise TableError(f"{block_id} cannot be stated as taking no fixing of ours while ties are fixed to it: {', '.join(ties)}. Untie them first")
     return _put(folder, s, {}, {"by": by, "did": "block", "thing": block_id, **({"kept_as_was": _kept_words(kept, made)} if kept else {})}, {block_id: ("blocks", made, None)}, own={block_id})
 
 
@@ -5505,6 +5633,7 @@ def unblock(folder, block_id: str, by: str = "agent", take_with: bool = False) -
     return _put(folder, s, {}, {"by": by, "did": "unblock", "thing": block_id}, {block_id: ("blocks", None, None), **{t: ("ties", None, None) for t in ties}})
 
 
+NO_FIXING = "none"  # a block's "fixing" where nothing of ours may be fixed to it (structure.BLOCK_FIXINGS)
 TIE_ON_BLOCK_M = 0.02  # how far off a block's faces a tie's --at may be and still be on it. A choice of this tool
 
 
@@ -5545,6 +5674,9 @@ def tie(folder, tie_id: str, line_id: str, at_m: float, to: str, at=None, holds:
         raise TableError(f"{line_id!r} is not a line of {s.name}")
     if to not in blocks:
         raise TableError(f"{to!r} is not a block of {s.name}: its blocks are {', '.join(blocks) or 'none (block <folder> <id> ... puts one)'}")
+    if blocks[to].get("fixing") == NO_FIXING:
+        free = [b for b, x in blocks.items() if x.get("fixing") != NO_FIXING]
+        raise TableError(f"Nothing of ours may be fixed to {to}: it was stated so when it was put. " + (f"The blocks a tie may be fixed to are {', '.join(free)}." if free else "No block of this design may take a tie."))
     length = structure.as_filed(lines[line_id]).path.length
     if not (isinstance(at_m, (int, float)) and -1e-3 <= at_m <= length + 1e-3):
         raise TableError(f"{tie_id}: {at_m!r} m is not along {line_id}, which runs {length:.3f} m")
@@ -5945,7 +6077,7 @@ def _held_in_place(s: Structure, shifts: dict) -> tuple[dict, list, list]:
             fallen.append((who, line_id, new))
         return min(max(new, 0.0), length)
 
-    for kind in ("cables", "living_members", "bonds", "meetings", "sensors", "ties", "containers", "routes"):
+    for kind in ("cables", "living_members", "bonds", "meetings", "passes", "sensors", "ties", "containers", "routes"):
         for x in getattr(s, kind):
             if not isinstance(x, dict):
                 continue
@@ -5969,7 +6101,7 @@ def _held_in_place(s: Structure, shifts: dict) -> tuple[dict, list, list]:
                             fix["at_m"] = at(line_id, fix.get("at_m"), y["id"])
                 else:
                     y["at_m"] = at(line_id, y.get("at_m"), y["id"])
-            for end in (y.get("ends") if kind == "cables" else y.get("joins") if kind in ("bonds", "meetings") else None) or []:
+            for end in (y.get("ends") if kind == "cables" else y.get("joins") if kind in ("bonds", "meetings", "passes") else None) or []:
                 if isinstance(end, dict) and end.get("line") in shifts:
                     end["at_m"] = at(end["line"], end.get("at_m"), y["id"])
             if y != x:
@@ -6027,7 +6159,7 @@ def extend(folder, line_id: str, start_m: float | None = None, end_m: float | No
              + (f"; {len(kept)} thing{'s' if len(kept) != 1 else ''} along it keep{'s' if len(kept) == 1 else ''} their place ({', '.join(kept[:8])}{' ...' if len(kept) > 8 else ''})" if kept else "; nothing stated along it moves")
              + (f"; taken with it: {', '.join(gone)}" if gone else ""))
     hangs = _hanging(s, set(new))
-    own = set(new) | {i for kind in ("cables", "members", "bonds", "meetings", "sensors", "ties", "containers", "routes") for i in hangs[kind]}
+    own = set(new) | {i for kind in ("cables", "members", "bonds", "meetings", "passes", "sensors", "ties", "containers", "routes") for i in hangs[kind]}
     return _put(folder, s, new, {"by": by, "did": "extend", "thing": line_id, "words": words}, things, own=own - set(gone))
 
 
@@ -6085,25 +6217,65 @@ def _is_share(want: dict) -> bool:
     return wants_module is not None and (wants_module.WHAT.get(want.get("what")) or {}).get("unit") == "share"
 
 
+MONTH_NAMES = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
+
+
+def _months_said(months) -> str:
+    """Months by number, in words: "December, January and February"."""
+    names = [MONTH_NAMES[m - 1] for m in months if isinstance(m, int) and 1 <= m <= 12]
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1] if names else ""
+
+
 def _want_words(want: dict) -> str:
-    """A want in words, a share said as a percent: shade of P.bench by y5, at most 30%."""
+    """A want in words, a share said as a percent: shade of P.bench by y5, at most 30%; an opening and months said as they are asked."""
     def figure(v):
         return f"{v * 100:g}%" if _is_share(want) else f"{v:g}"
+    o = want.get("opening_m") if isinstance(want.get("opening_m"), dict) else None
     return (f"{want.get('what')} of {want.get('of')}" + (f" by {want['by']}" if want.get("by") else "")
+            + (f", an opening {o.get('width', 0):.2f} m wide and {o.get('height', 0):.2f} m high" if o else "")
+            + (f", in {_months_said(want['months'])}" if isinstance(want.get("months"), list) and want["months"] else "")
             + (f", at least {figure(want['least'])}" if isinstance(want.get("least"), (int, float)) else "") + (f", at most {figure(want['most'])}" if isinstance(want.get("most"), (int, float)) else ""))
 
 
+class _WantRefused(TableError):
+    """A want refused for its own shape (no measure of that name, of something not there, a figure out of range): the command line prints the want's usage after it."""
+
+
+def _want_usage(what: str | None = None) -> str:
+    """The want's own usage and each measure in a line (the wants check's words); where the wants check is not in this checkout, the usage line alone."""
+    if wants_module is not None and hasattr(wants_module, "usage"):
+        return wants_module.usage(what)
+    return __doc__[__doc__.index("    python -m bower.table want ") :].split("\n", 1)[0].strip()
+
+
+def _want_asked(option: str, text: str):
+    """--opening or --months as typed, read by the wants check's own reader (wants.opening_from, wants.months_from); refused in its words."""
+    reader = getattr(wants_module, {"opening": "opening_from", "months": "months_from"}[option], None) if wants_module is not None else None
+    if reader is None:
+        raise TableError(f"--{option} is not read in this checkout yet: the measure it is for is not built")
+    try:
+        return reader(text)
+    except ValueError as e:
+        raise TableError(str(e)) from None
+
+
 @_locked
-def want(folder, want_id: str, what: str, of: str, by_phase: str | None = None, least: float | None = None, most: float | None = None, note: str | None = None, by: str = "agent", as_share: bool = False, clear=()) -> list:
+def want(folder, want_id: str, what: str, of: str, by_phase: str | None = None, least: float | None = None, most: float | None = None, note: str | None = None, by: str = "agent", as_share: bool = False, clear=(),
+         opening: dict | None = None, months: list | None = None) -> list:
     """Say what the design is for, as a figure some measure gives (bower/wants.py's WHAT): of what, by which year, the least and the most that will do. Refused, in words, where it wants something that is not there. Given again, it is changed.
 
-    `as_share` (a percent typed on cover): the figures are shares of what is to be covered, 100% to its end, kept as `"as": "share"` on the want for the wants check to read."""
+    `as_share` (a percent typed on cover): the figures are shares of what is to be covered, 100% to its end, kept as `"as": "share"` on the want for the wants check to read.
+    `opening` ({"width", "height"}, metres: a gate) and `months` (numbers 1 to 12: in-flower) are kept as "opening_m" and "months"; given again without them, kept while the measure is the same."""
     s = read(folder)
     _named_elsewhere(s, want_id, "wants")
     made = {"id": want_id, "what": what, "of": of, "by": by_phase, "least": least, "most": most}
+    if opening is not None:
+        made["opening_m"] = opening
+    if months is not None:
+        made["months"] = months
     if as_share and not _is_share(made):
         if what != "cover":
-            raise TableError(f"{want_id}: a percent is a share of what is to be covered, so it is given on cover, not on {what}")
+            raise _WantRefused(f"{want_id}: a percent is a share of what is to be covered, so it is given on cover, not on {what}")
         made["as"] = "share"
     if note:
         made["note"] = note
@@ -6113,12 +6285,12 @@ def want(folder, want_id: str, what: str, of: str, by_phase: str | None = None, 
         pass  # figures typed afresh without a percent are not shares
     elif same and least is None and most is None and "as" not in clear:
         _keep_unsaid(made, had, ("as",))
-    kept = _keep_unsaid(made, had, ("by", "note") + (("least", "most") if same else ()), clear)
+    kept = _keep_unsaid(made, had, ("by", "note") + (("least", "most", "opening_m", "months") if same else ()), clear)
     if wants_module is not None:
         others = [w for w in s.wants if isinstance(w, dict) and w.get("id") != want_id]
         wrong = [p for p in wants_module.problems(s, others + [made]) if p.startswith(f"{want_id}:")]
         if wrong:
-            raise TableError("; ".join(wrong))
+            raise _WantRefused("; ".join(wrong))
     return _put(folder, s, {}, {"by": by, "did": "want", "thing": want_id, **({"kept_as_was": _kept_words(kept, made)} if kept else {})}, {want_id: ("wants", made, None)}, own={want_id})
 
 
@@ -6424,8 +6596,13 @@ def bed(folder, bed_id: str, at, radius_m: float, module: str | None = None, dep
     """Put a bed on the ground at `at` (x,y), of `radius_m`. With `module`, it is that module's, and put in each other module of its type at the same place in it. A line's end on the ground within a bed's radius starts in it, as `parts` says."""
     s = read(folder)
     known = structure.things(s)
+    had = next((b for b in s.beds if isinstance(b, dict) and b.get("id") == bed_id), None)
+    if had is not None:
+        return _bed_moved(folder, s, had, at, radius_m, module, depth_m, by)
     if bed_id in known:
         raise TableError(f"{bed_id!r} is already the name of something in {s.name}")
+    if at is None or radius_m is None:
+        raise TableError("bed is given --at=<x,y> and --radius=<m>")
     x, y = _xy(at, "--at")[:2]
     level = s.site.get("ground", {}).get("level_m", 0.0)
     made = {"id": bed_id, "at_m": [x, y, level], "radius_m": float(radius_m), "depth_m": depth_m}
@@ -6451,6 +6628,57 @@ def bed(folder, bed_id: str, at, radius_m: float, module: str | None = None, dep
         pairs = _pairs(s)
         _regroup(pairs, group)
     return _put(folder, s, {}, {"by": by, "did": "bed", "thing": bed_id}, things, pairs, own=set(things))
+
+
+def _bed_moved(folder, s: Structure, had: dict, at, radius_m, module, depth_m, by: str) -> list:
+    """A bed that is there already, given again: moved to `at` (its middle) and given `radius_m` and `depth_m` where said, the rest kept; its plants stay in it (a plant names its bed), so their routes are worked out again from its new place; its copies in other modules move with it, each to the same place in its own module."""
+    bed_id = had["id"]
+    homes, pairs = structure.home(s), _pairs(s)
+    here = _module_of(s, homes, bed_id)
+    if module is not None and (here or {}).get("id") != module:
+        raise TableError(f"{bed_id} is there already" + (f", in module {here['id']}" if here else ", in no module") + f": a bed is not moved into another module (unbed it and put it again)")
+    level = s.site.get("ground", {}).get("level_m", 0.0)
+    was = [float(c) for c in had.get("at_m") or [0.0, 0.0, level]]
+    x, y = _xy(at, "--at")[:2] if at is not None else was[:2]
+    radius = float(radius_m) if radius_m is not None else had.get("radius_m")
+    made = {**had, "at_m": [x, y, was[2] if len(was) > 2 else level], "radius_m": radius}
+    if depth_m is not None:
+        made["depth_m"] = depth_m
+    if made == had:
+        raise TableError(f"{bed_id} is there already, at ({was[0]:g}, {was[1]:g}) with a radius of {had.get('radius_m'):g} m: give --at=<x,y> to move it or --radius=<m> to make it larger or smaller")
+    things = {bed_id: ("beds", made, None)}
+    copies = []
+    if here is not None:
+        into_point, _ = structure._into(here)
+        beds = {b.get("id"): b for b in s.beds if isinstance(b, dict)}
+        others = [o for o, _ in pairs.get(bed_id, ())]
+        if not others:  # no copy recorded: a bed at the same place in another module of the same type is its copy
+            for m in s.modules:
+                if isinstance(m, dict) and m is not here and m.get("type") == here.get("type"):
+                    out_point, _ = structure._out_of(m)
+                    there_was = out_point(into_point(was))
+                    others += [i for i in m.get("members") or [] if i in beds and math.dist(beds[i].get("at_m") or [9e9] * 3, there_was) < 1e-3]
+        for other in others:
+            there = _module_of(s, homes, other)
+            theirs = beds.get(other)
+            if there is None or theirs is None:
+                continue
+            out_point, _ = structure._out_of(there)
+            things[other] = ("beds", {**theirs, "at_m": [round(c, 6) for c in out_point(into_point(made["at_m"]))], "radius_m": radius, **({"depth_m": depth_m} if depth_m is not None else {})}, None)
+            copies.append(other)
+    moved = math.dist(was[:2], [x, y])
+    said = []
+    if moved > 1e-9:
+        said.append(f"moved {bed_id} {moved:.2f} m, its middle from ({was[0]:g}, {was[1]:g}) to ({x:g}, {y:g})")
+    if radius != had.get("radius_m"):
+        said.append(f"{'gave it' if said else f'gave {bed_id}'} a radius of {radius:g} m (it was {had.get('radius_m'):g} m)")
+    if depth_m is not None and depth_m != had.get("depth_m"):
+        said.append(f"a depth of {depth_m:g} m")
+    plants = [p["id"] for p in s.plants if isinstance(p, dict) and p.get("bed") in things]
+    words = ", ".join(said) + (f"; and its cop{'y' if len(copies) == 1 else 'ies'} {', '.join(copies)} the same in {'its' if len(copies) == 1 else 'their'} own module{'' if len(copies) == 1 else 's'}" if copies else "")
+    words += (f". Its plants stay in it, their routes worked out again from where it now is: {', '.join(plants)}" if plants else ". No plant is in it")
+    words = words[:1].upper() + words[1:]
+    return _put(folder, s, {}, {"by": by, "did": "bed", "thing": bed_id, "words": words}, things, None, own=set(things))
 
 
 @_locked
@@ -7022,6 +7250,7 @@ def parts(folder, thing_id: str | None = None) -> dict:
         "stems": [{**x, "face": (structure.faces(s, x["along"], None)["faces"][x["side"]]["word"] if x.get("along") in {m.id for m in s.lines} and x.get("side") in structure.SIDES else None)} for x in s.living_members if isinstance(x, dict)],
         "bonds": [b for b in s.bonds if isinstance(b, dict)],
         "meetings": [m for m in s.meetings if isinstance(m, dict)],
+        "passes": [p for p in s.passes if isinstance(p, dict)],
         "phases": [p for p in s.phases if isinstance(p, dict)],
         "sensors": [{**x, "point_m": _sensor_point(s, x)} for x in s.sensors if isinstance(x, dict)],
         "views": [v for v in s.views if isinstance(v, dict)],
@@ -7139,9 +7368,10 @@ def parts_in_words(told: dict) -> str:
         ("plants", "Plants", lambda p: f"{p['id']}  {p.get('taxon')} in {p.get('bed')}; climbs {', '.join(p.get('climbs') or []) or 'nothing'}" + (f"; stock {p['stock'].get('diameter_mm')} mm" if isinstance(p.get("stock"), dict) else "")),
         ("stems", "Stems", lambda x: f"{x['id']}  {x.get('plant')} along {x.get('along')} from {_along(x.get('from_m'))} to {_along(x.get('to_m'))}" + (f", on its {x['side']} face ({_short(x['face'])})" if x.get("face") else "") + (f", after {x['after']}" if x.get("after") else "")),
         ("bonds", "Bonds", lambda b: f"{b['id']}  {b.get('how')}, " + " and ".join(f"{e.get('living', e.get('line'))}@{e.get('at_m')}" for e in b.get("joins") or [])),
+        ("passes", "Passing on purpose, not joined", lambda p: f"{p['id']}  " + " and ".join(f"{e.get('line')}@{e.get('at_m')}" for e in p.get("joins") or [] if isinstance(e, dict)) + (f"; why: {p['why']}" if p.get("why") else "")),
         ("meetings", "Stated meetings", lambda m: f"{m['id']}  {m.get('what')}, " + " and ".join(f"{e.get('line')}@{e.get('at_m')}" for e in m.get("joins") or []) + (f", over {m['over_m']:g} m" if m.get("over_m") else "") + (_cut_words(m) if m.get("cut_share") is not None else "") + (f", notch fit to the {m['fit']}" if m.get("fit") else "") + (", nothing cut" if m.get("cut") == UNCUT else "") + (f", {_made_words(m['made'])}" if m.get("made") else "")),
         ("phases", "Phases", lambda p: f"{p['id']}  {p.get('name')}, year {p.get('year')}"),
-        ("blocks", "Neighbours (not ours)", lambda x: f"{x['id']}  {x['size'][0]:g} by {x['size'][1]:g} m at ({x['at'][0]:g}, {x['at'][1]:g})" + (f", turned {x['turned']:g} deg" if x.get("turned") else "") + f", from {x.get('base_m') or 0:g} to {x['height_m']:g} m up" + (f"; {x['note']}" if x.get("note") else "")),
+        ("blocks", "Neighbours (not ours)", lambda x: f"{x['id']}  {x['size'][0]:g} by {x['size'][1]:g} m at ({x['at'][0]:g}, {x['at'][1]:g})" + (f", turned {x['turned']:g} deg" if x.get("turned") else "") + f", from {x.get('base_m') or 0:g} to {x['height_m']:g} m up" + ("; nothing of ours may be fixed to it" if x.get("fixing") == NO_FIXING else "") + (f"; {x['note']}" if x.get("note") else "")),
         ("wants", "What it is for", lambda x: f"{x['id']}  " + _want_words(x) + (f"; {x['note']}" if x.get("note") else "")),
         ("ties", "Ties (held to a block)", lambda x: f"{x['id']}  {x.get('line')} at {x.get('at_m', 0):.2f} m to {x.get('to')}, " + (f"{x['length_m']:.2f} m long" if isinstance(x.get("length_m"), (int, float)) else "its length not known") + f", {'stiff' if x.get('holds') == 'stiff' else 'as a pin'}" + (f"; why: {x['why']}" if x.get("why") else "")),
         ("containers", "Containers (soil at height)", lambda x: x["words"].replace(": ", "  ", 1)),
@@ -7173,7 +7403,7 @@ def _line_words(line: dict) -> list:
     return [first, f"    faces: {faces}{turns}"]
 
 
-MOVES = ("planted", "nudge", "string", "unstring", "unplant", "plant", "phase", "train", "bond", "untrain", "unbond", "unphase", "record", "draw", "remove", "join", "unjoin", "site", "stays", "sense", "unsense", "span", "restring", "reshape", "retrain", "place", "unplace", "block", "unblock", "want", "unwant", "unmodule", "foot", "bed", "unbed", "view", "unview", "module", "branch", "tie", "untie", "extend", "container", "uncontainer", "route", "unroute", "accept", "unaccept", "back")  # what changes the folder, from the command line or taken as an offer
+MOVES = ("planted", "nudge", "string", "unstring", "unplant", "plant", "phase", "train", "bond", "untrain", "unbond", "unphase", "record", "draw", "remove", "join", "unjoin", "site", "stays", "sense", "unsense", "span", "restring", "reshape", "retrain", "place", "unplace", "block", "unblock", "want", "unwant", "unmodule", "foot", "bed", "unbed", "view", "unview", "module", "branch", "tie", "untie", "extend", "container", "uncontainer", "route", "unroute", "pass", "unpass", "accept", "unaccept", "back")  # what changes the folder, from the command line or taken as an offer
 
 
 BY = ("hand", "agent")  # who made a move, as the journal says it: a person's hand, or an agent
@@ -7269,12 +7499,12 @@ def _move_named(args: list):
     if len(args) == 3 and name == "unplace":
         return unplace(args[1], args[2])
     if len(args) >= 3 and name == "block":
-        given = _options(args[3:], {"at": "at", "size": "size", "height": "height_m", "turned": "turned", "base": "base_m", "note": "note"})
+        given = _options(args[3:], {"at": "at", "size": "size", "height": "height_m", "turned": "turned", "base": "base_m", "note": "note", "fixing": "fixing"})
         clear = _cleared(given)
         if not {"at", "size", "height_m"} <= set(given):
             raise TableError("block is given --at=<x,y>, --size=<width>x<depth> and --height=<m>, in metres")
         return block(args[1], args[2], given["at"], given["size"], _number_or_none(given["height_m"]), turned=_number_or_none(given["turned"]) if "turned" in given else None,
-                     base_m=_number_or_none(given["base_m"]) if "base_m" in given else None, note=given.get("note"), clear=clear)
+                     base_m=_number_or_none(given["base_m"]) if "base_m" in given else None, note=given.get("note"), clear=clear, fixing=given.get("fixing"))
     if len(args) >= 3 and name == "foot":
         if args[3:] == ["--unstated"]:
             return foot(args[1], args[2], unstated=True)
@@ -7323,16 +7553,31 @@ def _move_named(args: list):
         return route(args[1], args[2], given["what"], given["along"], given.get("serves"), from_point=given.get("from"), diameter_mm=diameter, clear=clear)
     if len(args) == 3 and name == "unroute":
         return unroute(args[1], args[2])
+    if len(args) >= 5 and name == "pass":
+        given = _options(args[5:], {"why": "why"})
+        clear = _cleared(given)
+        return pass_(args[1], args[2], [_end_on_line(args[3]), _end_on_line(args[4])], why=given.get("why"), clear=clear)
+    if len(args) == 3 and name == "unpass":
+        return unpass(args[1], args[2])
     if len(args) >= 4 and name == "extend":
         take_with = "--with" in args[3:]
         given = _options([a for a in args[3:] if a != "--with"], {"start": "start", "end": "end"})
         return extend(args[1], args[2], start_m=_number_or_none(given["start"]) if "start" in given else None, end_m=_number_or_none(given["end"]) if "end" in given else None, take_with=take_with)
+    if name == "want" and (len(args) < 5 or any(a.startswith("--") for a in args[2:5])):
+        raise TableError(f"{' '.join(args)} is not a want as the table takes it:\n" + _want_usage())
     if len(args) >= 5 and name == "want":
-        given = _options(args[5:], {"by": "by_phase", "least": "least", "most": "most", "note": "note"})
-        clear = {{"by_phase": "by"}.get(k, k) for k in _cleared(given)}
-        return want(args[1], args[2], args[3], args[4], by_phase=given.get("by_phase"), least=_share_or_number(given["least"]) if "least" in given else None,
-                    most=_share_or_number(given["most"]) if "most" in given else None, note=given.get("note"),
-                    as_share=any(str(given.get(k, "")).strip().endswith("%") for k in ("least", "most")), clear=clear)
+        try:  # a want refused for its own shape prints the want's usage and the measures after the words; a lock or a folder fault does not
+            given = _options(args[5:], {"by": "by_phase", "least": "least", "most": "most", "note": "note", "opening": "opening", "months": "months"})
+            clear = {{"by_phase": "by", "opening": "opening_m"}.get(k, k) for k in _cleared(given)}
+            asked = dict(by_phase=given.get("by_phase"), least=_share_or_number(given["least"]) if "least" in given else None,
+                         most=_share_or_number(given["most"]) if "most" in given else None, note=given.get("note"),
+                         as_share=any(str(given.get(k, "")).strip().endswith("%") for k in ("least", "most")), clear=clear,
+                         opening=_want_asked("opening", given["opening"]) if "opening" in given else None, months=_want_asked("months", given["months"]) if "months" in given else None)
+            return want(args[1], args[2], args[3], args[4], **asked)
+        except (_WantRefused, TableError) as e:
+            if not isinstance(e, _WantRefused) and "asked" in locals():
+                raise
+            raise TableError(f"{e}\n" + _want_usage(args[3])) from None
     if len(args) >= 6 and name == "plant":
         only, unknown_kind = "--only" in args[6:], "--unknown-kind" in args[6:]
         args = [a for a in args if a not in ("--only", "--unknown-kind")]
@@ -7360,9 +7605,11 @@ def _move_named(args: list):
         return take_thing(args[1], {"untrain": "living_members", "unbond": "bonds", "unphase": "phases", "unjoin": "meetings", "unsense": "sensors"}[name], args[2], by="agent" if name == "unjoin" else "hand")
     if len(args) >= 3 and name == "bed":
         given = _options(args[3:], {"at": "at", "radius": "radius", "module": "module", "depth": "depth"})
-        if "at" not in given or "radius" not in given:
-            raise TableError("bed is given --at=<x,y> and --radius=<m>")
-        return bed(args[1], args[2], given["at"], _number_or_none(given["radius"]), module=given.get("module"), depth_m=_number_or_none(given["depth"]) if "depth" in given else None)
+        try:
+            radius = _number_or_none(given["radius"]) if "radius" in given else None
+        except ValueError:
+            raise TableError(f"--radius is metres, not {given['radius']!r}") from None
+        return bed(args[1], args[2], given.get("at"), radius, module=given.get("module"), depth_m=_number_or_none(given["depth"]) if "depth" in given else None)
     if len(args) == 3 and name in ("unbed", "unview"):
         return (unbed if name == "unbed" else unview)(args[1], args[2])
     if len(args) >= 3 and name == "view":
@@ -7477,7 +7724,7 @@ def _named(thing: dict | None, kind: str) -> str:
     if kind == "phases":
         return f"{tid} ({thing.get('name')}, year {thing.get('year')})"
     if kind == "blocks":
-        return f"{tid}, {thing['size'][0]:g} by {thing['size'][1]:g} m at ({thing['at'][0]:g}, {thing['at'][1]:g}), {thing['height_m']:g} m tall"
+        return f"{tid}, {thing['size'][0]:g} by {thing['size'][1]:g} m at ({thing['at'][0]:g}, {thing['at'][1]:g}), {thing['height_m']:g} m tall" + (", nothing of ours to be fixed to it" if thing.get("fixing") == NO_FIXING else "")
     if kind == "wants":
         return f"{tid}: " + _want_words(thing)
     if kind == "places" and "size" in thing:
@@ -7537,7 +7784,7 @@ def did_words(entry: dict, everything: bool = False) -> str:
     if gone or gone_feet:
         said.append(f"took away {', '.join(gone) or 'feet'}" + (f", with {'its foot' if len(gone_feet) == 1 else 'their feet'} ({', '.join(gone_feet)})" if gone and gone_feet else f" ({', '.join(gone_feet)})" if gone_feet else ""))
     listed = len(said)  # the clauses thing by thing, so far
-    if entry.get("did") in ("module", "unmodule", "foot", "resection", "branch", "tie", "extend", "container", "uncontainer", "route", "unroute") and entry.get("words"):
+    if entry.get("did") in ("module", "unmodule", "foot", "resection", "branch", "tie", "extend", "container", "uncontainer", "route", "unroute", "bed", "pass") and entry.get("words"):
         said = [entry["words"]]
         told = {}
     if entry.get("faces"):
@@ -7581,7 +7828,6 @@ def _key(n: dict) -> tuple:
 CHANGED_LINES = 8  # how many notes that came, went or changed a move prints, before "and n more"
 
 
-SHARE_LOST_MOST = 0.05  # where what a cover want is of lost more than this share of its length, taking the move back is offered before restating the want as a share. A choice of this tool
 
 
 def _with_want_facts(found: dict | None, s) -> dict | None:
@@ -7617,9 +7863,7 @@ def wants_moved_words(before: dict | None, after: dict, folder=None) -> list:
     lengths_was, lengths_now = before.get("_lengths") or {}, after.get("_lengths") or {}
 
     def as_share(w):
-        """Where a cover want in metres stops holding only because what it covers got shorter (the cover, as a share of it, did not fall): the want restated as that share, as a command."""
-        import shlex
-
+        """Where a cover want in metres stops holding only because what it covers got shorter (the cover, as a share of it, did not fall): that fact, plainly, with the two shares. Never a command: nothing offers changing a want."""
         n = now[w]
         figures = n.get("figures") if isinstance(n.get("figures"), dict) else {}
         asked = figures.get("want") if isinstance(figures.get("want"), dict) else {}
@@ -7631,20 +7875,12 @@ def wants_moved_words(before: dict | None, after: dict, folder=None) -> list:
             return None
         if not (isinstance(high_was, (int, float)) and isinstance(high_now, (int, float)) and high_now / new >= high_was / old - 1e-3):
             return None
-        share = math.floor(least / old * 1000.0) / 10.0
-        more = (f" --by={asked['by']}" if asked.get("by") else "") + (f" --most={asked['most'] / old * 100.0:.1f}%" if isinstance(asked.get("most"), (int, float)) else "")
-        note = (after.get("_want_notes") or {}).get(w)  # given again, a want is changed whole: its note goes with it
-        command = f"python -m bower.table want {folder} {w} cover {of} --least={share:g}%{more}" + (f" --note={shlex.quote(note)}" if note else "")
-        lost, less = old - new, least - share / 100.0 * new
-        gives_up = f"{share:g}% of a cable {lost:.2f} m shorter: {less:.2f} m less cover than was asked"
-        if lost / old > SHARE_LOST_MOST:  # too much given up to restate quietly: taking the move back leads
-            return (f"    {w} asked {least:g} m of {of}, which is now {new:.2f} m long (it was {old:.2f} m): it lost {lost / old:.0%} of its length, more than {SHARE_LOST_MOST:.0%} (this tool's own figure), so take the move back first (python -m bower.table back {folder}). "
-                    f"Or restate it as a share, which accepts {gives_up}: {command}")
-        return f"    {w} asked {least:g} m of {of}, which is now {new:.2f} m long (it was {old:.2f} m): as a share it would still be what it was, {gives_up}: {command}"
+        return (f"    {of} is {old - new:.2f} m shorter than it was ({old:.2f} m long, now {new:.2f} m), and the cover as a share of it did not fall: "
+                f"it was {high_was / old:.0%}, it is {high_now / new:.0%}. {w} asks {least:g} m of it.")
 
     if broke:
         k = len(broke)
-        out.append(f"{k} want{'s' if k != 1 else ''} no longer hold{'s' if k == 1 else ''}: {', '.join(broke)}. Take it back with `back`" + (f" (python -m bower.table back {folder})" if folder is not None else "") + ", or restate the want" + (f" (python -m bower.table want {folder} <id> ...)" if folder is not None else "") + ".")
+        out.append(f"{k} want{'s' if k != 1 else ''} no longer hold{'s' if k == 1 else ''}: {', '.join(broke)}. Take the change back with `back`" + (f" (python -m bower.table back {folder})" if folder is not None else "") + ".")
         for w in broke:
             out.append(f"  {first(now[w])}")
             restated = as_share(w) if folder is not None else None
@@ -7871,7 +8107,7 @@ def now_fields(found: dict, folder) -> dict:
     groups = stops(found)
     offers = {o["n"]: o for o in found.get("offers") or [] if o.get("n")}
     yours = list(dict.fromkeys(n for x in groups.get("designer") or [] for n in x.get("n") or [] if n in offers))
-    out["offers"] = [{"n": n, "words": _first_sentence(offers[n].get("words", "")), "about": list(offers[n].get("about") or []), "unjudged": bool(offers[n].get("unjudged")),
+    out["offers"] = [{"n": n, "words": _first_sentence(re.split(r"\s*python -m bower\.table\b", str(offers[n].get("words", "")), 1)[0]), "about": list(offers[n].get("about") or []), "unjudged": bool(offers[n].get("unjudged")),
                       "tried_before": bool(offers[n].get("tried_before"))} for n in yours[:NOW_SHOWN]]
     out["more_offers"] = len(offers) - len(out["offers"])
     costs = sorted(x["accept"] for x in groups.get("costs") or [] if x.get("accept"))

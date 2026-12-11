@@ -400,6 +400,27 @@ def _paired(before: list, after: list) -> tuple[list, list, list]:
                 changed.append((old, n))
         else:
             came.append(n)
+    # a note an older look wrote with neither kind nor short name is keyed by its answer alone, so against the same note asked again (now with a kind) it was listed as both came
+    # and went, in the same words. Matched here to a note left over on the other side about the same things, of the same check and year: one on each side, in order, never by words
+    def bare(n):
+        return not (isinstance(n.get("kind"), str) and n.get("kind")) and not (isinstance(n.get("short"), str) and n.get("short"))
+
+    def where(n):
+        return (n.get("check"), tuple(sorted(str(a) for a in n.get("about") or [])), n.get("phase"))
+    left = {}
+    for n in went:
+        if id(n) not in paired:
+            left.setdefault(where(n), []).append(n)
+    still, came = came, []
+    for n in still:
+        mine = [m for m in left.get(where(n), []) if id(m) not in paired and (bare(m) or bare(n))]
+        if mine:
+            old = mine[0]
+            paired.add(id(old))
+            if old.get("says") != n.get("says") or _figures_of(old) != _figures_of(n):
+                changed.append((old, n))
+        else:
+            came.append(n)
     return came, [n for n in went if id(n) not in paired], changed
 
 

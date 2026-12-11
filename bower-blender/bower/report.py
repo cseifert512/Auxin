@@ -174,7 +174,11 @@ def _key(note: dict) -> str:
 
 
 def _names(names: list) -> str:
-    return ", ".join(names[:2]) + (f" and {len(names) - 2} more" if len(names) > 2 else "")
+    """Names as the table says them (table._names_said): "A", "A and B", "A, B and C", "A, B and 2 more"."""
+    names = list(names)
+    if len(names) <= 3:
+        return " and ".join(names) if len(names) <= 2 else ", ".join(names[:-1]) + " and " + names[-1]
+    return ", ".join(names[:2]) + f" and {len(names) - 2} more"
 
 
 def merged(items: list) -> list:

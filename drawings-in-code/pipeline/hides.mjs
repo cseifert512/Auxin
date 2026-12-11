@@ -12,6 +12,7 @@
 // a grid (SAMPLE_M), and a sample counts as hidden when the line from the eye to it passes through anything.
 
 import { SITTING_M, blocksOf, lineThere, phasesOf } from '../table/sun.mjs';
+import { canopyOf } from './cover.mjs';
 
 /** How finely a neighbour's face is sampled, m: a sampling figure, not one about plants. */
 export const SAMPLE_M = 0.25;
@@ -282,6 +283,22 @@ export function hidesOf({ structure, centrelines, growth, dayOf, yearOfPhase, af
         row.hidden_with_leaves_by_year[p.id] = { midsummer: r3(shareHidden(eye.at, samples, [...timber, ...summer.stems], summer.leaves)), midwinter: r3(shareHidden(eye.at, samples, [...timber, ...winter.stems], winter.leaves)) };
       }
       rows.push(row);
+    }
+    // the canopy over the place: the share of its rectangle with timber, or grown stems and leaves, straight over it,
+    // from its sitting height (cover.mjs canopyOf); each leaf the same disc as above, laid flat; wires not counted
+    const pl = eye.kind === 'place' ? (structure.places ?? []).find((x) => x?.id === eye.id) : null;
+    if (pl && Array.isArray(pl.size) && pl.size.length >= 2 && pl.size.every((v) => typeof v === 'number' && v > 0)) {
+      const began = performance.now();
+      const row = { place: eye.id, by_year: {} };
+      for (const { p, summer } of by) {
+        const timberOnly = timberSegments({ ...structure, cables: [] }, centrelines, p.year);
+        const c = canopyOf(pl, eye.at[2], { timber: timberOnly, leaf: [...summer.stems, ...summer.leaves.map(([q, r]) => [q, q, r])] });
+        row.points = c.points;
+        row.grid_m = c.grid_m;
+        row.by_year[p.id] = { timber_share: c.share.timber, leaf_share: c.share.leaf, any_share: c.any(['timber', 'leaf']) };
+      }
+      row.took_s = Math.round(performance.now() - began) / 1000;
+      (out.canopy ??= []).push(row);
     }
     if (eye.kind === 'place' && afternoonSun.length) {
       const row = { place: eye.id, afternoon_shaded_share_with_leaves_by_year: {}, afternoon_shaded_share_without_leaves_by_year: {} };

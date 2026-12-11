@@ -434,8 +434,8 @@ export function joinSlackOf(bower, horti = process.env.HORTI_DIR ?? resolve(here
   return { value: null, words: "the simulator's slack not read" };
 }
 
-/** The nearest two points of segments ab and cd, as their distance (clamped to both segments). */
-function segGap(a, b, c, d) {
+/** The nearest two points of segments ab and cd, as their distance (clamped to both segments). Exported for the plants' voice, which strings a span to touch a wire by it. */
+export function segGap(a, b, c, d) {
   const sub = (x, y) => x.map((v, k) => v - y[k]);
   const dot = (x, y) => x.reduce((s, v, k) => s + v * y[k], 0);
   const u = sub(b, a);

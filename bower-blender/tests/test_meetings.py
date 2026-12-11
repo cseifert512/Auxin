@@ -219,7 +219,7 @@ def answers(found) -> str:
     return hashlib.sha256(json.dumps(found, sort_keys=True).encode()).hexdigest()[:16]
 
 
-WAS = {"crossed-willows-v1": "7bcaa0bde1535867", "trial-grove-stop1": "28597ea956a41675"}  # meetings.at_table's checks, notes and paint, taken before lines could come and go; the grove's retaken when offers came to be tried against the check (only its offered joins changed), and again when a gap came to be the larger of the pieces' and the fine boxes' (two near meetings, 3.5 mm apart now 3.8 mm), and again when timbers passing within a section's depth came to be asked about, each with its tried nudges, and again when bound came to mean side by side, and again when the nudges came to say what they do once and plainly, and again when each note came to say who it waits on (waits_on, nothing else changed), and both again when each open note came to carry a short name (short, nothing else changed), and again when a nudge came to be tried against the maker's bending rule, measured as the table makes it, and to offer the statement to make after it, and the willows again when an offered meeting came to be named from its pair (MT.R.A+R.B.1, not MT.1), and the grove with it (nothing else changed), and both when each note came to carry its kind (kind, nothing else changed), and the grove when an offer of two commands came to say so first and to carry both (commands), a near miss at an end came to be offered that end brought onto the other's face, and where every nudge bends a timber too tight the words came to name the least bad
+WAS = {"crossed-willows-v1": "7bcaa0bde1535867", "trial-grove-stop1": "9d6a328ec8f6449f"}  # meetings.at_table's checks, notes and paint, taken before lines could come and go; the grove's retaken when offers came to be tried against the check (only its offered joins changed), and again when a gap came to be the larger of the pieces' and the fine boxes' (two near meetings, 3.5 mm apart now 3.8 mm), and again when timbers passing within a section's depth came to be asked about, each with its tried nudges, and again when bound came to mean side by side, and again when the nudges came to say what they do once and plainly, and again when each note came to say who it waits on (waits_on, nothing else changed), and both again when each open note came to carry a short name (short, nothing else changed), and again when a nudge came to be tried against the maker's bending rule, measured as the table makes it, and to offer the statement to make after it, and the willows again when an offered meeting came to be named from its pair (MT.R.A+R.B.1, not MT.1), and the grove with it (nothing else changed), and both when each note came to carry its kind (kind, nothing else changed), and the grove when an offer of two commands came to say so first and to carry both (commands), a near miss at an end came to be offered that end brought onto the other's face, and where every nudge bends a timber too tight the words came to name the least bad; the grove again when "did you mean them to meet?" came to offer stating a pass (42 near misses each gained that one move; with those moves taken out the answer is 28597ea956a41675, as before)
 
 
 def test_with_no_line_phases_the_answer_is_as_it_was():
@@ -1322,6 +1322,113 @@ def test_a_notch_is_read_off_the_whole_design_so_a_check_of_one_timber_gives_the
     (part,) = [n for n in M.check(s, folder="here", only=["P"])[1] if "L.1" in n["about"]]
     assert json.dumps(part, sort_keys=True) == json.dumps(whole, sort_keys=True), (part, whole)
     assert (A.WORK["benches"], P.LAP_WORK["grouping"]) == (benches, grouped), (A.WORK, P.LAP_WORK)  # neither check worked out an order of its own (no grouping, no bench): each read the whole design's cut
+
+
+def _arbour_ribs():
+    """R1 and R4 of the third designer's arbour as they stood before its first meeting was stated (60 by 140 mm ribs, curved): the end of R1 runs 43 mm into R4 at 38 degrees."""
+    def rib(line_id, anchors):
+        return Member(line_id, "primary", 0.06, 0.14, BezierPath(tuple(Anchor(*a) for a in anchors)), family="rib")
+    r1 = [((-0.5, -0.5, 0.0), (-0.4, -0.4, -0.51667), (-0.6, -0.6, 0.51667), (-0.682019, -0.682019, -0.264007)),
+          ((-0.8, -0.8, 1.55), (-0.65833, -0.65833, 1.14167), (-0.94167, -0.94167, 1.95833), (-0.634813, -0.634813, -0.440483)),
+          ((-1.35, -1.35, 2.45), (-1.15, -1.15, 2.25833), (-1.55, -1.55, 2.64167), (-0.39667, -0.39667, -0.827832)),
+          ((-2.0, -2.0, 2.7), (-1.78333, -1.78333, 2.61667), (-2.21667, -2.21667, 2.78333), (-0.185567, -0.185567, -0.964951))]
+    r4 = [((-3.0, -2.5, 0.0), (-3.05633, -2.52633, -0.442), (-2.94367, -2.47367, 0.442), (0.897351, 0.41875, -0.139316)),
+          ((-2.831, -2.421, 1.326), (-2.87983, -2.44383, 1.028), (-2.78217, -2.39817, 1.624), (0.891717, 0.416116, -0.17801)),
+          ((-2.707, -2.363, 1.788), (-2.76183, -2.38867, 1.65133), (-2.65217, -2.33733, 1.92467), (0.828556, 0.386577, -0.405034)),
+          ((-2.502, -2.267, 2.146), (-2.5835, -2.305, 2.03867), (-2.4205, -2.229, 2.25333), (0.694741, 0.323902, -0.642202)),
+          ((-2.218, -2.135, 2.432), (-2.32217, -2.18367, 2.3515), (-2.11383, -2.08633, 2.5125), (0.519733, 0.242558, -0.819172)),
+          ((-1.877, -1.975, 2.629), (-1.99667, -2.03083, 2.57767), (-1.75733, -1.91917, 2.68033), (0.328529, 0.152801, -0.932052)),
+          ((-1.5, -1.8, 2.74), (-1.62567, -1.85833, 2.703), (-1.37433, -1.74167, 2.777), (0.233986, 0.108736, -0.96614))]
+    return Structure("arbour", [rib("R1", r1), rib("R4", r4)])
+
+
+def test_every_command_this_check_offers_is_taken_by_the_table_as_printed_and_puts_no_timber_under_the_ground(tmp_path):
+    import shutil
+    from bower import table as T
+    M._making_book = lambda: None
+    up = (0.0, 0.0, 1.0)
+    cases = [_arbour_ribs(), crossed(lift=SIDE + 0.07), Structure("butt", [straight("Y", (0.0, 0.0, 1.0), (2.5, 0.0, 1.0), up), straight("X", (-0.56, -1.22, 1.04), (1.02, 0.01, 1.04), up)])]
+    taken = 0
+    for s in cases:
+        folder = tmp_path / s.name
+        structure.write(s, folder)
+        s = structure.read(folder, sound=False)
+        notes = M.check(s, folder=folder)[1]
+        for n in notes:
+            for mv in n.get("moves") or []:
+                commands = mv.get("commands") or ([mv["command"]] + ([mv["and_then"]] if mv.get("and_then") else []) if mv.get("command") else [])
+                if not commands:
+                    continue
+                assert not any("--anchors=" in c for c in commands), commands  # a cut is given as the table's extend, never a list of anchors and handles
+                copy = tmp_path / "copy" / s.name
+                shutil.rmtree(copy, ignore_errors=True)
+                shutil.copytree(folder, copy)
+                for c in commands:
+                    T._move(T._command_args(copy, c, offered=True))  # raises, in words, where the table would refuse it
+                made = structure.read(copy, sound=False)
+                low = min(st.point[2] for x in made.lines for st in x.path.stations(0.02))
+                was = min(st.point[2] for x in s.lines for st in x.path.stations(0.02))
+                assert low >= -M.UNDER_GROUND_M or low >= was - M.UNDER_GROUND_M, (commands, low, was)
+                taken += 1
+    assert taken >= 3, taken
+    print(f"    {taken} offered commands taken by the table as printed")
+
+
+def test_the_arbour_end_running_into_a_rib_is_offered_its_cut_along_its_curve_and_the_bolt_and_taken_it_holds(tmp_path):
+    import shutil
+    from bower import table as T
+    M._making_book = lambda: None
+    folder = tmp_path / "arbour"
+    structure.write(_arbour_ribs(), folder)
+    s = structure.read(folder, sound=False)
+    (note,) = [n for n in M.check(s, folder=folder)[1] if n["about"] == ["R1", "R4"] and n["says"] == "unknown"]
+    (cut,) = [mv for mv in note["moves"] if mv.get("do") == "extend" and mv.get("by_m", 0) < 0]
+    assert cut["command"].split()[3:] == ["extend", str(folder), "R1", f"--end={cut['by_m']:g}"] and 0.08 < -cut["by_m"] < 0.16, cut["command"]
+    assert "--what=bolted" in cut["and_then"] and "along its own curve" in cut["words"] and "Two moves, made as one change" in cut["words"], cut["words"]
+    copy = tmp_path / "taken" / "arbour"  # a folder keeps its structure's name
+    shutil.copytree(folder, copy)
+    for c in cut["commands"]:
+        T._move(T._command_args(copy, c, offered=True))
+    after = [n for n in M.check(structure.read(copy, sound=False), folder=copy)[1] if set(n["about"]) >= {"R1", "R4"}]
+    assert after and all(n["says"] in ("fine", "costs") for n in after), [(n["says"], n["text"]) for n in after]
+
+
+def test_an_offer_that_would_put_a_timber_under_the_ground_loses_its_command_and_says_why():
+    up = (0.0, 0.0, 1.0)
+    s = Structure("g", [straight("X", (0.0, 0.0, 0.2), (1.0, 0.0, 0.2), up)])
+    trial = M._nudged(s, "X", 0, (0.0, 0.0, -0.3))[0]
+    (under,) = M._under_ground(s, trial)
+    assert under[0] == "X" and abs(under[1] - 0.1) < 0.002, under
+    assert M._under_ground(s, s) == [] and M._under_ground(trial, trial) == []  # only what the trial makes worse
+
+
+def test_did_you_mean_them_to_meet_can_be_answered_no_by_stating_a_pass_with_its_clear_gap():
+    M._making_book = lambda: None
+    s = crossed(lift=SIDE + 0.07)  # X and Y pass 70 mm clear
+    (near,) = [n for n in M.check(s, folder="F")[1] if n["about"] == ["X", "Y"]]
+    assert "did you mean them to meet?" in near["text"]
+    was = M._table_has
+    try:
+        M._table_has = lambda move: move != "pass"  # a table that does not take it yet: said, never a command
+        (offer,) = [mv for mv in M.check(s, folder="F")[1][0]["moves"] if "on purpose" in mv["words"]]
+        assert "command" not in offer and "waits on the tool" in offer["words"] and "70 mm clear" in offer["words"], offer
+        M._table_has = lambda move: True
+        (offer,) = [mv for mv in M.check(s, folder="F")[1][0]["moves"] if "on purpose" in mv["words"]]
+    finally:
+        M._table_has = was
+    assert offer["command"] == "python -m bower.table pass F PS.X+Y.1 X@1.0000 Y@1.0000" and "they pass 70 mm clear there" in offer["words"] and abs(offer["clear_m"] - 0.07) < 1e-6, offer
+    s.passes = [{"id": "PS.X+Y.1", "joins": [{"line": "X", "at_m": 1.0}, {"line": "Y", "at_m": 1.0}], "why": "the rail runs over the beam"}]
+    (held,) = [n for n in M.check(s, folder="F")[1] if "PS.X+Y.1" in n["about"]]
+    assert held["says"] == "fine" and held["about"] == ["PS.X+Y.1", "X", "Y"] and "70 mm clear" in held["text"] and "the rail runs over the beam" in held["text"] and abs(held["figures"]["clear_m"] - 0.07) < 1e-6, held
+    assert not [n for n in M.check(s, folder="F")[1] if "did you mean them to meet?" in n["text"]]
+    cut = crossed()  # they cross through each other: a pass stated there is refused
+    cut.passes = s.passes
+    (refused,) = [n for n in M.check(cut, folder="F")[1] if "PS.X+Y.1" in n["about"]]
+    assert refused["says"] == "no" and "run 100 mm into each other" in refused["text"] and "they do not pass" in refused["text"], refused["text"]
+    far = crossed(lift=1.0)  # a metre apart: nothing found there, and the pass holds
+    far.passes = s.passes
+    (clear,) = [n for n in M.check(far, folder="F")[1] if "PS.X+Y.1" in n["about"]]
+    assert clear["says"] == "fine" and clear["figures"]["clear_m"] > 0.8, clear
 
 
 if __name__ == "__main__":

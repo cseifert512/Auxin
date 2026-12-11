@@ -316,7 +316,7 @@ def test_a_woven_triangle_has_no_order_and_says_which_timber_fails_where_and_a_c
     last = fig["shop"][0]["bench"]["order"][-1]
     assert f" {last} lies between timbers lapped on opposite faces." in no["text"] and "So each lap is cut for its own way in." in no["text"]
     assert not P.cut_ways(a_woven_triangle())  # the order gave none: no record carries a motion nobody chose
-    assert no["moves"][0]["words"].startswith("Make one of ") and "lies against both the others on the same face" in no["moves"][0]["words"]
+    assert no["moves"][0]["words"].startswith("Put one of ") and "together on site, still cut in the shop" in no["moves"][0]["words"] and "lies against both the others on the same face" in no["moves"][0]["words"]
     was = A.BENCH_TRIES_MOST
     A.BENCH_TRIES_MOST = 4
     try:
@@ -560,10 +560,43 @@ def test_a_post_that_must_come_sideways_into_a_lap_made_on_site_while_landing_on
     s = a_beam_before_two_posts("site")
     notes, figures = A.arrivals(s, _steps(("P1", []), ("B", [("MT.1", "P1")]), ("P2", [("MT.2", "B")])))
     (n,) = notes
-    assert n["says"] == "unknown" and n["waits_on"] == "designer" and n["kind"] == "arrives_sideways" and n["about"] == ["P2", "MT.2"], n
-    assert n["text"].startswith("P2 arrives 90 degrees from plumb into MT.2 while landing on its foot (step 3): whether its foot takes that is not stated."), n["text"]
-    assert "this tool's own figure" in n["text"] and "MT.2 is made on site: as stated" in n["text"]
+    assert n["says"] == "unknown" and n["waits_on"] == "tool" and n["kind"] == "arrives_sideways" and n["about"] == ["P2", "MT.2"], n  # alone, a gap of the tool's own: check() tries a cure
+    assert n["text"].startswith("P2 comes into MT.2 sideways, 90 degrees from plumb, moving towards the south, while it lands on its foot (step 3)."), n["text"]
+    assert "a gap of this tool's own" in n["text"] and "this tool's own figure" in n["text"] and "MT.2 is put together on site, cut in the shop: as stated" in n["text"] and len(n["text"]) <= 400
+    assert n["figures"]["off_vertical_deg"] == 90.0 and n["figures"]["towards"] == "south" and n["figures"]["rises"] is False
     assert {x["lap"]: x["on_foot"] for x in figures["site"]} == {"MT.1": False, "MT.2": True}  # B comes to P1 sideways too, but lands on no foot
+
+
+def test_an_arrival_more_than_square_from_plumb_is_said_as_rising_into_the_lap_from_below():
+    """Third designer's trial [51]: "R1 arrives 152 degrees from plumb into L12": a person pictures 0 to 90 from plumb, and which way. Past 95 the piece rises from below."""
+    import numpy as np
+
+    down, north = np.array([0.0, 0.0, -1.0]), np.array([0.0, 1.0, 0.0])
+    v = np.array([0.0, -math.sin(math.radians(28.0)), math.cos(math.radians(28.0))])  # up, and a little to the south
+    words, towards = A._arrives_words("R1", "L12", v, down, north)
+    assert words == "R1 has to rise into L12 from below, 28 degrees from straight up, moving towards the south," and towards == "south", words
+    words, _ = A._arrives_words("R1", "L14", np.array([math.sin(math.radians(59.0)), 0.0, -math.cos(math.radians(59.0))]), down, north)
+    assert words == "R1 comes down into L14 59 degrees from plumb, moving towards the east,", words
+
+
+def test_a_piece_landing_on_its_foot_from_the_side_is_offered_its_lap_made_in_the_shop_only_where_the_order_tried_with_it_cures_it():
+    """The arrives_sideways no has a move only where making the lap in the shop, tried (the order and the arrivals worked out again on a copy), lands no piece from the side
+    into it and asks nothing new; then the note is the designer's. Otherwise it stays the tool's own gap and a move of words says what the trial found."""
+    s = a_beam_before_two_posts("site")
+    before = A.WORK["shop_tried"]
+    _, notes, _ = A.check(s, a_book(), most_mm=None)
+    side = [n for n in notes if n.get("kind") == "arrives_sideways"]
+    assert side and A.WORK["shop_tried"] - before == len({n["about"][1] for n in side})
+    for n in side:
+        (move,) = n["moves"]
+        piece, mid = n["about"]
+        if move.get("command"):
+            assert n["waits_on"] == "designer" and move["command"].startswith(f"python -m bower.table join beam-and-posts {mid} ") and move["command"].endswith(" --what=lap --made=shop"), move
+            s2 = a_beam_before_two_posts("site")
+            s2.meetings = [dict(m, made="shop") if m["id"] == mid else m for m in s2.meetings]
+            assert not [x for x in A.check(s2, a_book(), most_mm=None)[1] if x.get("kind") == "arrives_sideways" and x["about"] == [piece, mid]]
+        else:
+            assert n["waits_on"] == "tool" and move["words"].startswith(f"Making {mid} in the shop was tried: "), move
 
 
 def test_laps_made_in_the_shop_say_how_the_piece_should_lie_and_count_one_weighing_a_lap():
@@ -573,7 +606,7 @@ def test_laps_made_in_the_shop_say_how_the_piece_should_lie_and_count_one_weighi
     assert A.WORK["ways"] - before == 2 and figures["site"] == []  # one weighing a lap, no search
     (n,) = notes
     assert n["measure"] and n["says"] == "fine" and n["kind"] == "laid_for_laps"
-    assert n["text"].startswith("B, P1 and P2: made in the shop. Laid on its north side, each of its laps drops in within 1 degree of straight down (MT.1 0, MT.2 0)."), n["text"]
+    assert n["text"].startswith("B, P1 and P2: cut and put together in the shop, travelling as one piece. Laid on its north side, each of its laps drops in within 1 degree of straight down (MT.1 0, MT.2 0)."), n["text"]
     assert "MT.1 and MT.2 are made: not stated, so taken as the travel check takes it: in the shop, as it joins two timbers of one travel piece" in n["text"]
     checks, said, _ = A.check(s, a_book(), most_mm=None)
     assert n["text"] in said[0]["more"] and said[0]["figures"]["laps"]["laps"]["MT.1"]["made"] == "shop"  # said among the order's lines, not a note of its own
