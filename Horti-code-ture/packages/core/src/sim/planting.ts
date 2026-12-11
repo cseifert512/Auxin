@@ -25,6 +25,7 @@ import {
 import type { Polyline } from '../math/polyline.ts';
 import { distance, v3 } from '../math/vec3.ts';
 import { CUT_STUB, DESIGN_STANDING, JOIN_BARK, JOIN_HELD_BY, JOIN_METHOD, STEMS_LED_UP, TIE_RELEASE } from '../vocab.ts';
+import { chainBridges } from './chain.ts';
 import { refuseAcrossTaxa } from './joins.ts';
 import { known, param } from './model.ts';
 import type { BindPlan, CutPlan, GardenerEvent, Planting, Scenario, TrainingPlan } from './types.ts';
@@ -54,6 +55,8 @@ export const plantingPlanSchema = z.strictObject({
             /**
              * Members and cables of the Bower, by id, that the main stems set to make height are led along, and no
              * others: from the plant's station to their far end (`TrainingPlan.along`). The station must lead on to one.
+             * Where two successive ones touch nowhere, the gardener ties the stem across at their nearest places
+             * (`chain.ts`), if they are no farther apart than the plant's own `mechanics.searcherReachM`; else refused.
              */
             along: z.array(z.string().min(1)).min(1).optional(),
             /**
@@ -313,10 +316,26 @@ export const PLANTING_DAY = '03-12';
 export const ANNUAL_PLANTING_DAY = '05-20';
 
 /**
- * Refuse a plant trained along members and cables the Bower does not have, or that its station does not lead on to:
- * a stem is led from where it is rooted.
+ * Refuse a chain (`along`, of the plan or of one of its leads, named by `which`) with a gap between two successive
+ * members or cables that a gardener cannot tie a stem across: farther apart at their nearest (centre line to centre
+ * line, `chain.ts`) than the plant's own library says a shoot of it stands out unsupported (`mechanics.searcherReachM`,
+ * the taxon's own value only), or any gap at all where its library gives no such figure. Successive members that
+ * touch need no tie. The wording is kept as it is: the design tool reads it (drawings-in-code, `table/plants.mjs`).
  */
-function checkAlong(bower: Bower, plan: PlantingPlan, p: PlantingPlan['plants'][number]): void {
+function checkGaps(bower: Bower, where: string, p: PlantingPlan['plants'][number], along: readonly string[], which: string, model: GrowthModel): void {
+  const reach = known(model, 'mechanics.searcherReachM');
+  for (const b of chainBridges(bower, along)) {
+    if (reach !== null && b.gapM <= reach + 1e-9) continue;
+    const apart = `${where} (${p.taxonId}): ${b.a.host} and ${b.b.host} of ${which} are ${b.gapM.toFixed(2)} m apart at their nearest`;
+    throw new Error(reach === null ? `${apart}, and ${p.taxonId} has no mechanics.searcherReachM` : `${apart}, beyond its mechanics.searcherReachM of ${reach} m`);
+  }
+}
+
+/**
+ * Refuse a plant trained along members and cables the Bower does not have, or that its station does not lead on to
+ * (a stem is led from where it is rooted), or with a gap in them that cannot be tied across (`checkGaps`).
+ */
+function checkAlong(bower: Bower, plan: PlantingPlan, p: PlantingPlan['plants'][number], taxa: Growable): void {
   const along = p.train?.along;
   if (!along) return;
   const where = `planting plan "${plan.name}", plant "${p.plantId}"`;
@@ -326,6 +345,7 @@ function checkAlong(bower: Bower, plan: PlantingPlan, p: PlantingPlan['plants'][
   const station = bower.rootStations.find((s) => s.id === p.stationId)!;
   const leads = station.entryNodeIds.some((n) => bower.graph.edgesAt(n).some((e) => along.includes(e.host.id)));
   if (!leads) throw new Error(`${where}: its station "${p.stationId}" leads on to ${station.entryNodeIds.join(', ') || 'nothing'}, which is on none of ${along.join(', ')}: a stem is led along them from where it is rooted`);
+  checkGaps(bower, where, p, along, 'its train.along', taxa.get(p.taxonId)!.model);
 }
 
 /** The centre line of the member or cable `id` names (a cable as `cable.<id>`, as `along` names it), or null. */
@@ -347,7 +367,8 @@ export function leadFreeM(bower: Bower, stationId: string, lead: { along: readon
  * cable the Bower does not have; tied at a place off the end of its member; or with a free stretch longer than the
  * plant's own library says one of its shoots stands out unsupported (`mechanics.searcherReachM`, the taxon's own value
  * only: the generic woody climber's is not a figure about this plant, and where there is none nothing is refused on
- * length; the design report gives each free length to be judged).
+ * length; the design report gives each free length to be judged), unless the stock planted is as long as the free
+ * stretch, when it is tied there on planting day; or with a gap in its chain that cannot be tied across (`checkGaps`).
  */
 function checkLeads(bower: Bower, plan: PlantingPlan, p: PlantingPlan['plants'][number], taxa: Growable): void {
   const leads = p.train?.leads;
@@ -363,8 +384,10 @@ function checkLeads(bower: Bower, plan: PlantingPlan, p: PlantingPlan['plants'][
     if (missing.length) throw new Error(`${where}: its ${which} is led along ${missing.join(', ')}, which ${bower.name} has no member or cable called`);
     const curve = elementCurve(bower, lead.along[0]!)!;
     if (lead.fromM > curve.length + 1e-6) throw new Error(`${where}: its ${which} is tied ${lead.fromM} m along ${lead.along[0]}, which is ${curve.length.toFixed(3)} m long: the place is off the member`);
+    checkGaps(bower, where, p, lead.along, `its ${which}`, model);
     const freeM = leadFreeM(bower, p.stationId, lead);
-    if (reach !== null && freeM > reach) {
+    // a stock planted long enough to span the free stretch is tied at the place on the day it goes in
+    if (reach !== null && freeM > reach && !(p.stock && p.stock.lengthM >= freeM)) {
       throw new Error(`${where}: its ${which} has ${freeM.toFixed(2)} m of free stem from the bed to where it is tied on ${lead.along[0]}, and the library gives ${reach} m as the farthest a shoot of ${profile.names.label} stands out unsupported (mechanics.searcherReachM, ${model.params['mechanics.searcherReachM'].status}). Tie it nearer the bed, or give it a line to lean on`);
     }
   });
@@ -385,7 +408,7 @@ export function plantingOn(bower: Bower, plan: PlantingPlan, options: PlantingOp
       throw new Error(`planting plan "${plan.name}": ${bower.name} has no root station "${p.stationId}". It has: ${bower.rootStations.map((s) => s.id).join(', ')}`);
     }
     const annual = taxon.profile.ukCultivation === 'annual_replant';
-    checkAlong(bower, plan, p);
+    checkAlong(bower, plan, p, taxa);
     checkLeads(bower, plan, p, taxa);
     const train: Partial<TrainingPlan> = { ...(p.train?.extent ? { extent: p.train.extent } : {}), ...(p.train?.stemsLedUp ? { stemsLedUp: p.train.stemsLedUp } : {}), ...(p.train?.along ? { along: p.train.along } : {}), ...(p.train?.offFaceM ? { offFaceM: p.train.offFaceM } : {}), ...(p.train?.faceToward ? { faceToward: v3(...p.train.faceToward) } : {}), ...(p.train?.leads ? { leads: p.train.leads.map((l) => ({ along: l.along, fromM: l.fromM, stems: l.stems ?? 1 })) } : {}) };
     plantings.push({ plantId: p.plantId, taxonId: p.taxonId, stationId: p.stationId, date: `${plantingYear}-${annual ? ANNUAL_PLANTING_DAY : PLANTING_DAY}`, tieToTimber: care === 'trained', ...(p.train ? { train } : {}), ...(p.stock ? { stockLengthM: p.stock.lengthM } : {}), ...(p.stock?.diameterMm ? { stockDiameterMm: p.stock.diameterMm.value } : {}) });

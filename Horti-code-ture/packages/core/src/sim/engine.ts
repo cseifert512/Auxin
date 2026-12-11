@@ -52,10 +52,11 @@ import { type Conduit, pipeLoads, wayDown, withNoWayDown } from './network.ts';
 import { type GrowthModel, type OptionalParamKey, genericLeafKeys, genericShootKeys, genericSideShootKeys, known, leafParam, listAt, param, shootParam, sideShootParam } from './model.ts';
 import { Rng, placeRng } from './rng.ts';
 import { chooseFace, faceToward, freePath, liePath, pathAt, pathLength, twinePath } from './stem-path.ts';
+import { type Bridge, type BridgeEnd, bridgeNode, chainBridges, chainReach } from './chain.ts';
 import { Timber } from './timber.ts';
 import { nextWindow, unrolled, windowFrom, windowTo } from './windows.ts';
 import { DEFAULT_TRAINING } from './types.ts';
-import type { AppendageSite, Axis, AxisRole, Decision, DecisionKind, EventRecord, FloralBud, FruitSite, GardenerEvent, Intent, LeafSite, OnCutPiece, Plant, Planting, Run, Scenario, Spacing, Tip, TrainingPlan, YearSummary } from './types.ts';
+import type { AppendageSite, Axis, AxisRole, Decision, DecisionKind, EventRecord, FloralBud, FruitSite, GardenerEvent, Intent, LeadTie, LeafSite, OnCutPiece, Plant, Planting, Run, Scenario, Spacing, Tip, TrainingPlan, YearSummary } from './types.ts';
 import { leafSilhouetteAreaM2 } from './view.ts';
 
 /** Metres of stem between stored points. */
@@ -140,6 +141,8 @@ export class Simulation {
   private readonly waysToTop = new Map<string, Map<string, number>>();
   /** For each lead of a plant whose stems are led from the stool (`leadWay`), keyed plant|lead. */
   private readonly leadWays = new Map<string, { edge: SupportEdge; at: Vec3; reverse: boolean; way: Map<string, number> }>();
+  /** The bridges of each chain a stem is trained along, by plant and chain (`chain.ts`). */
+  private readonly bridgesKept = new Map<string, Bridge[]>();
   private serial = 0;
   /** The timber and cables as a shoot in the air meets them; made when the first such shoot grows. */
   private around: Surroundings | null = null;
@@ -418,16 +421,20 @@ export class Simulation {
     if (!edge) throw new Error(`plant "${plant.id}": ${host} carries no route to tie its lead ${i + 1} to`);
     const on = edge;
     const t = on.axis.length > 0 ? s / on.axis.length : 0;
-    const fromR = graph.reach([on.from], { allow });
-    const toR = graph.reach([on.to], { allow });
-    const viaFrom = (n: string) => (fromR.get(n)?.distance ?? Infinity) + t * on.curve.length;
-    const viaTo = (n: string) => (toR.get(n)?.distance ?? Infinity) + (1 - t) * on.curve.length;
-    const nodes = [...new Set([...fromR.keys(), ...toR.keys()])];
+    const bridges = this.bridgesOf(plant, lead.along);
+    const fromR = chainReach(bower, allow, bridges, new Map([[on.from, 0]]));
+    const toR = chainReach(bower, allow, bridges, new Map([[on.to, 0]]));
+    const viaFrom = (n: string) => (fromR.get(n) ?? Infinity) + t * on.curve.length;
+    const viaTo = (n: string) => (toR.get(n) ?? Infinity) + (1 - t) * on.curve.length;
+    const reached = [...new Set([...fromR.keys(), ...toR.keys()])].filter((n) => graph.nodes.has(n));
+    // the far end is on the last member of the lead's chain (`wayAlong`)
+    const onLast = this.nodesOn(lead.along.at(-1)!);
+    const nodes = reached.some((n) => onLast.has(n)) ? reached.filter((n) => onLast.has(n)) : reached;
     const far = Math.max(...nodes.map((n) => Math.min(viaFrom(n), viaTo(n))));
     const ends = nodes.filter((n) => Math.min(viaFrom(n), viaTo(n)) > far - 1e-6);
     // towards the far end: led towards the stretch's `from` end is led against its direction
     const reverse = viaFrom(ends[0]!) < viaTo(ends[0]!) - 1e-9;
-    const way = new Map([...graph.reach(ends, { allow })].map(([id, r]) => [id, r.distance]));
+    const way = chainReach(bower, allow, bridges, new Map(ends.map((n) => [n, 0])));
     const out = { edge: on, at, reverse, way };
     this.leadWays.set(key, out);
     return out;
@@ -441,8 +448,19 @@ export class Simulation {
    * stops at the end of it.
    */
   private leadLeg(plant: Plant, axis: Axis, from: Vec3): Tip {
-    const { profile, model } = this.taxon(plant);
     const { edge, at, reverse } = this.leadWay(plant, axis.led!.lead);
+    const { onto, why, tieAt } = this.tieOn(plant, axis, edge, at, reverse, from);
+    axis.led!.tieAt = tieAt;
+    return { state: 'led', path: freePath([from, tieAt]), d: 0, emitted: 0, onto, why };
+  }
+
+  /**
+   * How a stem coming free through the air from `from` is tied on at the place `at` on a stretch of route, to be led
+   * along it (`reverse`: against its direction): the face, lane and hold `chooseNext` would give a main stem led along
+   * that member, or, with `onto` null, why it cannot be (nobody ties it in, the member is full, an exclusion).
+   */
+  private tieOn(plant: Plant, axis: Axis, edge: SupportEdge, at: Vec3, reverse: boolean, from: Vec3): { onto: LeadTie | null; why: string; tieAt: Vec3 } {
+    const { profile, model } = this.taxon(plant);
     const by = this.holdOf(plant)!;
     const verdict = assessAttachment(by, edge, model.params['attachment.maxGraspDiameterMm']);
     const subLattice = edge.host.type === 'member' && this.tierOf.get(edge.host.id) === 'sub_lattice';
@@ -476,10 +494,9 @@ export class Simulation {
     const path = this.timber.wrap(laid);
     const d0 = nearestAlong(path.points, path.cumulative, at).s;
     const tieAt = pathAt(path, d0).p;
-    axis.led!.tieAt = tieAt;
     const fromNode = reverse ? edge.to : edge.from;
     const toNode = reverse ? edge.from : edge.to;
-    return { state: 'led', path: freePath([from, tieAt]), d: 0, emitted: 0, onto: why ? null : { edgeId: edge.id, fromNode, toNode, path, d0, mode, tied }, why };
+    return { onto: why ? null : { edgeId: edge.id, fromNode, toNode, path, d0, mode, tied }, why, tieAt };
   }
 
   /**
@@ -498,15 +515,112 @@ export class Simulation {
       this.note('no_route', plant, axis, `stem ${axis.led!.stem + 1} of lead ${axis.led!.lead + 1} came to ${place} with ${free}, and was not tied on there: ${tip.why}`);
       return;
     }
-    axis.runs.push({ edgeId: o.edgeId, fromNode: o.fromNode, toNode: o.toNode, mode: o.mode, status: o.tied ? 'trained_by_human' : 'grasped', by: o.tied ? (plant.training.by ?? 'gardener') : 'plant', day: this.day, firstPoint: axis.contact.length - 1, lastPoint: axis.contact.length - 1 });
-    axis.used.add(o.edgeId);
-    this.enter(o.edgeId, axis);
-    axis.tip = { state: 'on_route', edgeId: o.edgeId, toNode: o.toNode, path: o.path, d: o.d0, emitted: o.d0, run: axis.runs.length - 1 };
+    this.takeOn(plant, axis, o);
     axis.led!.tiedDay = this.day;
     // arrived already, where the place it is tied is on the last stretch of its chain
     if (axis.intent === 'riser' && this.leadWay(plant, axis.led!.lead).way.get(o.toNode) === 0) axis.intent = 'tier';
     const how = o.tied ? 'tied on by the gardener' : o.mode === 'twine' ? 'twining it unaided' : 'holding it unaided';
     this.note(o.tied ? 'tied' : 'route_chosen', plant, axis, `stem ${axis.led!.stem + 1} of lead ${axis.led!.lead + 1}: ${free} to ${place}, ${how} there on ${o.edgeId}, and led along ${lead.along.join(', ')}`);
+  }
+
+  /** Put a stem that has come free through the air on to the stretch of route it is tied on at (`tieOn`). */
+  private takeOn(plant: Plant, axis: Axis, o: LeadTie): void {
+    axis.runs.push({ edgeId: o.edgeId, fromNode: o.fromNode, toNode: o.toNode, mode: o.mode, status: o.tied ? 'trained_by_human' : 'grasped', by: o.tied ? (plant.training.by ?? 'gardener') : 'plant', day: this.day, firstPoint: axis.contact.length - 1, lastPoint: axis.contact.length - 1 });
+    axis.used.add(o.edgeId);
+    this.enter(o.edgeId, axis);
+    axis.tip = { state: 'on_route', edgeId: o.edgeId, toNode: o.toNode, path: o.path, d: o.d0, emitted: o.d0, run: axis.runs.length - 1 };
+  }
+
+  /**
+   * A stem led along a chain comes to a gap in it (`chain.ts`, a bridge): from the place on one member nearest the next,
+   * it is led straight across to the next, and tied on there to be led on along the chain (`tieAcross`).
+   */
+  private acrossLeg(plant: Plant, axis: Axis, exit: { from: BridgeEnd; to: BridgeEnd; gapM: number }, from: Vec3): Tip {
+    const edge = this.scenario.bower.graph.edges.get(exit.to.edgeId)!;
+    const way = this.wayToTop(plant, axis);
+    const len = edge.curve.length;
+    // towards the far end of the chain, by the end of the stretch or a bridge that leaves it, on either side of where it
+    // is tied: led towards the stretch's `from` end is led against its direction. A way that runs back past the place
+    // is never shorter than the way straight on, and is equal only where the place is at the stretch's very end: there
+    // the stem is led on along the stretch, not back off it
+    const t0 = exit.to.t;
+    let ahead = (1 - t0) * len + (way.get(edge.to) ?? Infinity);
+    let behind = t0 * len + (way.get(edge.from) ?? Infinity);
+    this.bridgesOf(plant, this.alongOf(plant, axis)!).forEach((br, k) => {
+      for (const [x, xe] of [[br.a, 'a'], [br.b, 'b']] as const) {
+        const v = x.edgeId === edge.id ? way.get(bridgeNode(k, xe)) : undefined;
+        if (v === undefined) continue;
+        if (x.t > t0 + 1e-9) ahead = Math.min(ahead, (x.t - t0) * len + v);
+        else if (x.t < t0 - 1e-9) behind = Math.min(behind, (t0 - x.t) * len + v);
+      }
+    });
+    const reverse = behind < ahead - 1e-6;
+    const { onto, why, tieAt } = this.tieOn(plant, axis, edge, exit.to.p, reverse, from);
+    return { state: 'led', path: freePath([from, tieAt]), d: 0, emitted: 0, onto, why, across: { from: exit.from.host, to: exit.to.host, gapM: exit.gapM } };
+  }
+
+  /** A stem led across a gap in its chain comes to the other side: tied on there and led on, or stopped. */
+  private tieAcross(plant: Plant, axis: Axis, tip: Extract<Tip, { state: 'led' }>): void {
+    const end = pathAt(tip.path, pathLength(tip.path));
+    const o = tip.onto;
+    const x = tip.across!;
+    this.appendPoint(plant, axis, end.p, o ? pathAt(o.path, o.d0).away : ZERO);
+    const gap = `the ${x.gapM.toFixed(2)} m from ${x.from} to ${x.to}`;
+    if (!o) {
+      axis.tip = { state: 'stopped', reason: `not tied on across ${gap}: ${tip.why}` };
+      this.note('no_route', plant, axis, `led across ${gap}, and not tied on there: ${tip.why}`);
+      return;
+    }
+    this.takeOn(plant, axis, o);
+    if (axis.intent === 'riser' && this.wayToTop(plant, axis).get(o.toNode) === 0) axis.intent = 'tier';
+    const how = o.tied ? 'tied on by the gardener' : o.mode === 'twine' ? 'twining it unaided' : 'holding it unaided';
+    this.note(o.tied ? 'tied' : 'route_chosen', plant, axis, `led across ${gap}, ${how} there on ${o.edgeId}, and on along ${this.alongOf(plant, axis)!.join(', ')}`);
+  }
+
+  /**
+   * The bridge a stem led along a chain takes off the stretch it is on, where one leaves it ahead and the shortest way
+   * from there to the chain's far end is across it; null where there is none.
+   */
+  private bridgeAhead(plant: Plant, axis: Axis, tip: Extract<Tip, { state: 'on_route' }>): { d: number; from: BridgeEnd; to: BridgeEnd; gapM: number } | null {
+    if (!this.ledUp(plant, axis)) return null;
+    const along = this.alongOf(plant, axis);
+    if (!along || along.length < 2) return null;
+    const bridges = this.bridgesOf(plant, along);
+    if (!bridges.length) return null;
+    const way = this.wayToTop(plant, axis);
+    const edge = this.scenario.bower.graph.edges.get(tip.edgeId)!;
+    let best: { d: number; from: BridgeEnd; to: BridgeEnd; gapM: number } | null = null;
+    bridges.forEach((br, k) => {
+      for (const [x, y, xe, ye] of [[br.a, br.b, 'a', 'b'], [br.b, br.a, 'b', 'a']] as const) {
+        if (x.edgeId !== edge.id) continue;
+        // taken where the shortest way on from that place is across it: not back across the bridge it came by
+        const across = way.get(bridgeNode(k, ye));
+        const here = way.get(bridgeNode(k, xe));
+        if (across === undefined || here === undefined || across + br.gapM > here + 1e-6) continue;
+        const d = nearestAlong(tip.path.points, tip.path.cumulative, x.p).s;
+        if (d < tip.d - 1e-6) continue;
+        if (!best || d < best.d) best = { d: Math.max(d, tip.d), from: x, to: y, gapM: br.gapM };
+      }
+    });
+    return best;
+  }
+
+  /** The nodes of the support graph on the member or cable `host`. */
+  private nodesOn(host: string): Set<string> {
+    return new Set([...this.scenario.bower.graph.edges.values()].filter((e) => e.host.id === host).flatMap((e) => [e.from, e.to]));
+  }
+
+  /** The bridges of a chain this plant's stems are trained along (`chain.ts`), kept once worked out. */
+  private bridgesOf(plant: Plant, along: readonly string[]): Bridge[] {
+    const mechanism = this.holdOf(plant)!;
+    const key = `${mechanism}|${along.join(',')}`;
+    let kept = this.bridgesKept.get(key);
+    if (!kept) {
+      const limit = this.taxon(plant).model.params['attachment.maxGraspDiameterMm'];
+      kept = chainBridges(this.scenario.bower, along, (edge) => assessAttachment(mechanism, edge, limit).outcome !== 'impossible');
+      this.bridgesKept.set(key, kept);
+    }
+    return kept;
   }
 
   /**
@@ -736,7 +850,10 @@ export class Simulation {
       }
       if (tip.state === 'on_route') {
         const total = pathLength(tip.path);
-        const go = Math.min(left, room, total - tip.d);
+        // a stem led along a chain leaves the stretch where a bridge across a gap in the chain takes off (`chain.ts`)
+        const exit = this.bridgeAhead(plant, axis, tip);
+        const end = exit ? exit.d : total;
+        const go = Math.max(0, Math.min(left, room, end - tip.d));
         tip.d += go;
         left -= go;
         // A stem on a rising member is stopped under the height its plant is held below. Only on a rising one: a coil
@@ -745,7 +862,7 @@ export class Simulation {
         const run = axis.runs[tip.run]!;
         const rising = hold !== null && nodes.get(run.toNode)!.position.z - nodes.get(run.fromNode)!.position.z > 0.02;
         let held = false;
-        while (tip.emitted + STEP <= tip.d + 1e-9 && tip.emitted + STEP < total - 1e-6) {
+        while (tip.emitted + STEP <= tip.d + 1e-9 && tip.emitted + STEP < end - 1e-6) {
           const q = pathAt(tip.path, tip.emitted + STEP);
           if (rising && q.p.z > hold!) {
             held = true;
@@ -762,7 +879,12 @@ export class Simulation {
           this.holdBelow(plant, axis, hold!, tip);
           return;
         }
-        if (tip.d >= total - 1e-9) {
+        if (exit && tip.d >= end - 1e-9) {
+          const q = pathAt(tip.path, end);
+          this.appendPoint(plant, axis, q.p, q.away);
+          axis.runs[tip.run]!.lastPoint = axis.contact.length - 1;
+          axis.tip = this.acrossLeg(plant, axis, exit, q.p);
+        } else if (tip.d >= total - 1e-9) {
           const q = pathAt(tip.path, total);
           this.appendPoint(plant, axis, q.p, q.away);
           axis.runs[tip.run]!.lastPoint = axis.contact.length - 1;
@@ -783,7 +905,10 @@ export class Simulation {
           tip.emitted += STEP;
           this.appendPoint(plant, axis, pathAt(tip.path, tip.emitted).p, ZERO);
         }
-        if (tip.d >= total - 1e-9) this.tieLead(plant, axis, tip);
+        if (tip.d >= total - 1e-9) {
+          if (tip.across) this.tieAcross(plant, axis, tip);
+          else this.tieLead(plant, axis, tip);
+        }
         continue;
       }
       // unsupported: a rod under its own weight, which turns to the light and may take hold again (growFree)
@@ -1181,11 +1306,20 @@ export class Simulation {
         // The route still to go decides, and the plant's own leanings only between ways of the same length. A way that
         // dips is taken if it is the shortest: the gardener is leading the stem, it is not finding its own way.
         const onward = led.get(graph.otherEnd(edge, nodeId));
-        if (onward === undefined) {
+        let toGoM = onward === undefined ? Infinity : edge.curve.length + onward;
+        // or off the stretch part way along it, across a gap in the chain to the next member (`chain.ts`)
+        if (along) {
+          this.bridgesOf(plant, along).forEach((br, k) => {
+            for (const [x, xe] of [[br.a, 'a'], [br.b, 'b']] as const) {
+              const v = x.edgeId === edge.id ? led.get(bridgeNode(k, xe)) : undefined;
+              if (v !== undefined) toGoM = Math.min(toGoM, (nodeId === edge.from ? x.t : 1 - x.t) * edge.curve.length + v);
+            }
+          });
+        }
+        if (toGoM === Infinity) {
           refuse('leads to no way up');
           continue;
         }
-        const toGoM = edge.curve.length + onward;
         if (!best || toGoM < best.toGoM! - 1e-6 || (toGoM < best.toGoM! + 1e-6 && cost < best.cost)) best = { edge, mode, tied, cost, dy, n, toGoM };
         continue;
       }
@@ -1314,9 +1448,10 @@ export class Simulation {
 
   /**
    * For a plant whose stems are trained along named members and cables (`TrainingPlan.along`): how much route lies
-   * between each node on them and their far end, along them alone. The far end is the node on them farthest from the
-   * plant's root station by that route, so a stem trained along a rib from its foot is led to the rib's other end, and
-   * one trained along an arch over the crown and down. `plantingOn` has checked that the station leads on to them.
+   * between each node on them and their far end, along them alone and across the gaps between them (`chain.ts`). The
+   * far end is the node on the last of them farthest from the plant's root station by that route, so a stem trained
+   * along a rib from its foot is led to the rib's other end, one trained along an arch over the crown and down, and one
+   * trained up a post and on to a cable that leaves it low down is led onto the cable, not up the post past it. `plantingOn` has checked that the station leads on to them.
    */
   private wayAlong(plant: Plant, mechanism: RouteHold, model: GrowthModel): Map<string, number> {
     const along = plant.training.along!;
@@ -1326,11 +1461,17 @@ export class Simulation {
       const { graph } = this.scenario.bower;
       const limit = model.params['attachment.maxGraspDiameterMm'];
       const allow = (edge: SupportEdge) => along.includes(edge.host.id) && assessAttachment(mechanism, edge, limit).outcome !== 'impossible';
-      const station = this.scenario.bower.rootStations.find((s) => s.id === plant.stationId)!;
-      const fromBed = graph.reach(station.entryNodeIds, { allow });
-      const far = Math.max(...[...fromBed.values()].map((r) => r.distance));
-      const ends = [...fromBed].filter(([, r]) => r.distance > far - 1e-6).map(([id]) => id);
-      way = new Map([...graph.reach(ends, { allow })].map(([id, r]) => [id, r.distance]));
+      const { bower } = this.scenario;
+      // across the gaps in the chain the planting has let be bridged (`chain.ts`)
+      const bridges = this.bridgesOf(plant, along);
+      const station = bower.rootStations.find((s) => s.id === plant.stationId)!;
+      // the far end is on the last member of the chain, as far along the chain from the bed as that member goes
+      const reached = [...chainReach(bower, allow, bridges, new Map(station.entryNodeIds.map((n) => [n, 0])))].filter(([id]) => graph.nodes.has(id));
+      const onLast = this.nodesOn(along.at(-1)!);
+      const fromBed = reached.some(([id]) => onLast.has(id)) ? reached.filter(([id]) => onLast.has(id)) : reached;
+      const far = Math.max(...fromBed.map(([, d]) => d));
+      const ends = fromBed.filter(([, d]) => d > far - 1e-6).map(([id]) => id);
+      way = chainReach(bower, allow, bridges, new Map(ends.map((n) => [n, 0])));
       this.waysToTop.set(key, way);
     }
     return way;

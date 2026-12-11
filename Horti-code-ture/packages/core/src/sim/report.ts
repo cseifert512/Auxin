@@ -218,6 +218,8 @@ export interface LeadAccount {
    * not the generic climber's), m; null where it gives none, and the free length is for the reader to judge.
    */
   standsOutM: number | null;
+  /** The length of stock the plant was planted with, where the planting gives it, m: stock at least `freeM` long spans the free stretch and is tied there on planting day. */
+  stockM: number | null;
 }
 
 /** The stems led from stools in a run, one line each; null where there are none. */
@@ -244,6 +246,7 @@ function leadAccounts(sim: Simulation): LeadAccount[] | null {
         tieAt: [r(a.led.tieAt.x), r(a.led.tieAt.y), r(a.led.tieAt.z)],
         tied: a.led.tiedDay === null ? null : sim.calendar.dateOf(a.led.tiedDay).iso,
         standsOutM: typeof own === 'number' ? own : null,
+        stockM: sim.scenario.plantings.find((p) => p.plantId === plant.id)?.stockLengthM ?? null,
       });
     }
   }
@@ -652,7 +655,12 @@ export function formatDesignReport(r: DesignReport): string {
   if (r.leads) {
     line('STEMS LED FROM THE STOOL (each stem free from the bed to where it is tied, then led along its line; where it is tied is the design\'s)');
     for (const l of r.leads) {
-      const judged = l.standsOutM === null ? 'no figure in the library for how far it stands unsupported: judge it' : `within the ${l.standsOutM} m the library gives for a shoot standing out unsupported`;
+      const judged =
+        l.stockM !== null && l.stockM >= l.freeM
+          ? `the ${l.stockM} m of stock planted spans it: tied on planting day`
+          : l.standsOutM === null
+            ? 'no figure in the library for how far it stands unsupported: judge it'
+            : `within the ${l.standsOutM} m the library gives for a shoot standing out unsupported`;
       line(`  ${l.plantId}, lead ${l.lead}, stem ${l.stem} of ${l.of}: ${l.freeM.toFixed(2)} m free from the bed (${judged}); tied from ${l.fromM.toFixed(2)} m along ${l.along[0]} at (${l.tieAt.map((x) => x.toFixed(2)).join(', ')}), then along ${l.along.join(', ')}; ${l.tied ? `tied on ${l.tied}` : 'not tied'}`);
     }
     line();

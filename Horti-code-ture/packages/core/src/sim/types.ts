@@ -53,9 +53,10 @@ export type Tip =
   /**
    * A stem led from its stool to a line (`TrainingPlan.leads`), on the free stretch between: `path` runs straight from
    * where the stem stands to the place it is tied (no support, no route). There it is tied on to the line (`onto`), or,
-   * where `onto` is null, stops for the reason `why` gives.
+   * where `onto` is null, stops for the reason `why` gives. With `across`, the stem is one led along a chain, crossing a
+   * gap in it from one member to the next (`chain.ts`, a bridge `gapM` long, centre line to centre line).
    */
-  | { state: 'led'; path: StemPath; d: number; emitted: number; onto: LeadTie | null; why: string }
+  | { state: 'led'; path: StemPath; d: number; emitted: number; onto: LeadTie | null; why: string; across?: { from: string; to: string; gapM: number } }
   /**
    * `retry` is set where the shoot stopped for want of a hold: a gardener who starts tying in can set it going again.
    * `held` is set where a gardener stopped it under the height the training plan holds the plant below, and is where
