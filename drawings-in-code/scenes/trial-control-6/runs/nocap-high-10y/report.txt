@@ -7,322 +7,322 @@ STRUCTURE
 
 PLANTS at the end of the run
   P1.wisteria (Wisteria sinensis)
-    framework 287.5 m, shoots of the year 21.5 m, 1565 spurs, framework reaches 6.33 m
-    holds 103 m of route (14%): 284 stretches by itself, 56 tied in by the gardener
+    framework 152.6 m, shoots of the year 12.5 m, 941 spurs, framework reaches 6.27 m
+    holds 72 m of route (10%): 138 stretches by itself, 33 tied in by the gardener
   P1.rose (Rosa 'The Generous Gardener')
-    framework 8.9 m, shoots of the year 0.0 m, 0 spurs, 110 flowering side shoots, framework reaches 3.34 m
-    holds 8 m of route (1%): 0 stretches by itself, 6 tied in by the gardener
+    framework 7.6 m, shoots of the year 0.0 m, 0 spurs, 86 flowering side shoots, framework reaches 2.67 m
+    holds 4 m of route (1%): 0 stretches by itself, 4 tied in by the gardener
   P1.star-jasmine (Trachelospermum jasminoides)
-    framework 42.4 m, shoots of the year 5.8 m, 0 spurs, 346 flowering side shoots, framework reaches 4.64 m
-    holds 34 m of route (5%): 0 stretches by itself, 48 tied in by the gardener
+    framework 65.4 m, shoots of the year 8.6 m, 0 spurs, 553 flowering side shoots, framework reaches 4.91 m
+    holds 42 m of route (6%): 0 stretches by itself, 73 tied in by the gardener
   P1.winter-clematis (Clematis cirrhosa 'Freckles')
-    framework 54.8 m, shoots of the year 33.0 m, 0 spurs, 594 flowering side shoots, framework reaches 2.57 m
-    holds 21 m of route (3%): 0 stretches by itself, 63 tied in by the gardener
+    framework 45.7 m, shoots of the year 29.4 m, 0 spurs, 468 flowering side shoots, framework reaches 2.74 m
+    holds 23 m of route (3%): 0 stretches by itself, 61 tied in by the gardener
   P2.rose (Rosa 'The Generous Gardener')
-    framework 11.8 m, shoots of the year 0.0 m, 0 spurs, 151 flowering side shoots, framework reaches 3.16 m
-    holds 9 m of route (1%): 0 stretches by itself, 8 tied in by the gardener
+    framework 11.7 m, shoots of the year 0.0 m, 0 spurs, 120 flowering side shoots, framework reaches 2.83 m
+    holds 10 m of route (1%): 0 stretches by itself, 8 tied in by the gardener
   P2.star-jasmine (Trachelospermum jasminoides)
-    framework 50.6 m, shoots of the year 6.1 m, 0 spurs, 436 flowering side shoots, framework reaches 4.91 m
-    holds 29 m of route (4%): 0 stretches by itself, 42 tied in by the gardener
+    framework 48.8 m, shoots of the year 7.5 m, 0 spurs, 435 flowering side shoots, framework reaches 4.93 m
+    holds 28 m of route (4%): 0 stretches by itself, 52 tied in by the gardener
   P2.winter-clematis (Clematis cirrhosa 'Freckles')
-    framework 33.2 m, shoots of the year 23.1 m, 0 spurs, 355 flowering side shoots, framework reaches 2.62 m
-    holds 20 m of route (3%): 0 stretches by itself, 38 tied in by the gardener
+    framework 31.8 m, shoots of the year 32.5 m, 0 spurs, 304 flowering side shoots, framework reaches 3.05 m
+    holds 22 m of route (3%): 0 stretches by itself, 43 tied in by the gardener
   P2.honeysuckle (Lonicera periclymenum 'Graham Thomas')
-    framework 216.4 m, shoots of the year 12.1 m, 0 spurs, 2808 flowering side shoots, framework reaches 6.32 m
-    holds 90 m of route (13%): 0 stretches by itself, 267 tied in by the gardener
+    framework 259.8 m, shoots of the year 20.5 m, 0 spurs, 3594 flowering side shoots, framework reaches 6.36 m
+    holds 112 m of route (16%): 0 stretches by itself, 394 tied in by the gardener
   P3.akebia (Akebia quinata)
-    framework 348.5 m, shoots of the year 0.8 m, 3031 spurs, framework reaches 6.32 m
-    holds 132 m of route (18%): 0 stretches by itself, 504 tied in by the gardener
+    framework 345.5 m, shoots of the year 1.0 m, 3051 spurs, framework reaches 6.37 m
+    holds 147 m of route (20%): 0 stretches by itself, 523 tied in by the gardener
   P3.honeysuckle (Lonicera periclymenum 'Graham Thomas')
-    framework 98.9 m, shoots of the year 11.4 m, 0 spurs, 1312 flowering side shoots, framework reaches 6.37 m
-    holds 58 m of route (8%): 0 stretches by itself, 147 tied in by the gardener
+    framework 83.9 m, shoots of the year 12.2 m, 0 spurs, 1162 flowering side shoots, framework reaches 6.30 m
+    holds 52 m of route (7%): 0 stretches by itself, 120 tied in by the gardener
   P3.summer-clematis (Clematis viticella 'Étoile Violette')
-    framework 22.7 m, shoots of the year 0.0 m, 0 spurs, framework reaches 1.14 m
-    holds 9 m of route (1%): 0 stretches by itself, 38 tied in by the gardener
+    framework 16.0 m, shoots of the year 0.0 m, 0 spurs, framework reaches 1.03 m
+    holds 8 m of route (1%): 0 stretches by itself, 35 tied in by the gardener
   P3.evergreen-honeysuckle (Lonicera henryi)
-    framework 76.0 m, shoots of the year 357.1 m, 0 spurs, 853 flowering side shoots, framework reaches 4.69 m
-    holds 36 m of route (5%): 0 stretches by itself, 70 tied in by the gardener
+    framework 76.4 m, shoots of the year 557.7 m, 0 spurs, 859 flowering side shoots, framework reaches 4.87 m
+    holds 46 m of route (6%): 0 stretches by itself, 99 tied in by the gardener
   P4.hydrangea (Hydrangea anomala subsp. petiolaris)
-    framework 12.5 m, shoots of the year 0.0 m, 0 spurs, 170 flowering side shoots, framework reaches 4.56 m
-    holds 8 m of route (1%): 12 stretches by itself, 0 tied in by the gardener
+    framework 14.1 m, shoots of the year 0.0 m, 0 spurs, 215 flowering side shoots, framework reaches 4.56 m
+    holds 9 m of route (1%): 12 stretches by itself, 0 tied in by the gardener
   P4.evergreen-honeysuckle (Lonicera henryi)
-    framework 49.3 m, shoots of the year 270.0 m, 0 spurs, 567 flowering side shoots, framework reaches 4.77 m
-    holds 26 m of route (4%): 0 stretches by itself, 51 tied in by the gardener
+    framework 39.6 m, shoots of the year 309.0 m, 0 spurs, 446 flowering side shoots, framework reaches 4.89 m
+    holds 26 m of route (4%): 0 stretches by itself, 40 tied in by the gardener
   P4.ivy (Hedera helix)
-    framework 90.6 m, shoots of the year 129.2 m, 0 spurs, 87 flowering side shoots, framework reaches 4.89 m
-    holds 59 m of route (8%): 174 stretches by itself, 0 tied in by the gardener
+    framework 182.7 m, shoots of the year 247.3 m, 0 spurs, 92 flowering side shoots, framework reaches 5.77 m
+    holds 106 m of route (15%): 329 stretches by itself, 0 tied in by the gardener
   P4.akebia (Akebia quinata)
-    framework 309.7 m, shoots of the year 2.2 m, 2729 spurs, framework reaches 6.36 m
-    holds 114 m of route (16%): 0 stretches by itself, 392 tied in by the gardener
+    framework 186.3 m, shoots of the year 1.1 m, 1668 spurs, framework reaches 6.30 m
+    holds 112 m of route (15%): 0 stretches by itself, 270 tied in by the gardener
   P4.evergreen-honeysuckle.2 (Lonicera henryi)
-    framework 43.2 m, shoots of the year 186.0 m, 0 spurs, 473 flowering side shoots, framework reaches 4.67 m
-    holds 26 m of route (4%): 0 stretches by itself, 54 tied in by the gardener
+    framework 98.7 m, shoots of the year 660.9 m, 0 spurs, 1195 flowering side shoots, framework reaches 5.10 m
+    holds 59 m of route (8%): 0 stretches by itself, 168 tied in by the gardener
   P5.evergreen-honeysuckle (Lonicera henryi)
-    framework 84.9 m, shoots of the year 421.0 m, 0 spurs, 947 flowering side shoots, framework reaches 4.91 m
-    holds 53 m of route (7%): 0 stretches by itself, 114 tied in by the gardener
+    framework 53.9 m, shoots of the year 394.7 m, 0 spurs, 632 flowering side shoots, framework reaches 4.83 m
+    holds 30 m of route (4%): 0 stretches by itself, 58 tied in by the gardener
   P5.ivy (Hedera helix)
-    framework 98.8 m, shoots of the year 115.0 m, 0 spurs, 67 flowering side shoots, framework reaches 4.92 m
-    holds 60 m of route (8%): 186 stretches by itself, 0 tied in by the gardener
+    framework 120.6 m, shoots of the year 159.4 m, 0 spurs, 65 flowering side shoots, framework reaches 5.07 m
+    holds 75 m of route (10%): 229 stretches by itself, 0 tied in by the gardener
   P5.akebia (Akebia quinata)
-    framework 248.1 m, shoots of the year 1.1 m, 2135 spurs, framework reaches 6.32 m
-    holds 113 m of route (16%): 0 stretches by itself, 320 tied in by the gardener
+    framework 230.7 m, shoots of the year 1.0 m, 2025 spurs, framework reaches 6.30 m
+    holds 122 m of route (17%): 0 stretches by itself, 341 tied in by the gardener
   P5.evergreen-honeysuckle.2 (Lonicera henryi)
-    framework 33.5 m, shoots of the year 120.6 m, 0 spurs, 360 flowering side shoots, framework reaches 4.31 m
-    holds 23 m of route (3%): 0 stretches by itself, 35 tied in by the gardener
+    framework 55.1 m, shoots of the year 390.5 m, 0 spurs, 632 flowering side shoots, framework reaches 4.91 m
+    holds 36 m of route (5%): 0 stretches by itself, 79 tied in by the gardener
   P5.summer-clematis (Clematis viticella 'Étoile Violette')
-    framework 25.2 m, shoots of the year 0.0 m, 0 spurs, framework reaches 1.71 m
-    holds 11 m of route (1%): 0 stretches by itself, 43 tied in by the gardener
+    framework 20.5 m, shoots of the year 0.0 m, 0 spurs, framework reaches 1.85 m
+    holds 9 m of route (1%): 0 stretches by itself, 42 tied in by the gardener
   P6.japanese-wisteria (Wisteria floribunda 'Macrobotrys')
-    framework 208.0 m, shoots of the year 14.3 m, 1638 spurs, framework reaches 6.37 m
-    holds 110 m of route (15%): 184 stretches by itself, 54 tied in by the gardener
+    framework 119.6 m, shoots of the year 10.0 m, 1011 spurs, framework reaches 6.27 m
+    holds 69 m of route (10%): 107 stretches by itself, 23 tied in by the gardener
   P6.spring-clematis (Clematis armandi)
-    framework 23.6 m, shoots of the year 79.8 m, 0 spurs, framework reaches 4.03 m
-    holds 15 m of route (2%): 0 stretches by itself, 14 tied in by the gardener
+    framework 27.5 m, shoots of the year 109.5 m, 0 spurs, framework reaches 4.33 m
+    holds 20 m of route (3%): 0 stretches by itself, 28 tied in by the gardener
   P6.trumpet-vine (Campsis × tagliabueana 'Madame Galen')
-    framework 14.5 m, shoots of the year 0.0 m, 0 spurs, 169 flowering side shoots, framework reaches 3.51 m
-    holds 13 m of route (2%): 13 stretches by itself, 0 tied in by the gardener
+    framework 16.5 m, shoots of the year 0.0 m, 0 spurs, 208 flowering side shoots, framework reaches 4.03 m
+    holds 16 m of route (2%): 15 stretches by itself, 0 tied in by the gardener
   P6.vine (Vitis coignetiae)
-    framework 404.6 m, shoots of the year 9.0 m, 0 spurs, 2951 flowering side shoots, framework reaches 6.37 m
-    holds 186 m of route (26%): 0 stretches by itself, 532 tied in by the gardener
+    framework 520.1 m, shoots of the year 10.0 m, 0 spurs, 3799 flowering side shoots, framework reaches 6.37 m
+    holds 241 m of route (34%): 0 stretches by itself, 755 tied in by the gardener
   P6.honeysuckle (Lonicera periclymenum 'Graham Thomas')
-    framework 113.2 m, shoots of the year 18.8 m, 0 spurs, 1422 flowering side shoots, framework reaches 4.97 m
-    holds 58 m of route (8%): 0 stretches by itself, 114 tied in by the gardener
-  route held by any plant 100%; 2 m carries nothing
+    framework 99.1 m, shoots of the year 12.6 m, 0 spurs, 1247 flowering side shoots, framework reaches 5.66 m
+    holds 67 m of route (9%): 0 stretches by itself, 127 tied in by the gardener
+  route held by any plant 100%; 3 m carries nothing
 
 OVER THE YEARS (at the end of each plant’s 1st, 3rd, 5th and 10th years, and of the run)
   plant                        year  framework  route held  highest  flowers
-  P1.wisteria                     1      7.6 m          1%    2.9 m        0
-  P1.wisteria                     3     35.9 m          3%    4.9 m        0
-  P1.wisteria                     5    105.9 m          8%    6.3 m       51
-  P1.wisteria                    10    287.5 m         14%    6.3 m      758
-  P1.rose                         1      6.2 m          1%    2.9 m        0
-  P1.rose                         3      8.8 m          1%    3.3 m       32
-  P1.rose                         5      8.9 m          1%    3.3 m       46
-  P1.rose                        10      8.9 m          1%    3.3 m       48
-  P1.star-jasmine                 1      3.7 m          1%    2.4 m        0
-  P1.star-jasmine                 3      9.0 m          1%    2.9 m       32
-  P1.star-jasmine                 5     16.3 m          2%    3.6 m       82
-  P1.star-jasmine                10     42.4 m          5%    4.6 m      257
-  P1.winter-clematis              1      2.5 m          1%    0.4 m        2
-  P1.winter-clematis              3     12.0 m          1%    1.1 m       34
-  P1.winter-clematis              5     25.5 m          2%    1.9 m      132
-  P1.winter-clematis             10     54.8 m          3%    2.6 m      265
-  P2.rose                         1      5.7 m          1%    2.8 m        0
-  P2.rose                         3     11.8 m          1%    3.2 m       51
-  P2.rose                         5     11.8 m          1%    3.2 m       75
-  P2.rose                        10     11.8 m          1%    3.2 m       50
-  P2.star-jasmine                 1      4.2 m          1%    2.4 m        0
-  P2.star-jasmine                 3     10.2 m          1%    3.1 m       49
-  P2.star-jasmine                 5     20.3 m          1%    3.7 m      127
-  P2.star-jasmine                10     50.6 m          4%    4.9 m      358
-  P2.winter-clematis              1      2.3 m          1%    0.3 m        3
-  P2.winter-clematis              3     10.5 m          1%    0.9 m       19
-  P2.winter-clematis              5     20.2 m          2%    1.5 m       89
-  P2.winter-clematis             10     33.2 m          3%    2.6 m      198
-  P2.honeysuckle                  1      4.2 m          1%    1.0 m        0
-  P2.honeysuckle                  3     25.1 m          3%    2.9 m       85
-  P2.honeysuckle                  5     78.7 m          5%    4.6 m      518
-  P2.honeysuckle                 10    216.4 m         13%    6.3 m     1587
-  P3.akebia                       1      8.9 m          1%    3.0 m        0
-  P3.akebia                       3     34.7 m          3%    4.9 m       10
-  P3.akebia                       5    112.0 m          9%    5.1 m       83
-  P3.akebia                      10    348.5 m         18%    6.3 m      974
-  P3.honeysuckle                  1      3.9 m          1%    1.5 m        0
-  P3.honeysuckle                  3     15.6 m          1%    3.3 m       88
-  P3.honeysuckle                  5     32.3 m          3%    4.8 m      210
-  P3.honeysuckle                 10     98.9 m          8%    6.4 m      711
-  P3.summer-clematis              1      6.0 m          1%    2.7 m       12
-  P3.summer-clematis              3     27.7 m          1%    1.8 m       34
-  P3.summer-clematis              5     25.4 m          1%    1.4 m        0
-  P3.summer-clematis             10     22.7 m          1%    1.1 m        0
-  P3.evergreen-honeysuckle        1      5.3 m          1%    2.7 m        0
-  P3.evergreen-honeysuckle        3     19.7 m          3%    3.3 m       48
-  P3.evergreen-honeysuckle        5     42.6 m          4%    4.2 m      136
-  P3.evergreen-honeysuckle       10     76.0 m          5%    4.7 m      304
-  P4.hydrangea                    1      3.5 m          1%    2.2 m        0
-  P4.hydrangea                    3      5.9 m          1%    2.7 m        0
-  P4.hydrangea                    5     10.0 m          1%    3.3 m        0
-  P4.hydrangea                   10     12.5 m          1%    4.6 m       34
-  P4.evergreen-honeysuckle        1      6.3 m          1%    2.8 m        0
-  P4.evergreen-honeysuckle        3     19.4 m          1%    3.3 m       43
-  P4.evergreen-honeysuckle        5     35.2 m          2%    4.0 m      106
-  P4.evergreen-honeysuckle       10     49.3 m          4%    4.8 m      236
-  P4.ivy                          1      4.1 m          1%    2.5 m        0
-  P4.ivy                          3     11.8 m          2%    3.1 m        0
-  P4.ivy                          5     32.0 m          4%    3.8 m        0
-  P4.ivy                         10     90.6 m          8%    4.9 m       20
-  P4.akebia                       1      6.3 m          1%    2.8 m        0
-  P4.akebia                       3     29.7 m          4%    4.3 m        6
-  P4.akebia                       5    107.0 m          8%    5.4 m       86
-  P4.akebia                      10    309.7 m         16%    6.4 m      879
-  P4.evergreen-honeysuckle.2      1      5.3 m          0%    2.7 m        0
-  P4.evergreen-honeysuckle.2      3     20.1 m          2%    3.4 m       38
-  P4.evergreen-honeysuckle.2      5     34.2 m          3%    4.0 m       93
-  P4.evergreen-honeysuckle.2     10     43.2 m          4%    4.7 m      127
-  P5.evergreen-honeysuckle        1      6.2 m          1%    2.9 m        0
-  P5.evergreen-honeysuckle        3     20.1 m          1%    3.9 m       38
-  P5.evergreen-honeysuckle        5     45.3 m          4%    4.6 m      132
-  P5.evergreen-honeysuckle       10     84.9 m          7%    4.9 m      358
-  P5.ivy                          1      4.2 m          1%    2.4 m        0
-  P5.ivy                          3     11.0 m          1%    3.1 m        0
-  P5.ivy                          5     23.3 m          2%    3.8 m        0
-  P5.ivy                         10     98.8 m          8%    4.9 m       14
-  P5.akebia                       1      5.9 m          1%    2.8 m        0
-  P5.akebia                       3     25.4 m          3%    4.3 m        2
-  P5.akebia                       5     81.5 m          7%    4.9 m       57
-  P5.akebia                      10    248.1 m         16%    6.3 m      684
-  P5.evergreen-honeysuckle.2      1      4.7 m          1%    2.6 m        0
-  P5.evergreen-honeysuckle.2      3     12.7 m          2%    3.2 m       31
-  P5.evergreen-honeysuckle.2      5     20.7 m          2%    3.5 m       47
-  P5.evergreen-honeysuckle.2     10     33.5 m          3%    4.3 m       94
-  P5.summer-clematis              1      6.6 m          1%    2.6 m       13
-  P5.summer-clematis              3     27.6 m          2%    2.1 m       73
-  P5.summer-clematis              5     28.6 m          2%    1.9 m       62
-  P5.summer-clematis             10     25.2 m          1%    1.7 m       44
-  P6.japanese-wisteria            1      7.6 m          1%    3.1 m        0
-  P6.japanese-wisteria            3     37.1 m          3%    4.9 m        0
-  P6.japanese-wisteria            5    111.1 m          9%    6.3 m       88
-  P6.japanese-wisteria           10    208.0 m         15%    6.4 m     1266
-  P6.spring-clematis              1      4.7 m          1%    2.8 m        0
-  P6.spring-clematis              3     10.5 m          1%    3.3 m       23
-  P6.spring-clematis              5     14.8 m          1%    3.8 m       56
-  P6.spring-clematis             10     23.6 m          2%    4.0 m      235
-  P6.trumpet-vine                 1      3.8 m          1%    2.6 m        0
-  P6.trumpet-vine                 3      6.3 m          1%    3.0 m       10
-  P6.trumpet-vine                 5      9.0 m          2%    3.2 m       19
-  P6.trumpet-vine                10     14.5 m          2%    3.5 m       43
-  P6.vine                         1      7.9 m          1%    3.2 m        0
-  P6.vine                         3     51.6 m          6%    5.0 m        0
-  P6.vine                         5    228.4 m         17%    6.4 m      140
-  P6.vine                        10    404.6 m         26%    6.4 m      714
-  P6.honeysuckle                  1      4.9 m          0%    1.2 m        0
-  P6.honeysuckle                  3     27.3 m          3%    2.8 m      110
-  P6.honeysuckle                  5     58.6 m          5%    3.7 m      326
-  P6.honeysuckle                 10    113.2 m          8%    5.0 m      770
+  P1.wisteria                     1      7.5 m          1%    3.1 m        0
+  P1.wisteria                     3     40.3 m          3%    4.9 m        0
+  P1.wisteria                     5    102.4 m          8%    5.9 m       54
+  P1.wisteria                    10    152.6 m         10%    6.3 m      374
+  P1.rose                         1      6.2 m          1%    2.6 m        0
+  P1.rose                         3      7.6 m          1%    2.7 m       23
+  P1.rose                         5      7.6 m          1%    2.7 m       35
+  P1.rose                        10      7.6 m          1%    2.7 m       49
+  P1.star-jasmine                 1      3.7 m          1%    2.8 m        0
+  P1.star-jasmine                 3     11.7 m          2%    3.4 m       37
+  P1.star-jasmine                 5     22.2 m          3%    4.1 m      111
+  P1.star-jasmine                10     65.4 m          6%    4.9 m      438
+  P1.winter-clematis              1      2.4 m          1%    0.4 m        2
+  P1.winter-clematis              3     12.0 m          1%    1.3 m       26
+  P1.winter-clematis              5     23.2 m          2%    1.9 m       93
+  P1.winter-clematis             10     45.7 m          3%    2.7 m      240
+  P2.rose                         1      5.7 m          1%    2.4 m        0
+  P2.rose                         3     11.7 m          1%    2.8 m       36
+  P2.rose                         5     11.7 m          1%    2.8 m       59
+  P2.rose                        10     11.7 m          1%    2.8 m       48
+  P2.star-jasmine                 1      4.1 m          1%    2.2 m        0
+  P2.star-jasmine                 3      9.8 m          1%    2.8 m       32
+  P2.star-jasmine                 5     19.9 m          2%    3.9 m      121
+  P2.star-jasmine                10     48.8 m          4%    4.9 m      370
+  P2.winter-clematis              1      2.2 m          1%    0.3 m        2
+  P2.winter-clematis              3     11.1 m          1%    1.0 m       16
+  P2.winter-clematis              5     19.5 m          2%    1.6 m       79
+  P2.winter-clematis             10     31.8 m          3%    3.0 m      198
+  P2.honeysuckle                  1      4.3 m          1%    1.2 m        0
+  P2.honeysuckle                  3     31.5 m          4%    3.8 m       94
+  P2.honeysuckle                  5     96.9 m          8%    4.9 m      620
+  P2.honeysuckle                 10    259.8 m         16%    6.4 m     2008
+  P3.akebia                       1      8.8 m          1%    2.9 m        0
+  P3.akebia                       3     37.0 m          4%    4.9 m        8
+  P3.akebia                       5    173.6 m         15%    5.9 m       81
+  P3.akebia                      10    345.5 m         20%    6.4 m     1006
+  P3.honeysuckle                  1      3.8 m          0%    1.1 m        0
+  P3.honeysuckle                  3     15.7 m          1%    3.7 m       58
+  P3.honeysuckle                  5     43.1 m          4%    4.9 m      251
+  P3.honeysuckle                 10     83.9 m          7%    6.3 m      636
+  P3.summer-clematis              1      6.0 m          1%    3.0 m       15
+  P3.summer-clematis              3     31.3 m          2%    1.8 m       24
+  P3.summer-clematis              5     15.3 m          1%    1.3 m        0
+  P3.summer-clematis             10     16.0 m          1%    1.0 m        0
+  P3.evergreen-honeysuckle        1      5.3 m          1%    3.0 m        0
+  P3.evergreen-honeysuckle        3     26.1 m          4%    4.0 m       57
+  P3.evergreen-honeysuckle        5     50.4 m          5%    4.4 m      162
+  P3.evergreen-honeysuckle       10     76.4 m          6%    4.9 m      340
+  P4.hydrangea                    1      3.4 m          1%    2.0 m        0
+  P4.hydrangea                    3      5.8 m          1%    2.5 m        0
+  P4.hydrangea                    5     10.8 m          1%    3.1 m        0
+  P4.hydrangea                   10     14.1 m          1%    4.6 m       25
+  P4.evergreen-honeysuckle        1      6.3 m          1%    2.6 m        0
+  P4.evergreen-honeysuckle        3     18.6 m          1%    3.5 m       48
+  P4.evergreen-honeysuckle        5     31.6 m          3%    4.1 m      121
+  P4.evergreen-honeysuckle       10     39.6 m          4%    4.9 m      172
+  P4.ivy                          1      4.2 m          1%    2.8 m        0
+  P4.ivy                          3     12.9 m          2%    3.5 m        0
+  P4.ivy                          5     36.7 m          6%    4.3 m        0
+  P4.ivy                         10    182.7 m         15%    5.8 m       15
+  P4.akebia                       1      6.3 m          1%    3.1 m        0
+  P4.akebia                       3     30.9 m          4%    4.6 m        5
+  P4.akebia                       5     94.4 m         10%    6.1 m       88
+  P4.akebia                      10    186.3 m         15%    6.3 m      556
+  P4.evergreen-honeysuckle.2      1      5.1 m          1%    3.2 m        0
+  P4.evergreen-honeysuckle.2      3     36.3 m          4%    4.6 m       61
+  P4.evergreen-honeysuckle.2      5     76.2 m          7%    4.9 m      283
+  P4.evergreen-honeysuckle.2     10     98.7 m          8%    5.1 m      466
+  P5.evergreen-honeysuckle        1      6.3 m          1%    2.6 m        0
+  P5.evergreen-honeysuckle        3     19.8 m          1%    3.3 m       45
+  P5.evergreen-honeysuckle        5     40.6 m          3%    4.4 m      149
+  P5.evergreen-honeysuckle       10     53.9 m          4%    4.8 m      252
+  P5.ivy                          1      4.1 m          1%    2.4 m        0
+  P5.ivy                          3     10.9 m          1%    3.3 m        0
+  P5.ivy                          5     23.8 m          2%    4.1 m        0
+  P5.ivy                         10    120.6 m         10%    5.1 m       16
+  P5.akebia                       1      6.0 m          1%    3.3 m        0
+  P5.akebia                       3     29.0 m          4%    4.8 m        2
+  P5.akebia                       5     90.6 m          9%    5.0 m       63
+  P5.akebia                      10    230.7 m         17%    6.3 m      690
+  P5.evergreen-honeysuckle.2      1      4.7 m          1%    3.1 m        0
+  P5.evergreen-honeysuckle.2      3     17.4 m          2%    4.0 m       36
+  P5.evergreen-honeysuckle.2      5     35.3 m          4%    4.7 m      112
+  P5.evergreen-honeysuckle.2     10     55.1 m          5%    4.9 m      244
+  P5.summer-clematis              1      7.0 m          1%    3.4 m       14
+  P5.summer-clematis              3     35.0 m          2%    2.8 m       99
+  P5.summer-clematis              5     29.7 m          2%    2.4 m       62
+  P5.summer-clematis             10     20.5 m          1%    1.9 m        6
+  P6.japanese-wisteria            1      7.4 m          1%    3.0 m        0
+  P6.japanese-wisteria            3     34.5 m          4%    4.9 m        0
+  P6.japanese-wisteria            5     92.7 m          8%    5.8 m       87
+  P6.japanese-wisteria           10    119.6 m         10%    6.3 m      850
+  P6.spring-clematis              1      4.7 m          1%    2.7 m        0
+  P6.spring-clematis              3     11.0 m          1%    3.5 m       49
+  P6.spring-clematis              5     17.8 m          2%    4.0 m      156
+  P6.spring-clematis             10     27.5 m          3%    4.3 m      423
+  P6.trumpet-vine                 1      3.8 m          1%    2.9 m        0
+  P6.trumpet-vine                 3      6.7 m          2%    3.5 m        1
+  P6.trumpet-vine                 5     11.7 m          2%    3.9 m       24
+  P6.trumpet-vine                10     16.5 m          2%    4.0 m       51
+  P6.vine                         1      8.0 m          1%    3.6 m        0
+  P6.vine                         3     60.2 m          8%    5.6 m        0
+  P6.vine                         5    312.2 m         24%    6.4 m      198
+  P6.vine                        10    520.1 m         34%    6.4 m      919
+  P6.honeysuckle                  1      4.8 m          0%    1.3 m        0
+  P6.honeysuckle                  3     24.8 m          3%    3.3 m      100
+  P6.honeysuckle                  5     53.3 m          5%    4.5 m      296
+  P6.honeysuckle                 10     99.1 m          9%    5.7 m      722
 
 THROUGH 2036, on the 15th of each month
   timber seen: of the timber seen on the bare structure. The rest: of the rectangle the structure fills in the view, open space included
   Standing inside, looking up to the crown
     month  timber seen  in leaf  evergreen  in flower
-    Jan            91%       5%         5%         0%
-    Feb            91%       6%         5%         0%
-    Mar            91%       6%         5%         0%
-    Apr            89%       8%         4%         1%
-    May            62%      11%         4%        21%
-    Jun            53%      12%         3%        28%
-    Jul            68%      29%         4%         0%
-    Aug            73%      26%         4%         0%
-    Sep            74%      25%         4%         0%
-    Oct            74%      25%         4%         0%
-    Nov            78%      20%         4%         0%
-    Dec            89%       7%         5%         0%
+    Jan            64%      17%        17%         0%
+    Feb            64%      18%        17%         0%
+    Mar            63%      19%        16%         0%
+    Apr            56%      21%        12%         3%
+    May            40%      27%        12%        12%
+    Jun            29%      34%        12%        18%
+    Jul            32%      47%        13%         1%
+    Aug            33%      46%        14%         1%
+    Sep            35%      45%        15%         0%
+    Oct            34%      46%        15%         0%
+    Nov            42%      36%        16%         0%
+    Dec            57%      22%        18%         0%
   Approaching from the south
     month  timber seen  in leaf  evergreen  in flower
-    Jan            78%       9%         9%         0%
-    Feb            77%      10%         9%         0%
-    Mar            76%      11%         8%         0%
-    Apr            73%      12%         6%         0%
-    May            58%      16%         6%         6%
-    Jun            52%      20%         5%         7%
-    Jul            55%      26%         6%         1%
-    Aug            58%      24%         7%         1%
-    Sep            59%      24%         7%         0%
-    Oct            59%      25%         8%         0%
-    Nov            62%      21%         8%         0%
-    Dec            73%      12%         9%         0%
+    Jan            63%      16%        16%         0%
+    Feb            62%      17%        16%         0%
+    Mar            61%      19%        15%         0%
+    Apr            56%      21%        13%         1%
+    May            46%      25%        12%         4%
+    Jun            38%      30%        11%         6%
+    Jul            38%      36%        13%         2%
+    Aug            37%      36%        14%         1%
+    Sep            39%      36%        15%         0%
+    Oct            39%      36%        16%         0%
+    Nov            43%      31%        16%         0%
+    Dec            56%      21%        18%         0%
   From above, to the south-east
     month  timber seen  in leaf  evergreen  in flower
-    Jan            64%      13%        13%         0%
-    Feb            63%      14%        13%         0%
-    Mar            60%      16%        12%         0%
-    Apr            53%      21%         7%         0%
-    May            40%      30%         7%         1%
-    Jun            34%      35%         6%         2%
-    Jul            32%      36%         6%         2%
-    Aug            32%      36%         7%         1%
-    Sep            34%      37%         8%         0%
-    Oct            34%      37%         8%         0%
-    Nov            39%      32%         9%         0%
-    Dec            57%      17%        12%         0%
+    Jan            66%      14%        14%         0%
+    Feb            64%      15%        14%         0%
+    Mar            61%      18%        13%         0%
+    Apr            53%      22%         9%         1%
+    May            44%      28%         8%         1%
+    Jun            34%      36%         8%         1%
+    Jul            32%      38%         8%         2%
+    Aug            32%      39%         9%         1%
+    Sep            36%      37%        10%         0%
+    Oct            36%      37%        10%         0%
+    Nov            43%      30%        11%         0%
+    Dec            60%      17%        13%         0%
   Approaching from the north
     month  timber seen  in leaf  evergreen  in flower
-    Jan            64%      17%        17%         0%
-    Feb            64%      17%        17%         0%
-    Mar            65%      17%        16%         0%
-    Apr            62%      19%        14%         0%
-    May            53%      21%        14%         5%
-    Jun            47%      25%        14%         8%
-    Jul            52%      30%        15%         1%
-    Aug            52%      30%        16%         0%
-    Sep            52%      30%        17%         0%
-    Oct            52%      30%        17%         0%
-    Nov            55%      26%        17%         0%
-    Dec            60%      20%        19%         0%
+    Jan            52%      24%        24%         0%
+    Feb            52%      24%        24%         0%
+    Mar            52%      24%        22%         1%
+    Apr            48%      26%        20%         1%
+    May            43%      29%        19%         3%
+    Jun            37%      32%        18%         5%
+    Jul            36%      38%        20%         1%
+    Aug            35%      39%        23%         0%
+    Sep            35%      39%        24%         0%
+    Oct            35%      39%        24%         0%
+    Nov            37%      35%        25%         0%
+    Dec            45%      29%        27%         0%
   flowers open, by plant
                                   Jan  Feb  Mar  Apr  May  Jun  Jul  Aug  Sep  Oct  Nov  Dec
-    P1.wisteria                     .    .    .    .  758    .    .    .    .    .    .    .
-    P1.rose                         .    .    .    .    .   10    8    7    3    5    .    .
-    P1.star-jasmine                 .    .    .    .    .    .  110   84    .    .    .    .
-    P1.winter-clematis             72   79    4    .    .    .    .    .    .    .   43   71
-    P2.rose                         .    .    .    .    .   16    3   10    2    2    .    .
-    P2.star-jasmine                 .    .    .    .    .    .  144  125    .    .    .    .
-    P2.winter-clematis             49   51    6    .    .    .    .    .    .    .   40   59
-    P2.honeysuckle                  .    .    .    .    .  238  324  209   17    .    .    .
-    P3.akebia                       .    .    .  808    .    .    .    .    .    .    .    .
-    P3.honeysuckle                  .    .    .    .    .  103  146  107    4    .    .    .
-    P3.evergreen-honeysuckle        .    .    .    .    .   68  130    .    .    .    .    .
-    P4.hydrangea                    .    .    .    .    .   20    5    .    .    .    .    .
-    P4.evergreen-honeysuckle        .    .    .    .    .   42  100    .    .    .    .    .
-    P4.ivy                          .    .    .    .    .    .    .    .    6   10    2    .
-    P4.akebia                       .    .    .  730    .    .    .    .    .    .    .    .
-    P4.evergreen-honeysuckle.2      .    .    .    .    .   29   58    .    .    .    .    .
-    P5.evergreen-honeysuckle        .    .    .    .    .   89  152    .    .    .    .    .
-    P5.ivy                          .    .    .    .    .    .    .    .    5    7    1    .
-    P5.akebia                       .    .    .  583    .    .    .    .    .    .    .    .
-    P5.evergreen-honeysuckle.2      .    .    .    .    .   18   42    .    .    .    .    .
-    P5.summer-clematis              .    .    .    .    .    .    .   44    1    .    .    .
-    P6.japanese-wisteria            .    .    .    .  152  797    .    .    .    .    .    .
-    P6.spring-clematis              .    .  100   74    .    .    .    .    .    .    .    .
-    P6.trumpet-vine                 .    .    .    .    .    .    .    7   15    5    .    .
-    P6.vine                         .    .    .    .    .  105    .    .    .    .    .    .
-    P6.honeysuckle                  .    .    .    .    .  107  160  101    9    .    .    .
+    P1.wisteria                     .    .    .    .  374    .    .    .    .    .    .    .
+    P1.rose                         .    .    .    .    .   13    2   10    2    5    .    .
+    P1.star-jasmine                 .    .    .    .    .    .  162  174    .    .    .    .
+    P1.winter-clematis             67   77    5    .    .    .    .    .    .    .   41   52
+    P2.rose                         .    .    .    .    .   13    6   10    4    2    .    .
+    P2.star-jasmine                 .    .    .    .    .    .  139  142    .    .    .    .
+    P2.winter-clematis             44   31    3    .    .    .    .    .    .    .   43   73
+    P2.honeysuckle                  .    .    .    .    .  302  413  276    6    .    .    .
+    P3.akebia                       .    .    .  871    .    .    .    .    .    .    .    .
+    P3.honeysuckle                  .    .    .    .    .   91  142   74    1    .    .    .
+    P3.evergreen-honeysuckle        .    .    .    .    .   67  149    .    .    .    .    .
+    P4.hydrangea                    .    .    .    .    .   12    6    .    .    .    .    .
+    P4.evergreen-honeysuckle        .    .    .    .    .   30   68    .    .    .    .    .
+    P4.ivy                          .    .    .    .    .    .    .    .    4    9    1    .
+    P4.akebia                       .    .    .  465    .    .    .    .    .    .    .    .
+    P4.evergreen-honeysuckle.2      .    .    .    .    .  108  182    .    .    .    .    .
+    P5.evergreen-honeysuckle        .    .    .    .    .   60  107    .    .    .    .    .
+    P5.ivy                          .    .    .    .    .    .    .    .    4    8    1    .
+    P5.akebia                       .    .    .  580    .    .    .    .    .    .    .    .
+    P5.evergreen-honeysuckle.2      .    .    .    .    .   49  117    .    .    .    .    .
+    P5.summer-clematis              .    .    .    .    .    .    .    6    .    .    .    .
+    P6.japanese-wisteria            .    .    .    .   85  519    .    .    .    .    .    .
+    P6.spring-clematis              .    .  189  134    .    .    .    .    .    .    .    .
+    P6.trumpet-vine                 .    .    .    .    .    .    .   11   10    8    .    .
+    P6.vine                         .    .    .    .    .  115    .    .    .    .    .    .
+    P6.honeysuckle                  .    .    .    .    .  100  162   96    8    .    .    .
   something in flower in the middle of every month
   fruit on the plant, from just set to ripe, by plant
                                   Jan  Feb  Mar  Apr  May  Jun  Jul  Aug  Sep  Oct  Nov  Dec
-    P1.wisteria                    53   24    .    .    .   56   56   56   56   56   56   56
-    P1.rose                         .    .    .    .    .    .    3    2    3    5    7    7
-    P1.star-jasmine                 1    .    .    .    .    .    .    .    1    1    1    1
-    P1.winter-clematis             62  102  108   80   80   38    4    .    .    .    1   20
-    P2.rose                         .    .    .    .    .    .    1    .    2    3    3    3
-    P2.star-jasmine                 6    5    .    .    .    .    .    .    1    1    1    1
-    P2.winter-clematis             55   84   80   55   55   33    5    .    .    .    .   18
-    P2.honeysuckle                  .    .    .    .    .    .  259  551   29   35    8    .
-    P3.akebia                       .    .    .    .   28   28   28   28   28   28   11    .
-    P3.honeysuckle                  .    .    .    .    .    .   97  209   11   14    3    .
-    P3.evergreen-honeysuckle        .    .    .    .    .    .   96  182  182  182  137   45
-    P4.hydrangea                   24   24   18    4    .    .   24   29   29   29   29   29
-    P4.evergreen-honeysuckle        .    .    .    .    .    .   73  144  144  144   97   36
-    P4.ivy                          .    .    .    .    .    .    .    .    .    7   18   20
-    P4.akebia                       .    .    .    .   35   35   35   35   35   35   13    .
-    P4.evergreen-honeysuckle.2      .    .    .    .    .    .   34   78   78   78   51   12
-    P5.evergreen-honeysuckle        .    .    .    .    .    .  112  215  215  215  164   62
-    P5.ivy                          .    .    .    .    .    .    .    .    .    6   12   13
-    P5.akebia                       .    .    .    .   13   13   13   13   13   13    5    .
-    P5.evergreen-honeysuckle.2      .    .    .    .    .    .   36   68   68   68   54   18
-    P5.summer-clematis              .    .    .    .    .    .    .    .   17   17   17    1
-    P6.japanese-wisteria          180   88    .    .    .   82  205  205  205  205  205  205
-    P6.spring-clematis              .    .    .   84  109   65   61   28    .    .    .    .
-    P6.trumpet-vine                 2    2    .    .    .    .    .    .    1    3    3    3
-    P6.vine                         .    .    .    .    .    .  223  223  223  223  121    .
-    P6.honeysuckle                  .    .    .    .    .    .  118  257   24   26   11    .
+    P1.wisteria                    40   10    .    .    .   25   25   25   25   25   25   25
+    P1.rose                         .    .    .    .    .    .    .    .    2    3    4    4
+    P1.star-jasmine                 4    1    .    .    .    .    .    4    6    6    6    6
+    P1.winter-clematis             51   94  107   75   75   38    2    .    .    .    .   24
+    P2.rose                         .    .    .    .    .    .    .    .    4    5    6    6
+    P2.star-jasmine                 2    1    .    .    .    .    .    2    3    3    3    3
+    P2.winter-clematis             35   63   41   30   30   16    4    .    .    .    .   22
+    P2.honeysuckle                  .    .    .    .    .    .  316  676   30   36   13    .
+    P3.akebia                       .    .    .    .   27   27   27   27   27   27   10    .
+    P3.honeysuckle                  .    .    .    .    .    .   94  218    7    8    1    .
+    P3.evergreen-honeysuckle        .    .    .    .    .    .  109  206  206  206  140   47
+    P4.hydrangea                   33   33   24    8    .    .   19   24   24   24   24   24
+    P4.evergreen-honeysuckle        .    .    .    .    .    .   53   93   93   93   71   21
+    P4.ivy                          .    .    .    .    .    .    .    .    .    3   11   12
+    P4.akebia                       .    .    .    .   15   15   15   15   15   15    6    .
+    P4.evergreen-honeysuckle.2      .    .    .    .    .    .  167  287  287  287  218   76
+    P5.evergreen-honeysuckle        .    .    .    .    .    .   84  167  167  167  118   45
+    P5.ivy                          .    .    .    .    .    .    .    .    .    5   13   14
+    P5.akebia                       .    .    .    .   12   12   12   12   12   12    6    .
+    P5.evergreen-honeysuckle.2      .    .    .    .    .    .   66  139  139  139   98   26
+    P5.summer-clematis              .    .    .    .    .    .    .    .    2    2    2    .
+    P6.japanese-wisteria          145   71    .    .    .   41  118  118  118  118  118  118
+    P6.spring-clematis              .    .    .  120  168   22   21   11    .    .    .    .
+    P6.trumpet-vine                 .    .    .    .    .    .    .    .    .    1    1    1
+    P6.vine                         .    .    .    .    .    .  278  278  278  278  167    .
+    P6.honeysuckle                  .    .    .    .    .    .  115  253   28   30    8    .
 
 WINTER EVERGREEN COVER on 2036-01-15, against the design target of 25% to 40% (a target to test, not a fact about plants)
-  as laid out: plants that keep their leaves hold 37% of the route  within the target
+  as laid out: plants that keep their leaves hold 46% of the route  above the target
   as seen: evergreen leaf as a share of the structure's extent in each view, open bays included, and the timber it hides
-    Standing inside, looking up to the crown      5.4%  below the target    hides 4.3% of the timber seen
-    Approaching from the south                    9.0%  below the target    hides 14% of the timber seen
-    From above, to the south-east                  13%  below the target    hides 24% of the timber seen
-    Approaching from the north                     17%  below the target    hides 30% of the timber seen
+    Standing inside, looking up to the crown       17%  below the target    hides 24% of the timber seen
+    Approaching from the south                     16%  below the target    hides 25% of the timber seen
+    From above, to the south-east                  14%  below the target    hides 22% of the timber seen
+    Approaching from the north                     24%  below the target    hides 38% of the timber seen
   The evergreens hold enough of the structure and do not yet read as cover: the difference is how dense their leaf is,
   which has not been measured, and whether the bays between members have anything across them for foliage to fill.
 
@@ -333,40 +333,40 @@ LIGHT in 2036: direct sun on a clear day in the middle of the month, and light a
   light acts in this run: on growth, and on flowering where a profile ties flowers to sun
   the structure, by the side a stretch of route faces, with the leaf of 2036 on it
     side       route   sun Jun   sun Dec  light, summer half  light, Dec
-    north      151 m     3.3 h     1.0 h                 21%         24%
-    east       156 m     3.9 h     1.6 h                 26%         29%
-    south      134 m     4.5 h     2.2 h                 29%         35%
-    west       135 m     4.2 h     1.6 h                 27%         31%
-    the top    144 m     1.8 h     1.7 h                 12%         18%
+    north      151 m     5.0 h     1.3 h                 30%         29%
+    east       156 m     5.3 h     2.0 h                 34%         35%
+    south      134 m     5.6 h     2.4 h                 36%         38%
+    west       135 m     5.3 h     1.9 h                 33%         34%
+    the top    144 m     1.7 h     1.4 h                 11%         16%
   each plant, where it stood and climbed, against what its profile accepts
     plant                       side               sun Jun  which is        light  growth  flowers  profile
-    P1.wisteria                 south-west           8.7 h  full sun          59%    100%      59%  Full sun or partial shade, preferably south or west facing and sheltered; full sun matters for profuse flowering.
-    P1.rose                     south-south-west     5.4 h  partial shade     38%     92%      38%  Full sun or partial shade; flowers best where light reaches the cane framework.
-    P1.star-jasmine             south-south-west     4.1 h  partial shade     27%     67%        -  Warm full sun or partial shade, ideally south or west facing, sheltered from cold winds.
-    P1.winter-clematis          south-west           3.1 h  partial shade     18%     18%        -  Sunny, warm, sheltered south or west exposure; a cooler shaded base helps. LESS SUN THAN ASKED
-    P2.rose                     south-south-east     5.0 h  partial shade     34%     84%      34%  Full sun or partial shade; flowers best where light reaches the cane framework.
-    P2.star-jasmine             south-east           5.1 h  partial shade     34%     83%        -  Warm full sun or partial shade, ideally south or west facing, sheltered from cold winds.
-    P2.winter-clematis          south-east           3.3 h  partial shade     20%     20%        -  Sunny, warm, sheltered south or west exposure; a cooler shaded base helps. LESS SUN THAN ASKED
-    P2.honeysuckle              south-south-east     6.6 h  full sun          46%    100%        -  Full sun or partial shade; aspect flexible; partial shade often favourable.
-    P3.akebia                   east                 8.7 h  full sun          58%    100%        -  Full sun or partial shade; several aspects possible.
-    P3.honeysuckle              east                 4.2 h  partial shade     30%     75%        -  Full sun or partial shade; aspect flexible; partial shade often favourable.
-    P3.summer-clematis          east                 3.1 h  partial shade     15%     38%        -  Full sun or partial shade; adaptable to aspect and exposure.
-    P3.evergreen-honeysuckle    east                 1.9 h  deep shade        16%     39%        -  Full sun or partial shade; north, east or west facing; exposed or sheltered, though leaf persistence is site-specific. LESS SUN THAN ASKED
-    P4.hydrangea                north-east           2.7 h  moderate shade    16%     40%        -  Partial shade, including cool east or north sectors; full sun only where the soil stays moist. LESS SUN THAN ASKED
-    P4.evergreen-honeysuckle    north-north-east     4.5 h  partial shade     23%     57%        -  Full sun or partial shade; north, east or west facing; exposed or sheltered, though leaf persistence is site-specific.
-    P4.ivy                      north-north-east     0.7 h  deep shade         5%     36%        -  Shade to sun; exposed or sheltered.
-    P4.akebia                   north-east           6.9 h  full sun          41%     98%        -  Full sun or partial shade; several aspects possible.
-    P4.evergreen-honeysuckle.2  north-east           0.4 h  deep shade         5%     12%        -  Full sun or partial shade; north, east or west facing; exposed or sheltered, though leaf persistence is site-specific. LESS SUN THAN ASKED
-    P5.evergreen-honeysuckle    north-north-west     3.2 h  partial shade     20%     51%        -  Full sun or partial shade; north, east or west facing; exposed or sheltered, though leaf persistence is site-specific.
-    P5.ivy                      north-north-west     1.2 h  deep shade         6%     41%        -  Shade to sun; exposed or sheltered.
-    P5.akebia                   north-north-west     5.4 h  partial shade     31%     76%        -  Full sun or partial shade; several aspects possible.
-    P5.evergreen-honeysuckle.2  north-north-west     0.5 h  deep shade         4%     11%        -  Full sun or partial shade; north, east or west facing; exposed or sheltered, though leaf persistence is site-specific. LESS SUN THAN ASKED
-    P5.summer-clematis          north-north-west     3.5 h  partial shade     26%     65%        -  Full sun or partial shade; adaptable to aspect and exposure.
-    P6.japanese-wisteria        west                 9.7 h  full sun          58%    100%        -  Full sun or partial shade; south or west facing, sheltered; generous overhead clearance.
-    P6.spring-clematis          west                 3.2 h  partial shade     20%     20%        -  Full sun, south or west facing, sheltered from cold winds. LESS SUN THAN ASKED
-    P6.trumpet-vine             west                 1.7 h  deep shade        12%     12%        -  Full sun, south or west facing, warm and sheltered; summer heat strongly affects flowering. LESS SUN THAN ASKED
-    P6.vine                     west                 5.0 h  partial shade     30%     75%        -  Sun or partial shade, preferably south or west facing; sheltered.
-    P6.honeysuckle              west                 3.3 h  partial shade     20%     50%        -  Full sun or partial shade; aspect flexible; partial shade often favourable.
+    P1.wisteria                 south-west           7.5 h  full sun          49%    100%      49%  Full sun or partial shade, preferably south or west facing and sheltered; full sun matters for profuse flowering.
+    P1.rose                     south-south-west     6.6 h  full sun          48%    100%      48%  Full sun or partial shade; flowers best where light reaches the cane framework.
+    P1.star-jasmine             south-south-west     4.5 h  partial shade     30%     74%        -  Warm full sun or partial shade, ideally south or west facing, sheltered from cold winds.
+    P1.winter-clematis          south-west           2.7 h  moderate shade    15%     15%        -  Sunny, warm, sheltered south or west exposure; a cooler shaded base helps. LESS SUN THAN ASKED
+    P2.rose                     south-south-east     5.4 h  partial shade     39%     94%      39%  Full sun or partial shade; flowers best where light reaches the cane framework.
+    P2.star-jasmine             south-east           5.9 h  partial shade     41%     98%        -  Warm full sun or partial shade, ideally south or west facing, sheltered from cold winds.
+    P2.winter-clematis          south-east           3.5 h  partial shade     23%     23%        -  Sunny, warm, sheltered south or west exposure; a cooler shaded base helps. LESS SUN THAN ASKED
+    P2.honeysuckle              south-south-east     5.9 h  partial shade     45%    100%        -  Full sun or partial shade; aspect flexible; partial shade often favourable.
+    P3.akebia                   east                 9.3 h  full sun          58%    100%        -  Full sun or partial shade; several aspects possible.
+    P3.honeysuckle              east                 5.5 h  partial shade     40%     96%        -  Full sun or partial shade; aspect flexible; partial shade often favourable.
+    P3.summer-clematis          east                 2.3 h  moderate shade    12%     31%        -  Full sun or partial shade; adaptable to aspect and exposure. LESS SUN THAN ASKED
+    P3.evergreen-honeysuckle    east                 3.4 h  partial shade     24%     59%        -  Full sun or partial shade; north, east or west facing; exposed or sheltered, though leaf persistence is site-specific.
+    P4.hydrangea                north-east           3.2 h  partial shade     22%     54%        -  Partial shade, including cool east or north sectors; full sun only where the soil stays moist.
+    P4.evergreen-honeysuckle    north-north-east     3.5 h  partial shade     22%     56%        -  Full sun or partial shade; north, east or west facing; exposed or sheltered, though leaf persistence is site-specific.
+    P4.ivy                      north-north-east     4.1 h  partial shade     24%    100%        -  Shade to sun; exposed or sheltered.
+    P4.akebia                   north-east           5.3 h  partial shade     33%     83%        -  Full sun or partial shade; several aspects possible.
+    P4.evergreen-honeysuckle.2  north-east           4.1 h  partial shade     24%     61%        -  Full sun or partial shade; north, east or west facing; exposed or sheltered, though leaf persistence is site-specific.
+    P5.evergreen-honeysuckle    north-north-west     3.3 h  partial shade     21%     54%        -  Full sun or partial shade; north, east or west facing; exposed or sheltered, though leaf persistence is site-specific.
+    P5.ivy                      north-north-west     4.5 h  partial shade     24%    100%        -  Shade to sun; exposed or sheltered.
+    P5.akebia                   north-north-west     8.1 h  full sun          45%    100%        -  Full sun or partial shade; several aspects possible.
+    P5.evergreen-honeysuckle.2  north-north-west     3.0 h  partial shade     17%     42%        -  Full sun or partial shade; north, east or west facing; exposed or sheltered, though leaf persistence is site-specific.
+    P5.summer-clematis          north-north-west     3.4 h  partial shade     21%     51%        -  Full sun or partial shade; adaptable to aspect and exposure.
+    P6.japanese-wisteria        west                 8.9 h  full sun          55%    100%        -  Full sun or partial shade; south or west facing, sheltered; generous overhead clearance.
+    P6.spring-clematis          west                 6.0 h  full sun          37%     37%        -  Full sun, south or west facing, sheltered from cold winds.
+    P6.trumpet-vine             west                 2.8 h  moderate shade    17%     17%        -  Full sun, south or west facing, warm and sheltered; summer heat strongly affects flowering. LESS SUN THAN ASKED
+    P6.vine                     west                 6.0 h  partial shade     36%     91%        -  Sun or partial shade, preferably south or west facing; sheltered.
+    P6.honeysuckle              west                 3.6 h  partial shade     21%     52%        -  Full sun or partial shade; aspect flexible; partial shade often favourable.
   light: over the months the plant grows in. growth, flowers: what light multiplied the model's extension and chance of a flower bud by ("-": the profile does not tie flowers to sun)
   Hours are direct sun on a clear day in the middle of the month, as the geometry allows: not sunshine records. A half-shaded minute counts as half.
   Shares compare a place with an open site at the same spot, so cloud, which falls on both alike, is not in them.
@@ -374,160 +374,186 @@ LIGHT in 2036: direct sun on a clear day in the middle of the month, and light a
   Warmth, shelter and wind are not light and are not modelled: where a profile asks for a warm or sheltered aspect, nothing here speaks to that.
 
 FLOWERS that opened in 2036, by height
-  P1.wisteria                  within reach, under 2 m: 1; 2 to 3 m: 66; above 3 m: 691
-  P1.rose                      within reach, under 2 m: 21; 2 to 3 m: 13; above 3 m: 14
-  P1.star-jasmine              within reach, under 2 m: 80; 2 to 3 m: 82; above 3 m: 95
-  P1.winter-clematis           within reach, under 2 m: 234; 2 to 3 m: 31; above 3 m: 0
-  P2.rose                      within reach, under 2 m: 24; 2 to 3 m: 19; above 3 m: 7
-  P2.star-jasmine              within reach, under 2 m: 105; 2 to 3 m: 78; above 3 m: 175
-  P2.winter-clematis           within reach, under 2 m: 184; 2 to 3 m: 14; above 3 m: 0
-  P2.honeysuckle               within reach, under 2 m: 200; 2 to 3 m: 217; above 3 m: 1170
-  P3.akebia                    within reach, under 2 m: 32; 2 to 3 m: 33; above 3 m: 909
-  P3.honeysuckle               within reach, under 2 m: 28; 2 to 3 m: 52; above 3 m: 631
-  P3.evergreen-honeysuckle     within reach, under 2 m: 90; 2 to 3 m: 143; above 3 m: 71
-  P4.hydrangea                 within reach, under 2 m: 28; 2 to 3 m: 2; above 3 m: 4
-  P4.evergreen-honeysuckle     within reach, under 2 m: 57; 2 to 3 m: 60; above 3 m: 119
-  P4.ivy                       within reach, under 2 m: 14; 2 to 3 m: 6; above 3 m: 0
-  P4.akebia                    within reach, under 2 m: 62; 2 to 3 m: 100; above 3 m: 717
-  P4.evergreen-honeysuckle.2   within reach, under 2 m: 57; 2 to 3 m: 37; above 3 m: 33
-  P5.evergreen-honeysuckle     within reach, under 2 m: 51; 2 to 3 m: 30; above 3 m: 277
-  P5.ivy                       within reach, under 2 m: 12; 2 to 3 m: 1; above 3 m: 1
-  P5.akebia                    within reach, under 2 m: 80; 2 to 3 m: 110; above 3 m: 494
-  P5.evergreen-honeysuckle.2   within reach, under 2 m: 45; 2 to 3 m: 33; above 3 m: 16
-  P5.summer-clematis           within reach, under 2 m: 44; 2 to 3 m: 0; above 3 m: 0
-  P6.japanese-wisteria         within reach, under 2 m: 2; 2 to 3 m: 88; above 3 m: 1176
-  P6.spring-clematis           within reach, under 2 m: 53; 2 to 3 m: 92; above 3 m: 90
-  P6.trumpet-vine              within reach, under 2 m: 26; 2 to 3 m: 11; above 3 m: 6
-  P6.vine                      within reach, under 2 m: 19; 2 to 3 m: 31; above 3 m: 664
-  P6.honeysuckle               within reach, under 2 m: 144; 2 to 3 m: 271; above 3 m: 355
+  P1.wisteria                  within reach, under 2 m: 0; 2 to 3 m: 50; above 3 m: 324
+  P1.rose                      within reach, under 2 m: 37; 2 to 3 m: 12; above 3 m: 0
+  P1.star-jasmine              within reach, under 2 m: 84; 2 to 3 m: 183; above 3 m: 171
+  P1.winter-clematis           within reach, under 2 m: 214; 2 to 3 m: 26; above 3 m: 0
+  P2.rose                      within reach, under 2 m: 25; 2 to 3 m: 22; above 3 m: 1
+  P2.star-jasmine              within reach, under 2 m: 92; 2 to 3 m: 84; above 3 m: 194
+  P2.winter-clematis           within reach, under 2 m: 186; 2 to 3 m: 12; above 3 m: 0
+  P2.honeysuckle               within reach, under 2 m: 153; 2 to 3 m: 230; above 3 m: 1625
+  P3.akebia                    within reach, under 2 m: 31; 2 to 3 m: 27; above 3 m: 948
+  P3.honeysuckle               within reach, under 2 m: 38; 2 to 3 m: 55; above 3 m: 543
+  P3.evergreen-honeysuckle     within reach, under 2 m: 74; 2 to 3 m: 90; above 3 m: 176
+  P4.hydrangea                 within reach, under 2 m: 19; 2 to 3 m: 3; above 3 m: 3
+  P4.evergreen-honeysuckle     within reach, under 2 m: 36; 2 to 3 m: 47; above 3 m: 89
+  P4.ivy                       within reach, under 2 m: 9; 2 to 3 m: 3; above 3 m: 3
+  P4.akebia                    within reach, under 2 m: 32; 2 to 3 m: 55; above 3 m: 469
+  P4.evergreen-honeysuckle.2   within reach, under 2 m: 85; 2 to 3 m: 61; above 3 m: 320
+  P5.evergreen-honeysuckle     within reach, under 2 m: 36; 2 to 3 m: 49; above 3 m: 167
+  P5.ivy                       within reach, under 2 m: 11; 2 to 3 m: 3; above 3 m: 2
+  P5.akebia                    within reach, under 2 m: 64; 2 to 3 m: 71; above 3 m: 555
+  P5.evergreen-honeysuckle.2   within reach, under 2 m: 47; 2 to 3 m: 50; above 3 m: 147
+  P5.summer-clematis           within reach, under 2 m: 6; 2 to 3 m: 0; above 3 m: 0
+  P6.japanese-wisteria         within reach, under 2 m: 0; 2 to 3 m: 79; above 3 m: 771
+  P6.spring-clematis           within reach, under 2 m: 153; 2 to 3 m: 114; above 3 m: 156
+  P6.trumpet-vine              within reach, under 2 m: 34; 2 to 3 m: 8; above 3 m: 9
+  P6.vine                      within reach, under 2 m: 15; 2 to 3 m: 22; above 3 m: 882
+  P6.honeysuckle               within reach, under 2 m: 162; 2 to 3 m: 172; above 3 m: 388
 
 GARDENING, by year (hours are not estimated: there is no basis for them yet)
-  2027: 27 plant, 5 hard_prune, 2 monitor, 3 shorten_side_shoots, 2 spur_prune; 168 tie-ins; 11 m of stem cut
-  2028: 8 shorten_side_shoots, 4 spur_prune, 2 hard_prune, 10 trim_to_bounds, 2 monitor, 10 deadhead_or_select_flowers; 200 tie-ins; 38 m of stem cut; 6 flower buds lost to cuts
-  2029: 11 shorten_side_shoots, 4 spur_prune, 2 hard_prune, 16 trim_to_bounds, 2 monitor, 10 deadhead_or_select_flowers; 254 tie-ins; 233 m of stem cut; 29 flower buds lost to cuts
-  2030: 9 shorten_side_shoots, 4 spur_prune, 2 hard_prune, 16 trim_to_bounds, 2 monitor, 10 deadhead_or_select_flowers; 388 tie-ins; 442 m of stem cut; 89 flower buds lost to cuts
-  2031: 11 shorten_side_shoots, 4 spur_prune, 2 hard_prune, 16 trim_to_bounds, 2 monitor, 10 deadhead_or_select_flowers; 604 tie-ins; 910 m of stem cut; 157 flower buds lost to cuts
-  2032: 9 shorten_side_shoots, 4 spur_prune, 2 hard_prune, 16 trim_to_bounds, 2 monitor, 10 deadhead_or_select_flowers; 644 tie-ins; 1653 m of stem cut; 236 flower buds lost to cuts
-  2033: 11 shorten_side_shoots, 4 spur_prune, 2 hard_prune, 16 trim_to_bounds, 2 monitor, 10 deadhead_or_select_flowers; 567 tie-ins; 2374 m of stem cut; 280 flower buds lost to cuts
-  2034: 9 shorten_side_shoots, 4 spur_prune, 2 hard_prune, 16 trim_to_bounds, 2 monitor, 10 deadhead_or_select_flowers; 412 tie-ins; 2905 m of stem cut; 347 flower buds lost to cuts
-  2035: 11 shorten_side_shoots, 4 spur_prune, 2 hard_prune, 16 trim_to_bounds, 2 monitor, 10 deadhead_or_select_flowers; 255 tie-ins; 3234 m of stem cut; 457 flower buds lost to cuts
-  2036: 9 shorten_side_shoots, 4 spur_prune, 2 hard_prune, 16 trim_to_bounds, 2 monitor, 10 deadhead_or_select_flowers; 158 tie-ins; 3410 m of stem cut; 520 flower buds lost to cuts
+  2027: 27 plant, 5 hard_prune, 2 monitor, 3 shorten_side_shoots, 2 spur_prune; 180 tie-ins; 11 m of stem cut
+  2028: 8 shorten_side_shoots, 4 spur_prune, 2 hard_prune, 10 trim_to_bounds, 2 monitor, 10 deadhead_or_select_flowers; 247 tie-ins; 40 m of stem cut; 2 flower buds lost to cuts
+  2029: 11 shorten_side_shoots, 4 spur_prune, 2 hard_prune, 16 trim_to_bounds, 2 monitor, 10 deadhead_or_select_flowers; 372 tie-ins; 259 m of stem cut; 26 flower buds lost to cuts
+  2030: 9 shorten_side_shoots, 4 spur_prune, 2 hard_prune, 16 trim_to_bounds, 2 monitor, 10 deadhead_or_select_flowers; 584 tie-ins; 540 m of stem cut; 89 flower buds lost to cuts
+  2031: 11 shorten_side_shoots, 4 spur_prune, 2 hard_prune, 16 trim_to_bounds, 2 monitor, 10 deadhead_or_select_flowers; 792 tie-ins; 1168 m of stem cut; 161 flower buds lost to cuts
+  2032: 9 shorten_side_shoots, 4 spur_prune, 2 hard_prune, 16 trim_to_bounds, 2 monitor, 10 deadhead_or_select_flowers; 800 tie-ins; 2091 m of stem cut; 249 flower buds lost to cuts
+  2033: 11 shorten_side_shoots, 4 spur_prune, 2 hard_prune, 16 trim_to_bounds, 2 monitor, 10 deadhead_or_select_flowers; 528 tie-ins; 3116 m of stem cut; 410 flower buds lost to cuts
+  2034: 9 shorten_side_shoots, 4 spur_prune, 2 hard_prune, 16 trim_to_bounds, 2 monitor, 10 deadhead_or_select_flowers; 273 tie-ins; 3650 m of stem cut; 457 flower buds lost to cuts
+  2035: 11 shorten_side_shoots, 4 spur_prune, 2 hard_prune, 16 trim_to_bounds, 2 monitor, 10 deadhead_or_select_flowers; 185 tie-ins; 3888 m of stem cut; 593 flower buds lost to cuts
+  2036: 9 shorten_side_shoots, 4 spur_prune, 2 hard_prune, 16 trim_to_bounds, 2 monitor, 10 deadhead_or_select_flowers; 120 tie-ins; 4075 m of stem cut; 555 flower buds lost to cuts
+
+STEMS AGAINST THE STRUCTURE by the end of the run
+  2326 places where a thickening stem would press into timber or a cable, the deepest 62 mm; no cable engulfed (by plant under TO KEEP IN VIEW)
 
 TO KEEP IN VIEW
-  P1.wisteria: 49 stretches where a stem of 30 mm or more is wound round a timber member (thickest 100 mm): it will go on thickening there, so keep these in view
+  P1.wisteria: as its stems thicken they would press into the structure in 454 places (454 on timber, 0 on cable; 199 from shoots standing free), the deepest 62 mm into R1.fine.cw.11 (P1.wisteria/leader0, from 2028). A plant grows round, is pinched by or takes in what it presses on, so these are the places to train it round, join it on purpose, or move the fixing
+  P1.wisteria: 23 stretches where a stem of 30 mm or more is wound round a timber member (thickest 81 mm): it will go on thickening there, so keep these in view
+  P1.wisteria: 2 shoots stopped for want of a hold, and nobody tied the shoot in. First: stopped at j304: no way on (2 a timber member 420 mm round is too thick for a twining stem to grasp (limit 200 mm), and nobody ties it in)
   P1.wisteria: the shoots of Wisteria sinensis that stand clear of the structure are drawn with the generic shoot of a woody climber, not its own: its growth model gives no value for mechanics.leanDeg, mechanics.leafWeightOffsetShare. How far they stand out, where they droop and what they reach are not findings about this plant
   P1.wisteria: the long shoots of Wisteria sinensis set out from their stems as the generic side shoot does, not as its own: its growth model gives no value for sideShoots.branchAngleDeg, organs.alternateDivergenceDeg. The angles they leave at are not findings about this plant
   P1.wisteria: the leaves of Wisteria sinensis turn away from the support and towards the open and the light as the generic leaf does, not as its own: its growth model gives no value for organs.leafTurnToOpenShare. How far each blade faces out is not a finding about this plant
-  P1.rose: reached 3.3 m on a structure whose routes go to 6.3 m: its main stems came to the length given for a stem of this plant, 3.4 to 4.6 m: length of stem, not height, is what ran out
+  P1.rose: as its stems thicken they would press into the structure in 7 places (7 on timber, 0 on cable; 5 from shoots standing free), the deepest 6 mm into R1.B6.arch.R (P1.rose/leader1, from 2027). A plant grows round, is pinched by or takes in what it presses on, so these are the places to train it round, join it on purpose, or move the fixing
+  P1.rose: reached 2.7 m on a structure whose routes go to 6.3 m: its main stems came to the length given for a stem of this plant, 3.4 to 4.6 m: length of stem, not height, is what ran out
   P1.rose: the shoots of Rosa 'The Generous Gardener' that stand clear of the structure are drawn with the generic shoot of a woody climber, not its own: its growth model gives no value for mechanics.woodModulusMPa, mechanics.greenShootModulusMPa, mechanics.woodSetDays, mechanics.stemFreshDensityKgM3, mechanics.leafFreshMassPerAreaKgM2, mechanics.searcherReachM, tropism.turnPerM, tropism.lightShare, mechanics.leanDeg, mechanics.leafWeightOffsetShare, attachment.graspReachM. How far they stand out, where they droop and what they reach are not findings about this plant
   P1.rose: the flowering side shoots of Rosa 'The Generous Gardener' set out from their stems as the generic side shoot does, not as its own: its growth model gives no value for sideShoots.branchAngleDeg, sideShoots.breakSpreadDays, sideShoots.startTowardsLight, organs.alternateDivergenceDeg. The angles they leave at and the days they break on are not findings about this plant
   P1.rose: the leaves of Rosa 'The Generous Gardener' turn away from the support and towards the open and the light as the generic leaf does, not as its own: its growth model gives no value for organs.leafTurnToOpenShare. How far each blade faces out is not a finding about this plant
-  P1.star-jasmine: reached 4.6 m on a structure whose routes go to 6.3 m: its main stems were still extending when the run ended, with support ahead of them: time, not a length, is what it lacked. How soon it arrives hangs on how fast it grows, which is a range
+  P1.star-jasmine: as its stems thicken they would press into the structure in 9 places (9 on timber, 0 on cable; 4 from shoots standing free), the deepest 2 mm into R1.B1.arch.L (P1.star-jasmine/side_shoot88931, from 2036). A plant grows round, is pinched by or takes in what it presses on, so these are the places to train it round, join it on purpose, or move the fixing
+  P1.star-jasmine: reached 4.9 m on a structure whose routes go to 6.3 m: its main stems were still extending when the run ended, with support ahead of them: time, not a length, is what it lacked. How soon it arrives hangs on how fast it grows, which is a range
   P1.star-jasmine: which way Trachelospermum jasminoides twines is not known: it is drawn right-handed so that it can be drawn at all, and that direction is not a finding
   P1.star-jasmine: the profile says of how it holds on, and the model does not act on it: Twining is the primary mechanism (RHS: needs supporting wires or trellis). Aerial rootlets on damp rough surfaces are reported without citation and cannot be ruled out; if real, it could cling to timber as well as twine.
-  P1.winter-clematis: reached 2.6 m on a structure whose routes go to 6.3 m: its main stems were still extending when the run ended, with support ahead of them: time, not a length, is what it lacked. How soon it arrives hangs on how fast it grows, which is a range
+  P1.winter-clematis: as its stems thicken they would press into the structure in 24 places (24 on timber, 0 on cable; 8 from shoots standing free), the deepest 2 mm into R1.B6.hoop1 (P1.winter-clematis/leader69, from 2028). A plant grows round, is pinched by or takes in what it presses on, so these are the places to train it round, join it on purpose, or move the fixing
+  P1.winter-clematis: reached 2.7 m on a structure whose routes go to 6.3 m: its main stems were still extending when the run ended, with support ahead of them: time, not a length, is what it lacked. How soon it arrives hangs on how fast it grows, which is a range
   P1.winter-clematis: the shoots of Clematis cirrhosa 'Freckles' that stand clear of the structure are drawn with the generic shoot of a woody climber, not its own: its growth model gives no value for mechanics.stemFreshDensityKgM3, tropism.turnPerM, tropism.lightShare, mechanics.leanDeg, mechanics.leafWeightOffsetShare. How far they stand out, where they droop and what they reach are not findings about this plant
-  P2.rose: reached 3.2 m on a structure whose routes go to 6.3 m: its main stems came to the length given for a stem of this plant, 3.4 to 4.6 m: length of stem, not height, is what ran out
+  P2.rose: as its stems thicken they would press into the structure in 9 places (9 on timber, 0 on cable; 5 from shoots standing free), the deepest 7 mm into R1.B2.arch.L (P2.rose/side_shoot86508, from 2036). A plant grows round, is pinched by or takes in what it presses on, so these are the places to train it round, join it on purpose, or move the fixing
+  P2.rose: reached 2.8 m on a structure whose routes go to 6.3 m: its main stems came to the length given for a stem of this plant, 3.4 to 4.6 m: length of stem, not height, is what ran out
   P2.rose: the shoots of Rosa 'The Generous Gardener' that stand clear of the structure are drawn with the generic shoot of a woody climber, not its own: its growth model gives no value for mechanics.woodModulusMPa, mechanics.greenShootModulusMPa, mechanics.woodSetDays, mechanics.stemFreshDensityKgM3, mechanics.leafFreshMassPerAreaKgM2, mechanics.searcherReachM, tropism.turnPerM, tropism.lightShare, mechanics.leanDeg, mechanics.leafWeightOffsetShare, attachment.graspReachM. How far they stand out, where they droop and what they reach are not findings about this plant
   P2.rose: the flowering side shoots of Rosa 'The Generous Gardener' set out from their stems as the generic side shoot does, not as its own: its growth model gives no value for sideShoots.branchAngleDeg, sideShoots.breakSpreadDays, sideShoots.startTowardsLight, organs.alternateDivergenceDeg. The angles they leave at and the days they break on are not findings about this plant
   P2.rose: the leaves of Rosa 'The Generous Gardener' turn away from the support and towards the open and the light as the generic leaf does, not as its own: its growth model gives no value for organs.leafTurnToOpenShare. How far each blade faces out is not a finding about this plant
+  P2.star-jasmine: as its stems thicken they would press into the structure in 38 places (38 on timber, 0 on cable; 25 from shoots standing free), the deepest 11 mm into R1.B2.arch.L (P2.star-jasmine/leader128, from 2028). A plant grows round, is pinched by or takes in what it presses on, so these are the places to train it round, join it on purpose, or move the fixing
   P2.star-jasmine: reached 4.9 m on a structure whose routes go to 6.3 m: its main stems were still extending when the run ended, with support ahead of them: time, not a length, is what it lacked. How soon it arrives hangs on how fast it grows, which is a range
   P2.star-jasmine: which way Trachelospermum jasminoides twines is not known: it is drawn right-handed so that it can be drawn at all, and that direction is not a finding
   P2.star-jasmine: the profile says of how it holds on, and the model does not act on it: Twining is the primary mechanism (RHS: needs supporting wires or trellis). Aerial rootlets on damp rough surfaces are reported without citation and cannot be ruled out; if real, it could cling to timber as well as twine.
-  P2.winter-clematis: reached 2.6 m on a structure whose routes go to 6.3 m: its main stems were still extending when the run ended, with support ahead of them: time, not a length, is what it lacked. How soon it arrives hangs on how fast it grows, which is a range
+  P2.winter-clematis: reached 3.0 m on a structure whose routes go to 6.3 m: its main stems were still extending when the run ended, with support ahead of them: time, not a length, is what it lacked. How soon it arrives hangs on how fast it grows, which is a range
   P2.winter-clematis: the shoots of Clematis cirrhosa 'Freckles' that stand clear of the structure are drawn with the generic shoot of a woody climber, not its own: its growth model gives no value for mechanics.stemFreshDensityKgM3, tropism.turnPerM, tropism.lightShare, mechanics.leanDeg, mechanics.leafWeightOffsetShare. How far they stand out, where they droop and what they reach are not findings about this plant
+  P2.honeysuckle: as its stems thicken they would press into the structure in 89 places (89 on timber, 0 on cable; 37 from shoots standing free), the deepest 13 mm into R1.B1.hoop0 (P2.honeysuckle/leader39, from 2031). A plant grows round, is pinched by or takes in what it presses on, so these are the places to train it round, join it on purpose, or move the fixing
   P2.honeysuckle: the shoots of Lonicera periclymenum 'Graham Thomas' that stand clear of the structure are drawn with the generic shoot of a woody climber, not its own: its growth model gives no value for mechanics.stemFreshDensityKgM3, tropism.lightShare, mechanics.leanDeg, mechanics.leafWeightOffsetShare. How far they stand out, where they droop and what they reach are not findings about this plant
   P2.honeysuckle: the flowering side shoots and long shoots of Lonicera periclymenum 'Graham Thomas' set out from their stems as the generic side shoot does, not as its own: its growth model gives no value for organs.alternateDivergenceDeg. The angles they leave at and the days they break on are not findings about this plant
+  P3.akebia: as its stems thicken they would press into the structure in 170 places (170 on timber, 0 on cable; 107 from shoots standing free), the deepest 41 mm into R1.B3.arch.L (P3.akebia/spur218, from 2028). A plant grows round, is pinched by or takes in what it presses on, so these are the places to train it round, join it on purpose, or move the fixing
   P3.akebia: the shoots of Akebia quinata that stand clear of the structure are drawn with the generic shoot of a woody climber, not its own: its growth model gives no value for mechanics.woodModulusMPa, mechanics.greenShootModulusMPa, mechanics.stemFreshDensityKgM3, tropism.turnPerM, tropism.lightShare, mechanics.leanDeg, mechanics.leafWeightOffsetShare. How far they stand out, where they droop and what they reach are not findings about this plant
   P3.akebia: the long shoots of Akebia quinata set out from their stems as the generic side shoot does, not as its own: its growth model gives no value for sideShoots.branchAngleDeg, organs.alternateDivergenceDeg. The angles they leave at are not findings about this plant
+  P3.honeysuckle: as its stems thicken they would press into the structure in 70 places (70 on timber, 0 on cable; 37 from shoots standing free), the deepest 17 mm into R1.fine.ccw.03 (P3.honeysuckle/leader49, from 2030). A plant grows round, is pinched by or takes in what it presses on, so these are the places to train it round, join it on purpose, or move the fixing
   P3.honeysuckle: the shoots of Lonicera periclymenum 'Graham Thomas' that stand clear of the structure are drawn with the generic shoot of a woody climber, not its own: its growth model gives no value for mechanics.stemFreshDensityKgM3, tropism.lightShare, mechanics.leanDeg, mechanics.leafWeightOffsetShare. How far they stand out, where they droop and what they reach are not findings about this plant
   P3.honeysuckle: the flowering side shoots and long shoots of Lonicera periclymenum 'Graham Thomas' set out from their stems as the generic side shoot does, not as its own: its growth model gives no value for organs.alternateDivergenceDeg. The angles they leave at and the days they break on are not findings about this plant
-  P3.summer-clematis: reached 1.1 m on a structure whose routes go to 6.3 m: its main stems were still extending when the run ended, with support ahead of them: time, not a length, is what it lacked. How soon it arrives hangs on how fast it grows, which is a range
+  P3.summer-clematis: as its stems thicken they would press into the structure in 4 places (4 on timber, 0 on cable), the deepest 11 mm into R1.B3.hoop1 (P3.summer-clematis/leader86523, from 2036). A plant grows round, is pinched by or takes in what it presses on, so these are the places to train it round, join it on purpose, or move the fixing
+  P3.summer-clematis: reached 1.0 m on a structure whose routes go to 6.3 m: its main stems were still extending when the run ended, with support ahead of them: time, not a length, is what it lacked. How soon it arrives hangs on how fast it grows, which is a range
   P3.summer-clematis: the shoots of Clematis viticella 'Étoile Violette' that stand clear of the structure are drawn with the generic shoot of a woody climber, not its own: its growth model gives no value for mechanics.woodModulusMPa, mechanics.greenShootModulusMPa, mechanics.woodSetDays, mechanics.stemFreshDensityKgM3, mechanics.leafFreshMassPerAreaKgM2, mechanics.inflorescenceFreshMassKg, mechanics.fruitFreshMassKg, mechanics.searcherReachM, tropism.turnPerM, tropism.lightShare, mechanics.leanDeg, mechanics.leafWeightOffsetShare, attachment.graspReachM. How far they stand out, where they droop and what they reach are not findings about this plant
   P3.summer-clematis: the flowering side shoots of Clematis viticella 'Étoile Violette' set out from their stems as the generic side shoot does, not as its own: its growth model gives no value for sideShoots.branchAngleDeg, sideShoots.breakSpreadDays, sideShoots.startTowardsLight, organs.alternateDivergenceDeg. The angles they leave at and the days they break on are not findings about this plant
   P3.summer-clematis: the leaves of Clematis viticella 'Étoile Violette' turn away from the support and towards the open and the light as the generic leaf does, not as its own: its growth model gives no value for organs.leafTurnToOpenShare. How far each blade faces out is not a finding about this plant
-  P3.evergreen-honeysuckle: reached 4.7 m on a structure whose routes go to 6.3 m: its main stems came to the length given for a stem of this plant, 5 to 10 m: length of stem, not height, is what ran out
-  P3.evergreen-honeysuckle: the shoots of Lonicera henryi that stand clear of the structure are drawn with the generic shoot of a woody climber, not its own: its growth model gives no value for mechanics.woodModulusMPa, mechanics.greenShootModulusMPa, mechanics.woodSetDays, mechanics.stemFreshDensityKgM3, mechanics.leafFreshMassPerAreaKgM2, mechanics.inflorescenceFreshMassKg, mechanics.fruitFreshMassKg, mechanics.searcherReachM, tropism.turnPerM, tropism.lightShare, mechanics.leanDeg, mechanics.leafWeightOffsetShare, attachment.graspReachM. How far they stand out, where they droop and what they reach are not findings about this plant
+  P3.evergreen-honeysuckle: as its stems thicken they would press into the structure in 59 places (59 on timber, 0 on cable; 27 from shoots standing free), the deepest 10 mm into R1.rib.cw.09 (P3.evergreen-honeysuckle/lateral536, from 2028). A plant grows round, is pinched by or takes in what it presses on, so these are the places to train it round, join it on purpose, or move the fixing
+  P3.evergreen-honeysuckle: reached 4.9 m on a structure whose routes go to 6.3 m: its main stems came to the length given for a stem of this plant, 5 to 10 m: length of stem, not height, is what ran out
+  P3.evergreen-honeysuckle: the shoots of Lonicera henryi that stand clear of the structure are drawn with the generic shoot of a woody climber, not its own: its growth model gives no value for mechanics.woodModulusMPa, mechanics.greenShootModulusMPa, mechanics.woodSetDays, mechanics.stemFreshDensityKgM3, mechanics.leafFreshMassPerAreaKgM2, mechanics.inflorescenceFreshMassKg, mechanics.fruitFreshMassKg, tropism.turnPerM, tropism.lightShare, mechanics.leanDeg, mechanics.leafWeightOffsetShare, attachment.graspReachM. How far they stand out, where they droop and what they reach are not findings about this plant
   P3.evergreen-honeysuckle: the flowering side shoots and long shoots of Lonicera henryi set out from their stems as the generic side shoot does, not as its own: its growth model gives no value for sideShoots.branchAngleDeg, sideShoots.breakSpreadDays, sideShoots.startTowardsLight, organs.alternateDivergenceDeg. The angles they leave at and the days they break on are not findings about this plant
   P3.evergreen-honeysuckle: the leaves of Lonicera henryi turn away from the support and towards the open and the light as the generic leaf does, not as its own: its growth model gives no value for organs.leafTurnToOpenShare. How far each blade faces out is not a finding about this plant
-  P4.hydrangea: has clung its way unaided to 8 joints between timber members, the highest 4.3 m up (j363): stems can enter gaps there and thicken, so these are the joints to inspect
+  P4.hydrangea: has clung its way unaided to 8 joints between timber members, the highest 4.2 m up (j388): stems can enter gaps there and thicken, so these are the joints to inspect
+  P4.hydrangea: as its stems thicken they would press into the structure in 17 places (17 on timber, 0 on cable; 12 from shoots standing free), the deepest 9 mm into R1.B4.arch.L (P4.hydrangea/leader12, from 2027). A plant grows round, is pinched by or takes in what it presses on, so these are the places to train it round, join it on purpose, or move the fixing
   P4.hydrangea: reached 4.6 m on a structure whose routes go to 6.3 m: its main stems were still extending when the run ended, with support ahead of them: time, not a length, is what it lacked. How soon it arrives hangs on how fast it grows, which is a range
   P4.hydrangea: the shoots of Hydrangea anomala subsp. petiolaris that stand clear of the structure are drawn with the generic shoot of a woody climber, not its own: its growth model gives no value for mechanics.woodModulusMPa, mechanics.greenShootModulusMPa, mechanics.woodSetDays, mechanics.stemFreshDensityKgM3, mechanics.leafFreshMassPerAreaKgM2, mechanics.inflorescenceFreshMassKg, mechanics.fruitFreshMassKg, mechanics.searcherReachM, tropism.turnPerM, tropism.lightShare, mechanics.leanDeg, mechanics.leafWeightOffsetShare, attachment.graspReachM. How far they stand out, where they droop and what they reach are not findings about this plant
   P4.hydrangea: the flowering side shoots of Hydrangea anomala subsp. petiolaris set out from their stems as the generic side shoot does, not as its own: its growth model gives no value for sideShoots.branchAngleDeg, sideShoots.breakSpreadDays, sideShoots.startTowardsLight, organs.alternateDivergenceDeg. The angles they leave at and the days they break on are not findings about this plant
   P4.hydrangea: the leaves of Hydrangea anomala subsp. petiolaris turn away from the support and towards the open and the light as the generic leaf does, not as its own: its growth model gives no value for organs.leafTurnToOpenShare. How far each blade faces out is not a finding about this plant
-  P4.evergreen-honeysuckle: reached 4.8 m on a structure whose routes go to 6.3 m: its main stems came to the length given for a stem of this plant, 5 to 10 m: length of stem, not height, is what ran out
-  P4.evergreen-honeysuckle: the shoots of Lonicera henryi that stand clear of the structure are drawn with the generic shoot of a woody climber, not its own: its growth model gives no value for mechanics.woodModulusMPa, mechanics.greenShootModulusMPa, mechanics.woodSetDays, mechanics.stemFreshDensityKgM3, mechanics.leafFreshMassPerAreaKgM2, mechanics.inflorescenceFreshMassKg, mechanics.fruitFreshMassKg, mechanics.searcherReachM, tropism.turnPerM, tropism.lightShare, mechanics.leanDeg, mechanics.leafWeightOffsetShare, attachment.graspReachM. How far they stand out, where they droop and what they reach are not findings about this plant
+  P4.evergreen-honeysuckle: as its stems thicken they would press into the structure in 66 places (66 on timber, 0 on cable; 38 from shoots standing free), the deepest 12 mm into R1.B3.hoop0 (P4.evergreen-honeysuckle/leader13, from 2028). A plant grows round, is pinched by or takes in what it presses on, so these are the places to train it round, join it on purpose, or move the fixing
+  P4.evergreen-honeysuckle: reached 4.9 m on a structure whose routes go to 6.3 m: its main stems came to the length given for a stem of this plant, 5 to 10 m: length of stem, not height, is what ran out
+  P4.evergreen-honeysuckle: the shoots of Lonicera henryi that stand clear of the structure are drawn with the generic shoot of a woody climber, not its own: its growth model gives no value for mechanics.woodModulusMPa, mechanics.greenShootModulusMPa, mechanics.woodSetDays, mechanics.stemFreshDensityKgM3, mechanics.leafFreshMassPerAreaKgM2, mechanics.inflorescenceFreshMassKg, mechanics.fruitFreshMassKg, tropism.turnPerM, tropism.lightShare, mechanics.leanDeg, mechanics.leafWeightOffsetShare, attachment.graspReachM. How far they stand out, where they droop and what they reach are not findings about this plant
   P4.evergreen-honeysuckle: the flowering side shoots and long shoots of Lonicera henryi set out from their stems as the generic side shoot does, not as its own: its growth model gives no value for sideShoots.branchAngleDeg, sideShoots.breakSpreadDays, sideShoots.startTowardsLight, organs.alternateDivergenceDeg. The angles they leave at and the days they break on are not findings about this plant
   P4.evergreen-honeysuckle: the leaves of Lonicera henryi turn away from the support and towards the open and the light as the generic leaf does, not as its own: its growth model gives no value for organs.leafTurnToOpenShare. How far each blade faces out is not a finding about this plant
-  P4.ivy: has clung its way unaided to 34 joints between timber members, the highest 4.8 m up (j17): stems can enter gaps there and thicken, so these are the joints to inspect
-  P4.ivy: reached 4.9 m on a structure whose routes go to 6.3 m: its main stems were still extending when the run ended, with support ahead of them: time, not a length, is what it lacked. How soon it arrives hangs on how fast it grows, which is a range
+  P4.ivy: has clung its way unaided to 76 joints between timber members, the highest 5.6 m up (j35): stems can enter gaps there and thicken, so these are the joints to inspect
+  P4.ivy: as its stems thicken they would press into the structure in 24 places (24 on timber, 0 on cable), the deepest 22 mm into R1.B3.hoop0 (P4.ivy/leader14, from 2027). A plant grows round, is pinched by or takes in what it presses on, so these are the places to train it round, join it on purpose, or move the fixing
+  P4.ivy: reached 5.8 m on a structure whose routes go to 6.3 m: its main stems were still extending when the run ended, with support ahead of them: time, not a length, is what it lacked. How soon it arrives hangs on how fast it grows, which is a range
   P4.ivy: the shoots of Hedera helix that stand clear of the structure are drawn with the generic shoot of a woody climber, not its own: its growth model gives no value for mechanics.stemFreshDensityKgM3, mechanics.leanDeg, mechanics.leafWeightOffsetShare. How far they stand out, where they droop and what they reach are not findings about this plant
   P4.ivy: the leaves of Hedera helix turn away from the support and towards the open and the light as the generic leaf does, not as its own: its growth model gives no value for organs.leafTurnToOpenShare. How far each blade faces out is not a finding about this plant
+  P4.akebia: as its stems thicken they would press into the structure in 64 places (64 on timber, 0 on cable; 40 from shoots standing free), the deepest 29 mm into R1.B4.arch.L (P4.akebia/spur20207, from 2032). A plant grows round, is pinched by or takes in what it presses on, so these are the places to train it round, join it on purpose, or move the fixing
   P4.akebia: the shoots of Akebia quinata that stand clear of the structure are drawn with the generic shoot of a woody climber, not its own: its growth model gives no value for mechanics.woodModulusMPa, mechanics.greenShootModulusMPa, mechanics.stemFreshDensityKgM3, tropism.turnPerM, tropism.lightShare, mechanics.leanDeg, mechanics.leafWeightOffsetShare. How far they stand out, where they droop and what they reach are not findings about this plant
   P4.akebia: the long shoots of Akebia quinata set out from their stems as the generic side shoot does, not as its own: its growth model gives no value for sideShoots.branchAngleDeg, organs.alternateDivergenceDeg. The angles they leave at are not findings about this plant
-  P4.evergreen-honeysuckle.2: reached 4.7 m on a structure whose routes go to 6.3 m: its main stems were still extending when the run ended, with support ahead of them: time, not a length, is what it lacked. How soon it arrives hangs on how fast it grows, which is a range
-  P4.evergreen-honeysuckle.2: the shoots of Lonicera henryi that stand clear of the structure are drawn with the generic shoot of a woody climber, not its own: its growth model gives no value for mechanics.woodModulusMPa, mechanics.greenShootModulusMPa, mechanics.woodSetDays, mechanics.stemFreshDensityKgM3, mechanics.leafFreshMassPerAreaKgM2, mechanics.inflorescenceFreshMassKg, mechanics.fruitFreshMassKg, mechanics.searcherReachM, tropism.turnPerM, tropism.lightShare, mechanics.leanDeg, mechanics.leafWeightOffsetShare, attachment.graspReachM. How far they stand out, where they droop and what they reach are not findings about this plant
+  P4.evergreen-honeysuckle.2: as its stems thicken they would press into the structure in 43 places (43 on timber, 0 on cable; 20 from shoots standing free), the deepest 22 mm into R1.B3.hoop0 (P4.evergreen-honeysuckle.2/leader16, from 2028). A plant grows round, is pinched by or takes in what it presses on, so these are the places to train it round, join it on purpose, or move the fixing
+  P4.evergreen-honeysuckle.2: reached 5.1 m on a structure whose routes go to 6.3 m: its main stems came to the length given for a stem of this plant, 5 to 10 m: length of stem, not height, is what ran out
+  P4.evergreen-honeysuckle.2: the shoots of Lonicera henryi that stand clear of the structure are drawn with the generic shoot of a woody climber, not its own: its growth model gives no value for mechanics.woodModulusMPa, mechanics.greenShootModulusMPa, mechanics.woodSetDays, mechanics.stemFreshDensityKgM3, mechanics.leafFreshMassPerAreaKgM2, mechanics.inflorescenceFreshMassKg, mechanics.fruitFreshMassKg, tropism.turnPerM, tropism.lightShare, mechanics.leanDeg, mechanics.leafWeightOffsetShare, attachment.graspReachM. How far they stand out, where they droop and what they reach are not findings about this plant
   P4.evergreen-honeysuckle.2: the flowering side shoots and long shoots of Lonicera henryi set out from their stems as the generic side shoot does, not as its own: its growth model gives no value for sideShoots.branchAngleDeg, sideShoots.breakSpreadDays, sideShoots.startTowardsLight, organs.alternateDivergenceDeg. The angles they leave at and the days they break on are not findings about this plant
   P4.evergreen-honeysuckle.2: the leaves of Lonicera henryi turn away from the support and towards the open and the light as the generic leaf does, not as its own: its growth model gives no value for organs.leafTurnToOpenShare. How far each blade faces out is not a finding about this plant
-  P5.evergreen-honeysuckle: reached 4.9 m on a structure whose routes go to 6.3 m: its main stems came to the length given for a stem of this plant, 5 to 10 m: length of stem, not height, is what ran out
-  P5.evergreen-honeysuckle: the shoots of Lonicera henryi that stand clear of the structure are drawn with the generic shoot of a woody climber, not its own: its growth model gives no value for mechanics.woodModulusMPa, mechanics.greenShootModulusMPa, mechanics.woodSetDays, mechanics.stemFreshDensityKgM3, mechanics.leafFreshMassPerAreaKgM2, mechanics.inflorescenceFreshMassKg, mechanics.fruitFreshMassKg, mechanics.searcherReachM, tropism.turnPerM, tropism.lightShare, mechanics.leanDeg, mechanics.leafWeightOffsetShare, attachment.graspReachM. How far they stand out, where they droop and what they reach are not findings about this plant
+  P5.evergreen-honeysuckle: as its stems thicken they would press into the structure in 58 places (58 on timber, 0 on cable; 31 from shoots standing free), the deepest 10 mm into R1.B4.arch.R (P5.evergreen-honeysuckle/side_shoot87832, from 2036). A plant grows round, is pinched by or takes in what it presses on, so these are the places to train it round, join it on purpose, or move the fixing
+  P5.evergreen-honeysuckle: reached 4.8 m on a structure whose routes go to 6.3 m: its main stems came to the length given for a stem of this plant, 5 to 10 m: length of stem, not height, is what ran out
+  P5.evergreen-honeysuckle: the shoots of Lonicera henryi that stand clear of the structure are drawn with the generic shoot of a woody climber, not its own: its growth model gives no value for mechanics.woodModulusMPa, mechanics.greenShootModulusMPa, mechanics.woodSetDays, mechanics.stemFreshDensityKgM3, mechanics.leafFreshMassPerAreaKgM2, mechanics.inflorescenceFreshMassKg, mechanics.fruitFreshMassKg, tropism.turnPerM, tropism.lightShare, mechanics.leanDeg, mechanics.leafWeightOffsetShare, attachment.graspReachM. How far they stand out, where they droop and what they reach are not findings about this plant
   P5.evergreen-honeysuckle: the flowering side shoots and long shoots of Lonicera henryi set out from their stems as the generic side shoot does, not as its own: its growth model gives no value for sideShoots.branchAngleDeg, sideShoots.breakSpreadDays, sideShoots.startTowardsLight, organs.alternateDivergenceDeg. The angles they leave at and the days they break on are not findings about this plant
   P5.evergreen-honeysuckle: the leaves of Lonicera henryi turn away from the support and towards the open and the light as the generic leaf does, not as its own: its growth model gives no value for organs.leafTurnToOpenShare. How far each blade faces out is not a finding about this plant
-  P5.ivy: has clung its way unaided to 42 joints between timber members, the highest 4.8 m up (j87): stems can enter gaps there and thicken, so these are the joints to inspect
-  P5.ivy: reached 4.9 m on a structure whose routes go to 6.3 m: its main stems were still extending when the run ended, with support ahead of them: time, not a length, is what it lacked. How soon it arrives hangs on how fast it grows, which is a range
+  P5.ivy: has clung its way unaided to 60 joints between timber members, the highest 4.8 m up (j87): stems can enter gaps there and thicken, so these are the joints to inspect
+  P5.ivy: as its stems thicken they would press into the structure in 52 places (52 on timber, 0 on cable; 5 from shoots standing free), the deepest 7 mm into R1.B4.hoop0 (P5.ivy/leader18, from 2032). A plant grows round, is pinched by or takes in what it presses on, so these are the places to train it round, join it on purpose, or move the fixing
+  P5.ivy: reached 5.1 m on a structure whose routes go to 6.3 m: its main stems were still extending when the run ended, with support ahead of them: time, not a length, is what it lacked. How soon it arrives hangs on how fast it grows, which is a range
   P5.ivy: the shoots of Hedera helix that stand clear of the structure are drawn with the generic shoot of a woody climber, not its own: its growth model gives no value for mechanics.stemFreshDensityKgM3, mechanics.leanDeg, mechanics.leafWeightOffsetShare. How far they stand out, where they droop and what they reach are not findings about this plant
   P5.ivy: the leaves of Hedera helix turn away from the support and towards the open and the light as the generic leaf does, not as its own: its growth model gives no value for organs.leafTurnToOpenShare. How far each blade faces out is not a finding about this plant
+  P5.akebia: as its stems thicken they would press into the structure in 121 places (121 on timber, 0 on cable; 70 from shoots standing free), the deepest 44 mm into R1.B5.arch.L (P5.akebia/spur20437, from 2032). A plant grows round, is pinched by or takes in what it presses on, so these are the places to train it round, join it on purpose, or move the fixing
   P5.akebia: the shoots of Akebia quinata that stand clear of the structure are drawn with the generic shoot of a woody climber, not its own: its growth model gives no value for mechanics.woodModulusMPa, mechanics.greenShootModulusMPa, mechanics.stemFreshDensityKgM3, tropism.turnPerM, tropism.lightShare, mechanics.leanDeg, mechanics.leafWeightOffsetShare. How far they stand out, where they droop and what they reach are not findings about this plant
   P5.akebia: the long shoots of Akebia quinata set out from their stems as the generic side shoot does, not as its own: its growth model gives no value for sideShoots.branchAngleDeg, organs.alternateDivergenceDeg. The angles they leave at are not findings about this plant
-  P5.evergreen-honeysuckle.2: reached 4.3 m on a structure whose routes go to 6.3 m: its main stems were still extending when the run ended, with support ahead of them: time, not a length, is what it lacked. How soon it arrives hangs on how fast it grows, which is a range
-  P5.evergreen-honeysuckle.2: the shoots of Lonicera henryi that stand clear of the structure are drawn with the generic shoot of a woody climber, not its own: its growth model gives no value for mechanics.woodModulusMPa, mechanics.greenShootModulusMPa, mechanics.woodSetDays, mechanics.stemFreshDensityKgM3, mechanics.leafFreshMassPerAreaKgM2, mechanics.inflorescenceFreshMassKg, mechanics.fruitFreshMassKg, mechanics.searcherReachM, tropism.turnPerM, tropism.lightShare, mechanics.leanDeg, mechanics.leafWeightOffsetShare, attachment.graspReachM. How far they stand out, where they droop and what they reach are not findings about this plant
+  P5.evergreen-honeysuckle.2: as its stems thicken they would press into the structure in 34 places (34 on timber, 0 on cable; 21 from shoots standing free), the deepest 4 mm into R1.B4.hoop1 (P5.evergreen-honeysuckle.2/lateral5958, from 2030). A plant grows round, is pinched by or takes in what it presses on, so these are the places to train it round, join it on purpose, or move the fixing
+  P5.evergreen-honeysuckle.2: reached 4.9 m on a structure whose routes go to 6.3 m: its main stems came to the length given for a stem of this plant, 5 to 10 m: length of stem, not height, is what ran out
+  P5.evergreen-honeysuckle.2: the shoots of Lonicera henryi that stand clear of the structure are drawn with the generic shoot of a woody climber, not its own: its growth model gives no value for mechanics.woodModulusMPa, mechanics.greenShootModulusMPa, mechanics.woodSetDays, mechanics.stemFreshDensityKgM3, mechanics.leafFreshMassPerAreaKgM2, mechanics.inflorescenceFreshMassKg, mechanics.fruitFreshMassKg, tropism.turnPerM, tropism.lightShare, mechanics.leanDeg, mechanics.leafWeightOffsetShare, attachment.graspReachM. How far they stand out, where they droop and what they reach are not findings about this plant
   P5.evergreen-honeysuckle.2: the flowering side shoots and long shoots of Lonicera henryi set out from their stems as the generic side shoot does, not as its own: its growth model gives no value for sideShoots.branchAngleDeg, sideShoots.breakSpreadDays, sideShoots.startTowardsLight, organs.alternateDivergenceDeg. The angles they leave at and the days they break on are not findings about this plant
   P5.evergreen-honeysuckle.2: the leaves of Lonicera henryi turn away from the support and towards the open and the light as the generic leaf does, not as its own: its growth model gives no value for organs.leafTurnToOpenShare. How far each blade faces out is not a finding about this plant
-  P5.summer-clematis: reached 1.7 m on a structure whose routes go to 6.3 m: its main stems were still extending when the run ended, with support ahead of them: time, not a length, is what it lacked. How soon it arrives hangs on how fast it grows, which is a range
+  P5.summer-clematis: as its stems thicken they would press into the structure in 6 places (6 on timber, 0 on cable), the deepest 2 mm into R1.B4.hoop0 (P5.summer-clematis/leader86534, from 2036). A plant grows round, is pinched by or takes in what it presses on, so these are the places to train it round, join it on purpose, or move the fixing
+  P5.summer-clematis: reached 1.9 m on a structure whose routes go to 6.3 m: its main stems were still extending when the run ended, with support ahead of them: time, not a length, is what it lacked. How soon it arrives hangs on how fast it grows, which is a range
   P5.summer-clematis: the shoots of Clematis viticella 'Étoile Violette' that stand clear of the structure are drawn with the generic shoot of a woody climber, not its own: its growth model gives no value for mechanics.woodModulusMPa, mechanics.greenShootModulusMPa, mechanics.woodSetDays, mechanics.stemFreshDensityKgM3, mechanics.leafFreshMassPerAreaKgM2, mechanics.inflorescenceFreshMassKg, mechanics.fruitFreshMassKg, mechanics.searcherReachM, tropism.turnPerM, tropism.lightShare, mechanics.leanDeg, mechanics.leafWeightOffsetShare, attachment.graspReachM. How far they stand out, where they droop and what they reach are not findings about this plant
   P5.summer-clematis: the flowering side shoots of Clematis viticella 'Étoile Violette' set out from their stems as the generic side shoot does, not as its own: its growth model gives no value for sideShoots.branchAngleDeg, sideShoots.breakSpreadDays, sideShoots.startTowardsLight, organs.alternateDivergenceDeg. The angles they leave at and the days they break on are not findings about this plant
   P5.summer-clematis: the leaves of Clematis viticella 'Étoile Violette' turn away from the support and towards the open and the light as the generic leaf does, not as its own: its growth model gives no value for organs.leafTurnToOpenShare. How far each blade faces out is not a finding about this plant
-  P6.japanese-wisteria: 33 stretches where a stem of 30 mm or more is wound round a timber member (thickest 85 mm): it will go on thickening there, so keep these in view
+  P6.japanese-wisteria: as its stems thicken they would press into the structure in 408 places (408 on timber, 0 on cable; 220 from shoots standing free), the deepest 51 mm into R1.B5.arch.R (P6.japanese-wisteria/spur36995, from 2033). A plant grows round, is pinched by or takes in what it presses on, so these are the places to train it round, join it on purpose, or move the fixing
+  P6.japanese-wisteria: 20 stretches where a stem of 30 mm or more is wound round a timber member (thickest 66 mm): it will go on thickening there, so keep these in view
   P6.japanese-wisteria: the shoots of Wisteria floribunda 'Macrobotrys' that stand clear of the structure are drawn with the generic shoot of a woody climber, not its own: its growth model gives no value for mechanics.woodModulusMPa, mechanics.greenShootModulusMPa, mechanics.woodSetDays, mechanics.stemFreshDensityKgM3, mechanics.leafFreshMassPerAreaKgM2, mechanics.inflorescenceFreshMassKg, mechanics.fruitFreshMassKg, mechanics.searcherReachM, tropism.turnPerM, tropism.lightShare, mechanics.leanDeg, mechanics.leafWeightOffsetShare, attachment.graspReachM. How far they stand out, where they droop and what they reach are not findings about this plant
   P6.japanese-wisteria: the long shoots of Wisteria floribunda 'Macrobotrys' set out from their stems as the generic side shoot does, not as its own: its growth model gives no value for sideShoots.branchAngleDeg, organs.alternateDivergenceDeg. The angles they leave at are not findings about this plant
   P6.japanese-wisteria: the leaves of Wisteria floribunda 'Macrobotrys' turn away from the support and towards the open and the light as the generic leaf does, not as its own: its growth model gives no value for organs.leafTurnToOpenShare. How far each blade faces out is not a finding about this plant
-  P6.spring-clematis: reached 4.0 m on a structure whose routes go to 6.3 m: its main stems came to the length given for a stem of this plant, 5 to 8 m: length of stem, not height, is what ran out
+  P6.spring-clematis: as its stems thicken they would press into the structure in 12 places (12 on timber, 0 on cable; 1 from shoots standing free), the deepest 8 mm into R1.B5.hoop0 (P6.spring-clematis/leader23, from 2028). A plant grows round, is pinched by or takes in what it presses on, so these are the places to train it round, join it on purpose, or move the fixing
+  P6.spring-clematis: reached 4.3 m on a structure whose routes go to 6.3 m: its main stems came to the length given for a stem of this plant, 5 to 8 m: length of stem, not height, is what ran out
   P6.spring-clematis: the long shoots of Clematis armandi set out from their stems as the generic side shoot does, not as its own: its growth model gives no value for sideShoots.branchAngleDeg, organs.alternateDivergenceDeg. The angles they leave at are not findings about this plant
-  P6.trumpet-vine: has clung its way unaided to 5 joints between timber members, the highest 3.5 m up (j86): stems can enter gaps there and thicken, so these are the joints to inspect
-  P6.trumpet-vine: reached 3.5 m on a structure whose routes go to 6.3 m: its main stems found no way on: route, not height, is what ran out
+  P6.trumpet-vine: has clung its way unaided to 6 joints between timber members, the highest 4.1 m up (j284): stems can enter gaps there and thicken, so these are the joints to inspect
+  P6.trumpet-vine: as its stems thicken they would press into the structure in 9 places (9 on timber, 0 on cable; 3 from shoots standing free), the deepest 6 mm into R1.rib.cw.03 (P6.trumpet-vine/leader119, from 2031). A plant grows round, is pinched by or takes in what it presses on, so these are the places to train it round, join it on purpose, or move the fixing
+  P6.trumpet-vine: reached 4.0 m on a structure whose routes go to 6.3 m: its main stems found no way on: route, not height, is what ran out
   P6.trumpet-vine: the shoots of Campsis × tagliabueana 'Madame Galen' that stand clear of the structure are drawn with the generic shoot of a woody climber, not its own: its growth model gives no value for tropism.lightShare, mechanics.leanDeg, mechanics.leafWeightOffsetShare. How far they stand out, where they droop and what they reach are not findings about this plant
   P6.trumpet-vine: the flowering side shoots of Campsis × tagliabueana 'Madame Galen' set out from their stems as the generic side shoot does, not as its own: its growth model gives no value for sideShoots.startTowardsLight. The angles they leave at and the days they break on are not findings about this plant
   P6.trumpet-vine: the profile says of how it holds on, and the model does not act on it: A weak self-clinger. The RHS calls campsis self-clinging by aerial roots but advises tying in; Bean says of this hybrid that it cannot be left to look after itself. Plan for ties as well as a clingable surface.
+  P6.vine: as its stems thicken they would press into the structure in 379 places (379 on timber, 0 on cable; 210 from shoots standing free), the deepest 50 mm into R1.B6.hoop1 (P6.vine/leader132, from 2029). A plant grows round, is pinched by or takes in what it presses on, so these are the places to train it round, join it on purpose, or move the fixing
   P6.vine: the shoots of Vitis coignetiae that stand clear of the structure are drawn with the generic shoot of a woody climber, not its own: its growth model gives no value for mechanics.leanDeg, mechanics.leafWeightOffsetShare. How far they stand out, where they droop and what they reach are not findings about this plant
   P6.vine: the leaves of Vitis coignetiae turn away from the support and towards the open and the light as the generic leaf does, not as its own: its growth model gives no value for organs.leafTurnToOpenShare. How far each blade faces out is not a finding about this plant
-  P6.honeysuckle: reached 5.0 m on a structure whose routes go to 6.3 m: its main stems were still extending when the run ended, with support ahead of them: time, not a length, is what it lacked. How soon it arrives hangs on how fast it grows, which is a range
+  P6.honeysuckle: as its stems thicken they would press into the structure in 100 places (100 on timber, 0 on cable; 43 from shoots standing free), the deepest 10 mm into R1.rib.ccw.08 (P6.honeysuckle/leader63, from 2032). A plant grows round, is pinched by or takes in what it presses on, so these are the places to train it round, join it on purpose, or move the fixing
+  P6.honeysuckle: reached 5.7 m on a structure whose routes go to 6.3 m: its main stems were still extending when the run ended, with support ahead of them: time, not a length, is what it lacked. How soon it arrives hangs on how fast it grows, which is a range
   P6.honeysuckle: the shoots of Lonicera periclymenum 'Graham Thomas' that stand clear of the structure are drawn with the generic shoot of a woody climber, not its own: its growth model gives no value for mechanics.stemFreshDensityKgM3, tropism.lightShare, mechanics.leanDeg, mechanics.leafWeightOffsetShare. How far they stand out, where they droop and what they reach are not findings about this plant
   P6.honeysuckle: the flowering side shoots and long shoots of Lonicera periclymenum 'Graham Thomas' set out from their stems as the generic side shoot does, not as its own: its growth model gives no value for organs.alternateDivergenceDeg. The angles they leave at and the days they break on are not findings about this plant
-  P1.winter-clematis: has 3.1 h of direct sun on a clear midsummer day over the 21 m of route it holds, which is partial shade; its profile asks for full sun ("Sunny, warm, sheltered south or west exposure; a cooler shaded base helps."). Its growth was held to 18% of what its model gives
-  P2.winter-clematis: has 3.3 h of direct sun on a clear midsummer day over the 20 m of route it holds, which is partial shade; its profile asks for full sun ("Sunny, warm, sheltered south or west exposure; a cooler shaded base helps."). Its growth was held to 20% of what its model gives
-  P3.evergreen-honeysuckle: has 1.9 h of direct sun on a clear midsummer day over the 36 m of route it holds, which is deep shade; its profile asks for full sun or partial shade ("Full sun or partial shade; north, east or west facing; exposed or sheltered, though leaf persistence is site-specific."). Its growth was held to 39% of what its model gives
-  P4.hydrangea: has 2.7 h of direct sun on a clear midsummer day over the 8 m of route it holds, which is moderate shade; its profile asks for partial shade ("Partial shade, including cool east or north sectors; full sun only where the soil stays moist."). Its growth was held to 40% of what its model gives
-  P4.evergreen-honeysuckle.2: has 0.4 h of direct sun on a clear midsummer day over the 26 m of route it holds, which is deep shade; its profile asks for full sun or partial shade ("Full sun or partial shade; north, east or west facing; exposed or sheltered, though leaf persistence is site-specific."). Its growth was held to 12% of what its model gives
-  P5.evergreen-honeysuckle.2: has 0.5 h of direct sun on a clear midsummer day over the 23 m of route it holds, which is deep shade; its profile asks for full sun or partial shade ("Full sun or partial shade; north, east or west facing; exposed or sheltered, though leaf persistence is site-specific."). Its growth was held to 11% of what its model gives
-  P6.spring-clematis: has 3.2 h of direct sun on a clear midsummer day over the 14 m of route it holds, which is partial shade; its profile asks for full sun ("Full sun, south or west facing, sheltered from cold winds."). Its growth was held to 20% of what its model gives
-  P6.trumpet-vine: has 1.7 h of direct sun on a clear midsummer day over the 13 m of route it holds, which is deep shade; its profile asks for full sun ("Full sun, south or west facing, warm and sheltered; summer heat strongly affects flowering."). Its growth was held to 12% of what its model gives
+  P1.winter-clematis: has 2.7 h of direct sun on a clear midsummer day over the 23 m of route it holds, which is moderate shade; its profile asks for full sun ("Sunny, warm, sheltered south or west exposure; a cooler shaded base helps."). Its growth was held to 15% of what its model gives
+  P2.winter-clematis: has 3.5 h of direct sun on a clear midsummer day over the 21 m of route it holds, which is partial shade; its profile asks for full sun ("Sunny, warm, sheltered south or west exposure; a cooler shaded base helps."). Its growth was held to 23% of what its model gives
+  P3.summer-clematis: has 2.3 h of direct sun on a clear midsummer day over the 3 m of route it holds, which is moderate shade; its profile asks for full sun or partial shade ("Full sun or partial shade; adaptable to aspect and exposure."). Its growth was held to 31% of what its model gives
+  P6.trumpet-vine: has 2.8 h of direct sun on a clear midsummer day over the 16 m of route it holds, which is moderate shade; its profile asks for full sun ("Full sun, south or west facing, warm and sheltered; summer heat strongly affects flowering."). Its growth was held to 17% of what its model gives
   all plants: 9 plants have profiles that ask for shelter or warmth (P1.wisteria, P1.star-jasmine, P1.winter-clematis, P2.star-jasmine, P2.winter-clematis, P6.japanese-wisteria, P6.spring-clematis, P6.trumpet-vine, P6.vine): the model has no wind or temperature, so nothing in this run speaks to whether they have it
 
 WHAT THIS RESTS ON
-  wisteria-sinensis: 90 provisional assumptions, 3 published values, 0 measured, 18 left unknown (the parts they describe are not in the run)
-  rosa-the-generous-gardener: 100 provisional assumptions, 2 published values, 0 measured, 9 left unknown (the parts they describe are not in the run)
-  trachelospermum-jasminoides: 91 provisional assumptions, 7 published values, 0 measured, 13 left unknown (the parts they describe are not in the run)
-  clematis-cirrhosa-freckles: 95 provisional assumptions, 6 published values, 0 measured, 10 left unknown (the parts they describe are not in the run)
-  lonicera-periclymenum-graham-thomas: 89 provisional assumptions, 16 published values, 0 measured, 6 left unknown (the parts they describe are not in the run)
-  akebia-quinata: 90 provisional assumptions, 6 published values, 0 measured, 15 left unknown (the parts they describe are not in the run)
-  clematis-viticella-etoile-violette: 94 provisional assumptions, 2 published values, 0 measured, 15 left unknown (the parts they describe are not in the run)
-  lonicera-henryi: 84 provisional assumptions, 12 published values, 0 measured, 15 left unknown (the parts they describe are not in the run)
-  hydrangea-anomala-subsp-petiolaris: 86 provisional assumptions, 10 published values, 0 measured, 15 left unknown (the parts they describe are not in the run)
-  hedera-helix: 83 provisional assumptions, 20 published values, 0 measured, 8 left unknown (the parts they describe are not in the run)
-  wisteria-floribunda-macrobotrys: 88 provisional assumptions, 5 published values, 0 measured, 18 left unknown (the parts they describe are not in the run)
-  clematis-armandi: 86 provisional assumptions, 1 published values, 0 measured, 24 left unknown (the parts they describe are not in the run)
-  campsis-x-tagliabueana-madame-galen: 92 provisional assumptions, 4 published values, 0 measured, 15 left unknown (the parts they describe are not in the run)
-  vitis-coignetiae: 84 provisional assumptions, 10 published values, 3 measured, 14 left unknown (the parts they describe are not in the run)
+  wisteria-sinensis: 90 provisional assumptions, 3 published values, 0 measured, 19 left unknown (the parts they describe are not in the run)
+  rosa-the-generous-gardener: 100 provisional assumptions, 2 published values, 0 measured, 10 left unknown (the parts they describe are not in the run)
+  trachelospermum-jasminoides: 91 provisional assumptions, 7 published values, 0 measured, 14 left unknown (the parts they describe are not in the run)
+  clematis-cirrhosa-freckles: 95 provisional assumptions, 6 published values, 0 measured, 11 left unknown (the parts they describe are not in the run)
+  lonicera-periclymenum-graham-thomas: 89 provisional assumptions, 16 published values, 0 measured, 7 left unknown (the parts they describe are not in the run)
+  akebia-quinata: 90 provisional assumptions, 6 published values, 0 measured, 16 left unknown (the parts they describe are not in the run)
+  clematis-viticella-etoile-violette: 94 provisional assumptions, 2 published values, 0 measured, 16 left unknown (the parts they describe are not in the run)
+  lonicera-henryi: 84 provisional assumptions, 12 published values, 0 measured, 16 left unknown (the parts they describe are not in the run)
+  hydrangea-anomala-subsp-petiolaris: 86 provisional assumptions, 10 published values, 0 measured, 16 left unknown (the parts they describe are not in the run)
+  hedera-helix: 83 provisional assumptions, 20 published values, 0 measured, 9 left unknown (the parts they describe are not in the run)
+  wisteria-floribunda-macrobotrys: 88 provisional assumptions, 5 published values, 0 measured, 19 left unknown (the parts they describe are not in the run)
+  clematis-armandi: 86 provisional assumptions, 1 published values, 0 measured, 25 left unknown (the parts they describe are not in the run)
+  campsis-x-tagliabueana-madame-galen: 92 provisional assumptions, 4 published values, 0 measured, 16 left unknown (the parts they describe are not in the run)
+  vitis-coignetiae: 84 provisional assumptions, 10 published values, 3 measured, 15 left unknown (the parts they describe are not in the run)
   light model: 10 provisional assumptions, 5 published values, 0 measured
   varied: wisteria-sinensis extension.leaderMPerSeason = 3.05. Varied for this scenario (was 2.1): the high end of the range given for a year's extension, [0.61, 3.05] m. No measurement of a season's extension of wisteria was found in any paper, flora, RHS record or in Bean; the US Forest Service's review says "Rates and distances of spread are not known". The range is the one published statement that gives both ends, Ohio State University's plant record for the genus: "stems during the current season's growth are virtually unbranched, often growing from two to ten feet during the growing season", and "up to ten feet per year under optimum conditions"; in metres. It is said of any stem of the season, in the heat of an American summer, so its low end is low for a leading stem and its high end is a ceiling for a British one. The value is the one figure found for a British garden, at second hand from a nursery's blog: "around seven feet of new growth in one season" (https://blog.thompson-morgan.com/wisteria-masterclass-best-expert-content). Until 14 November 2026 the prototype's 2.6 m stood here. Not measured: the first number to measure on a plant.
   varied: wisteria-sinensis extension.lateralMPerSeasonByOrder = [2.8176190476190475,2.3528571428571428,1.8735714285714287]. Varied for this scenario (was [1.94,1.62,1.29]): the high end of the range given for a year's extension, [0.61, 3.05] m: every stem's extension is scaled with the leader's, by 1.45

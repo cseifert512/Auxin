@@ -54,12 +54,12 @@ models give a newly planted climber are kept. `cover` and `even` are the earlier
 
 | Run of `six-bay-radial-v1` | What it is | Routes held | Framework | Timber seen in June: inside / approach / above | Evergreens in winter |
 |---|---|---|---|---|---|
-| `trained-10y` | **divided by pier**, as modelled: what every drawing is made from | 96% | 3,042 m | 41% / 45% / 24% | 33% |
-| `woven-10y` | woven (`--plan=planting-woven.json`) | 95% | 2,733 m | 51% / 45% / 27% | 30% |
-| `high-10y` | divided by pier, every plant at the high end of what is published for a year's growth (`--band=high`) | 96% | 3,412 m | 33% / 43% / 20% | 31% |
-| `cover-10y` | earlier trial: by side, three vigorous climbers and an accent to a pier | 94% | 2,942 m | 85% / 58% / 31% | 27% |
-| `even-10y` | earlier trial: by side, every bed alike, small plants and vigorous | 83% | 2,101 m | 81% / 68% / 62% | 31% |
-| `even-loose-10y` | the same with a lighter hand (`--free=vine,akebia,honeysuckle --loose=1.2`) | 84% | 1,999 m | 79% / 65% / 58% | |
+| `trained-10y` | **divided by pier**, as modelled: what every drawing is made from | 97% | 3,143 m | 26% / 38% / 20% | 35% |
+| `woven-10y` | woven (`--plan=planting-woven.json`) | 97% | 3,094 m | 34% / 37% / 28% | 35% |
+| `high-10y` | divided by pier, every plant at the high end of what is published for a year's growth (`--band=high`) | 98% | 3,390 m | 24% / 39% / 19% | 34% |
+| `cover-10y` | earlier trial: by side, three vigorous climbers and an accent to a pier | 97% | 3,192 m | 48% / 44% / 23% | 31% |
+| `even-10y` | earlier trial: by side, every bed alike, small plants and vigorous | 91% | 2,465 m | 50% / 59% / 57% | 35% |
+| `even-loose-10y` | the same with a lighter hand (`--free=vine,akebia,honeysuckle --loose=1.2`) | 89% | 2,339 m | 45% / 56% / 55% | 35% |
 | `capped-10y` | as the drawings were first grown: main stems stopped at an assumed length | 75% | 1,781 m | 85% / 73% / 71% | 28% |
 
 `npm run compare` sets them side by side. `--band=low` is the other end of what is published, and
@@ -68,7 +68,7 @@ models give a newly planted climber are kept. `cover` and `even` are the earlier
 **The gardener's hand is a design setting too**, not a fact about a plant. A planting plan can hold a plant below
 a height (the divided scheme does, for the evergreens on the legs). The simulator writes each plant the RHS's
 routine for a plant kept within bounds; `--free=` and `--loose=` loosen that before it is carried out. Tried on the
-earlier planting: it took the cutting from 6.8 km of stem in ten years to 0.6 km and changed what is seen by a few
+earlier planting: it took the cutting from 8.7 km of stem in ten years to 0.6 km and changed what is seen by a few
 points of leaf. The knife is not what keeps a planting thin: which plants are planted is.
 
 In the studio: **Play** or drag the line of time; Space plays, the arrow keys step along it (further with Shift).

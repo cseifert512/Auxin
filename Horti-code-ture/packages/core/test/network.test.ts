@@ -236,7 +236,9 @@ describe('a run with no join conducting is byte for byte what it was', () => {
     expect(hash(run(uncut, '2032-12-31', [early]))).toBe('7f6a62e0913ff11b');
     const arbour = readBower(json('../../../examples/arbour.bower.json'), 'arbour.bower.json');
     const plan = parsePlantingPlan(json('../../../examples/arbour.planting.json'), 'arbour.planting.json');
-    expect(hash(new Simulation(plantingOn(arbour.bower, plan, { taxa: library, years: 4, seed: 7 })).runUntil('2030-12-31'))).toBe('5f7b3e08a3948949');
+    // hashed again at 5662234, when Lonicera henryi was given its own mechanics.searcherReachM: the arbour's honeysuckle
+    // stands out on its own figure, not the generic climber's. With that figure taken out it is 5f7b3e08a3948949 as before
+    expect(hash(new Simulation(plantingOn(arbour.bower, plan, { taxa: library, years: 4, seed: 7 })).runUntil('2030-12-31'))).toBe('ab126a2578708eaa');
   });
 });
 
