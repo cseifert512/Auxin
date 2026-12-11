@@ -170,8 +170,15 @@ test("the live page's rows, lines and the order of the wants", async () => {
   assert.equal(L.thingOf({ id: "R1:1:groove", kind: "channel" }), "R1");
   assert.equal(L.thingOf({ id: "C1", kind: "container", of: "P2" }), "C1");
   assert.deepEqual(L.modelFrom({ model: { bodies: [] }, handles: [], along: { P1: { length: 1, points: [] } } }).along, { P1: { length: 1, points: [] } });
-  assert.equal(L.busyLine({ busy: true, stops: { unanswered: [{ voice: "plants", named: "what the plants can climb and how far they get" }, { voice: "sun", named: "sun and shade" }] } }),
+  assert.equal(L.busyLine({ busy: true, stops: { unanswered: [{ voice: "plants", named: "what the plants can climb and how far they get", asking: true }, { voice: "sun", named: "sun and shade", asking: true }] } }),
     "Still working: these checks have not finished yet: what the plants can climb and how far they get; sun and shade.");  // each check by the question it answers, never its id
+  assert.equal(L.busyLine({ busy: true, stops: { unanswered: [{ voice: "plants", named: "what the plants can climb", asking: true }, { voice: "sun", named: "sun and shade", how: "waiting", asking: false }] } }),
+    "Still working: the check of what the plants can climb has not finished yet.");  // a check with no answer that no process is asking is never said to be working
+  assert.equal(L.busyLine({ busy: true, stops: { unanswered: [{ voice: "sun", named: "sun and shade", how: "waiting" }] } }), "Still working.");  // asking not said: not taken as working
+  const changed = { stops: { unanswered: [{ voice: "sun", named: "sun and shade", how: "changed", asking: false, tool_changed: true }, { voice: "plants", named: "what the plants can climb", asking: true, tool_changed: false }] } };
+  assert.equal(L.lookWhy(changed), "asks again the check of sun and shade: it answered, but the tool itself has changed since");  // said beside Look again, which answers it
+  assert.equal(L.busyLine({ busy: false, ...changed }), "");  // and never a working mark for it
+  assert.equal(L.lookWhy({ stops: { unanswered: [] } }), "");
   assert.equal(L.busyLine({ busy: false }), "");
   assert.deepEqual(L.splitAnswer("covP1 no longer holds.\nglue holds.\n\nthe rest"), ["covP1 no longer holds.\nglue holds.", "the rest"]);
   assert.deepEqual(L.wantsInOrder([{ answer: "fine" }, { answer: "not known" }, { answer: "no" }]).map((w) => w.answer), ["no", "not known", "fine"]);
@@ -276,11 +283,17 @@ test("the live page says what it is doing while it works, and keeps the shell co
   assert.equal(L.offerMark({ words: "Move it", unjudged: true }), "not yet tried against the other checks");  // quiet words until the poll brings the verdict
   assert.deepEqual(L.offerMoves({ commands: ["python -m bower.table restring 'my folder' P3.c1 --from=P3@0.2", "python -m bower.table restring work/x S11 --to=B5@1.6"] }), ["restring P3.c1 --from=P3@0.2", "restring S11 --to=B5@1.6"]);  // each move of one change on its own line, the folder left out
   assert.deepEqual(L.offerMoves({ commands: ["python -m bower.table nudge x B1 0 0 0.05 0"] }), []);  // one move: its words say it
-  assert.deepEqual(L.keepBody("move 3 was taken back at once: ... To keep it anyway, take it again saying so: ...", { n: 3 }, null), { n: 3, keep: true });
-  assert.deepEqual(L.keepBody("... To keep it anyway, take it again saying so", { trying: "t1" }, { n: 5 }), { n: 5, keep: true });  // a tried offer taken from the card: that offer again
-  assert.equal(L.keepBody("Took offer 3.", { n: 3 }, null), null);
-  assert.equal(L.keepBody("To keep it anyway ...", { n: 3, keep: true }, null), null);  // never offered twice
-  assert.equal(L.keepBody("To keep it anyway ...", { trying: "t1" }, { move: "nudge B1 0 0 1 0" }), null);  // a typed move is not judged by take's rule
+  assert.deepEqual(L.keepBody({ ok: false, answer: "move 3 was taken back at once", taken_back: 3, keep_n: 3 }, { n: 3 }), { n: 3, keep: true });  // from the table's fields
+  assert.deepEqual(L.keepBody({ ok: false, answer: "...", taken_back: 5, keep_n: 5 }, { trying: "t1" }), { n: 5, keep: true });  // a tried offer taken from the card: the offer the table names
+  assert.equal(L.keepBody({ ok: false, answer: "To keep it anyway, take it again saying so" }, { n: 3 }), null);  // never learned from the words
+  assert.equal(L.keepBody({ ok: false, taken_back: 3, keep_n: null }, { n: 3 }), null);  // keep_n None: no button
+  assert.equal(L.takenBackWords({ ok: false, taken_back: 3, keep_n: null }), "It was taken back; it cannot be taken again saying keep from here (its offer number no longer holds).");
+  assert.equal(L.takenBackWords({ ok: false, taken_back: 3, keep_n: 3 }), "");
+  assert.equal(L.keepBody({ ok: false, taken_back: 3, keep_n: 3 }, { n: 3, keep: true }), null);  // never offered twice
+  assert.equal(L.nowSaid("Nothing counted yet is yours to do; not yet counted: x.\nThe fabricator ...", "Nothing counted yet is yours to do; not yet counted: x."), true);  // a look's first line: not said again
+  assert.equal(L.nowSaid("Took offer 3.\nNow: 2 yours.", "2 yours."), true);
+  assert.equal(L.nowSaid("Took offer 3.", "2 yours."), false);
+  assert.deepEqual(L.breaksWords({ makes_noes: [{ check: "wants.held", text: "cov-T2 (cover of T2.c1, at least 60% by year 5): not held." }, { check: "room" }] }), ["would break: cov-T2 (cover of T2.c1, at least 60% by year 5): not held."]);
   assert.equal(L.acceptedWords({ by: "hand", why: "the client asked" }), "accepted by hand: the client asked");
   assert.equal(L.acceptedWords({ by: "agent" }), "accepted by agent, no reason given");
   assert.equal(L.doingWords("/accept", { n: [3, 4] }), "Accepting cost 3, 4");
@@ -473,6 +486,10 @@ test("a try's card says each check as it stands, which way it went, and when the
   assert.equal(L.doingWords("/take", { trying: "try-1" }), "Taking the tried move");
   assert.deepEqual(L.answerParts("Moved P2.\nThe long words.", { came: ["[no] S8: x"], went: [], changed: ["stays: [costs] P2: y (0.89 m where it was 1.40 m)"] }),
     { lead: "Moved P2.", lines: ["came: [no] S8: x", "stays: [costs] P2: y (0.89 m where it was 1.40 m)"], text: "Moved P2.\nThe long words." });
+  assert.deepEqual(L.answerParts("Took P2.", { came: ["[no] B2a: x"], went: [], changed: [], aside: "and 3 more about what the move did not touch", also: [{ named: "what the planting gives", how: "changed", rows: ["[unknown] n1: its carbon"] }] }).lines,
+    ["came: [no] B2a: x", "and 3 more about what the move did not touch", "also, since the check of what the planting gives was asked again (not the move's doing): [unknown] n1: its carbon"]);  // a check asked again is said apart from the move's own rows
+  assert.equal(L.undrawnWords([{ id: "B2a.bound", kind: "meetings", changed: ["bolts", "bolt count"] }]), "not drawn in the model: B2a.bound's bolts and bolt count");  // a bolt try: what the model does not draw, said, never "nothing would change"
+  assert.equal(L.undrawnWords([]), "");
   assert.equal(L.stageLine({ title: "Room", state: "said", older: true, before: { no: 0 }, after: { no: 0 } }), "Room *: nothing open, as the last look said by older checks");
   // a before that is not like the after is never set against it as if the move made the difference
   assert.equal(L.stageLine({ title: "How it stands", state: "said", older: true, before: { unknown: 0 }, after: { unknown: 8 } }), "How it stands *: 8 unknown after; the last look said nothing open, but by older checks, so it is no fair before");
@@ -482,4 +499,110 @@ test("a try's card says each check as it stands, which way it went, and when the
   assert.deepEqual(L.stageMore({ came: [], went: [], aside: "and 19 more about what the move did not touch" }), ["and 19 more about what the move did not touch"]);  // against an older before, the untouched are counted, not listed
   assert.equal(L.stageLine({ ...said, after: said.before, pending: "1 no: a cure has not been looked for yet" }), "Where timbers meet: 1 costs, as before. 1 no: a cure has not been looked for yet");
   assert.equal(L.stageLine({ ...said, title: "Looking for cures", after: said.before, cured: "2 of 5 no have a cure to offer" }), "Looking for cures: 2 of 5 no have a cure to offer; 1 costs, as before");
+});
+
+test("the grown layer: a band a cable by how much the run covers, the stems as lines by plant, said apart from the estimate", async () => {
+  const supports = [{ support: "c1", length_m: 2, plants: ["p1"], points: [[0, 0, 0], [0, 0, 1], [0, 0, 2]], phases: [{ phase: "y1", year: 1, as_modelled_m: 0, low_m: 0, high_m: 0.2 }, { phase: "y5", year: 5, as_modelled_m: 2, low_m: 1.2, high_m: 2 }], falls: [], unled: null },
+    { support: "gone", length_m: 1, plants: [], points: [], phases: [{ phase: "y5", year: 5, as_modelled_m: 1 }] }];
+  const bands = V.bandsOf(supports);
+  assert.deepEqual(bands.map((b) => [b.support, b.phase, b.share]), [["c1", "y1", 0], ["c1", "y5", 1]]);  // a support the design does not hold is not drawn
+  assert.deepEqual(bands[0].colour, V.GROWN_PALE); assert.deepEqual(bands[1].colour, V.GROWN_DEEP);  // pale for nothing covered, deep for all of it
+  const t = V.tubeAlong(supports[0].points, 0.03, 6);
+  assert.equal(t.positions.length, 3 * 3 * 6); assert.equal(t.indices.length, 2 * 6 * 6);  // three rings of six, two spans of twelve triangles
+  near(Math.hypot(t.positions[0], t.positions[1]), 0.03);
+  const sets = V.stemSegments([{ plant: "p2", order: 0, points: [[0, 0, 0], [0, 0, 1], [0, 0, 2]] }, { plant: "p2", order: 2, points: [[0, 0, 1], [0.2, 0, 1.1]] }, { plant: "p1", order: 0, points: [[1, 0, 0]] }], ["p1", "p2"]);
+  assert.deepEqual(sets.map((x) => [x.plant, x.order0, x.pos.length]), [["p2", true, 12], ["p2", false, 6]]);  // a stem of one point draws nothing; side shoots apart from the stems from the bed
+  assert.deepEqual(sets[0].colour, V.STEM_HUES[1]);  // coloured by the plant's place among the plants
+  assert.match(V.legendWords(false, 0, 0, true, { stems: true, stale: true }), /^Grown, the simulator's run of this design: .*how much, not where.*Thin lines: the grown stems.*faded/);
+  assert.ok(!/Estimate/.test(V.legendWords(false, 0, 0, true, { stems: false })));  // never both
+  assert.match(V.legendWords(false, 0, 0, true, null), /^Estimate, the library's pace: /);
+  const L = await liveBlock();
+  const stems = { ok: true, run: "as_modelled", not_drawn: ["the low and high runs", "thickness", "leaves"], stale: true, says: "This growth run is of the design as it stood before your last changes: grow again to see it as it is now.", phase: { phase: "y5", year: 5, stems: [] } };
+  const w = L.grownWords({ fresh: true, supports }, "y5", stems);
+  assert.equal(w.head, "Shown: grown, the simulator's run of this design.");
+  assert.equal(w.stems, "Grown stems at the end of year 5, as modelled (the low and high runs, thickness and leaves are not drawn). This growth run is of the design as it stood before your last changes: grow again to see it as it is now.");
+  assert.equal(w.rows[0], "c1: 2 m of its 2 m covered as modelled (the low and high runs: 1.2 m to 2 m), climbed by p1");
+  assert.match(L.grownWords({ supports }, "y3", { ok: false, missing: true, answer: "No grown stems for this design." }).head, /The run has no figures for this year: it has y1 and y5\.$/);  // only the run's own years
+  assert.equal(L.grownWords({ supports }, "y5", { ok: false, missing: true, answer: "No grown stems for this design." }).stems, "No grown stems for this design.");
+  const falls = L.grownWords({ supports: [{ ...supports[0], falls: [{ run: "as_modelled", plant: "p1", from_phase: "y1", phase: "y5", from_m: 0.3, to_m: 0, why: ["trim_to_bounds"] }] }] }, "y5", null).rows;
+  assert.equal(falls[1], "p1's grown cover on c1 falls from 0.3 m by y1 to 0 m by y5 (the simulator says: trim_to_bounds)");
+});
+
+test("what the simulator said of a cable: its fall said in the plants check's words, listed in a fold of that cable's own, and a mark on the cable that opens to the same words", async () => {
+  const L = await liveBlock();
+  const said = [{ plant: "p1", run: "as_modelled", kind: "no_way_on", years: [1, 3], words: "Of p1 at c1, the simulator had a stem find no way on there.", in_text: false },
+    { plant: "p1", run: "low", kind: "stopped", years: [2, 2], words: "Of p1 at c1, the simulator had a stem stop there.", in_text: true }];
+  const fall = { run: "as_modelled", plant: "p1", from_phase: "y1", phase: "y5", from_m: 0.3, to_m: 0, why: ["trim_to_bounds"], words: "p1's stem on c1 was cut back to the bounds between y1 and y5." };
+  const c1 = { support: "c1", length_m: 2, plants: ["p1"], points: [[0, 0, 0], [0, 0, 1], [0, 0, 3]], phases: [{ phase: "y5", year: 5, as_modelled_m: 1, low_m: 1, high_m: 1 }], falls: [fall, { ...fall, plant: null, why: ["p1: trim_to_bounds"], words: "together, cut back" }], said, unled: null };
+  const quiet = { ...c1, support: "c2", falls: [], said: [] };
+  const w = L.grownWords({ supports: [c1, quiet] }, "y5", null);
+  assert.equal(w.rows[1], fall.words);  // the words, not "trim_to_bounds"
+  assert.ok(!w.rows.some((r) => /trim_to_bounds/.test(r)));
+  assert.deepEqual(w.said, [{ support: "c1", words: [said[0].words, said[1].words, fall.words] }]);  // only the cable something was said of; the plant's own fall, not the together figure
+  const marks = L.grownMarks({ supports: [c1, quiet, { ...c1, support: "gone", points: [] }] });
+  assert.deepEqual(marks.map((m) => [m.id, m.at]), [["said:c1", [0, 0, 1.5]]]);  // half way along the cable; a support the design does not hold gets none
+  assert.deepEqual(marks[0].notes, w.said[0].words);
+  assert.match(marks[0].label, /^c1: what the simulator said of it \(3\); the mark is on the cable, not at the place$/);
+  const balls = V.saidBodies(marks);
+  assert.equal(balls.length, 1); assert.equal(balls[0].kind, "said"); assert.equal(V.group("said"), "plants");
+  near(Math.max(...balls[0].positions.filter((_, i) => i % 3 === 2)), 1.5 + V.SAID_RADIUS_M);
+  assert.match(PAGE, /class: "said", name: "grown-said"/);  // one cable's fold open at a time
+  assert.match(PAGE, /marks: grownMarks\(model\.grown\)/);
+});
+
+test("an offer of several moves lists each, with a try of it and the moves before it beside every one but the last, which is the offer's own try", async () => {
+  const L = await liveBlock();
+  assert.deepEqual(L.offerMoves({ commands: ["python -m bower.table nudge work/x P1 1 0 0 0.05", "python -m bower.table restring work/x P1.c1 --tension=low"] }), ["nudge P1 1 0 0 0.05", "restring P1.c1 --tension=low"]);
+  assert.equal(L.uptoWords(3), "3 moves, taken as one change. To see what each adds, try the moves up to it; \"try\" beside the offer tries all 3.");
+  assert.equal(L.uptoButton(1), "try this one"); assert.equal(L.uptoButton(2), "try 1 to 2");
+  assert.match(L.NUMBERED_TRIES, /data-do='upto'/);  // its number is the last look's: it waits while a move changes the design, as the offer's own try does
+  assert.match(PAGE, /else if \(b\.dataset\.do === "upto"\) tryIt\(\{ n: \+b\.dataset\.n, upto: \+b\.dataset\.k \}\)/);
+  assert.match(PAGE, /data: \{ do: "upto", n: String\(n\), k: String\(i \+ 1\) \}/);
+});
+
+test("the page says which design is open and lists the others to open, in words; a design that cannot be read is said in words, not a status number", async () => {
+  const L = await liveBlock();
+  assert.equal(L.designHead({ name: "arbour", opened: "t3-grown/arbour" }), "Open: arbour, work/t3-grown/arbour. Open another design");
+  assert.equal(L.designRow({ name: "arbour", path: "t3-grown/arbour", changed: "2026-12-10 18:35" }), "arbour: work/t3-grown/arbour, changed 2026-12-10 18:35");
+  assert.equal(L.designsSaid({ designs: new Array(200).fill({}), count: 368, depth: 3 }), "368 designs, the newest 200 shown: search to find another (folders under work/ to 3 deep whose name is the design's own; work/grove is left out), newest first.");
+  assert.equal(L.designsSaid({ designs: [], count: 0, depth: 3 }), "No design matches.");
+  assert.equal(L.stateFault(500, "arbour: is in a folder called 'hedgescreen'"), "This design could not be read: arbour: is in a folder called 'hedgescreen'. Open another design below, or put it right and the page shows it again.");
+  assert.doesNotMatch(L.stateFault(500, ""), /500/);
+  assert.match(PAGE, /fetch\(withToken\(`\/designs\?q=/); assert.match(PAGE, /fetch\(withToken\("\/open"\)/);
+  assert.match(PAGE, /if \(r\.ok && j\.ok\) \{ location\.reload\(\); return; \}/);  // the page begins again from the design now served
+});
+
+test("every request the page makes carries the token as a well-formed address, a path with its own query too", async () => {
+  const L = await liveBlock();
+  assert.equal(L.tokenUrl("/model", "a b"), "/model?t=a%20b");
+  assert.equal(L.tokenUrl("/stems?phase=y1", "tok"), "/stems?phase=y1&t=tok");  // "?t=" after a "?" was refused (403): the page said "the server said 403" under grown
+  assert.equal(L.tokenUrl("/state", "tok", "&since=v1"), "/state?t=tok&since=v1");
+  for (const a of [L.tokenUrl("/stems?phase=y10", "x/y"), L.tokenUrl("/taxa", "x/y"), L.tokenUrl("/state", "x/y", "&since=1")]) {
+    const u = new URL(a, "http://127.0.0.1:1");
+    assert.equal(u.searchParams.getAll("t").length, 1); assert.equal(u.searchParams.get("t"), "x/y"); assert.equal((a.match(/\?/g) || []).length, 1);
+  }
+  const script = PAGE.slice(PAGE.indexOf("/* live: ends */"));
+  const fetches = script.match(/\bfetch\(/g) || [];
+  assert.ok(fetches.length >= 6, fetches.length);
+  assert.equal((script.match(/\bfetch\(withToken\(/g) || []).length, fetches.length, "a fetch( that does not go through withToken");
+  assert.doesNotMatch(PAGE, /XMLHttpRequest|EventSource|new WebSocket|navigator\.sendBeacon/);  // no other way of asking the server
+  assert.match(script, /const withToken = \(path, extra = ""\) => tokenUrl\(path, token, extra\)/);
+});
+
+test("with grown shown the year control stops only at the run's phases and says the grown figure; with the estimate, every year as before", async () => {
+  const years = [{ id: "y0", year: 0 }, { id: "y1", year: 1 }, { id: "y2", year: 2 }, { id: "y3", year: 3 }, { id: "y5", year: 5 }, { id: "y10", year: 10 }];
+  assert.deepEqual(V.yearStops(years, null), [0, 1, 2, 3, 4, 5]);
+  assert.deepEqual(V.yearStops(years, ["y10", "y1", "y5", "y3", "y7"]), [1, 3, 4, 5]);  // a phase the model has no year for is not a stop
+  assert.deepEqual(V.yearStops(years, ["y7"]), [0, 1, 2, 3, 4, 5]);
+  assert.equal(V.nearestStop([1, 3, 4, 5], 2), 3); assert.equal(V.nearestStop([1, 3, 4, 5], 0), 1); assert.equal(V.nearestStop([1, 3], 5), 3); assert.equal(V.nearestStop([1, 3], 3), 3);
+  const L = await liveBlock();
+  const grown = { supports: [
+    { support: "c1", unled: null, phases: [{ phase: "y1", year: 1, as_modelled_m: 0.25, low_m: 0.1, high_m: 0.3 }, { phase: "y10", year: 10, as_modelled_m: 2, low_m: 1.5, high_m: 2 }, { phase: "y3", year: 3, as_modelled_m: 1, low_m: 0.5, high_m: 1.2 }] },
+    { support: "c2", unled: { support: "c2", plants: ["q6"], said: [] }, phases: [{ phase: "y1", year: 1, as_modelled_m: 0, low_m: 0, high_m: 0 }, { phase: "y3", year: 3, as_modelled_m: 0.5, low_m: 0.6, high_m: 0.4 }] }] };
+  assert.deepEqual(L.grownPhases(grown), ["y1", "y3", "y10"]);
+  assert.equal(L.grownYearWords(grown, { id: "y3", year: 3, covered_m: 43.9 }), "Year 3, grown: 1.5 m of cable covered as modelled (the low run 1.1 m, the high run 1.6 m); on 1 of the 2 the run left out a plant it did not lead onto it, so the figure there is not a reading of the design");
+  assert.equal(L.grownYearWords(grown, { id: "y10", year: 10 }), "Year 10, grown: 2 m of cable covered as modelled (the low run 1.5 m, the high run 2 m)");
+  assert.equal(L.grownYearWords(grown, { id: "y2", year: 2 }), "Year 2: the growth run has no figures for this year");
+  assert.equal(V.yearWords({ id: "y1", year: 1, covered_m: 22.216 }), "Year 1: 22.2 m of cable covered");  // the estimate's words, unchanged
+  assert.match(PAGE, /view\.yearsShown\(leaves === "grown" \? grownPhases\(g\) : null, leaves === "grown" \? \(y\) => grownYearWords\(g, y\) : null\)/);
 });

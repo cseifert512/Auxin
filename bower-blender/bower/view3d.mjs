@@ -3,7 +3,7 @@
 // that `node --test` runs as they stand (tests/test_view3d.mjs); `start` is the page's part, run only in a browser.
 // The report puts this source, unchanged, inside its page. WebGL is written by hand: no library.
 
-export const GROUPS = { timber: "timber", notch: "cuts", hole: "cuts", end_cut: "cuts", cable: "cables", tie: "cables", container: "soil and water", route: "soil and water", channel: "soil and water", shoe: "fixings", block: "blocks", place: "places", cover: "plants", stem: "plants", plant: "plants", scale: "figure" };
+export const GROUPS = { timber: "timber", notch: "cuts", hole: "cuts", end_cut: "cuts", cable: "cables", tie: "cables", container: "soil and water", route: "soil and water", channel: "soil and water", shoe: "fixings", block: "blocks", place: "places", cover: "plants", stem: "plants", plant: "plants", said: "plants", scale: "figure" };
 export const GREENS = { slow: [0.30, 0.52, 0.22], fast: [0.42, 0.66, 0.28], stem: [0.36, 0.48, 0.20], plant: [0.20, 0.58, 0.26] };  // cover: fast paler than slow, both green
 export const FAST_ALPHA = 0.5;  // the fast cover is drawn see-through, so the slow one reads inside it
 export function seeThrough(body) { return body.kind === "cover" && body.pace === "fast"; }
@@ -123,6 +123,17 @@ export function yearWords(y) {
   const covered = Number.isFinite(y.covered_m) ? `${+y.covered_m.toFixed(1)} m of cable covered` : (y.says || "");
   if (covered) return `${lead}: ${covered}`;
   return y.name && y.name !== lead ? `${lead}: ${y.name}` : lead;
+}
+export function yearStops(years, ids) {  // the years the control stops at: every one, or only those whose id is given (a grown run's phases); every one where none given is a year of the model
+  const all = (years || []).map((_, i) => i);
+  if (!ids) return all;
+  const want = new Set(ids), some = all.filter((i) => want.has(years[i].id));
+  return some.length ? some : all;
+}
+export function nearestStop(stops, at) {  // the stop at a year or the first after it, else the last
+  if (!stops.length) return at;
+  const next = stops.find((i) => i >= at);
+  return next === undefined ? stops[stops.length - 1] : next;
 }
 
 // --- the figure for scale: a plain standing person, drawn by the view, not in the model file ---
@@ -414,11 +425,67 @@ export function inflate(positions, indices, d) {  // each point moved out by d a
 // --- the page: run only in a browser ---
 export const GHOST = [0.62, 0.22, 0.86];  // a tried move, drawn see-through violet over the model: its own tint, not the blue of a timber picked
 export const PICKED = [0.15, 0.45, 0.75];  // a timber picked
-export function legendWords(needs, open, of, covers) {  // the key under the picture: what the colours mean, only for what is shown
+export function legendWords(needs, open, of, covers, grown) {  // the key under the picture: what the colours mean, only for what is shown; the grown layer and the estimate are never shown together
   const out = [];
   if (needs) out.push(`Red: no. Amber: not known. Plain: nothing open. ${open} of ${of} timbers have something open.`);
-  if (covers) out.push("Leaves: solid green, as far as each plant gets at its slow pace; pale see-through green round it, as far at its fast pace.");
+  if (grown) {
+    out.push("Grown, the simulator's run of this design: each cable a plant climbs banded from pale to deep green by how much of its length the run as modelled covers that year (how much, not where along it).");
+    if (grown.stems) out.push(`Thin lines: the grown stems, coloured by plant, those from the bed stronger than side shoots${grown.stale ? ", faded: grown from the design as it stood before" : ""}.`);
+  } else if (covers) out.push("Estimate, the library's pace: solid green, as far as each plant gets at its slow pace; pale see-through green round it, as far at its fast pace.");
   return out.join(" ");
+}
+
+// --- the grown layer: what the simulator's run of this design says, drawn beside the model, never in place of a body ---
+export const GROWN_PALE = [0.86, 0.90, 0.80], GROWN_DEEP = [0.12, 0.42, 0.14];
+export const BAND_RADIUS_M = 0.03;  // a band round a cable, thick enough to be seen round a 5 mm cable
+export const STEM_HUES = [[0.45, 0.30, 0.12], [0.20, 0.45, 0.25], [0.55, 0.20, 0.45], [0.15, 0.35, 0.60], [0.60, 0.45, 0.10], [0.35, 0.25, 0.55], [0.50, 0.15, 0.15], [0.10, 0.50, 0.50]];
+export const STALE_ALPHA = 0.3;
+export function shareColour(share) {  // pale (nothing covered) to deep green (all its length), by the share of a cable the run covers
+  const t = Number.isFinite(share) ? Math.max(0, Math.min(1, share)) : 0;
+  return GROWN_PALE.map((p, k) => p + (GROWN_DEEP[k] - p) * t);
+}
+export const SAID_COLOUR = [0.86, 0.56, 0.12];  // a mark on a cable the simulator said something of: amber, apart from the greens
+export const SAID_RADIUS_M = 0.05;
+export function saidBodies(marks) {  // the grown layer's marks ({id, at}) as small balls to pick: kind "said", in the plants group, drawn only while grown is shown
+  const unit = ball();
+  return (marks || []).filter((m) => m && m.id && Array.isArray(m.at) && m.at.length === 3).map((m) => ({ id: m.id, kind: "said", color: SAID_COLOUR,
+    positions: unit.positions.map((v, i) => m.at[i % 3] + v * SAID_RADIUS_M), indices: unit.indices }));
+}
+export function bandsOf(supports) {  // each support's band for each of the run's own phases: {support, phase, share, colour, points}; a support with no points is not drawn
+  const out = [];
+  for (const s of supports || []) {
+    if (!Array.isArray(s.points) || s.points.length < 2 || !(s.length_m > 0)) continue;
+    for (const p of s.phases || []) {
+      if (!Number.isFinite(p.as_modelled_m)) continue;
+      const share = p.as_modelled_m / s.length_m;
+      out.push({ support: s.support, phase: p.phase, share, colour: shareColour(share), points: s.points });
+    }
+  }
+  return out;
+}
+export function tubeAlong(points, r, sides = 6) {  // a thin tube down a polyline: {positions, indices}, as a model body gives them
+  const pts = points.filter((p, k) => k === 0 || Math.hypot(p[0] - points[k - 1][0], p[1] - points[k - 1][1], p[2] - points[k - 1][2]) > 1e-6);
+  const positions = [], indices = [];
+  if (pts.length < 2) return { positions, indices };
+  pts.forEach((p, k) => {
+    const a = pts[Math.max(k - 1, 0)], b = pts[Math.min(k + 1, pts.length - 1)], t = unit(sub(b, a));
+    const u = unit(Math.abs(t[2]) < 0.9 ? cross(t, [0, 0, 1]) : cross(t, [1, 0, 0])), v = cross(t, u);
+    for (let j = 0; j < sides; j++) { const w = 2 * Math.PI * j / sides; positions.push(...p.map((x, i) => x + r * (Math.cos(w) * u[i] + Math.sin(w) * v[i]))); }
+    if (k) for (let j = 0; j < sides; j++) { const a0 = (k - 1) * sides + j, a1 = (k - 1) * sides + (j + 1) % sides, b0 = a0 + sides, b1 = a1 + sides; indices.push(a0, a1, b1, a0, b1, b0); }
+  });
+  return { positions, indices };
+}
+export function stemSegments(stems, plants) {  // the stems of one phase as line segments, one set a plant and kind of stem: [{plant, order0, colour, pos: [x, y, z, ...] in pairs}]; plants: the plant ids in order, for their colours
+  const sets = new Map();
+  for (const s of stems || []) {
+    const pts = (s.points || []).filter((p) => Array.isArray(p) && p.length === 3);
+    if (pts.length < 2) continue;
+    const key = `${s.plant}|${s.order === 0 ? 0 : 1}`;
+    if (!sets.has(key)) { const k = Math.max(0, (plants || []).indexOf(s.plant)); sets.set(key, { plant: s.plant, order0: s.order === 0, colour: STEM_HUES[(k < 0 ? 0 : k) % STEM_HUES.length], pos: [] }); }
+    const set = sets.get(key);
+    for (let k = 1; k < pts.length; k++) set.pos.push(...pts[k - 1], ...pts[k]);
+  }
+  return [...sets.values()];
 }
 
 export function start(canvas, model, info, ui) {
@@ -427,7 +494,7 @@ export function start(canvas, model, info, ui) {
     ui.line.textContent = "This browser gives no WebGL, so the model cannot be turned here" + (ui.flat ? ": the flat picture is under it." : ".");
     if (ui.flat) ui.flat.open = true;
     canvas.style.display = "none";
-    return { load() {}, ghost() {}, release() {}, arm() {}, disarm() {}, pickBody() { return false; }, light() {} };
+    return { load() {}, ghost() {}, release() {}, arm() {}, disarm() {}, pickBody() { return false; }, light() {}, grown() {}, yearsShown() {} };
   }
   const vs = "attribute vec3 p; attribute vec3 n; uniform mat4 m; varying vec3 v; void main(){ v = n; gl_Position = m * vec4(p, 1.0); }";
   const fs = "precision mediump float; varying vec3 v; uniform vec3 c; uniform float a; void main(){ vec3 l = normalize(vec3(0.35, -0.5, 0.8)); float s = 0.58 + 0.42 * abs(dot(normalize(v), l)); gl_FragColor = vec4(c * s, a); }";
@@ -441,6 +508,8 @@ export function start(canvas, model, info, ui) {
   const aspect = () => canvas.clientWidth / Math.max(canvas.clientHeight, 1);
   let own = [], years = [], bodies = [], drawn = [], ground = null, view = null, pinned = null, matrix = null, queued = false, year = 0, playing = null;
   let ghostBodies = [], ghostDrawn = [], lit = new Set();
+  let onlyYears = null, sayYear = null;  // the years the control stops at (null: all) and who says each (null: the model's own words)
+  let grownOn = null, bandBufs = [], stemBufs = [];  // the grown layer, while it is shown: the estimate's cover is not drawn then
   const fatBufs = new Map();  // thin things drawn grown, made once for each size step
   let armed = null, armTo = null, armBuf = null, groundZ = 0;  // a move that takes two places, waiting for its second click: {from, onHover, onClick, onCancel}
   // taking hold: the picked timber's handles, the one held (by pointer or keys) and how far it has moved
@@ -454,13 +523,14 @@ export function start(canvas, model, info, ui) {
 
   const ticked = (g) => { const box = ui.boxes[g]; return !box || box.checked; };
   const ghostTimber = () => !ticked("timber") && ticked("cuts");
-  const inYear = (b) => shownInYear(b, years, year);
+  const inYear = (b) => shownInYear(b, years, year) && !(grownOn && b.kind === "cover");  // the estimate's cover is never drawn with the grown layer
   const shown = (b) => inYear(b) && (ticked(group(b.kind)) || (b.kind === "timber" && ghostTimber()));
   const legend = () => {
     if (!ui.legend) return;
     const on = ui.boxes.needs && ui.boxes.needs.checked, c = needsCount(bodies, info, inYear);
     const covers = bodies.some((b) => seeThrough(b) && shown(b));
-    ui.legend.textContent = legendWords(on, c.open, c.of, covers);
+    const here = years[year] ? years[year].id : null;
+    ui.legend.textContent = legendWords(on, c.open, c.of, covers, grownOn ? { stems: stemBufs.some((x) => x.phase === here), stale: grownOn.stale } : null);
   };
   const draw = () => {
     queued = false;
@@ -486,6 +556,18 @@ export function start(canvas, model, info, ui) {
     gl.depthMask(false);
     bodies.forEach((b, i) => { if (inYear(b) && ticked(group(b.kind)) && seeThrough(b)) one(drawn[i], tint(b), FAST_ALPHA); });  // the fast cover see-through round the slow
     if (ghostTimber()) bodies.forEach((b, i) => { if (b.kind === "timber" && inYear(b)) one(drawn[i], colourOf(b, null, false), 0.18); });  // the cuts alone: the timber faint round them
+    if (grownOn && ticked("plants")) {  // the grown layer: each cable's band, then the stems as thin lines, of the year shown only
+      const here = years[year] ? years[year].id : null;
+      gl.depthMask(true);
+      bandBufs.forEach((x) => { if (x.phase === here) one(x.buf, x.colour, 1.0); });
+      gl.disableVertexAttribArray(loc.n); gl.vertexAttrib3f(loc.n, 0.35, -0.5, 0.8);
+      stemBufs.forEach((x) => {
+        if (x.phase !== here) return;
+        gl.bindBuffer(gl.ARRAY_BUFFER, x.buf.bp); gl.enableVertexAttribArray(loc.p); gl.vertexAttribPointer(loc.p, 3, gl.FLOAT, false, 0, 0);
+        gl.uniform3fv(loc.c, x.order0 ? x.colour : x.colour.map((v) => v + (1 - v) * 0.45)); gl.uniform1f(loc.a, grownOn.stale ? STALE_ALPHA : 1.0); gl.drawArrays(gl.LINES, 0, x.buf.count);
+      });
+      gl.depthMask(false);
+    }
     const grown = 1.25 ** Math.round(Math.log(pxToM(view, h) * FAT_PX) / Math.log(1.25));  // how far out a thin thing is drawn, in steps, so it is not made again at every turn of the wheel
     const fat = (b, side) => {
       const key = `${side}|${b.id}|${grown}`;
@@ -564,24 +646,55 @@ export function start(canvas, model, info, ui) {
     if (list && ui.notes) ui.notes.replaceChildren();
     if (list && hit && ui.notes) for (const n of i.notes || []) { const li = document.createElement("li"); li.textContent = n; ui.notes.appendChild(li); }
   };
+  const stops = () => yearStops(years, onlyYears);
   const setYear = (k) => {
-    year = Math.max(0, Math.min(k, Math.max(years.length - 1, 0)));
-    if (ui.years) ui.years.value = String(year);
-    if (ui.yearLine) ui.yearLine.textContent = yearWords(years[year]);
+    year = nearestStop(stops(), Math.max(0, Math.min(k, Math.max(years.length - 1, 0))));
+    if (ui.years) { ui.years.max = String(Math.max(stops().length - 1, 0)); ui.years.value = String(Math.max(stops().indexOf(year), 0)); }  // the slider steps through the stops, not every year
+    if (ui.yearLine) ui.yearLine.textContent = (sayYear && years[year] && sayYear(years[year])) || yearWords(years[year]);
     if (pinned && pinned.body && !shown(pinned.body)) { pinned = null; chosen = null; grip = null; say(null, true); if (ui.onPickAt) ui.onPickAt(null, null); }
+    if (ui.onYear) ui.onYear(years[year] || null);
     redraw();
   };
+  const grown = (layer) => {  // the grown layer ({supports: /model's grown supports, stems: {phase, stems, plants, stale} or null, marks: [{id, at, label, notes}]}), or null for the estimate; drawn of the year shown only
+    free(bandBufs.map((x) => x.buf)); free(stemBufs.map((x) => x.buf)); bandBufs = []; stemBufs = [];
+    const marksKey = (x) => JSON.stringify(((x && x.marks) || []).map((m) => [m.id, m.at, m.label, m.notes]));
+    const remark = marksKey(grownOn) !== marksKey(layer);
+    grownOn = layer || null;
+    if (remark && own.length) {  // the marks came or went: what is drawn and picked made again
+      const had = pinned;
+      free(drawn); compose();
+      if (had && !pinned) { chosen = null; say(null, true); }  // a mark picked that is no longer drawn: the pick dropped, as an empty click drops it
+    }
+    if (layer) {
+      bandBufs = bandsOf(layer.supports).map((b) => { const t = tubeAlong(b.points, BAND_RADIUS_M); const f = flat(t.positions, t.indices); return { phase: b.phase, colour: b.colour, buf: upload(f.pos, f.nrm) }; }).filter((x) => x.buf.count);
+      const st = layer.stems;
+      if (st && st.phase) stemBufs = stemSegments(st.stems, st.plants).map((x) => ({ phase: st.phase, colour: x.colour, order0: x.order0, buf: upload(new Float32Array(x.pos), new Float32Array(x.pos.length).fill(1)) }));
+    }
+    redraw();
+  };
+  const yearsShown = (ids, say) => {  // the control stops only at these years' ids (a grown run's phases) and says each by say(year); null for every year, said as the model says it
+    onlyYears = ids && ids.length ? ids.slice() : null; sayYear = typeof say === "function" ? say : null;
+    setYear(year);
+  };
   const stop = () => { clearInterval(playing); playing = null; if (ui.play) ui.play.textContent = "Play"; };
-  if (ui.years) {  // a slider over the years, and a play button that steps a year a second and stops at the last
-    ui.years.addEventListener("input", () => { stop(); setYear(+ui.years.value); });
+  if (ui.years) {  // a slider over the years (or only the stops), and a play button that steps a stop a second and stops at the last
+    ui.years.addEventListener("input", () => { stop(); const s = stops(); setYear(s[+ui.years.value] ?? year); });
     ui.play.addEventListener("click", () => {
       if (playing) return stop();
-      if (year >= years.length - 1) setYear(0);
+      const s = stops(), last = () => year >= s[s.length - 1];
+      if (last()) setYear(s[0]);
       ui.play.textContent = "Stop";
-      playing = setInterval(() => { setYear(year + 1); if (year >= years.length - 1) stop(); }, 1000);
+      playing = setInterval(() => { setYear(year + 1); if (last()) stop(); }, 1000);
     });
   }
 
+  const compose = () => {  // what is drawn and picked: the model's own bodies, the figure, and the grown layer's marks while it is shown (each mark said by its label and notes)
+    const marks = (grownOn && grownOn.marks) || [];
+    for (const m of marks) info[m.id] = { label: m.label || m.id, notes: m.notes || [] };
+    bodies = own.length ? own.concat([figureFor(own, frame(own, aspect()))], saidBodies(marks)) : [];
+    drawn = solids(bodies);
+    if (pinned) { const again = bodies.findIndex((b) => b.id === pinned.id); pinned = again >= 0 ? { ...pinned, index: again, body: bodies[again] } : null; }
+  };
   // the model, loaded and loaded again: a page that asks the table every two seconds gives a new one after each move
   const load = (m, inf, keepView = true) => {
     info = inf || {};
@@ -594,9 +707,8 @@ export function start(canvas, model, info, ui) {
     if (chosen && !handlesOf(handles, chosen).length) chosen = null;
     if (!own.length) { bodies = []; drawn = []; ground = null; view = null; ui.line.textContent = (m && m.error) || "No model to draw."; redraw(); return; }
     if (!view || !keepView) view = frame(own, aspect());
-    bodies = own.concat([figureFor(own, frame(own, aspect()))]);
     info.figure = info.figure || { label: `a person ${FIGURE_M} m tall, for scale`, notes: [] };
-    drawn = solids(bodies);
+    compose();
     const box = bounds(own), disc = [], dn = [];
     groundZ = box.lo[2];
     for (let k = 0; k < 64; k++) {
@@ -764,5 +876,5 @@ export function start(canvas, model, info, ui) {
     return true;
   };
   const light = (ids) => { lit = new Set(ids || []); redraw(); };  // timbers named from the page (a lift of the order of putting up) drawn in the pick's blue; none to clear
-  return { load, ghost, release, arm, disarm, pickBody, light };
+  return { load, ghost, release, arm, disarm, pickBody, light, grown, yearsShown };
 }

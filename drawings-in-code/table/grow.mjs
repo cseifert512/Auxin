@@ -9,7 +9,8 @@
 //
 // Then it runs `npm run bonds -- <working folder>` (pipeline/bonds.mjs, called as it is, not copied), which grows the
 // folder's trained stems in the plant simulator and writes scenes/<the structure's name>/bonds/bonds.json, stamped
-// with the state of the folder it was grown from. It is run with --no-drawing unless --drawing is given: the table
+// with the state of the folder it was grown from, and stems.json beside it (the grown stems of the run as modelled at
+// each phase its cover is read at, in the design's own frame, for the table's page to draw). It is run with --no-drawing unless --drawing is given: the table
 // reads only bonds.json, and the drawing starts a headless viewer for its stills. Then it asks the plants' voice
 // (table/plants.mjs) and says in two or three plain sentences what the table will now show.
 //
@@ -231,7 +232,7 @@ export async function grow(folder, options = [], { run = runBonds, horti = undef
   const r = await run(folder, rest);
   const seconds = (performance.now() - began) / 1000;
   if (r.status !== 0) {
-    progress(`grow: npm run bonds stopped (exit ${r.status ?? r.signal}); nothing new for the table`);
+    progress(`grow: the growth run stopped (exit ${r.status ?? r.signal}); nothing new for the table`);
     // the reason, on stdout, where what grow says is read
     return { status: 1, said: `Not grown: nothing new for the table. ${whyStopped(r.stderr) ?? 'It wrote no reason.'}`, check };
   }

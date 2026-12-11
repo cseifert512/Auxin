@@ -1625,7 +1625,7 @@ BLOCK_KEYS = ("id", "at", "size", "turned", "height_m", "base_m", "note")
 WANT_KEYS = ("id", "what", "of", "by", "least", "most", "note", "as")  # what each means, and whether it holds together, is bower/wants.py's to say
 
 
-TIE_KEYS = ("id", "line", "at_m", "to", "point", "holds", "why")
+TIE_KEYS = ("id", "line", "at_m", "to", "point", "holds", "why", "with")  # with: the anchor that fixes it, an id of the book of details (pieces.tie_fixing reads it)
 
 
 def tie_faults(tie, filed: dict, blocks: set) -> list:
@@ -1646,6 +1646,8 @@ def tie_faults(tie, filed: dict, blocks: set) -> list:
         out.append(f"holds is one of {FOOT_HOLDS}")
     if tie.get("why") is not None and not isinstance(tie.get("why"), str):
         out.append("why is words, or is left out")
+    if tie.get("with") is not None and not (isinstance(tie.get("with"), str) and tie["with"].strip()):
+        out.append("with is the id of the anchor that fixes it, or is left out")
     out += [f"holds {key!r}, which a tie does not" for key in tie if key not in TIE_KEYS]
     return out
 

@@ -919,7 +919,16 @@ they touch, and a designer's successive cables pass a hand's width apart, so the
 cable of a route reads 0 m grown. That is the simulator's thinness and not a finding
 about the design: such a want stays on the library's estimate and says which stem could
 not be led on from which support. A want held even without those stems stays held and
-says so, since a stem left out only takes cover away.
+says so, since a stem left out only takes cover away. Since 10 December that rule is one
+function every measure that reads a grown figure goes through (`wants.grown_judges`), so
+a new measure cannot forget it; it bites for shade once the plants' grown shade note
+names the stems the run could not lead on, which it does not yet (so a shade want can
+still read no from a run that left supports bare: the fault the arbour drawn from
+nothing ended on). Every want left open says who answers it as a field (`waits_on`,
+`missing` or `waits_for_check`), taken from the note of the check whose figure it reads.
+A share typed as a bare number is refused in words ("shade is a share of the afternoon,
+from 0% to 100%, not 6000% (a number without % is a fraction of the whole, so 60 is
+6000%; for 60% type 60% or 0.6)").
 
 **Trying before making.** `try <folder> <n> [<n> ...]` (or quoted commands) makes the moves
 on a scratch copy, looks, prints what would change in what the checks say and then the
@@ -990,8 +999,41 @@ want). A folded row prints a range only for a figure its note names in `figures_
 of it: a fact is a field its check gives; where the table still learns one from a note's
 words (who must answer, which figure a book lacks) it counts it by check
 (`table.how_sorted_words`) so the check's builder can stamp the field and the reading of
-words can go. Known gaps: an offer that would break a want names the want without its
-figures; a note waiting on the tool itself (`waits_on` "tool") is listed as not sorted.
+words can go.
+
+Later on 10 December. An offer that would break a want says the want's own first
+sentence, figures and all ("it breaks piece (...: 7.40 m, over the 6.00 m allowed), so a
+take of it is taken back unless it is kept anyway"). A note waiting on the tool itself
+(`waits_on` "tool") has a group of its own, "the tool's own gaps", so it is never counted
+as the designer's. A check that answered for this very state before the tool's own code
+last changed is said as that ("The check of sun and shade answered, but the tool itself
+has changed since: look again asks it again"), never as "not finished": the stamp a kept
+answer carries is every Python file of the tool, so any change to the tool sets every
+Python check aside until the next look. What a check says late, after a move's own look,
+is said apart from the move ("Also, since the check of ... has now answered (not the
+move's doing): ..."). An accepted cost is kept by the figures its note names in
+`figures_said` and lapses only when one of them changes ("Off square: accepted at 30
+degrees; it is 41 degrees now: accept again?"); a note that names none is still compared
+by its sentence, so rewording it lapses the cost, which is a known gap of the checks that
+name no figures. New at the command line: `accept` takes a run of rows ("31 to 52");
+`look --year=<n> [--about=<plant>]` says how far each plant is along its route by that
+year, support by support; `join --uncut=yes` states a bound meeting that is not cut;
+`tie --with=<anchor id>` names the anchor from the book of details. Known gaps: six
+checks set aside at once are said in six lines where one would do; a support a plant has
+not reached by a year reads "0 m of the 0 m it climbs of it".
+
+**Drawn from nothing, once (10 December).** A fresh agent given only a client's brief and
+an empty folder, reading nothing but what the tool prints, stated a corner arbour in 96
+commands: five curved timbers and a branch, four laps and a bolted meeting, four feet,
+eight cables, six plants, seven wants, 21 costs accepted each with a reason. The tool
+held it to headroom, to the walls' distance and to piece size. It did not finish: after
+the growth run the shade want said no at 11% against 60%, because the estimate had
+promised cover on four wires spanned from rib to rib that the simulator never reaches
+(it joins two supports only where they touch) and nothing said so before the run. Also
+found: no way to state a gate every piece must pass, the months something must flower,
+or a wall nothing may be fixed to; ties to that wall offered again and again; two offers
+taken together making two plants of one name. Each is being mended in the check it
+belongs to.
 
 **Waiting for a voice.** At the command line `look`, `take` and every move wait for the
 checks that run as processes of their own (`--wait=<seconds>` shortens it; `0` never
@@ -1446,8 +1488,8 @@ one folder to a browser on this machine and prints the address to open, a token 
 (new at each start). The page shows what stops the design, group by group, each offered
 move with "try" and "take", "back", "look again", a box for a typed move, and the
 table's answer in its own words; it asks for the state every two seconds, so moves made
-from a shell in the same folder (an agent's, say) show up as they happen. One server a
-folder. What it will and will not do: it listens on 127.0.0.1 only; every request must
+from a shell in the same folder (an agent's, say) show up as they happen. One folder at
+a time (another can be opened from the page, below). What it will and will not do: it listens on 127.0.0.1 only; every request must
 be addressed to it by that name, and everything but the bare page needs the token, a
 change also an Origin that is its own, so no other page open in the browser can read or
 move a design; a typed move is one table move, read by the table's own parser, never
@@ -1456,6 +1498,32 @@ and `grow` are not taken; a body is at most 64 KB; text from the design is put i
 page as text, never as HTML, and the page's one script runs under a nonce. `GET /state`
 (`bower.live/1`) holds the stops, offers, wants and last moves; `GET /model` the solids;
 `POST /take`, `/try`, `/back`, `/look`, `/move` change or ask.
+
+**Opening another design.** The server starts on one folder and can be given another
+from the page: a fold under the heading lists the designs under `work/` (folders up to
+three deep that hold a structure and are named as their structure is; `work/grove` left
+out), newest first, with a search box, and "open" makes the server serve that folder from
+then on, on the same address (`GET /designs`, `POST /open`, guarded like every other
+request; nothing outside `work/` is ever opened). A try running on the old design is
+stopped; while a move or a look is being made the open is refused, never cutting it
+short. The tab's title says which design is open, and a reload stays on it. A folder that
+cannot be read is said in words with the way out, not as a bare error.
+
+**A grown planting on the page.** A growth run of the design (`python -m bower.table grow
+<folder>`) now keeps where each stem ran, as lines, in `stems.json` beside its other
+files (one run only, the middle one; no thickness, no leaves, and it says so). Under
+"Leaves" the page offers the estimate or the grown run. With grown chosen, each cable or
+timber a plant climbs is banded from pale to deep green by how much of its length the run
+covers that year, the stems are drawn as thin lines (`GET /stems?phase=<id>`), and the
+year control stops only at the years the run measured, its label the run's own figure
+("Year 5, grown: 12.7 m of cable covered as modelled (the low run 10.3 m, the high run
+12.7 m); on 4 of the 8 the run left out a plant it did not lead onto it, so the figure
+there is not a reading of the design"). A run of an older state of the design is drawn
+faded and said to be so. Where the simulator said something of a cable (a stem that found
+no way on), a mark half way along it lists the words. Known gaps, from looking at a real
+arbour in a browser: the stems are too pale to read against the ground and a wall, and
+those from the bed cannot be told from side shoots; the fold lists nothing until
+something is typed.
 
 The page it serves (`bower/live.html`) has the model on the left, turning (drag to turn;
 right-drag, middle-drag or shift to slide; the wheel comes nearer where the pointer is;
@@ -2138,7 +2206,16 @@ next is checked ahead of any growth run: each gap between successive supports is
 against that kind's own searching reach from the library, and a gap past it is said with
 both figures and the moves that would close it. A growth run keeps what the simulator
 itself said of a stem that found no way on (`simulator_said` in `bonds.json`), so a plant
-given none of a support says why ("already full of stems") instead of a bare 0 m.
+given none of a support says why ("already full of stems") instead of a bare 0 m. The
+note's own text carries such a sentence only for a plant given none of a support; the
+rest are fields for the page (`figures.simulator_said`, each with its words). A growth
+run also writes `stems.json`: for each year it measured, every stem as a line of points
+in the design's own frame, with the plant it belongs to and its order (0 a stem from the
+bed, 1 a side shoot off it, and so on); the first real one, of a hedge screen, holds 21
+stems at year 1 and 1,140 at year 10. A growth run is named one way wherever a designer
+is told to make one (`python -m bower.table grow <folder>`). A note that lacks only what
+a growth run gives waits on growth (`waits_on` "growth"); one that lacks a figure of the
+library names it (`missing`) and waits on the library.
 
 A cover want that the library's pace does not meet gets a note of its own on its support
 with the planting moves that would raise it, each made on a copy first and listed only
@@ -2227,9 +2304,9 @@ left the screen without its wall, which was the table dropping a kind it did not
 the panel waiting.
 
 Not there yet: a stem's gap is one figure for its whole run, so a stem cannot be bowed over
-another only where they cross; a grown run (`npm run bonds`) answers only for the very
+another only where they cross; a grown run answers only for the very
 folder it was grown from, so a working copy has to be grown itself
-(`node ../drawings-in-code/table/grow.mjs <folder>`); a year has no date until the structure says when it was planted. In the
+(`python -m bower.table grow <folder>`); a year has no date until the structure says when it was planted. In the
 window: the scale figure stands in front of the view the check takes, and its pictures do
 not yet show the stems clearly; three voices starting together took 15 to 22 seconds to
 answer on a machine short of memory (each alone answers in under two).

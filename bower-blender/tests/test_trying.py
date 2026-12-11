@@ -15,6 +15,7 @@ from bower import notes as N  # noqa: E402
 from bower import serve as S  # noqa: E402
 from bower import table as T  # noqa: E402
 from bower import trying as Y  # noqa: E402
+from bower import voices  # noqa: E402
 
 WILLOWS = REPO.parent / "releases" / "crossed-willows-v1"
 SLEEPER = {"standing": {"asks": "a voice that never answers in time", "run": [sys.executable, "-c", "import time; time.sleep(120)"], "when": lambda s: True}}
@@ -295,6 +296,52 @@ def test_a_note_is_matched_by_what_it_is_about_never_by_its_words():
     assert came == [] and went == [] and Y._changed_words(*changed[0]) == "better: now fine, was unknown: wall: Something flowers in every month."
     new, _ = T.noes_set_against([room(27, "costs")], [room(27)])
     assert len(new) == 1  # and `take` still counts it a new no, as the table does
+
+
+def test_against_older_checks_a_note_about_a_part_the_move_touched_is_the_move_s_own():
+    """Set against notes made by older checks, a row is the move's where it is about what the move touched: the binding itself (B2a.bound, which the move bolted), the timber it is on, or no one thing."""
+    mine = Y.mine_of({"B2a.bound"})
+    assert mine({"about": ["B2a.bound"]}) and mine({"about": ["B2a"]}) and mine({"about": ["T2", "B2a.bound"]})  # the very binding a bolt cures, never hidden as "not touched"
+    assert mine({"about": []}) and not mine({"about": ["T3"]}) and not mine({"about": ["B2b"]})
+    assert Y.mine_of({"T3"})({"about": ["T3.start.foot"]}) and not Y.mine_of(set())({"about": ["T3"]})
+    bound = {"check": "timber.meet", "about": ["B2a.bound"], "says": "no", "text": "B2a.bound: no bolt is stated."}
+    far = {"check": "plants.route", "about": ["P10"], "says": "no", "text": "P10's route stops."}
+    said = Y.changes([bound], [far], touched={"B2a.bound"}, older=True)
+    assert said["went"] == ["[no] B2a.bound: no bolt is stated."] and said["came"] == [], said  # the cure is the move's own
+    assert said["aside"].startswith("and 1 more about what the move did not touch"), said  # P10 is the checks' change: counted, not listed
+    assert Y.changes([bound], [far], touched={"B2a.bound"})["came"] == ["[no] P10: P10's route stops."]  # against a before made by these checks, every row is listed
+
+
+def test_what_a_check_asked_again_says_is_said_apart_from_the_move():
+    """A check apart that had not answered for the state before (changed since it answered, so asked again) answers after the move: by its note's fields ("unanswered",
+    "left_out_checks") what it says is not the move's. A check still working after the move: its notes from before neither went nor stayed."""
+    holder = lambda voice, how, checks: {"check": f"voice.{voice}", "about": [], "says": "unknown", "text": "x", "voice": voice, "unanswered": how, "left_out_checks": checks}
+    carbon = {"check": "gives.carbon", "about": ["n1"], "says": "unknown", "text": "n1: its carbon is not known."}
+    wind = {"check": "standing.wind", "about": ["T1"], "says": "no", "text": "T1 bends too far in the wind."}
+    said = Y.changes([holder("gives", "changed", ["gives.carbon"]), wind], [carbon, holder("standing", "waiting", ["standing.wind"])])
+    assert said["came"] == [] and said["went"] == [] and said["changed"] == [], said
+    assert [(a["how"], a["rows"]) for a in said["also"]] == [("changed", ["[unknown] n1: its carbon is not known."])], said
+    assert said["also"][0]["named"] == voices.named("gives") and said["waiting"] == [voices.named("standing")], said  # named by the question each answers
+    assert Y.changes([wind], [carbon])["came"] == ["[unknown] n1: its carbon is not known."]  # with no such field the row is the move's
+    hold = lambda says: {"check": "wants.held", "about": ["hold", "T3.start.foot"], "says": says, "text": f"hold: {says}.", "figures": {"from": "standing.feet"}}
+    said = Y.changes([holder("standing", "waiting", ["standing.feet"]), hold("unknown")], [hold("fine")])
+    assert said["went"] == [] and said["changed"] == [] and said["also"] == [], said  # a want that read a check still working answered with it: not the move's, and fine is not listed
+    said = Y.changes([hold("fine")], [hold("unknown"), holder("standing", "waiting", ["standing.feet"])])
+    assert said["came"] == [] and said["changed"] == [], said  # and it waits with the check after
+
+
+def test_a_sentence_that_only_introduces_a_command_goes_with_it():
+    said = Y.page_words("Accepted the cost of T1 (care.reach): a tower once a year. To take the yes back: python -m bower.table unaccept f 3.\n"
+                        "What it says, once it has finished:\n  python -m bower.table said f\nB1 was refused; to see why: python -m bower.table look f. Look again.\nNow: 3 open.\nTry 1: python -m bower.table try f 1")
+    assert said == "Accepted the cost of T1 (care.reach): a tower once a year.\nB1 was refused. Look again.\nNow: 3 open.", said
+    assert "python -m" not in Y.page_words("Moved P3 (python -m bower.table back f takes it back).") and "back" not in Y.page_words("Moved P3 (python -m bower.table back f takes it back).")
+
+
+def test_what_a_try_changes_that_the_model_draws_no_body_for_is_named_by_the_table_s_words():
+    was = {("meetings", "B2a.bound"): {"id": "B2a.bound", "what": "bound"}, ("plants", "P3"): {"id": "P3"}}
+    now = {("meetings", "B2a.bound"): {"id": "B2a.bound", "what": "bound", "with": "M10", "count": 2}, ("plants", "n1"): {"id": "n1"}}
+    assert Y._undrawn(was, now) == [{"id": "B2a.bound", "kind": "meetings", "changed": ["bolts", "bolt count"]}, {"id": "P3", "kind": "plants", "changed": ["gone"]},
+                                    {"id": "n1", "kind": "plants", "changed": ["made"]}], Y._undrawn(was, now)
 
 
 def test_a_note_newer_checks_give_a_kind_is_the_note_the_older_look_named_by_its_short_name():

@@ -7,9 +7,12 @@ A server on port 0 in a thread, asked as a page would ask it. No time is asserte
 from __future__ import annotations
 
 import json
+import re
+import shutil
 import sys
 import tempfile
 import threading
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -86,9 +89,11 @@ def test_state_is_said_from_the_notes_and_follows_a_move_made_from_the_shell():
             state = json.loads(raw)
             assert code == 200 and state["schema"] == "bower.live/1" and state["state"] == N.state(working) and state["name"] == "posts"
             held = N.read(working)
+            if hasattr(table, "_settle_unanswered"):
+                table._settle_unanswered(held, working)
             held_groups = table.stops(held)
             held_groups.pop("unanswered", None), held_groups.pop("echoes", None)
-            assert state["stops"]["line"] == table.headline(held, None, held_groups)["line"], state["stops"]["line"]  # the line is the table's own headline, word for word, not a start of a sentence
+            assert state["stops"]["line"] == table.headline(held, None, held_groups, folder=working)["line"], state["stops"]["line"]  # the line is the table's own headline, word for word, not a start of a sentence
             assert isinstance(state["offers"], dict) and isinstance(state["journal"], list), (type(state["offers"]), type(state["journal"]))
             assert state["stops"]["groups"] and state["offers"], "rows and offers to hold to their shape: none would pass the next lines on nothing"
             assert all(set(r) >= {"short", "count", "about", "check", "word", "text", "offers"} for g in state["stops"]["groups"] for r in g["rows"])
@@ -98,7 +103,7 @@ def test_state_is_said_from_the_notes_and_follows_a_move_made_from_the_shell():
             kept = {str(o["n"]): o for o in (N.read(working) or {}).get("offers") or [] if o.get("n")}
             assert all(bool(o.get("unjudged")) == bool(kept[n].get("unjudged")) and o.get("makes_noes") == kept[n].get("makes_noes")
                        and bool(o.get("tried_before")) == bool(kept[n].get("tried_before") and not kept[n].get("unjudged")) for n, o in state["offers"].items())  # the mark as the look kept it
-            assert state["model"] is None and state["model_state"] == state["state"] and isinstance(state["model_ready"], bool)
+            assert state["model"] is None and state["model_state"].startswith(state["state"] + ":") and isinstance(state["model_ready"], bool)  # of this state, and of what the checks have said of it
             code, raw = s.get("/model")
             model = json.loads(raw)
             assert code == 200 and model["state"] == state["state"] and model["model"]["schema"] == "bower.model/1" and model["model"]["bodies"]
@@ -132,12 +137,88 @@ def test_state_is_said_from_the_notes_and_follows_a_move_made_from_the_shell():
             if costs and costs["rows"][0].get("accept"):  # a yes to a cost changes no note and no state, but what is open: the since line says it
                 code, said = s.post("/accept", {"n": costs["rows"][0]["accept"][0]})
                 assert code == 200, said
+                assert "python -m" not in said["answer"] and "take the yes back" not in said["answer"].lower(), said["answer"]  # its way back is the page's own button: no command, nor the words that only introduced one
                 yes = json.loads(s.get("/state")[1])
                 assert yes["state"] == again["state"] and "gone or accepted" in (yes["stops"]["since"] or ""), yes["stops"]["since"]
             also = [g for g in again["stops"]["groups"] if g["who"] == "also_offered"]
             want = table.stops(N.read(working) or {}).get("also_offered") or []
             assert len(also) == (1 if want else 0) and (not also or (also[0]["count"] == len(want) and also[0]["title"].startswith("Also offered")))
             assert [g["who"] for g in again["stops"]["groups"]][-1:] == ["also_offered"] or not also  # said last, after every open group
+
+
+def test_another_design_is_listed_opened_and_served_from_then_on():
+    """GET /designs lists the folders under work/ (to DESIGNS_DEPTH) whose name is their structure's own, newest first, a search narrowing them; work/grove and a folder of another
+    name are never listed. POST /open {"path"} serves that design from then on, with the same token: its state, model and moves. A path outside work/, too deep or not listed is
+    refused in words. A move made after opening lands in the opened folder, never the first."""
+    with tempfile.TemporaryDirectory() as tmp:
+        first = _started(tmp)
+        work = Path(tmp) / "work"
+        for rel in ["first/posts", "second/posts", "a/b/posts", "deep/a/b/posts", "grove/posts", "renamed/other"]:
+            shutil.copytree(first, work / rel)
+        time.sleep(0.05)
+        (work / "second" / "posts" / "journal.jsonl").touch()  # the newest
+        serve._DESIGNS_KEPT.clear()
+        with Served(work / "first" / "posts") as s:
+            s.server.box["work"] = work
+            s.live.work_base = work
+            assert s.get("/designs", token=False)[0] == 403  # guarded as every request is
+            listed = json.loads(s.get("/designs")[1])
+            assert [d["path"] for d in listed["designs"]][0] == "second/posts" and sorted(d["path"] for d in listed["designs"]) == ["a/b/posts", "first/posts", "second/posts"], listed
+            assert listed["open"] == "first/posts" and listed["count"] == 3 and all(d["name"] == "posts" and d["changed"] for d in listed["designs"])
+            assert [d["path"] for d in json.loads(s.get("/designs?q=second")[1])["designs"]] == ["second/posts"]
+            assert json.loads(s.get("/state")[1])["opened"] == "first/posts"
+            for path, code in [("../working/posts", 400), ("renamed/other", 400), ("grove/posts", 403), ("deep/a/b/posts", 400), ("nowhere/posts", 404), (str(first), 400)]:
+                got, out = s.post("/open", {"path": path})
+                assert got == code and out["ok"] is False and out["answer"] and str(tmp) not in out["answer"], (path, got, out)
+            assert s.post("/open", {"path": "second/posts"}, origin="http://example.com")[0] == 403
+            journal_of = lambda rel: (work / rel / "journal.jsonl").read_text(encoding="utf-8") if (work / rel / "journal.jsonl").exists() else ""  # noqa: E731
+            first_journal = journal_of("first/posts")
+            code, out = s.post("/open", {"path": "second/posts"})
+            assert code == 200 and out["ok"] and out["path"] == "second/posts", out
+            live = s.server.box["live"]
+            assert live is not s.live and live.token == s.live.token and live.folder == work / "second" / "posts"
+            state = json.loads(s.get("/state")[1])
+            assert state["opened"] == "second/posts" and state["state"] == N.state(work / "second" / "posts"), state["opened"]
+            assert json.loads(s.get("/model")[1])["model"]["bodies"]
+            live.start_judging = False
+            code, out = s.post("/move", {"move": "nudge P.1 1 0 0 0.05"})
+            assert code == 200, out
+            assert "nudge" in journal_of("second/posts")  # the move landed in the design opened
+            assert journal_of("first/posts") == first_journal  # and not in the first
+            assert json.loads(s.get("/designs")[1])["open"] == "second/posts"
+
+
+def test_an_offer_of_several_moves_is_tried_one_by_one_with_the_moves_before_it():
+    """/try {"n", "upto": k}: the first k moves of an offer of several alone, from the notes' own commands (numbered by the last look), each through the guard a typed move goes
+    through; a k past its moves, or a command the guard refuses, is refused in words and nothing is tried. The folder is never touched."""
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        table.look(working, a_book(), registry={})
+        whole = json.loads((working / N.NOTES_FILE).read_text(encoding="utf-8"))
+        cmd = lambda rest: f"python -m bower.table nudge {working} {rest}"  # noqa: E731
+        whole["offers"] = list(whole.get("offers") or []) + [
+            {"n": 900, "command": cmd("P.1 1 0 0 0.05"), "commands": [cmd("P.1 1 0 0 0.05"), cmd("P.1 1 0 0 0.02")], "words": "two nudges", "check": "test.several", "about": ["P.1"]},
+            {"n": 901, "command": cmd("P.1 1 0 0 0.05"), "commands": [cmd("P.1 1 0 0 0.05"), cmd("P.1 1 0 0 0.02 && echo x")], "words": "a hostile second", "check": "test.several", "about": ["P.1"]}]
+        (working / N.NOTES_FILE).write_text(json.dumps(whole), encoding="utf-8")
+        with Served(working) as s:
+            before = _files(working)
+            s.live.tries.registry = {}
+            assert json.loads(s.get("/state")[1])["offers"]["900"]["commands"] == whole["offers"][-2]["commands"]  # what the page lists, one row a move
+            code, out = s.post("/try", {"n": 900, "upto": 1})
+            assert code == 200 and out["ok"] and out["what"] == "the first move of offer 900's 2: nudge P.1 1 0 0 0.05" and "P.1" in out["ghost"]["lines"], out
+            assert str(working) not in out["what"]
+            code, out = s.post("/try", {"n": 900, "upto": 2})
+            assert code == 200 and out["ok"] and out["what"].startswith("moves 1 to 2 of offer 900's 2: nudge P.1 1 0 0 0.05; nudge P.1 1 0 0 0.02"), out
+            code, out = s.post("/try", {"n": 900, "upto": 3})
+            assert out["ok"] is False and "offer 900 has 2 moves" in out["answer"], out
+            code, out = s.post("/try", {"n": 7777, "upto": 1})
+            assert out["ok"] is False and "no offer 7777" in out["answer"], out
+            code, out = s.post("/try", {"n": 901, "upto": 2})
+            assert code != 200 or out["ok"] is False, out  # the guard of a typed move holds for an offer's moves too
+            if s.live.tries.current is not None:
+                s.live.tries.cancel(s.live.tries.current.id)
+                s.live.tries.current.thread.join(300)
+            assert _files(working) == before
 
 
 def test_take_try_back_and_look_go_through_the_table():
@@ -175,7 +256,7 @@ def test_take_try_back_and_look_go_through_the_table():
             assert code == 409 and "numbered again" in out["answer"] and _files(working) == before, out  # another move under that number now: nothing taken
             code, out = s.post("/take", {"n": n, "expect": shown})
             assert code == 200 and out["ok"] and _files(working) != before and out["state"] == N.state(working), out
-            assert set(out["changes"]) == {"came", "went", "changed", "waiting"}, out  # said as the try card says it, the table's words in "answer"
+            assert set(out["changes"]) == {"came", "went", "changed", "waiting", "also", "aside"}, out  # said as the try card says it, the table's words in "answer"; a check asked again said apart
             assert table.journal(working)[-1]["by"] == "hand"  # taken at the page: by a person, never "agent"
             state = json.loads(s.get("/state")[1])
             assert state["answer"] == out["answer"] and state["now"] == out["now"]
@@ -509,10 +590,226 @@ def test_a_lift_made_in_the_shop_says_the_order_its_timbers_are_laid_on_the_benc
 
 def test_an_offer_s_words_lose_its_command_whatever_stands_before_it():
     cmd = "python -m bower.table join work\\pw\\a MT.P.1+Q.1.1 P.1@2.635 Q.1@2.635 --what=lap"
+    did = "Accepted the cost of facade (a lorry load to arrange): it needs a low-loader. To take the yes back: python -m bower.table unaccept work\\pw\\a 53. Kept beside it."
+    assert serve.no_commands(did) == "Accepted the cost of facade (a lorry load to arrange): it needs a low-loader. Kept beside it.", serve.no_commands(did)  # the journal's words as the page shows them: no command, no folder
     assert serve.offer_words(f"State what this meeting is: a lap. The choice is the designer's to change. {cmd}", [cmd]) == "State what this meeting is: a lap. The choice is the designer's to change."
     assert serve.offer_words(f"Move it 42 mm: {cmd}", [cmd]) == "Move it 42 mm"
     assert serve.offer_words(f"Give P.bench as a box. {cmd.replace('work', 'other')}", [cmd]) == "Give P.bench as a box."  # listed otherwise: cut where the command starts
     assert serve.offer_words("Grow it (a heavy job of some minutes)", []) == "Grow it (a heavy job of some minutes)"
+
+
+def test_the_grown_stems_are_read_on_asking_said_stale_when_grown_from_another_state_and_missing_said():
+    from test_report import STEMS
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        stems = Path(tmp) / "stems.json"
+        phase = {"phase": "y5", "year": 5, "day": 1760, "counts": {"stems": 1, "points": 2}, "stems": [{"plant": "p1", "order": 0, "points": [[0.0, 0.0, 0.0], [0.0, 0.0, 1.0]]}]}
+        was = serve.stems_path
+        serve.stems_path = lambda folder: stems
+        try:
+            with Served(working) as s:
+                assert s.get("/stems?phase=y5", token=False)[0] == 403  # guarded as /model is
+                code, out = s.get("/stems?phase=y5")
+                out = json.loads(out)
+                assert code == 200 and out["ok"] is False and out["missing"] and out["answer"] == serve.NO_STEMS, out  # no run kept stems: said, nothing drawn
+                stems.write_text(json.dumps({"what": "w", "of": N.state(working), "run": "as_modelled", "frame": "design", "not_drawn": ["the low and high runs", "thickness", "leaves"], "phases": [phase]}), encoding="utf-8")
+                out = json.loads(s.get("/stems?phase=y5")[1])
+                assert out["ok"] and out["stale"] is False and out["phase"] == phase and out["phases"] == ["y5"] and "says" not in out, out
+                stems.write_text(json.dumps({"what": "w", "of": "an earlier state", "run": "as_modelled", "frame": "design", "not_drawn": ["leaves"], "phases": [phase]}), encoding="utf-8")
+                out = json.loads(s.get("/stems?phase=y5")[1])
+                assert out["stale"] is True and out["says"] == serve.STALE_STEMS and "python" not in out["says"], out
+                assert set(out) == set(STEMS), (sorted(out), sorted(STEMS))  # the page's stub answers as the server does
+                out = json.loads(s.get("/stems?phase=y3")[1])
+                assert out["ok"] is False and "has y5" in out["answer"], out  # only the run's own phases
+                assert s.get("/stems?phase=../x")[0] == 400
+        finally:
+            serve.stems_path = was
+
+
+ADDRESS_READS = r"""
+import { readFileSync } from "node:fs";
+const L = await import(process.argv[2]);
+const said = JSON.parse(readFileSync(process.argv[3], "utf8"));
+console.log(JSON.stringify(said.asks.map(([path, extra]) => L.tokenUrl(path, said.token, extra || ""))));
+"""
+
+
+def test_every_address_the_page_asks_is_built_as_the_page_builds_it_and_answered():
+    """The page's own tokenUrl builds each address (this test's get() once added "&" itself, so /stems answered 403 on the page and 200 here): /stems with its phase, /model,
+    /state with since, /taxa; and each is let through the token guard (not 403), the stems one as the server's own stems answer."""
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        was = serve.stems_path
+        serve.stems_path = lambda folder: Path(tmp) / "no-stems.json"
+        try:
+            with Served(working) as s:
+                asks = [["/stems?phase=y1"], ["/model"], ["/state", "&since=x1"], ["/state"], ["/taxa"]]
+                urls = _page_reads({"token": s.live.token, "asks": asks}, ADDRESS_READS)
+                codes = {u: s.get(u, token=False)[0] for u in urls}
+                assert all(c == 200 for c in codes.values()), codes
+                out = json.loads(s.get(urls[0], token=False)[1])
+                assert out["ok"] is False and out["answer"] == serve.NO_STEMS, out
+                assert s.get("/stems?phase=y1?t=" + s.live.token, token=False)[0] == 403  # the address the page once built
+        finally:
+            serve.stems_path = was
+    page = (REPO / "bower" / "live.html").read_text(encoding="utf-8")
+    script = page[page.index("/* live: ends */"):]
+    asked = re.findall(r"fetch\(withToken\(([^)]*)\)", script)
+    assert len(asked) == script.count("fetch("), asked  # every request goes through withToken
+    paths = {re.match(r"""[`"']([^`"'?$]*)""", a).group(1) if re.match(r"""[`"']""", a) else a for a in asked}
+    assert {"/stems", "/model", "/state", "/taxa"} <= paths, paths  # the GETs this test asks; the rest are the POSTs, by the path given (post_words' guarded paths)
+
+
+def test_a_check_with_no_answer_is_said_to_be_worked_on_only_while_a_process_asks_it():
+    """/state stops.unanswered[i].asking: whether a process is in fact asking that check of the design as it stands (voices.asking). A check the table says "has not finished for
+    this change" that nothing asks is not marked as working on the page (the page said so for as long as one waited)."""
+    from bower import voices
+    busy_line = "import { readFileSync } from 'node:fs'; const L = await import(process.argv[2]); console.log(JSON.stringify(L.busyLine(JSON.parse(readFileSync(process.argv[3], 'utf8')).state)));"
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        table.look(working, a_book(), registry={})
+        whole = json.loads((working / N.NOTES_FILE).read_text(encoding="utf-8"))
+        whole["notes"].append({"check": "voice.plants", "voice": "plants", "about": [], "says": "unknown", "text": "The check of plants has not finished.", "unanswered": "waiting",
+                               "left_out": 1, "left_out_checks": ["plants.reach"]})
+        (working / N.NOTES_FILE).write_text(json.dumps(whole), encoding="utf-8")
+        with Served(working) as s:
+            s.live.start_judging = False
+            state = json.loads(s.get("/state")[1])
+            u = state["stops"]["unanswered"]
+            assert [x["voice"] for x in u] == ["plants"] and u[0]["asking"] is False and u[0]["tool_changed"] is False and state["busy"] is False, (u, state["busy"])  # no answer kept: not the tool's change
+            assert _page_reads({"state": state}, busy_line) == "", _page_reads({"state": state}, busy_line)  # nothing working on it: no working mark
+            voices._asking_file(working, "plants").write_text(json.dumps({"of": N.state(working), "began": time.time()}), encoding="utf-8")
+            state = json.loads(s.get("/state")[1])
+            assert state["stops"]["unanswered"][0]["asking"] is True and state["busy"] is True, state["stops"]["unanswered"]
+            busy = _page_reads({"state": state}, busy_line)
+            assert busy == f"Still working: the check of {state['stops']['unanswered'][0]['named']} has not finished yet.", busy
+
+
+REAL_STEMS = REPO / "work" / "pl11" / "hedgescreen-pl11"  # a working copy whose growth run kept its stems (drawings-in-code/scenes/hedgescreen-pl11/bonds/stems.json); not in git: skipped, and said
+SEGMENTS_READS = r"""
+import { readFileSync } from "node:fs";
+const V = await import(process.argv[2]);
+const said = JSON.parse(readFileSync(process.argv[3], "utf8"));
+const sets = V.stemSegments(said.stems, said.plants);
+console.log(JSON.stringify({ segments: sets.reduce((t, x) => t + x.pos.length / 6, 0), order0: sets.filter((x) => x.order0).reduce((t, x) => t + x.pos.length / 6, 0), sets: sets.length }));
+"""
+
+
+def test_the_real_stems_of_a_grown_folder_are_served_phase_by_phase_and_drawn_as_lines():
+    """On a copy of a folder whose growth run kept its stems: /stems answers each of the run's phases as the file holds it (its counts), not stale where the run is of this state; the
+    view's stemSegments makes one line segment for each pair of points along a stem. Prints the time each phase took and the segments at the last phase."""
+    import subprocess
+
+    if not (REAL_STEMS / "structure.json").exists() or not serve.stems_path(REAL_STEMS).exists():
+        print(f"    skipped: no {REAL_STEMS.name} working copy or no stems kept by its growth run here")
+        return
+    whole = json.loads(serve.stems_path(REAL_STEMS).read_text(encoding="utf-8"))
+    with tempfile.TemporaryDirectory() as tmp:
+        working = Path(tmp) / REAL_STEMS.name
+        shutil.copytree(REAL_STEMS, working)
+        assert serve.stems_path(working) == serve.stems_path(REAL_STEMS)  # by the structure's own name, wherever the copy is
+        with Served(working) as s:
+            s.live.start_judging = False
+            took, last = [], None
+            for p in whole["phases"]:
+                t0 = time.time()
+                code, raw = s.get(f"/stems?phase={p['phase']}")
+                took.append(f"{p['phase']} {time.time() - t0:.2f} s, {len(raw) // 1024} KB")
+                out = json.loads(raw)
+                assert code == 200 and out["ok"] and out["phase"]["counts"] == p["counts"] and len(out["phase"]["stems"]) == p["counts"]["stems"], (p["phase"], out.get("answer"))
+                assert out["stale"] is (whole["of"] != N.state(working)) and out["phases"] == [x["phase"] for x in whole["phases"]], out["stale"]
+                last = out
+    plants = sorted({x["plant"] for x in last["phase"]["stems"]})
+    with tempfile.TemporaryDirectory() as tmp:
+        reads, said = Path(tmp) / "reads.mjs", Path(tmp) / "said.json"
+        reads.write_text(SEGMENTS_READS, encoding="utf-8")
+        said.write_text(json.dumps({"stems": last["phase"]["stems"], "plants": plants}), encoding="utf-8")
+        run = subprocess.run(["node", str(reads), (REPO / "bower" / "view3d.mjs").resolve().as_uri(), str(said)], capture_output=True, text=True, encoding="utf-8")
+    assert run.returncode == 0, run.stderr
+    seg = json.loads(run.stdout)
+    stems = last["phase"]["stems"]
+    assert seg["segments"] == sum(max(len(x["points"]) - 1, 0) for x in stems), seg  # each stem of n points gives n - 1 segments
+    print(f"    /stems: {'; '.join(took)}; at {last['phase']['phase']}: {seg['segments']} line segments ({seg['order0']} of stems from the bed), {seg['sets']} sets; the run "
+          f"{'is' if not last['stale'] else 'is not'} of this state")
+
+
+REAL_GROWN = REPO /"work" / "live" / "hedgescreen"  # a working copy whose state the growth run in drawings-in-code/scenes/hedgescreen/bonds is of (not in git: skipped, and said, where it is not here)
+
+
+def test_the_model_s_grown_layer_follows_a_look_on_a_real_grown_folder():
+    """On a real folder grown by the simulator: the model made before its notes held the grown run (they are taken out here, as a look before the run left them) gives no grown
+    supports; after Look again, once the plants check has answered, /model gives every support of the grown run, with its points. The model is kept by the design's state AND by what
+    the checks have said of it, so a look that changes only the notes makes it again (the page once kept the old model, and the grown switch never showed)."""
+    bonds = REPO.parent / "drawings-in-code" / "scenes" / "hedgescreen" / "bonds" / "bonds.json"
+    if not (REAL_GROWN / N.NOTES_FILE).exists() or not bonds.exists():
+        print(f"    skipped: no {REAL_GROWN.name} working copy or no growth run beside it here")
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        working = Path(tmp) / "hedgescreen"
+        shutil.copytree(REAL_GROWN, working)
+        if json.loads(bonds.read_text(encoding="utf-8")).get("of") != N.state(working):
+            print("    skipped: the growth run beside it is of another state of the folder")
+            return
+        whole = json.loads((working / N.NOTES_FILE).read_text(encoding="utf-8"))
+        grown = sum(1 for n in whole["notes"] if n.get("check") == serve.GROWN_COVER)
+        if not grown:
+            print(f"    skipped: {REAL_GROWN.name}'s notes hold no grown run now (looked again since, and the plants check has not given it)")
+            return
+        whole["notes"] = [n for n in whole["notes"] if n.get("check") != serve.GROWN_COVER]
+        (working / N.NOTES_FILE).write_text(json.dumps(whole), encoding="utf-8")
+        with Served(working) as s:
+            before = json.loads(s.get("/state")[1])["model_state"]
+            assert json.loads(s.get("/model")[1])["grown"]["supports"] == []
+            s.live.start_judging = False
+            assert s.post("/look")[0] == 200
+            for _ in range(60):  # the plants check answers apart: asked again until it has, at most this many times
+                m = json.loads(s.get("/model")[1])
+                if m["grown"]["supports"]:
+                    break
+                time.sleep(5)
+            after = json.loads(s.get("/state")[1])["model_state"]
+        supports = m["grown"]["supports"]
+        assert len(supports) == grown == 18 and all(len(x["points"]) >= 2 and x["phases"] for x in supports), (len(supports), grown)
+        assert after != before and after.split(":")[0] == before.split(":")[0], (before, after)  # the same design, what was said of it changed: the page fetches the model again
+
+
+def test_the_grown_layer_is_the_plants_check_s_own_note_of_each_support():
+    said = [{"plant": "p1", "run": "as_modelled", "kind": "no_way_on", "years": [1, 3], "words": "Of p1 at c1, the simulator had a stem find no way on there.", "in_text": False},
+            {"plant": "p1", "run": "low", "kind": "stopped", "years": [2, 2]}]  # an entry with no words is not one to say
+    note = {"check": "grown.cover", "about": ["c1", "p1"], "says": "fine", "text": "c1 ...", "figures": {"support": "nowhere", "length_m": 2.0, "plants": ["p1"],
+            "by_phase": {"y5": {"year": 5, "as_modelled_m": 1.5, "low_m": 0.9, "high_m": 1.8}, "y1": {"year": 1, "as_modelled_m": 0.2, "low_m": 0.1, "high_m": 0.2}},
+            "falls": [{"run": "as_modelled", "plant": "p1", "from_phase": "y5", "phase": "y10", "from_m": 1.5, "to_m": 0, "why": ["trim_to_bounds"], "words": "p1's stem on c1 was trimmed back to its bounds."}],
+            "simulator_said": said}}
+    with tempfile.TemporaryDirectory() as tmp:
+        g = serve.grown_of([note, {"check": "plants.cover", "figures": {}}], table.read(_started(tmp)))
+    assert len(g) == 1 and [p["phase"] for p in g[0]["phases"]] == ["y1", "y5"] and g[0]["points"] == [] and g[0]["falls"][0]["why"] == ["trim_to_bounds"], g  # year order; a support the design does not hold is drawn as nothing
+    assert g[0]["falls"][0]["words"] == "p1's stem on c1 was trimmed back to its bounds." and g[0]["said"] == said[:1], g  # the fall's words and what the simulator said, passed through as the note gives them
+
+
+def test_a_take_taken_back_carries_the_table_s_own_fields_to_the_page():
+    """The table's TableError of a take taken back carries {"taken_back", "keep_n"}: the move's process passes them on, so "keep it anyway" is offered from keep_n alone."""
+    was = serve.child_answer
+
+    def taken_back(spec):
+        error = table.TableError("offer 4 was taken back: after it, a check says no of what it touched")
+        error.fields = {"taken_back": 4, "keep_n": spec.get("keep_n")}
+        raise error
+    serve.child_answer = taken_back
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            for keep_n in (4, None):
+                answers = Path(tmp) / f"a{keep_n}.jsonl"
+                serve._child([str(answers), json.dumps({"keep_n": keep_n})])
+                out = json.loads(answers.read_text(encoding="utf-8"))
+                assert out == {"error": "offer 4 was taken back: after it, a check says no of what it touched", "fields": {"taken_back": 4, "keep_n": keep_n}}, out
+    finally:
+        serve.child_answer = was
+
+
+def test_what_a_move_touched_is_read_from_its_journal_entry():
+    bolt = {"did": "join", "thing": "B2a.bound", "lines": {}, "things": {"B2a.bound": {"kind": "meetings", "was": {"joins": [{"line": "T2"}, {"line": "B2a"}]}, "now": {"joins": [{"line": "T2"}, {"line": "B2a"}], "with": "M10"}}}}
+    two = {"did": "string, then plant", "thing": "", "steps": [{"did": "string", "cable": "T1.c2"}, {"did": "plant", "things": {"n1": {"kind": "plants"}}}]}
+    assert serve.touched_of([bolt]) == {"B2a.bound", "T2", "B2a"} and serve.touched_of([two]) == {"T1.c2", "n1"} and serve.touched_of([]) == set()
 
 
 NOW_READS = r"""
@@ -656,7 +953,7 @@ def test_the_page_s_list_says_what_look_stops_says_group_by_group():
         page = _page_reads({"state": state}, LIST_READS)["list"]
         said = [(re.match(r"^(.*) \((\d+)\)", g["head"]).group(1), int(re.match(r"^(.*) \((\d+)\)", g["head"]).group(2))) for g in page]
         assert said == heads, (said, heads)
-        assert state["stops"]["line"].endswith(table.headline(found)["line"]), state["stops"]["line"]
+        assert state["stops"]["line"].endswith(table.headline(found, folder=working)["line"]), state["stops"]["line"]
     notes = [{"check": "room.spans", "says": "no", "about": ["S8"], "text": "S8 is too thin for its span.", "moves": [{"command": "python -m bower.table restring x S8 --diameter=<mm>"}]},
              {"check": "plants.cover", "says": "no", "about": ["P1.c1"], "text": "P1.c1 asks a cover covP1 cannot keep.", "decision": {"between": ["P1.c1", "covP1"], "want": "covP1", "least_m": 3.05, "would_m": 3.01}},
              {"check": "plants.reach", "says": "no", "about": ["P5"], "text": "P5 stops short.", "short": "a route stopped short", "kind": "short"},

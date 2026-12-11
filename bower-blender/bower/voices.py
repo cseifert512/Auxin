@@ -197,6 +197,8 @@ def _uses_bower(entry: Path) -> bool:
     return bool(__import__("re").search(r"(?m)^\s*(?:from\s+(?:bower\b|\.)|import\s+(?:[\w.]+\s*,\s*)*bower\b)|import_module\(|runpy|sys\.path", text))  # an import of the package (or of what is beside it), or a way round imports: then the package
 
 
+# A Python check is stamped with the whole bower folder, not its own imports: standing.py and assembly.py each bring in 22 of the package's modules, table.py among them (through the
+# lazy `from . import table` in meetings.py, reach.py, wants.py and sketch.py), so a narrower stamp would not spare them an edit to the table, and a cold scan costs seconds.
 def code_of(voice: dict) -> str | None:
     """A short hash of all the code a voice runs: its entry file (and its part's name, where it is one part of a file) and every file it brings in (`_brought_in`). None where it has no file to hash."""
     import hashlib

@@ -160,7 +160,7 @@ def test_a_want_of_something_not_there_is_refused_in_words():
     assert "e: its least (5) is more than its most (2)" in said
     assert "s: its least (60%) is more than its most (20%)" in wants.problems(frame(want("s", "shade", "PL.1", least=0.6, most=0.2)))
     assert "f: it gives neither a least nor a most, so it asks for nothing" in said
-    assert "g: shade is a share of the afternoon, from 0% to 100%, not 5000%" in said
+    assert any(p.startswith("g: shade is a share of the afternoon, from 0% to 100%, not 5000%") for p in said)
     assert any(p.startswith("h: hums is of a bound") for p in said)
     assert wants.problems(frame(want("ok", "shade", "PL.1", least=0.5))) == []
     got = one(s, [SUN])
@@ -567,6 +567,76 @@ def test_a_want_s_note_carries_the_kind_of_its_trouble_in_eight_plain_words_and_
         for says, waits in (("no", "designer"), ("unknown", "growth"), ("unknown", None), ("unknown", "library")):
             words = W.short_of({"what": what}, says, waits)
             assert len(words.split()) <= 8 and not any(ch.isdigit() for ch in words), words
+
+
+EVERY = {"cover": ("B", "y2", {"least": 4.0}), "sun": ("PL.1", None, {"least": 20.0}), "shade": ("PL.1", None, {"least": 0.9}), "glue-lines": ("structure", None, {"most": 10}),
+         "moves": ("structure", "y2", {"most": 1.0}), "hums": ("structure", "y2", {"least": 50.0}), "largest-piece": ("structure", None, {"most": 2.0}),
+         "clear-height": ("PL.1", None, {"least": 2.5}), "apart": ("WALL", None, {"least": 9.0}), "hold-down": ("F.1", None, {"most": 0.0}),
+         "hidden": ("WALL", "y2", {"least": 0.9}), "flowerless-months": ("structure", "y2", {"most": 0})}  # a want of every measure, each asking what the frame cannot be shown to give
+
+
+def test_every_open_want_says_who_answers_it_as_a_field_carried_from_the_note_whose_figure_it_reads():
+    assert set(EVERY) >= set(wants.WHAT), set(wants.WHAT) - set(EVERY)  # a measure added must be added here
+    s = walled(*[dict(want(f"w-{what}", what, of, by, **asks), **extra) for what, (of, by, asks) in EVERY.items() for extra in [EXTRA.get(what, {})]])
+    assert not wants.problems(s), wants.problems(s)
+    got = one(s, [])  # no measure has answered: each still says who answers it
+    for what in EVERY:
+        n = got[f"w-{what}"]
+        assert n["says"] in ("no", "unknown"), (what, n["says"], n["text"])
+        assert n.get("waits_on") or n.get("missing") or n.get("waits_for_check"), (what, n)
+    leaf = {"check": "gives.shade", "about": ["P.1"], "says": "unknown", "waits_on": "library", "text": "Words never read.", "figures": {"missing": "organs.leafAreaIndex", "taxa": ["x"]}}
+    shade = one(frame(want("shady", "shade", "PL.1", None, least=0.6)), [SUN, leaf])["shady"]  # the trial's leaf-shade: once filed under nobody, though its reason is the library's
+    assert shade["says"] == "unknown" and shade["waits_on"] == "library" and shade["missing"] == ["organs.leafAreaIndex"], shade
+    plain = one(frame(want("shady", "shade", "PL.1", None, least=0.6)), [SUN])["shady"]
+    assert plain["waits_on"] == "growth" and "missing" not in plain, plain  # no note says why: a grown run's leaves answer shade
+    held = one(frame(want("lit", "sun", "PL.1", None, most=20.0)), [SUN, leaf])["lit"]
+    assert held["says"] == "fine" and not any(k in held for k in ("waits_on", "missing", "waits_for_check"))
+
+
+def test_a_share_typed_as_a_bare_number_is_refused_in_words_that_say_how_it_was_read_and_how_to_type_it():
+    said = wants.problems(frame(want("leaf-shade", "shade", "PL.1", "y2", least=60)))
+    assert said == ["leaf-shade: shade is a share of the afternoon, from 0% to 100%, not 6000% (a number without % is a fraction of the whole, so 60 is 6000%; for 60% type 60% or 0.6)"], said
+    assert not wants.problems(frame(want("leaf-shade", "shade", "PL.1", "y2", least=0.6)))  # 60% reaches here as 0.6, as 0.6 does
+
+
+def test_a_refused_want_gets_its_own_usage_and_every_measure_in_one_line_naming_no_source_file():
+    text = wants.usage()
+    assert text.splitlines()[0].startswith("python -m bower.table want <working folder> <id> <measure> <of>") and "The measures:" in text
+    for what in wants.WHAT:
+        line = next((x for x in text.splitlines() if x.split()[:1] == [what]), None)
+        assert line and " of " in f" {line} ", (what, line)
+    assert ".py" not in text and "bower/" not in text and len(text.splitlines()) < 25, text
+    assert wants.usage("shade").splitlines()[2].split()[0] == "shade"  # the measure asked about first
+
+
+EXTRA = {}  # fields a want of a measure needs beyond least and most (an opening, months)
+
+
+def test_a_grown_figure_judges_nothing_where_the_run_could_not_lead_a_stem_one_rule_for_every_grown_measure():
+    unled = {"P.4": {"after": "C.4", "gap_m": 0.31, "joins_within_m": 0.026, "onto": "S.2"}}
+    sun = {**SUN, "figures": {**SUN["figures"], "by_phase": {"y2": {"afternoon_shaded_share": 0.18, "hours_midsummer": 10.0}}}}
+    shade = {"check": "grown.shade", "about": ["PL.1"], "says": "fine", "measure": True, "text": "Words.",
+             "figures": {"place": "PL.1", "afternoon_shaded_share_with_leaves_by_year": {"y2": 0.11}, "afternoon_shaded_share_without_leaves_by_year": {"y2": 0.11}, "not_led_onto": unled}}
+    s = frame(want("leaf-shade", "shade", "PL.1", "y2", least=0.6))
+    got = one(s, [sun, shade])["leaf-shade"]  # the trial's [96]: a no at 11% from a run that left three spans bare
+    assert got["says"] == "unknown" and "not by the one grown run" not in got["text"], got["text"]
+    assert "the grown run could not lead P.4 onto S.2 from C.4 (the simulator joins supports only where they touch), so it does not judge this" in got["text"], got["text"]
+    assert "The timber alone shades 18%" in got["text"] and got["waits_on"] == "library" and got["short"] == "shade grown, a stem not led on", got
+    assert one(s, [sun, {**shade, "figures": {**shade["figures"], "not_led_onto": {}}}])["leaf-shade"]["says"] == "no"  # nothing left out: the grown figure judges
+    low = one(frame(want("some", "shade", "PL.1", "y2", least=0.05)), [sun, shade])["some"]
+    assert low["says"] == "fine" and "Held even without the stems the grown run could not lead on (P.4 onto S.2 from C.4" in low["text"], low["text"]
+    nested = {**shade, "figures": {**shade["figures"], "not_led_onto": {"S.2": {"P.4": {"after": "C.4", "gap_m": 0.12, "words": "Never read."}, "P.5": {"after": "C.1"}}, "S.1": {"P.2": {"after": "C.2"}}}}}
+    got = one(s, [sun, nested])["leaf-shade"]  # grown.shade's own shape: by support, then by plant
+    assert got["says"] == "unknown" and "could not lead P.4 onto S.2 from C.4, P.5 onto S.2 from C.1 and P.2 onto S.1 from C.2 (" in got["text"], got["text"]
+    wall = one(walled(want("screen", "hidden", "WALL", "y2", least=0.6)), [{**hides("PL.1", 0.2, 0.64, 0.41), "figures": {**hides("PL.1", 0.2, 0.64, 0.41)["figures"], "not_led_onto": unled}}])["screen"]
+    assert wall["says"] == "unknown" and "could not lead P.4 onto S.2" in wall["text"], wall["text"]  # hidden has no estimate: unknown, saying why
+    wants.WHAT["test-grown"], wants.READ["test-grown"] = {"check": "grown.test", "voice": "plants", "of": "structure", "unit": "m"}, \
+        lambda s_, w, m: {"lo": 0.0, "hi": 0.0, "words": "grown, nothing", "caveat": "", "at": None, "grown_notes": m}
+    try:  # a measure added later, reading a grown run, cannot forget the rule: check() applies it to any reading from a grown note
+        new = one(frame(want("new", "test-grown", "structure", least=1.0)), [{"check": "grown.test", "about": [], "says": "fine", "text": "", "figures": {"not_led_onto": unled}}])["new"]
+        assert new["says"] == "unknown" and "so it does not judge this" in new["text"], new["text"]
+    finally:
+        del wants.WHAT["test-grown"], wants.READ["test-grown"]
 
 
 if __name__ == "__main__":

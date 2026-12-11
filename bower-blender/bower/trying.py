@@ -278,6 +278,7 @@ def ghost_of(folder, what, before_model: dict | None = None) -> dict:
                 shutil.copyfile(folder / name, scratch / name)
             return T.read(scratch)
         s = steady(copied)  # the two files as one: the copy read is what the moves are made on and set against
+        things_was = _things(scratch)
         try:
             _made_on(folder, scratch, list(what))
         except (T.TableError, structure.StructureError) as error:
@@ -300,10 +301,38 @@ def ghost_of(folder, what, before_model: dict | None = None) -> dict:
         record["lines"] = [b["id"] for b in made if b.get("kind") == "timber"]
         record["gone"] = [b["id"] for b in gone]
         record["plants"] = planted["plants"]
+        drawn = {b.get("id") for b in record["bodies"]} | {str(p.get("id")) for p in planted["plants"] if isinstance(p, dict)}  # a plant tried is said by "plants"
+        record["undrawn"] = [x for x in _undrawn(things_was, _things(scratch)) if x["id"] not in drawn]  # what the moves change that the model draws no body for (a meeting's bolts)
         record["made_s"] = round(time.perf_counter() - began, 3)
         return record
     finally:
         shutil.rmtree(scratch.parent, ignore_errors=True)
+
+
+def _things(folder) -> dict:
+    """The structure file's things, by kind and id: {(kind, id): the thing as filed}."""
+    try:
+        whole = json.loads((Path(folder) / structure.STRUCTURE_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {(k, str(x["id"])): x for k, v in whole.items() if isinstance(v, list) for x in v if isinstance(x, dict) and x.get("id")}
+
+
+def _undrawn(was: dict, now: dict) -> list:
+    """Each thing filed whose own fields the moves change, with those fields by the table's names for them (table.KEPT_NAMES: "with" is "bolts"): [{"id", "kind", "changed": [names]}],
+    a thing made or taken away whole said as "made" or "gone"."""
+    names = getattr(T, "KEPT_NAMES", {})
+    out = []
+    for key in list(dict.fromkeys(list(was) + list(now))):
+        a, b = was.get(key), now.get(key)
+        if a == b:
+            continue
+        if a is None or b is None:
+            out.append({"id": key[1], "kind": key[0], "changed": ["made" if a is None else "gone"]})
+            continue
+        fields = [f for f in dict.fromkeys(list(a) + list(b)) if a.get(f) != b.get(f)]
+        out.append({"id": key[1], "kind": key[0], "changed": list(dict.fromkeys(names.get(f, f.replace("_", " ")) for f in fields))})
+    return out
 
 
 # --- one try -------------------------------------------------------------------------------------
@@ -433,15 +462,100 @@ def _listed(notes: list) -> list:
 
 
 
-def changes(before: list, after: list) -> dict:
-    """What a move made changed in the notes, as the try's card says it: came, went, and "stays" with the figures that moved (words alone moved: not shown)."""
+def mine_of(touched) -> callable:
+    """Whether a note is the move's own, set against notes made by older checks: it is about something the move touched, or about the timber a touched part is on, or a touched part is
+    on the timber it is about (a binding B2a.bound is on B2a; T3.start.foot is about T3), or it is about no one thing (the wind on the screen), which every move touches."""
+    touched = {str(t) for t in touched or ()}
+    near = touched | {t.split(".")[0] for t in touched}
+    return lambda n: not n.get("about") or any(str(a) in near or str(a).split(".")[0] in near for a in n.get("about") or [])
+
+
+def older_code(folder, before: list) -> tuple[bool, str]:
+    """(whether the folder's last look was made by older checks than these, the words that say so): older where the key it kept for where timbers meet (every source and book in it) is
+    not the key these checks would make now. Never older where there are no notes."""
+    try:
+        kept0 = T._Kept(folder, line_ids=[m.id for m in T.read(folder).lines])
+        had = (kept0.store.get("meetings") or {}).get("key")
+        return had != kept0.key("meetings") and bool(before), OLDER_WORDS if had else OLDER_UNKNOWN_WORDS
+    except (OSError, ValueError, T.TableError, structure.StructureError):
+        return False, OLDER_WORDS
+
+
+def _holders(notes: list) -> dict:
+    """The checks a check apart has not answered for this state, from its own note's fields ("unanswered", "voice", "left_out_checks"): {check: that note}."""
+    return {str(c): n for n in notes if isinstance(n, dict) and n.get("unanswered") for c in n.get("left_out_checks") or []}
+
+
+def changes(before: list, after: list, touched=None, older: bool = False) -> dict:
+    """What a move made changed in the notes, as the try's card says it: came, went, and "stays" with the figures that moved (words alone moved: not shown).
+    Told apart from the move's own rows, by the notes' fields: a check apart that had not answered for the state before (still working, or changed since it answered and asked again: its
+    note's "unanswered" and "left_out_checks") answered after it, so what it says now is not set against anything of before: under "also", one entry a check, {"named", "how", "rows"}. A check
+    that has not answered for the state after (its "left_out_checks" again) waits: its notes from before neither went nor stayed. And with `older` (the notes before were made by older checks)
+    and `touched` (what the move changed), what came, went or stayed about things the move did not touch is counted under "aside", not listed (mine_of)."""
     waiting = sorted({voices.named(n["voice"]) if hasattr(voices, "named") else str(n["voice"]) for n in after if isinstance(n, dict) and n.get("unanswered") and n.get("voice")})  # each check still working, by the question it answers, never its id
     plain = lambda notes: [n for n in notes if isinstance(n, dict) and not n.get("unanswered")]  # a voice still working is not a change of the move's: said apart, as waiting
-    came, went, changed = _paired(plain(before), plain(after))
+    held_after, asked_again = _holders(after), _holders(before)
+    whose = lambda n, holders: next((str(c) for c in ((n.get("figures") or {}).get("from") if isinstance(n.get("figures"), dict) else None, n.get("check")) if c and str(c) in holders), None)  # noqa: E731  # the check apart a note is of: its own, or the one a want reads (figures "from")
+    before_ = [n for n in plain(before) if not whose(n, held_after) and not whose(n, asked_again)]  # a want that waited on a check asked again waited with it: not set against
+    again = [n for n in plain(after) if whose(n, asked_again) and not whose(n, held_after)]
+    after_ = [n for n in plain(after) if not whose(n, asked_again) and not whose(n, held_after)]  # a want reading a check still working waits with it
+    came, went, changed = _paired(before_, after_)
     came = [n for n in came if n.get("says") != "fine"]
     went = [n for n in went if n.get("says") != "fine"]
     changed = [(a, b) for a, b in changed if "fine" not in (a.get("says"), b.get("says")) or a.get("says") != b.get("says")]
-    return {"came": _listed(came), "went": _listed(went), "changed": [_changed_words(a, b) for a, b in changed[:SHOWN_MOST]] + ([f"and {len(changed) - SHOWN_MOST} more"] if len(changed) > SHOWN_MOST else []), "waiting": waiting}
+    aside = 0
+    if older and touched:
+        mine = mine_of(touched)
+        aside = sum(1 for n in came + went if not mine(n)) + sum(1 for _, b in changed if not mine(b))
+        came, went, changed = [n for n in came if mine(n)], [n for n in went if mine(n)], [(a, b) for a, b in changed if mine(b)]
+    also = []
+    for h in {id(x): x for x in asked_again.values()}.values():  # one entry a check apart, in the order its note came
+        checks = {c for c, x in asked_again.items() if x is h}
+        rows = [n for n in again if whose(n, asked_again) in checks and n.get("says") != "fine"]
+        if rows:
+            v = str(h.get("voice") or "")
+            also.append({"named": voices.named(v) if hasattr(voices, "named") and v else v or "a check", "how": str(h.get("unanswered")), "rows": _listed(rows)})
+    return {"came": _listed(came), "went": _listed(went), "changed": [_changed_words(a, b) for a, b in changed[:SHOWN_MOST]] + ([f"and {len(changed) - SHOWN_MOST} more"] if len(changed) > SHOWN_MOST else []), "waiting": waiting,
+            "also": also, "aside": f"and {aside} more about what the move did not touch, likely the checks' change since the last look" if aside else ""}
+
+
+COMMAND = re.compile(r"python -m bower\.")
+
+
+def _sentences(text: str) -> list:
+    return [x.strip() for x in re.split(r"(?<=[.?!])\s+(?=[A-Z(])", str(text or "")) if x.strip()]
+
+
+def page_words(text: str) -> str:
+    """A move's printed answer for a person at the page, who never types a command. A line that is a command goes, and so does the line before it where that ends in a colon (it only
+    introduces the command); a bracket holding one goes; in a sentence still holding one, the clause holding it goes from the "; " before it, the words that introduce it with it, and the
+    sentence goes whole where nothing stands before those ("To take the yes back: <command>." goes whole, never "To take the yes back."). The "Now:" tail ends at its headline (the page
+    shows the rest from now_fields)."""
+    out: list = []
+    for line in str(text or "").splitlines():
+        if line.startswith("Now: "):
+            out.append(line)
+            break
+        if COMMAND.match(line.strip()):
+            if out and out[-1].rstrip().endswith(":"):
+                out.pop()
+            continue
+        line = re.sub(r"\s*\([^()]*python -m bower\.[^()]*\)", "", line)
+        if COMMAND.search(line):
+            kept = []
+            for s in _sentences(line):
+                at = COMMAND.search(s)
+                if not at:
+                    kept.append(s)
+                    continue
+                cut = s[:at.start()].rfind("; ")
+                if cut > 0:
+                    kept.append(s[:cut].rstrip(" ;,") + ".")
+            line = line[:len(line) - len(line.lstrip())] + " ".join(kept)
+            if not line.strip():
+                continue
+        out.append(line)
+    return "\n".join(out)
 
 MAKER_ASKS: list = []  # each ask of the maker in this process, as ("making" or "making.send", cures on or off): counted by a test, never read otherwise
 
@@ -576,13 +690,7 @@ class Try:
         found = N.read(self.folder) or {"notes": []}
         self.before = [n for n in found.get("notes") or [] if isinstance(n, dict)]
         self.before_fresh = bool(found.get("of")) and N.fresh(self.folder, found)
-        try:  # the folder's last look was made by older checks where the key it kept for where timbers meet (every source and book in it) is not the key these checks would make now
-            kept0 = T._Kept(self.folder, line_ids=[m.id for m in T.read(self.folder).lines])
-            had = (kept0.store.get("meetings") or {}).get("key")
-            self.code_newer = had != kept0.key("meetings") and bool(self.before)
-            self.older_words = OLDER_WORDS if had else OLDER_UNKNOWN_WORDS
-        except (OSError, ValueError, T.TableError, structure.StructureError):
-            self.code_newer, self.older_words = False, OLDER_WORDS
+        self.code_newer, self.older_words = older_code(self.folder, self.before)  # the folder's last look made by older checks than these
         self.thread = threading.Thread(target=self._run, daemon=True)
 
     # what is said
@@ -641,7 +749,7 @@ class Try:
                 extra["aside"] = f"{len(came)} open after the move, none set against a before: Look again, then try it, to see which the move makes"
                 came = []
         if older and self.touched:  # against an older before, what came and went about things the move did not touch is the checks' change, not the move's: counted, not listed
-            mine = lambda n: not n.get("about") or any(a.split(".")[0] in self.touched for a in n.get("about") or [])  # T3.start.foot is about T3; a note about no one thing is of the whole (the wind on the screen), which every move touches
+            mine = mine_of(self.touched)
             aside = [n for n in came + went if not mine(n)] + [b for a, b in changed if not mine(b)]
             came, went, changed = [n for n in came if mine(n)], [n for n in went if mine(n)], [(a, b) for a, b in changed if mine(b)]
             if aside:
@@ -958,7 +1066,10 @@ class Tries:
         self.mark += 1
 
     def what_of(self, body: dict, move_args=None) -> tuple[list, str]:
-        """(the moves, as the table tries them; the words said) for {"n"} or {"move"}; refused in words."""
+        """(the moves, as the table tries them; the words said) for {"n"}, {"n", "upto", "commands"} or {"move"}; refused in words. {"n", "upto"}: the first `upto` moves of
+        offer n alone (an offer of several, tried one by one to see what each adds), its "commands" given by the server from the last look; each guarded as a typed move is."""
+        if "upto" in body:
+            return self.first_moves_of(body.get("n"), body.get("upto"), body.get("commands") or [], move_args)
         if "n" in body:
             n = body.get("n")
             if isinstance(n, str) and n.strip().isdigit():
@@ -971,6 +1082,24 @@ class Tries:
         args = move_args(str(self.folder), body.get("move"))
         words = " ".join(shlex.quote(a) for a in [args[0]] + list(args[2:]))
         return [words], words
+
+    def first_moves_of(self, n, upto, commands: list, move_args) -> tuple[list, str]:
+        """(the moves, the words) of the first `upto` of an offer's several commands, short (the folder word left out) and each through `move_args`, the guard a typed move goes through."""
+        if isinstance(upto, str) and upto.strip().isdigit():
+            upto = int(upto)
+        listed = [c for c in commands if isinstance(c, str) and c]
+        if not isinstance(upto, int) or isinstance(upto, bool) or not 1 <= upto <= len(listed):
+            raise TryError(f"offer {n} has {len(listed)} move{'s' if len(listed) != 1 else ''}: its first ones are tried as {{\"n\": {n}, \"upto\": 1}} to {len(listed)}" if listed
+                           else f"there is no offer {n} of several moves in the last look")
+        if move_args is None:
+            raise TryError("a move is tried as {\"move\": \"nudge B1 0 0 0.05 0\"}")
+        moves = []
+        for c in listed[:upto]:
+            args = T._command_args(self.folder, c, offered=True)
+            short = " ".join(shlex.quote(a) for a in [args[0]] + list(args[2:]))
+            guarded = move_args(str(self.folder), short)
+            moves.append(" ".join(shlex.quote(a) for a in [guarded[0]] + list(guarded[2:])))
+        return moves, f"{'the first move' if upto == 1 else f'moves 1 to {upto}'} of offer {n}'s {len(listed)}: {'; '.join(moves)}"
 
     def with_cure(self, try_id, k, move_args) -> tuple[list, str]:
         """(the moves, the words) of the try on the card with one of its cures after it, in order, on one copy: {"try": <id>, "cure": <its number on the card>}.
@@ -1091,14 +1220,14 @@ def make_tried(folder, what: list, by: str = "hand", keep: bool = False) -> tupl
         return last
     try:
         with contextlib.redirect_stdout(printed):
-            said = T._made(folder, every, False, 0.0)
+            said = T._made(folder, every, False, 0.0, shell=True)  # printed as the command line prints it, and every command taken out here (page_words), lead-in and all
     except (T.TableError, structure.StructureError) as error:
         if made:  # some were made: said exactly which, and which not
             left = [f"offer {x}" if isinstance(x, int) else str(x) for x in what[len(made):]]
             raise TryError(f"Made {len(made)} of {len(what)}: {'; '.join(made)}. Not made: {'; '.join(left)}, because {left[0]} was refused: {error} "
                            "What was made stands (Back takes back the last of it); Look again to see what the checks say of it.") from None
         raise
-    words = printed.getvalue().rstrip("\n")
+    words = page_words(printed.getvalue().rstrip("\n"))
     if len(made) > 1:  # the table's words say the last change; which were made, in order, first
         words = f"Made {len(made)} moves, in order: {'; then '.join(made)}.\n" + words
     return words, (said.get("now") if isinstance(said, dict) else None)

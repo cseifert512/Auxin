@@ -111,6 +111,16 @@ def test_the_sentence_at_the_top_is_the_table_s_own_headline_read_from_its_real_
         assert stale.startswith("These notes are of an earlier state") and head["line"] in stale and stale.endswith("nothing open has changed.")  # each line the table leads with, in its order
 
 
+def test_the_page_s_groups_are_the_table_s_own_list_so_a_new_group_needs_no_change_here():
+    from bower import table
+    keys = [k for k, _ in report.GROUPS]
+    assert [k for k, _ in table.STOPS if k != "accepted"] == keys[:-1] and keys[-1] == "unanswered", keys  # every group the table has, in its order; costs accepted are not open
+    titles = dict(table.STOPS)
+    assert all(label == report.SHORT_LABELS.get(k, titles[k][:1].upper() + titles[k][1:]) for k, label in report.GROUPS if k in titles)  # the page's short words, else the table's own
+    if "tool" in titles:
+        assert "not a fault of the design" in dict(report.GROUPS)["tool"]  # the tool's own gaps said plainly as the tool's, not the design's
+
+
 def test_the_notes_whose_ways_out_are_still_looked_for_are_a_group_of_their_own_in_the_table_s_place():
     """The table's own group for a note whose check has not looked for its cures yet (table.stops "designer_cures_pending"), read from the table's real words: its own row, in the table's order, never under "no move"."""
     import json
@@ -192,13 +202,13 @@ def _stub_head():
 
 
 STUB_LINE, STUB_SINCE = _stub_head()
-STATE = {"schema": "bower.live/1", "name": "stub", "state": "s1", "version": "v1", "busy": True, "fresh": True, "model_state": "m1", "model_ready": True, "model": None,
+STATE = {"schema": "bower.live/1", "name": "stub", "opened": "trials/stub", "state": "s1", "version": "v1", "busy": True, "fresh": True, "model_state": "m1", "model_ready": True, "model": None,
          "stops": {"line": STUB_LINE, "since": STUB_SINCE, "echoes": 1,
                    "groups": [{"who": "designer", "title": "Yours, with a move", "count": 2,
                                "rows": [{"short": "a hole too near a timber's end", "count": 2, "about": ["P1.c1", "B1.c1"], "check": "making.send", "word": "no", "text": "", "offers": [1]},
                                         {"short": None, "count": 1, "about": ["P1"], "check": "timber.meet", "word": "unknown", "text": HOSTILE, "offers": [2]}]},
                               {"who": "growth", "title": "A growth run", "count": 1, "rows": [{"short": "cover not shown without a growth run", "count": 1, "about": ["covP1"], "check": "wants.held", "word": "unknown", "text": "", "offers": []}]}],
-                   "unanswered": [{"voice": "plants", "how": "", "left_out": []}]},
+                   "unanswered": [{"voice": "plants", "named": "what the plants can climb", "how": "waiting", "left_out": [], "asking": True, "tool_changed": False}]},
          "offers": {"1": {"words": "move the hole 44 mm in from the end", "commands": ["nudge P1 ..."], "check": "making.send"}, "2": {"words": HOSTILE, "commands": [], "check": "timber.meet"}},
          "wants": [{"id": "glue", "words": "at most 500 glue lines", "answer": "fine", "why": "held"}, {"id": "covP1", "words": "cover of P1.c1", "answer": "no", "why": HOSTILE}],
          "unled": [{"support": "B2.c1", "plants": ["q6"], "said": [f"The simulator did not lead q6 onto B2.c1: it joins supports only where they touch. {HOSTILE}"]}],
@@ -247,7 +257,16 @@ def model_answer() -> dict:
     return {"state": "m1", "model": {k: v for k, v in MODEL.items() if k != "handles"}, "handles": MODEL["handles"],
             "along": {"B1": {"length": 2.0, "points": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]]}},
             "plants": [{"id": "p1", "taxon": "akebia-quinata", "bed": "bed1", "climbs": ["c1"]}], "taken": ["B1", "P1", "bed1", "c1", "p1"],
-            "beds": [_box("bed1:bed", "plant", [0.4, -0.3, 0], [0.55, -0.15, 0.15], of="bed1")], "on": {"c1": {"how": "along", "lines": ["P1"]}}}
+            "beds": [_box("bed1:bed", "plant", [0.4, -0.3, 0], [0.55, -0.15, 0.15], of="bed1")], "on": {"c1": {"how": "along", "lines": ["P1"]}},
+            "grown": {"fresh": True, "supports": [{"support": "c1", "length_m": 2.0, "plants": ["p1"], "points": [[0.4, 0.06, 0.2], [0.4, 0.06, 2.2]],
+                                                   "phases": [{"phase": "y5", "year": 5, "as_modelled_m": 1.5, "low_m": 0.9, "high_m": 1.8}], "falls": [],
+                                                   "said": [{"plant": "p1", "run": "as_modelled", "kind": "no_way_on", "years": [1, 3], "words": "Of p1 at c1, the simulator had a stem find no way on there.", "in_text": False}],
+                                                   "unled": None}]}}
+
+
+STEMS = {"ok": True, "of": "s0", "run": "as_modelled", "not_drawn": ["the low and high runs", "thickness", "leaves"], "what": "a stub's stems", "phases": ["y5"], "stale": True,
+         "says": "This growth run is of the design as it stood before your last changes: grow again to see it as it is now.",
+         "phase": {"phase": "y5", "year": 5, "day": 1760, "counts": {"stems": 1, "points": 2}, "stems": [{"plant": "p1", "order": 0, "points": [[0.4, 0.06, 0.2], [0.4, 0.06, 1.6]]}]}}  # /stems as bower/serve.py answers it
 
 
 def stub(port: int = 0):
@@ -283,6 +302,8 @@ def stub(port: int = 0):
                 return self.send(200, {**STATE, **_trying_now(tried)})
             if url.path == "/model":
                 return self.send(200, model_answer())
+            if url.path == "/stems":
+                return self.send(200, STEMS)
             self.send(404, {"ok": False, "answer": "no such"})
 
         def do_POST(self):

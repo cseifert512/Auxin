@@ -21,6 +21,7 @@ try one, take the last change back, look again, or make a move typed as the tabl
                            bower/handles.py is there, else left out); made once
                            a state, in a thread of its own, so /state never waits for it; fetch it when
                            model_state changes. Beside them "taken": every id the structure uses, for naming a new one
+    GET  /stems?t=&phase=  one phase of the grown run's stems (bonds/stems.json beside bonds.json), "stale" where it was grown from another state; read only on asking
     GET  /taxa?t=          the kinds the plant library holds ({"taxa": [{"id", "words"}], "answer"}), as the table's taxa move gives them; asked once
     POST /take {"n"}       take an offer, as `take <folder> <n>` does
     POST /try {"n"} | {"move": "<a move>"} | {"try": <id>, "cure": <k>}   try one on a copy, in a thread (bower/trying.py); the folder is not touched.
@@ -65,6 +66,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import re
 import secrets
 import shlex
@@ -301,6 +303,30 @@ def bench_of(answer: dict, pieces: list) -> list | None:
     return None
 
 
+def no_commands(text: str) -> str:
+    """Words for the page with every sentence that carries a shell command taken out ("To take the yes back: python -m bower.table unaccept <folder> 53."): the page never shows one, nor
+    the folder; what it says is done there by its own buttons. A sentence that only introduces a command goes whole with it (trying.page_words)."""
+    return " ".join(x for x in _sentences(Y.page_words(text)) if "python -m " not in x)
+
+
+def touched_of(entries: list) -> set:
+    """What moves changed, from their journal entries' own fields: the ids under "lines" and "things", the lines a meeting joins (its "was" and "now"), and "thing", "line" and "cable";
+    the same of each step of a move made of several."""
+    out: set = set()
+    for e in entries or []:
+        if not isinstance(e, dict):
+            continue
+        for key in ("lines", "things"):
+            for k, v in (e.get(key) or {}).items() if isinstance(e.get(key), dict) else []:
+                out.add(str(k))
+                for side in ("was", "now"):
+                    joins = (v.get(side) or {}).get("joins") if isinstance(v, dict) and isinstance(v.get(side), dict) else None
+                    out |= {str(j["line"]) for j in joins or [] if isinstance(j, dict) and j.get("line")}
+        out |= {str(e[k]) for k in ("thing", "line", "cable") if isinstance(e.get(k), str) and e.get(k)}
+        out |= touched_of(e.get("steps") if isinstance(e.get("steps"), list) else [])
+    return out
+
+
 GROWN_COVER = "grown.cover"  # the plants' check's cover from a grown run of this very state, one note a support
 
 
@@ -322,6 +348,64 @@ def unled_of(notes: list) -> list:
             said += [own] if own else [x for x in sentences if f"{plant} onto {support}" in x and x not in said]
         out.append({"support": support, "plants": [str(p) for p in unled], "said": said})
     return out
+
+
+def grown_of(notes: list, s) -> list:
+    """What the grown run of this design says of each support, for the view's grown layer, from the plants check's own note of it (grown.cover, one a support): {"support",
+    "length_m", "plants", "points" (down the support, to 0.01 m), "phases": [{"phase", "year", "as_modelled_m", "low_m", "high_m"}] in year order (only the run's own phases),
+    "falls": the note's figures "falls" (each {"run", "plant", "from_phase", "phase", "from_m", "to_m", "why", "words"}: "words" the plants check's own sentence, said instead of the
+    "why" codes), "said": its figures "simulator_said" (each {"plant", "run", "kind", "years": [first, last], "words", "in_text"}: what the simulator said of a plant there;
+    in_text false where the note's text does not hold it, so the page is the only place it is read), "unled": unled_of's row, or None}. Metres covered, never where along."""
+    from . import sketch
+
+    out = []
+    for n in notes or []:
+        f = n.get("figures") if isinstance(n, dict) and isinstance(n.get("figures"), dict) else {}
+        if n.get("check") != GROWN_COVER or not isinstance(f.get("by_phase"), dict) or not f.get("support"):
+            continue
+        support, length = str(f["support"]), f.get("length_m")
+        try:
+            points = [[round(float(v), 2) for v in p] for p in sketch._along(s, support, 0.0, float(length) if isinstance(length, (int, float)) else 1e6)]
+        except Exception:  # noqa: BLE001 - a support the design no longer holds is drawn as nothing
+            points = []
+        phases = sorted(({"phase": str(pid), "year": v.get("year"), **{k: v.get(k) for k in ("as_modelled_m", "low_m", "high_m")}} for pid, v in f["by_phase"].items() if isinstance(v, dict)),
+                        key=lambda x: x["year"] if isinstance(x["year"], (int, float)) else 1e9)
+        out.append({"support": support, "length_m": length, "plants": [str(p) for p in f.get("plants") or []], "points": points, "phases": phases,
+                    "falls": [x for x in f.get("falls") or [] if isinstance(x, dict)], "said": [x for x in f.get("simulator_said") or [] if isinstance(x, dict) and isinstance(x.get("words"), str)],
+                    "unled": next(iter(unled_of([n])), None)})
+    return out
+
+
+def stems_path(folder) -> Path:
+    """Where the grown run of a folder keeps its stems: drawings-in-code/scenes/<the structure's name>/bonds/stems.json, beside its bonds.json (as table/grow.mjs bondsOut names it)."""
+    try:
+        name = json.loads((Path(folder) / structure.STRUCTURE_FILE).read_text(encoding="utf-8")).get("name") or Path(folder).name
+    except (OSError, ValueError):
+        name = Path(folder).name
+    return Path(__file__).resolve().parents[2] / "drawings-in-code" / "scenes" / Path(str(name)).name / "bonds" / "stems.json"
+
+
+NO_STEMS = "No grown stems for this design: a growth run has not been made, or was made before stems were kept. Nothing grown is drawn."
+STALE_STEMS = "This growth run is of the design as it stood before your last changes: grow again to see it as it is now."
+
+
+def stems_answer(path: Path, phase: str | None, now: str) -> dict:
+    """GET /stems: one phase of the grown run's stems file, as the file gives it, with its "of", "run", "not_drawn" and "what"; "stale" where its "of" is not the folder's state now;
+    "phases" (the ids the run has). Where there is no file, {"ok": False, "missing": True, "answer"}; where the phase is not one of the run's, refused in words."""
+    try:
+        whole = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {"ok": False, "missing": True, "answer": NO_STEMS}
+    except (OSError, ValueError) as error:
+        return {"ok": False, "answer": f"the grown stems could not be read: {type(error).__name__}"}
+    entries = [p for p in whole.get("phases") or [] if isinstance(p, dict)]
+    ids = [str(p.get("phase")) for p in entries]
+    entry = next((p for p in entries if str(p.get("phase")) == str(phase)), None) if phase else (entries[-1] if entries else None)
+    head = {"of": whole.get("of"), "run": whole.get("run"), "not_drawn": [str(x) for x in whole.get("not_drawn") or []], "what": whole.get("what"), "phases": ids,
+            "stale": whole.get("of") != now}
+    if entry is None:
+        return {"ok": False, **head, "answer": f"the growth run has no phase {phase}: it has {', '.join(ids) or 'none'}"}
+    return {"ok": True, **head, "phase": entry, **({"says": STALE_STEMS} if head["stale"] else {})}
 
 
 def _kill(process) -> None:
@@ -364,7 +448,7 @@ def child_answer(spec: dict) -> dict:
         if not spec.get("judge", True):  # counted, not started (a test)
             T.judge_apart = lambda f, of: judged.append(of) or False
         found = T.look(folder, wait_s=0.0, timeout_s=T._timeout_for(0.0), judge="apart")  # the offers judged in a process of their own; a later poll carries the verdicts
-        words = T.for_the_page(T.stops_words(found, folder)) if hasattr(T, "for_the_page") else T.stops_words(found, folder)  # no command line for a person at the page
+        words = Y.page_words(T.stops_words(found, folder))  # no command line for a person at the page, nor the line that introduces one
         return {"words": words, "now": T.now_fields(found, folder) if hasattr(T, "now_fields") else None, "judged": judged}
     if path == "/take":
         run = lambda: ("take", T.take_offers(folder, [spec["n"]], by="hand", keep=keep))  # noqa: E731
@@ -380,8 +464,8 @@ def child_answer(spec: dict) -> dict:
         run = lambda: (args[0], T._move(args, by="hand"))  # noqa: E731
     else:
         raise T.TableError(f"no such move here: {path}")
-    said, words = _quiet(lambda: T._made(folder, run, False, 0.0))
-    return {"words": words, "now": said.get("now") if isinstance(said, dict) else None}
+    said, words = _quiet(lambda: T._made(folder, run, False, 0.0, shell=True))  # printed as the command line prints it; every command taken out here, the words that introduce it with it
+    return {"words": Y.page_words(words), "now": said.get("now") if isinstance(said, dict) else None}
 
 
 def _child(argv: list) -> int:
@@ -391,6 +475,9 @@ def _child(argv: list) -> int:
         out = child_answer(json.loads(argv[1]))
     except (Y.TryError, T.TableError, structure.StructureError, T.R.RecordError, T.BookError) as error:
         out = {"error": str(error)}
+        fields = getattr(error, "fields", None)
+        if isinstance(fields, dict) and "taken_back" in fields:  # a take taken back: which, and the number to take again saying keep (None: it cannot be)
+            out["fields"] = {"taken_back": fields.get("taken_back"), "keep_n": fields.get("keep_n")}
     except Exception as error:  # noqa: BLE001 - said in words, as the server said a move that broke
         out = {"error": f"the move stopped: {type(error).__name__}: {error}"}
     write(out)
@@ -544,6 +631,7 @@ class Live:
         self.port = port
         self.token = token or secrets.token_urlsafe(18)
         self.answer = ""
+        self.work_base = WORK  # where designs are opened from (POST /open): the open one's path is said from it
         self.start_judging = True  # a look's offers judged in a process of its own after it (the table's judging apart): a test turns it off and counts what would have started
         self.judged: list = []  # what the last look's process said it started judging, or would have
         self.moves_ended = 0  # moves finished, made or not
@@ -576,6 +664,18 @@ class Live:
             if answer.get("of") != now and voices.asking(self.folder, v, now):
                 return True
         return False
+
+    def opened(self) -> str | None:
+        """The design's folder by its path from work/ (as the list of designs names it), or None where it is not under work/."""
+        base, here = Path(self.work_base).resolve(), self.folder.resolve()
+        return here.relative_to(base).as_posix() if base in here.parents else None
+
+    def _asking(self, voice_id: str, now: str) -> bool:
+        """Whether a process of its own is in fact asking this check of the folder as it stands now (voices.asking): the page marks a check as being worked on only then."""
+        try:
+            return bool(voices.asking(self.folder, voice_id, now))
+        except (OSError, ValueError, TypeError):
+            return False
 
     def _older_checks(self, s, said_unfinished=frozenset()) -> list:
         """The checks whose code changed since the notes were written (a voice's, as voices.changed_since says; where timbers meet, as the kept key says): the notes may offer fewer moves than a look would now.
@@ -632,7 +732,7 @@ class Live:
         for name in (N.NOTES_FILE, "journal.jsonl"):
             p = self.folder / name
             marks.append(f"{p.stat().st_mtime_ns}:{p.stat().st_size}" if p.exists() else "-")
-        return hashlib.sha256(json.dumps([now, marks, busy, self.posted, self.model_ready(now), self.tries.mark, self.work.mark, self.long.mark]).encode()).hexdigest()[:20], now, busy
+        return hashlib.sha256(json.dumps([now, marks, self.said_key(), busy, self.posted, self.model_ready(now), self.tries.mark, self.work.mark, self.long.mark]).encode()).hexdigest()[:20], now, busy
 
     def _since(self, found: dict, groups: dict, head: dict) -> str | None:
         """What changed since the notes the page last showed, by whose it is (table.headline's "since"), kept apart from the command line's (key="page") where the table takes a key.
@@ -653,7 +753,7 @@ class Live:
             return None
         seen = T.seen_of(self.folder, key="page")
         was = json.loads(json.dumps(head.get("seen", {}).get("whose")))  # as the file keeps it, to set beside what it kept
-        since = T.headline(found, seen, groups).get("since") if isinstance(seen, dict) and (seen.get("of") != of or seen.get("whose") != was) else None
+        since = T.headline(found, seen, groups, folder=self.folder).get("since") if isinstance(seen, dict) and (seen.get("of") != of or seen.get("whose") != was) else None
         T.remember_seen(self.folder, head, key="page")
         self.since_said = {"mark": mark, "since": since}
         return since
@@ -672,10 +772,14 @@ class Live:
             T._accepted_marks(given, found.get("notes") or [])
         except (T.TableError, structure.StructureError, OSError, ValueError):
             pass
+        if hasattr(T, "_settle_unanswered"):  # a check that answered for this state by code since changed, with nothing asking it: said as that in the groups too, never as not finished
+            with contextlib.suppress(OSError, ValueError, TypeError, KeyError):
+                T._settle_unanswered(found, self.folder)
         groups = T.stops(found)
         unanswered, echoes = groups.pop("unanswered", []), groups.pop("echoes", [])
-        head = T.headline(found, None, groups) if hasattr(T, "headline") else None  # the designer's own count first, then costs, then who else is waited on
+        head = T.headline(found, None, groups, folder=self.folder) if hasattr(T, "headline") else None  # the designer's own count first, then costs, then who else is waited on
         line = head["line"] if head else T.stops_words(found, self.folder).splitlines()[0]
+        tool_changed = {str(v) for v in (head or {}).get("tool_changed") or []}
         since = self._since(found, groups, head) if head else None
         if not fresh:
             line = "These notes are of an earlier state of the folder (look runs the checks again). " + line
@@ -720,18 +824,23 @@ class Live:
         record = {
             "schema": SCHEMA,
             "name": s.name,
+            "opened": self.opened(),
             "state": now,
             "version": version,
             "busy": busy,
             "fresh": fresh,
-            "stops": {"line": line, "since": since, "groups": out_groups, "echoes": len(echoes), "unanswered": [{"voice": u["voice"], "named": voices.named(u["voice"]) if hasattr(voices, "named") else u["voice"], "how": u["how"], "left_out": u["left_out"]} for u in unanswered]},
+            "stops": {"line": line, "since": since, "groups": out_groups, "echoes": len(echoes),
+                      "unanswered": [{"voice": u["voice"], "named": voices.named(u["voice"]) if hasattr(voices, "named") else u["voice"], "how": u["how"], "left_out": u["left_out"],
+                                      "asking": self._asking(u["voice"], now), "tool_changed": u["voice"] in tool_changed} for u in unanswered]},
+            # asking: a process is in fact working on it now, only then does the page say it is; tool_changed: it answered for this state, but the tool's code changed since (table.headline's
+            # "tool_changed"), so Look again is what answers it
             "offers": offers,
             "wants": wants,
             "unled": unled_of(found.get("notes") or []) if fresh else [],  # where the grown run could not lead a stem on, in the plants' own words: said under the view, never a finding
             "model": None,  # apart, at GET /model: fetched only when model_state changes
-            "model_state": now,
+            "model_state": self.model_id(now),  # the state and what the checks have said of it: a look changes it, and the page fetches the model again
             "model_ready": self.model_ready(now),
-            "journal": [{"did": e.get("did"), "words": self.shown(T.did_words(e)), "by": e.get("by"), **({"at": e["at"]} if e.get("at") else {})} for e in T.journal(self.folder)[-JOURNAL_SHOWN:]],  # "at" left out where the journal does not hold it
+            "journal": [{"did": e.get("did"), "words": self.shown(no_commands(T.did_words(e))), "by": e.get("by"), **({"at": e["at"]} if e.get("at") else {})} for e in T.journal(self.folder)[-JOURNAL_SHOWN:]],  # "at" left out where the journal does not hold it
             "answer": self.answer,
             "now": self.now,  # the last answer's tail as things to press (table.now_fields), or null
             "trying": self.tries.record(),  # the try in stages, or null
@@ -743,14 +852,32 @@ class Live:
         self.start_model(now)  # made apart, so /state never waits for it
         return record
 
+    def said_key(self) -> str:
+        """What the checks have said of the folder, as a key: the notes and every check apart's kept answer, by their size and time written. A look, or a check apart answering,
+        changes it while the design's state stays the same: the model reads both (the plants' cover by year, the grown run's cover), so it is made again."""
+        marks = []
+        for f in sorted([Path(self.folder) / N.NOTES_FILE, *Path(self.folder).glob("voice.*.json")]):
+            if f.name.endswith(".code.json"):
+                continue
+            with contextlib.suppress(OSError):
+                st = f.stat()
+                marks.append((f.name, st.st_mtime_ns, st.st_size))
+        return hashlib.sha256(json.dumps(marks).encode()).hexdigest()[:12]
+
+    def model_id(self, now: str) -> str:
+        """Which model the page should have: of this state and of what the checks have said of it (said_key)."""
+        return f"{now}:{self.said_key()}"
+
     def model_ready(self, now: str) -> bool:
         with self.model_lock:
-            return now in self.models
+            made = self.models.get(now)
+        return bool(made) and made[2] == self.said_key()
 
     def start_model(self, now: str) -> threading.Thread | None:
-        """Begin making the model of the state `now` in a thread of its own, once a state; the one being made is given back."""
+        """Begin making the model of the state `now` in a thread of its own, once a state and once again whenever what the checks say of it changes (a look); the one being made is given back."""
+        said = self.said_key()
         with self.model_lock:
-            if now in self.models:
+            if now in self.models and self.models[now][2] == said:
                 return None
             if now not in self.model_making or not self.model_making[now].is_alive():  # a maker that left without one (its state went by while it waited) is begun again
                 self.model_making = {now: threading.Thread(target=self._make_model, args=(now,), daemon=True)}
@@ -762,6 +889,7 @@ class Live:
         with self.work("drawing the model of the design as it now stands", SEEN, of=now, kind="model", short="drawing the model of your change"):
             if N.state(self.folder) != now:  # gone by while it waited: the model of the state that stands is asked for by the next poll
                 return
+            said = self.said_key()  # taken before anything is read: an answer written meanwhile makes the model again at the next ask
             extra: dict = {}
             try:
                 s = Y.steady(lambda: T.read(self.folder))  # a move in a process of its own may be writing the folder this instant: read whole
@@ -779,6 +907,8 @@ class Live:
                         record = {"schema": "bower.model/1", "bodies": [], "error": f"the model could not be made: {error}"}
             if s is not None:
                 extra["beds"] = [b for b in (Y.bed_body(bed) for bed in getattr(s, "beds", None) or [] if isinstance(bed, dict) and bed.get("id")) if b]  # every bed's marker, so one with no plant yet can be picked to plant in
+                found = N.read(self.folder) or {}
+                extra["grown"] = {"supports": grown_of(found.get("notes") or [], s), "fresh": bool(found.get("of")) and N.fresh(self.folder, found)}  # the grown run's cover, from the plants check's own notes
                 try:
                     from . import handles
                 except ImportError:
@@ -790,7 +920,7 @@ class Live:
                             extra["along"] = handles.along(s)
         with self.model_lock:
             if N.state(self.folder) == now:  # not a state already gone by
-                self.models = {now: (record, extra)}
+                self.models = {now: (record, extra, said)}
 
     def _model_of(self, now: str) -> dict | None:
         """The model already made of the state `now`, where it is the state that stands (a ghost sets the change against it rather than make it again); else None."""
@@ -806,8 +936,9 @@ class Live:
             if making is not None:
                 making.join()
             with self.model_lock:
-                if now in self.models:
-                    return (now, *self.models[now])
+                made = self.models.get(now)
+            if made:  # an answer written while it was made: the model as made is given, the next ask makes it again
+                return (now, made[0], made[1])
 
     # --- what is done ------------------------------------------------------------------------
 
@@ -822,13 +953,18 @@ class Live:
                 return {"ok": False, "answer": self.shown(str(error)), "state": N.state(self.folder)}
         if path == "/try":  # changes nothing in the folder: begun in a thread, answered once the move is made on a copy for the ghost
             of = N.state(self.folder)
-            label = f"offer {body.get('n')}" if "n" in body else "the move with a way out after it" if "cure" in body else f"\"{str(body.get('move') or '').strip()[:80]}\""
+            label = f"the first moves of offer {body.get('n')}" if "upto" in body else f"offer {body.get('n')}" if "n" in body else "the move with a way out after it" if "cure" in body else f"\"{str(body.get('move') or '').strip()[:80]}\""
             try:
                 with self.work(f"beginning the try of {label}: making it on a copy to draw what it would change", SEEN, of=of, kind="try", short="this try"):
                     if "cure" in body:  # the move on the card with one of the cures its try found, in order, on one copy: each cure's move guarded as a typed move is
                         what, words = self.tries.with_cure(body.get("try"), body.get("cure"), move_args)
+                    elif "upto" in body:  # the first moves of an offer of several alone: its commands from the notes as they stand (numbered by the last look, as "n" is)
+                        found = N.read(self.folder) or {}
+                        offer = next((o for o in found.get("offers") or [] if str(o.get("n")) == str(body.get("n"))), None)
+                        commands = [c for c in (offer.get("commands") or [offer.get("command")]) if isinstance(c, str)] if offer else []  # as /state's offers give them
+                        what, words = self.tries.what_of({"n": body.get("n"), "upto": body.get("upto"), "commands": commands}, move_args)
                     else:
-                        what, words = self.tries.what_of(body, move_args)
+                        what, words = self.tries.what_of({k: v for k, v in body.items() if k != "commands"}, move_args)
                     ghost = Y.ghost_of(self.folder, what, self._model_of(of))
                     current = self.tries.start(what, words)
             except (Y.TryError, T.TableError, structure.StructureError) as error:
@@ -850,11 +986,15 @@ class Live:
         prepared = None
         seen = self.moves_ended  # the moves finished when this one was asked for: one that finishes while it waits was ahead of it
         made, why = False, "it was not made"
+        taken_back = None
         try:
             with self.long(what_, priority, of=N.state(self.folder) if kind == "look" else None, kind=kind, short=short_) as job:  # one long process at a time, in the order a person did things
                 if kind == "move" and self.moves_ended > seen and not self.last_made["made"]:  # asked for on the state before that move's answer: never made on a state its maker did not expect
                     raise Y.TryError(f"Not made: {move_label(path, body)}, because the move before it was refused ({self.last_made['why']}). Make it again if you still want it.")
                 notes_before = (N.read(self.folder) or {}).get("notes") or []
+                older = Y.older_code(self.folder, notes_before)[0] if path in STATE_MOVES else False  # the notes before made by older checks: what came about things the move did not touch is theirs
+                entries_before = T.journal(self.folder, everything=True) if path in STATE_MOVES else []
+                last_before = T.journal(self.folder)[-1:] if path == "/back" else []  # the change back takes back
                 if path == "/take" and "trying" in body:
                     prepared = self.tries.prepare_take(body.get("trying"))  # the try's kept answers laid in first; put back where the move is refused
                     spec["what"] = prepared["what"]
@@ -862,6 +1002,7 @@ class Live:
                     self._still_offered(spec["n"], body.get("expect"))  # after any move before it in the queue: what stands now
                 said = self.made_apart(job, spec)
             if "error" in said:
+                taken_back = said.get("fields") if isinstance(said.get("fields"), dict) else None  # the table's own fields of a take taken back
                 raise Y.TryError(said["error"])
             words = said.get("words") or ""
             if prepared is not None:
@@ -877,13 +1018,16 @@ class Live:
                 out["now"] = json.loads(self.shown(json.dumps(now)))
             self.now, self.now_of = out.get("now"), N.state(self.folder)
             if path in STATE_MOVES:  # what the move changed (a yes to a cost changes no note: its words say it), said as the try's card says it; the table's words stay in "answer"
-                out["changes"] = json.loads(self.shown(json.dumps(Y.changes(notes_before, (N.read(self.folder) or {}).get("notes") or []))))
+                entries = last_before if path == "/back" else T.journal(self.folder, everything=True)[len(entries_before):]  # what the move changed, by its journal entry (back: the entry it took back)
+                out["changes"] = json.loads(self.shown(json.dumps(Y.changes(notes_before, (N.read(self.folder) or {}).get("notes") or [], touched_of(entries), older))))
         except (Y.TryError, T.TableError, structure.StructureError, T.R.RecordError, T.BookError, Y.Stopped) as error:
             if prepared is not None:
                 self.tries.put_back(prepared)
-            self.answer = self.shown(str(error) or "Stopped before it began.")
+            self.answer = self.shown(Y.page_words(str(error)) or "Stopped before it began.")  # a refusal names no command either
             self.now = None
             out = {"ok": False, "answer": self.answer}
+            if taken_back is not None and path == "/take":  # a take the checks took back: "keep it anyway" is offered from keep_n alone, never from the words
+                out.update({"taken_back": taken_back.get("taken_back"), "keep_n": taken_back.get("keep_n")})
             why = _short_why(self.answer)
         except Refused as error:  # refused as it began (the offers numbered again): said with its status
             why = _short_why(str(error))
@@ -1110,7 +1254,99 @@ def csp(nonce: str) -> str:
     return f"default-src 'none'; connect-src 'self'; img-src data:; style-src 'unsafe-inline'; script-src 'nonce-{nonce}'; frame-ancestors 'none'; base-uri 'none'"
 
 
-def handler_for(live: Live):
+WORK = Path(__file__).resolve().parents[1] / "work"  # the only place a design is opened from: bower-blender/work
+DESIGNS_DEPTH = 3  # folders this deep under work/ are looked in (work/a, work/a/b, work/a/b/c)
+DESIGNS_MOST = 200  # at most this many listed, newest first; a search narrows them
+DESIGNS_LEFT_OUT = {"grove"}  # work/grove is the user's own: never listed, never opened from here
+_SKIP_DIRS = {"node_modules", "__pycache__", "runs", "films"}
+
+
+def _changed_of(folder: Path) -> float:
+    """When a design last changed: the newest of its structure, notes and journal."""
+    return max((p.stat().st_mtime for p in (folder / structure.STRUCTURE_FILE, folder / N.NOTES_FILE, folder / "journal.jsonl") if p.exists()), default=0.0)
+
+
+def designs(work: Path = WORK, q: str = "", most: int = DESIGNS_MOST) -> dict:
+    """The designs the page can open: each folder under work/ (to DESIGNS_DEPTH) that holds a structure file whose name is the folder's own name, newest first:
+    {"designs": [{"name", "path" (from work/, with /), "changed" (local time, to the minute)}], "count": how many match, "depth", "most"}. A search keeps those whose name or path holds it."""
+    base = Path(work)
+    kept = _DESIGNS_KEPT.get(str(base))
+    if kept and time.time() - kept[0] < DESIGNS_KEPT_S:  # the walk takes seconds over a few hundred folders: kept a little while, so a search as one types is quick
+        found = list(kept[1])
+    else:
+        found = _designs_walk(base)
+        _DESIGNS_KEPT[str(base)] = (time.time(), list(found))
+    q = str(q or "").strip().lower()
+    if q:
+        found = [d for d in found if q in d["name"].lower() or q in d["path"].lower()]
+    found.sort(key=lambda d: (-d["at"], d["path"]))
+    return {"designs": [{"name": d["name"], "path": d["path"], "changed": time.strftime("%Y-%m-%d %H:%M", time.localtime(d["at"])) if d["at"] else "not known"} for d in found[:most]],
+            "count": len(found), "depth": DESIGNS_DEPTH, "most": most}
+
+
+DESIGNS_KEPT_S = 20.0
+_DESIGNS_KEPT: dict = {}
+
+
+def _designs_walk(base: Path) -> list:
+    found = []
+    if base.is_dir():
+        for root, dirs, files in os.walk(base):
+            here = Path(root)
+            depth = len(here.relative_to(base).parts)
+            dirs[:] = [d for d in dirs if not d.startswith(".") and d not in _SKIP_DIRS and not (depth == 0 and d in DESIGNS_LEFT_OUT)] if depth < DESIGNS_DEPTH else []
+            if depth == 0 or structure.STRUCTURE_FILE not in files:
+                continue
+            try:
+                name = json.loads((here / structure.STRUCTURE_FILE).read_text(encoding="utf-8")).get("name")
+            except (OSError, ValueError, AttributeError):
+                continue
+            if name != here.name:
+                continue
+            found.append({"name": name, "path": here.relative_to(base).as_posix(), "at": _changed_of(here)})
+    return found
+
+
+def design_folder(path, work: Path = WORK) -> Path:
+    """The folder of a design the page asks to open, by its path from work/; refused, in words, for anything not listed by designs(): outside work/, too deep, the user's
+    own work/grove, or a folder whose name is not its structure's name."""
+    if not isinstance(path, str) or not re.fullmatch(r"[A-Za-z0-9_.\-]+(/[A-Za-z0-9_.\-]+){0,%d}" % (DESIGNS_DEPTH - 1), path) or any(p in (".", "..") for p in path.split("/")):
+        raise Refused(400, "a design is opened by its path from work/, as the list gives it (for example t3-grown/arbour)")
+    base = Path(work).resolve()
+    folder = (base / path).resolve()
+    if base not in folder.parents or path.split("/")[0] in DESIGNS_LEFT_OUT:
+        raise Refused(403, "only a design under work/ is opened from here")
+    try:
+        name = json.loads((folder / structure.STRUCTURE_FILE).read_text(encoding="utf-8")).get("name")
+    except (OSError, ValueError, AttributeError):
+        raise Refused(404, f"there is no design at work/{path}") from None
+    if name != folder.name:
+        raise Refused(400, f"work/{path} holds a design called {name!r}: a design opens only from a folder of its own name")
+    return Path(work) / path
+
+
+def open_design(box: dict, body: dict, work: Path = WORK) -> dict:
+    """POST /open {"path"}: from now on the server serves that design: a new Live for it, with the same port and token. What was running for the design before: a try is stopped
+    (it changes nothing but its own copy); while a move or a look is being made the open is refused (409), never cut short, for it writes the folder."""
+    old = box["live"]
+    folder = design_folder(body.get("path"), work)
+    if old.long.count("move") or old.long.count("look"):
+        raise Refused(409, "busy: a move or a look is being made on this design; open another once it has finished")
+    try:
+        new = Live(folder, old.port, old.token)
+    except (T.TableError, structure.StructureError, OSError, ValueError) as error:
+        raise Refused(400, f"work/{body.get('path')} could not be opened: {error}") from None
+    new.start_judging, new.work_base = old.start_judging, Path(work)
+    current = old.tries.current
+    if current is not None and not current.done:
+        old.tries.cancel(current.id)
+    box["live"] = new
+    return {"ok": True, "name": T.read(folder).name, "path": body.get("path"), "answer": f"Opened {T.read(folder).name} (work/{body.get('path')})."}
+
+
+def handler_for(live):
+    box = live if isinstance(live, dict) else {"live": live}  # which design is served: changed by POST /open
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "bower-serve"
 
@@ -1130,6 +1366,7 @@ def handler_for(live: Live):
             self.wfile.write(data)
 
         def do_GET(self):
+            live = box["live"]  # the design served now (a POST /open changes it)
             url = urlparse(self.path)
             query = parse_qs(url.query)
             try:
@@ -1138,9 +1375,22 @@ def handler_for(live: Live):
                     nonce = secrets.token_urlsafe(16)
                     self._send(200, page(nonce), "text/html", {"Content-Security-Policy": csp(nonce)})
                     return
-                if url.path not in ("/state", "/model", "/taxa"):
-                    raise Refused(404, f"there is no {url.path}: GET /, /state, /model or /taxa")
+                if url.path not in ("/state", "/model", "/taxa", "/stems", "/designs"):
+                    raise Refused(404, f"there is no {url.path}: GET /, /state, /model, /taxa, /stems or /designs")
                 live.token_given(self.headers, query)
+                if url.path == "/designs":  # the designs the page can open, newest first; ?q= narrows them
+                    q = (query.get("q") or [""])[0]
+                    if len(q) > 80:
+                        raise Refused(400, "a search is at most 80 characters")
+                    self._send(200, {**designs(box.get("work", WORK), q), "open": live.folder.resolve().relative_to(Path(box.get("work", WORK)).resolve()).as_posix()
+                                     if Path(box.get("work", WORK)).resolve() in live.folder.resolve().parents else None})
+                    return
+                if url.path == "/stems":  # the grown run's stems of one phase, read only on asking: never in every /model
+                    phase = (query.get("phase") or [None])[0]
+                    if phase is not None and not re.fullmatch(r"[A-Za-z0-9_.\-]{1,40}", phase):
+                        raise Refused(400, "phase is a phase's id, as the model's years give it")
+                    self._send(200, stems_answer(stems_path(live.folder), phase, N.state(live.folder)))
+                    return
                 if url.path == "/taxa":  # the kinds the plant library holds, for "plant here": asked once a server, as the table's taxa move gives them
                     self._send(200, taxa_list())
                     return
@@ -1153,6 +1403,7 @@ def handler_for(live: Live):
                     out["taken"] = taken(s_now)  # every name in use, so a move begun at the page is given the next free one
                     out["beds"] = extra.get("beds") or []
                     out["on"] = on_what(s_now)  # what each cable, box and run is fixed to, so a pick of one can reach the timber under it
+                    out["grown"] = extra.get("grown") or {"supports": [], "fresh": False}
                     for key in ("handles", "along"):  # left out where bower/handles.py is not there
                         if key in extra:
                             out[key] = extra[key]
@@ -1171,6 +1422,7 @@ def handler_for(live: Live):
                 self._send(500, {"ok": False, "answer": live.shown(str(error))})
 
         def do_POST(self):
+            live = box["live"]
             url = urlparse(self.path)
             try:
                 live.host(self.headers)
@@ -1188,6 +1440,10 @@ def handler_for(live: Live):
                     raise Refused(400, "the body is JSON, as {\"n\": 3}") from None
                 if not isinstance(body, dict):
                     raise Refused(400, "the body is a JSON object, as {\"n\": 3}")
+                if url.path == "/open":  # another design served from now on
+                    with box.setdefault("lock", threading.Lock()):
+                        self._send(200, open_design(box, body, box.get("work", WORK)))
+                    return
                 self._send(200, live.post(url.path, body))
             except Refused as error:
                 self.close_connection = True  # a body left unread is not read as the next request
@@ -1199,7 +1455,8 @@ def handler_for(live: Live):
 def serve(folder, port: int = PORT, token: str | None = None) -> tuple[ThreadingHTTPServer, Live]:
     """A server for one folder on 127.0.0.1 (port 0: any free one), not yet serving: call serve_forever on it."""
     live = Live(folder, port, token)
-    server = ThreadingHTTPServer(("127.0.0.1", port), handler_for(live))
+    server = ThreadingHTTPServer(("127.0.0.1", port), handler_for(box := {"live": live, "work": WORK}))
+    server.box = box  # which design is served now: box["live"] (POST /open changes it); box["work"] where designs are opened from (a test points it at a folder of its own)
     live.port = server.server_address[1]
     return server, live
 

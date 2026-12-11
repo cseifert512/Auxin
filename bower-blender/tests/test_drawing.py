@@ -867,6 +867,48 @@ def test_an_offer_take_would_take_back_says_so_and_comes_after_the_clean_ones():
         assert (working / table.OFFERS_KEPT_FILE).exists()  # judged once for this state: a second look does not make them again
 
 
+def test_an_offer_that_breaks_a_want_says_the_wants_own_figure_even_from_a_kept_verdict_and_a_take_of_it_taken_back_says_by_what_number():
+    broken = N.note(table.WANTS_CHECK, ["piece"], "no", "piece (largest piece as it travels): 7.40 m, over the 6.00 m allowed. It travels on a lorry.")
+
+    def breaks_piece(before, after, touched):  # every trial breaks the want "piece"
+        return [broken]
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        found = table.look(working, a_book(), registry={})
+        sense = f"python -m bower.table sense {working} SN.9 P.1 --reads=movement --at=1.0"
+        notes = found["notes"] + [N.note("c.one", ["P.1"], "costs", "a cost", moves=[{"do": "sense", "command": sense, "words": "Watch it."}])]
+        was = table._counted_against
+        table._counted_against = breaks_piece
+        try:
+            table._refused_offers(working, notes, a_book(), judge=True)
+        finally:
+            table._counted_against = was
+        said = notes[-1]["moves"][0]["words"]
+        want = "it breaks piece (piece (largest piece as it travels): 7.40 m, over the 6.00 m allowed), so a take of it is taken back unless it is kept anyway."
+        assert said.startswith("Watch it: ") and want in said, said  # the move leads; the want's own first sentence, with its figure, follows
+        again = found["notes"] + [N.note("c.one", ["P.1"], "costs", "a cost", moves=[{"do": "sense", "command": sense, "words": "Watch it."}])]
+        table._refused_offers(working, again, a_book())  # nothing judged now: the verdict is read from offers.kept.json, which holds no note
+        assert want in again[-1]["moves"][0]["words"], again[-1]["moves"][0]["words"]
+        # judged: a take of it is refused, saying the want's figure, and the error says by what number to take it kept
+        table._counted_against = breaks_piece
+        try:
+            n = next(o["n"] for o in table.look(working, a_book(), registry={})["offers"] if o.get("n"))
+            try:
+                table.take(working, n)
+                raise AssertionError("taken, though it breaks a want")
+            except TableError as error:
+                assert "would break piece (largest piece as it travels): 7.40 m" in str(error) and getattr(error, "fields", None) == {"taken_back": n, "keep_n": n}, (str(error), getattr(error, "fields", None))
+            (working / table.OFFERS_KEPT_FILE).unlink()  # not yet judged: made, then taken back by take's own guard
+            n = next(o["n"] for o in table.look(working, a_book(), registry={})["offers"] if o.get("n"))
+            try:
+                table.take(working, n)
+                raise AssertionError("kept, though it broke a want")
+            except TableError as error:
+                assert "was taken back" in str(error) and getattr(error, "fields", None) == {"taken_back": n, "keep_n": n}, (str(error), getattr(error, "fields", None))
+        finally:
+            table._counted_against = was
+
+
 def test_a_look_judges_no_offer_before_it_answers_and_the_judging_apart_is_picked_up_and_kept():
     with tempfile.TemporaryDirectory() as tmp:
         working = _posts(tmp)
@@ -924,10 +966,12 @@ def test_a_cost_accepted_is_not_open_and_lapses_when_its_figures_change():
         table.look(working, a_book(), registry={})
         table.accept(working, note=f"{making.LAMINATE}:{cost['kind']}:{','.join(cost['about'])}")  # by its name: check, kind, about
         table.reshape(working, "P.1", section="60x160")  # a deeper section: the same cost, its figures changed
+        table.ACCEPTED_BY_WORDS.clear()
         found = table.look(working, a_book(), registry={})
         now = next(n for n in found["notes"] if table.note_key(n) == table.note_key(cost))
         assert now["says"] == "costs" and not now.get("accepted") and "accept again?" in now.get("accepted_lapsed", ""), now
-        assert "140 mm" in now["accepted_lapsed"] and "160 mm" in now["accepted_lapsed"], now["accepted_lapsed"]
+        assert re.search(r"^[A-Z][^:]+: accepted at [\d.]+ [a-z ]+; it is [\d.]+ [a-z ]+ now", now["accepted_lapsed"]), now["accepted_lapsed"]  # by the figures its check names, by name and value
+        assert cost.get("figures_said") and not table.ACCEPTED_BY_WORDS.get(making.LAMINATE), table.ACCEPTED_BY_WORDS  # never told from its words where it names its figures
         assert any(x.get("lapsed") for x in table.stops(found)["costs"])
         table.unaccept(working, 1)
         assert table.accepted_of(working) == []
@@ -1485,6 +1529,49 @@ def test_a_thing_restated_in_place_keeps_what_is_not_given_again_and_says_so():
             assert t1["holds"] == "stiff" and t1["why"] and t1["at_m"] == 2.1, t1
             code, said = run("back", str(working))
             assert code == 0 and "Took back the last change: T1:" in said, said  # a name first keeps its capital
+        finally:
+            if was is None:
+                os.environ.pop(table.DETAILS_BOOK_VARIABLE, None)
+            else:
+                os.environ[table.DETAILS_BOOK_VARIABLE] = was
+
+
+def test_a_binding_with_nothing_cut_and_a_tie_with_its_anchor_are_stated_kept_and_refused_in_words():
+    book = {"bolts": [{"id": "M12"}], "fixings": [], "shoes": [], "anchors": [{"id": "AN-M10", "what": "a resin anchor", "holes": [{"hole_mm": 12, "count": 1, "through": True}]}]}
+    was = os.environ.get(table.DETAILS_BOOK_VARIABLE)
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        books = Path(tmp) / "details-book"
+        books.mkdir()
+        (books / "details.json").write_text(json.dumps(book), encoding="utf-8")
+        try:
+            os.environ[table.DETAILS_BOOK_VARIABLE] = str(books)
+            assert making.join_takes_uncut(), "the maker reads join's argument by name"
+            ends = [{"line": "P.1", "at_m": 2.8474}, {"line": "Q.1", "at_m": 2.8474}]
+            code, said = run("join", str(working), "MT.b", "P.1@2.8474", "Q.1@2.8474", "--what=bound", "--uncut=yes", "--wait=0")
+            assert code == 0, said
+            bound = table.read(working).meetings[0]
+            assert bound["cut"] == "none" and "with" not in bound, bound
+            table.join(working, "MT.b", ends, "bound", why="a strap")  # given again: kept, and said
+            assert table.read(working).meetings[0]["cut"] == "none" and "nothing cut" in table.journal(working)[-1].get("kept_as_was", ""), table.journal(working)[-1]
+            _refused(lambda: table.join(working, "MT.b", ends, "bound", with_="M12", count=2, uncut="yes"), "nothing cut", "no bolt")
+            _refused(lambda: table.join(working, "MT.b", ends, "lap", uncut="yes"), "only a binding")
+            _refused(lambda: table.join(working, "MT.b", ends, "bound", uncut="maybe"), "--uncut is yes or clear")
+            table.join(working, "MT.b", ends, "bolted", with_="M12", count=2)  # no longer bound: the nothing-cut goes, and is said
+            assert "cut" not in table.read(working).meetings[0] and "nothing cut" in table.journal(working)[-1].get("kept_as_was", ""), table.journal(working)[-1]
+            table.join(working, "MT.b", ends, "bound", uncut="yes", clear={"with"})
+            table.join(working, "MT.b", ends, "bound", uncut="clear")
+            assert "cut" not in table.read(working).meetings[0]
+            table.block(working, "W", "0,-1", "6x0.3", 3.0)
+            code, said = run("tie", str(working), "T1", "P.1@2.0", "--to=W", "--with=AN-M10", "--wait=0")
+            assert code == 0, said
+            assert next(t for t in table.read(working).ties if t["id"] == "T1")["with"] == "AN-M10"
+            _refused(lambda: table.tie(working, "T1", "P.1", 2.0, "W", with_="AN-M1"), "'AN-M1' is not an anchor the book of details holds", "AN-M10")  # the nearest names
+            table.tie(working, "T1", "P.1", 2.1, "W")  # given again: its anchor kept
+            assert next(t for t in table.read(working).ties if t["id"] == "T1")["with"] == "AN-M10"
+            table.tie(working, "T1", "P.1", 2.1, "W", clear={"with"})
+            assert "with" not in next(t for t in table.read(working).ties if t["id"] == "T1")
+            assert "--with=<anchor id>" in table.__doc__ and "--uncut=yes|clear" in table.__doc__
         finally:
             if was is None:
                 os.environ.pop(table.DETAILS_BOOK_VARIABLE, None)
@@ -2373,6 +2460,28 @@ def test_a_want_by_a_phase_is_taken_at_the_command_line_and_who_made_it_too():
         assert next(w for w in table.read(working).wants if w.get("id") == "W.c").get("by") == "y3" and table.journal(working)[-1]["by"] == "agent"
         code, said = run("phase", str(working), "hand", "4", "Year 4", "--wait=0")
         assert code != 0 and "a phase cannot be called hand or agent" in said, said
+
+
+def test_every_want_command_the_table_prints_is_taken_at_the_command_line_and_reads_back_as_printed():
+    import shlex
+
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _posts(tmp)
+        assert run("phase", str(working), "y3", "3", "Year 3", "--wait=0")[0] == 0
+        asked = {"what": "cover", "of": "P.1", "least": 1.2, "most": 2.0, "by": "y3"}
+        def found(says, high, length):
+            return {"notes": [N.note(table.WANTS_CHECK, ["W.c"], says, f"W.c (cover of P.1): {says}.", figures={"want": asked, "high": high})], "_lengths": {"P.1": length}, "_want_notes": {"W.c": "my own words; with a semicolon"}}
+        lines = table.wants_moved_words(found("fine", 1.5, 3.0), found("no", 1.5, 2.9), folder=working)  # P.1 3% shorter, its cover as a share no less: restated as a share, printed as a command
+        commands = [line[line.index("python -m bower.table want "):] for line in lines if "python -m bower.table want " in line and "<id>" not in line]
+        assert commands, lines  # never vacuous
+        for command in commands:
+            words = [str(working) if w == "<folder>" else w for w in shlex.split(command.replace(str(working), "<folder>"))[3:]]  # as a shell splits it; a Windows folder's backslashes kept
+            code, said = run(*words, "--wait=0")
+            assert code == 0, (command, said)
+            w = next(w for w in table.read(working).wants if w.get("id") == words[2])
+            typed = dict(a[2:].split("=", 1) for a in words if a.startswith("--"))
+            assert w["by"] == typed["by"] == "y3" and w.get("as") == "share" and w.get("note") == "my own words; with a semicolon", (command, w)
+            assert abs(w["least"] * 100.0 - float(typed["least"].rstrip("%"))) < 1e-6 and abs(w["most"] * 100.0 - float(typed["most"].rstrip("%"))) < 1e-6, (command, w)
 
 
 def test_forms_a_designer_guessed_are_taken_as_the_tool_prints_them():

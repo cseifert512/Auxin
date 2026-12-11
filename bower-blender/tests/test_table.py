@@ -1087,6 +1087,151 @@ def test_notes_of_one_kind_print_as_one_row_counted_once_with_what_they_wait_for
     assert mark["state"] == "split" and all("Accepted as one cost for P.1 and Q.1; that cost is now told as one for each of them" in n["accepted_lapsed"] for n in split)
 
 
+def test_a_gap_the_tool_owns_is_said_as_the_tools_and_never_counted_as_yours():
+    splice = {"check": making.SEND, "kind": "splice_unstated", "short": "a splice this tool cannot state yet", "waits_on": "tool", "says": "unknown", "about": ["MT.9"], "moves": [],
+              "text": "MT.9: a splice, end to end. This tool cannot state how a splice is cut yet."}
+    found = {"notes": [splice], "offers": []}
+    groups = table.stops(found)
+    assert [x["about"] for x in groups["tool"]] == [["MT.9"]] and not groups["designer_no_move"] and not groups["unsorted"], groups
+    told = table.headline(found)
+    assert told["yours"] == 0 and told["others"] == {"tool": 1} and "Nothing here is yours to do." in told["line"] and "the tool's makers" in told["line"], told
+    said = table.stops_words(found)
+    assert "The tool's own gaps: what this tool cannot state yet, not a fault of the design (1):" in said and "yours" not in said.split("The tool's own gaps")[1].lower(), said
+    offered = {**splice, "moves": [{"do": "join", "command": "python -m bower.table join F MT.9 --what=lap", "words": "State it as a lap."}]}
+    assert table._waits_on(offered, ["python -m bower.table join F MT.9 --what=lap"]) == "designer"  # with a move the table can make, it is the designer's to take
+
+
+def test_a_cost_row_gives_its_words_without_its_numbers_or_its_check():
+    costs = [{"check": "making.send", "kind": "site", "short": "a meeting made on site", "says": "costs", "about": [f"MT.{i}"], "text": f"MT.{i}: made on site.", "accept": 30 + i, "n": []} for i in range(1, 4)]
+    (row,) = table.cost_rows({"costs": costs})
+    assert row["line"] == f"accept 31 to 33: {row['words']}  [making.send]" and row["words"].startswith("3: a meeting made on site (MT.1, MT.2 and "), row
+
+
+def test_a_cost_accepted_lapses_by_the_figures_its_check_names_compared_by_value():
+    def cost(deg, words="P1: drilled off square."):
+        return {"check": making.SEND, "kind": "drilled", "about": ["P1"], "says": "costs", "text": words, "figures": {"drilled": {"off_square_deg": deg, "length_mm": 140.0}},
+                "figures_said": {"drilled.off_square_deg": {"words": "off square", "unit": "deg"}}}
+    given = [{"note": table._key_dict(cost(30.0)), "said": {"drilled.off_square_deg": 30.0}, "figures": [], "by": "hand"}]
+    held = cost(30.0004, "P1: drilled off square, its words changed 7 times.")  # its words and an unnamed figure may move: the named figure, to three places, is the same
+    table.ACCEPTED_BY_WORDS.clear()
+    (mark,) = table._accepted_marks(given, [held])
+    assert mark["state"] == "held" and held.get("accepted"), held
+    moved = cost(41.0)
+    (mark,) = table._accepted_marks(given, [moved])
+    assert mark["state"] == "lapsed" and moved["accepted_lapsed"] == "Off square: accepted at 30 degrees; it is 41 degrees now: accept again?", moved["accepted_lapsed"]
+    assert not table.ACCEPTED_BY_WORDS, table.ACCEPTED_BY_WORDS  # never told from its words
+    plain = {"check": "making.laminate", "kind": "bend", "about": ["P.1"], "says": "costs", "text": "P.1: thin lamellae of 2.74 m."}  # its check names no figure: its sentence, counted
+    (mark,) = table._accepted_marks([{"note": table._key_dict(plain), "figures": ["2.74 m"], "by": "hand"}], [{**plain, "text": "P.1: thin lamellae of 3.10 m."}])
+    assert mark["state"] == "lapsed" and table.ACCEPTED_BY_WORDS[ "making.laminate"] == 1
+
+
+def test_what_a_late_check_says_is_never_laid_at_the_move_and_the_page_reads_no_flag_or_lead_in():
+    holder = {"check": "voice.plants", "voice": "plants", "about": [], "says": "unknown", "text": "The check of plants has not finished.", "unanswered": "waiting", "left_out": 0, "left_out_checks": ["plants.reach"]}
+    before = {"checks": [{"id": "timber.meet", "asks": "Do the timbers meet?"}, {"id": "voice.plants", "asks": "plants"}],
+              "notes": [holder, N.note(table.WANTS_CHECK, ["cov"], "unknown", "cov: waiting.", figures={"from": "plants.cover"})]}
+    after = {"checks": [{"id": "timber.meet", "asks": "Do the timbers meet?"}, {"id": "plants.reach", "asks": "Can each plant reach?"}],
+             "notes": [N.note("timber.meet", ["MT.2"], "no", "MT.2: they pass into each other."), N.note("plants.reach", ["P10"], "no", "P10's stop is past its end."),
+                       N.note(table.WANTS_CHECK, ["cov"], "no", "cov: 40% of S1.", figures={"from": "plants.reach"})], "offers": []}
+    said = table.changes_in_words(before, after, "F").splitlines()
+    assert "came: MT.2 (Do the timbers meet?): [no] MT.2: they pass into each other." in said, said  # the move's own
+    assert not any(line.startswith(("came:", "went:", "changed:")) and ("P10" in line or "cov" in line or "plants" in line) for line in said), said  # never the move's doing
+    late = [line for line in said if line.startswith("Also, since the check of")]
+    assert len(late) == 1 and "has now answered (not the move's doing)" in late[0] and "P10: [no] P10's stop is past its end." in late[0] and "cov: [no]" in late[0], said
+    assert all("--wait" not in w for w in table.waited_words({"plants": None}, 0.0)), table.waited_words({"plants": None}, 0.0)  # the page waits for none: no flag named to it
+    page = table.for_the_page("Accepted the cost of P.1: thin lamellae. Why: a van. To take the yes back: python -m bower.table unaccept F 1.")
+    assert page == "Accepted the cost of P.1: thin lamellae. Why: a van.", page  # a sentence that only introduces a command goes with it
+
+
+def test_a_year_of_the_cover_figures_is_said_plant_by_plant_and_bed_by_bed():
+    rows = [{"year": 1, "slow_m": 0.99, "fast_m": 1.14, "on": {"T1.c1": {"slow_m": 0.455, "fast_m": 0.605}, "B1a.c1": {"slow_m": 0, "fast_m": 0}}},
+            {"year": 3, "slow_m": 1.425, "fast_m": 2.3, "on": {"T1.c1": {"slow_m": 0.89, "fast_m": 1.765}, "B1a.c1": {"slow_m": 0, "fast_m": 0}}}]
+    p1 = {"check": "plants.cover", "about": ["P1", "T1.c1", "B1a.c1"], "says": "fine", "measure": True, "text": "P1 climbs.",
+          "figures": {"route_m": 6.449, "by_year": rows, "way_on": {"T1.c1": {"of_m": 2.388}, "B1a.c1": {"of_m": 3.37}}}}
+    p2 = {"check": "plants.cover", "about": ["P2", "T1.c1"], "says": "fine", "measure": True, "text": "P2 climbs.",
+          "figures": {"route_m": 3.0, "by_year": [{"year": 1, "not_yet": True, "slow_m": None, "fast_m": None, "on": {}}, {"year": 3, "gone": True, "slow_m": None, "fast_m": None, "on": {}}]}}
+    beds = {"check": "plants.cover", "about": ["bed1", "bed2"], "group": "beds", "says": "fine", "measure": True, "text": "Cover at each bed.",
+            "figures": {"beds": {"bed1": {"place": {"words": "west end, at 1.4, -0.4"}}, "bed2": {"place": {"words": "east end, at 2.1, -0.4"}}},
+                        "by_year": [{"year": 3, "beds": {"bed1": {"of_m": 14.051, "slow_m": 6.195, "fast_m": 7.064}, "bed2": {"of_m": 18.272, "slow_m": 4.2, "fast_m": 4.2}}}]}}
+    found = {"notes": [p1, p2, beds]}
+    said = table.year_words(found, 3).splitlines()
+    assert "P1: by the end of year 3, 1.4 to 2.3 m along its 6.4 m route" in said, said
+    assert "  T1.c1: 0.89 to 1.8 m of the 2.4 m it climbs of it" in said and "  B1a.c1: 0 m of the 3.4 m it climbs of it" in said, said
+    assert "P2: gone by year 3, its container off" in said and table.year_words(found, 1, about="P2") == "P2: not yet planted by the end of year 1", said
+    assert said.index("  bed2 (east end, at 2.1, -0.4): 4.2 m covered of 18.3 m of support") < said.index("  bed1 (west end, at 1.4, -0.4): 6.2 to 7.1 m covered of 14.1 m of support"), said  # least first
+    assert "The cover figures go to year 3, the last phase's; add a later phase to see further" in table.year_words(found, 7), table.year_words(found, 7)
+    assert "P1" not in table.year_words(found, 3, about="P2")
+
+
+def test_costs_are_accepted_by_a_range_as_a_row_prints_it_and_a_moves_tail_prints_the_rows():
+    assert table._accept_numbers(["31", "to", "33", "40"]) == [31, 32, 33, 40] and table._accept_numbers(["31-33"]) == [31, 32, 33] and table._accept_numbers(["5"]) == [5]
+    for bad in (["to", "3"], ["3", "to"], ["5-2"], ["x"]):
+        try:
+            table._accept_numbers(bad)
+            raise AssertionError(bad)
+        except TableError as error:
+            assert "31 to 52" in str(error), str(error)
+    costs = [N.note("making.send", [f"MT.{i}"], "costs", f"MT.{i}: made on site.") | {"short": "a meeting made on site", "kind": "site", "accept_n": i} for i in range(1, 4)]
+    tail = table.now_words({"notes": costs, "offers": []}, "F")
+    assert "  accept 1 to 3: 3: a meeting made on site (MT.1, MT.2 and 1 more)  [making.send]" in tail and not any(line.startswith("  (1)") for line in tail), tail  # the folded rows, as look --stops prints them
+    more = table._note_words(costs[0], more=True)
+    assert any("--note=making.send:site:MT.1" in line for line in more) and not any("--note=" in line for line in table._note_words(costs[0])), more  # its name to accept it by: under --more only
+
+
+def test_a_beds_place_is_said_in_parts_from_the_plants_answer_of_this_state_else_where_it_is():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = _started(tmp)
+        table.bed(working, "bed1", "0.5,0.5", 0.4)
+        told = table.parts(working)
+        b = next(b for b in told["beds"] if b["id"] == "bed1")
+        assert b["place"] == "at 0.5, 0.5", b  # no answer of the plants' check for this state
+        answer = {"of": N.state(working), "notes": [{"check": "plants.cover", "group": "beds", "about": ["bed1"], "says": "fine", "measure": True, "text": "x",
+                                                     "figures": {"beds": {"bed1": {"place": {"words": "west end, at 0.5, 0.5"}}}}}]}
+        table.voices.file_of(working, "plants").write_text(json.dumps(answer), encoding="utf-8")
+        assert next(b for b in table.parts(working)["beds"] if b["id"] == "bed1")["place"] == "west end, at 0.5, 0.5"
+        assert "bed1  radius 0.4 m, west end, at 0.5, 0.5;" in table.parts_in_words(table.parts(working)), table.parts_in_words(table.parts(working))
+
+
+def test_a_check_that_answered_before_the_tool_changed_is_said_so_and_never_as_not_finished():
+    import time
+
+    from bower import voices
+
+    def holder():
+        return {"check": "voice.standing", "voice": "standing", "about": [], "says": "unknown", "unanswered": "waiting", "left_out": 0, "left_out_checks": [],
+                "text": "The check of whether it stands up has not finished for the design as it stands."}
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        found = {"of": "S1", "notes": [holder()], "not_finished": ["standing"]}
+        told = table.headline(found, folder=folder)["line"]  # never answered for this state: not finished
+        assert "not yet counted: whether it stands up (its weight and a steady wind) (this check has not finished for this change)" in told, told
+        voices.file_of(folder, "standing").write_text(json.dumps({"voice": "standing", "of": "S1", "checks": [], "notes": []}), encoding="utf-8")
+        voices.code_file_of(folder, "standing").write_text(json.dumps({"of": "S1", "code": "older code"}), encoding="utf-8")  # answered for this state, by code since changed
+        voices._asking_file(folder, "standing").write_text(json.dumps({"of": "S1", "began": time.time()}), encoding="utf-8")
+        found = {"of": "S1", "notes": [holder()], "not_finished": ["standing"]}
+        told = table.headline(found, folder=folder)["line"]  # asked again, and at it now: not finished
+        assert "has not finished" in told and "the tool itself has changed" not in told, told
+        voices._asking_file(folder, "standing").unlink()
+        found = {"of": "S1", "notes": [holder()], "not_finished": ["standing"]}
+        told = table.headline(found, folder=folder)
+        assert "have not finished" not in told["line"] and "has not finished" not in told["line"], told["line"]  # nothing is at it, and it did answer
+        assert "not counted: whether it stands up (its weight and a steady wind) (the tool itself has changed since this check answered: look again asks it again)" in told["line"], told["line"]
+        rows = table.stops_words(found, folder=folder)
+        assert "The check of whether it stands up (its weight and a steady wind) answered, but the tool itself has changed since: look again asks it again" in rows and "has not finished" not in rows, rows
+
+
+def test_how_sorted_is_a_tool_makers_switch_at_the_command_line():
+    with tempfile.TemporaryDirectory() as tmp:
+        working = Path(tmp) / "f"
+        table.new(working, "f")
+        N.write(working, [], [{"check": "plants.cover", "about": ["p2"], "says": "unknown", "text": "How far it reaches is not known.", "kind": "reach", "moves": []}], {}, 0.0)
+        run = lambda *a: subprocess.run([sys.executable, "-m", "bower.table", "said", str(working), *a], capture_output=True, text=True, cwd=Path(__file__).resolve().parents[1])  # noqa: E731 - said runs no check
+        got = run("--stops", "--how-sorted")
+        assert got.returncode == 0 and "Facts read off a note's words" in got.stdout and "plants.cover  waits_on:library" in got.stdout, got.stdout + got.stderr
+        refused = run("--how-sorted")
+        assert refused.returncode != 0 and "--how-sorted goes with --stops" in refused.stderr, refused.stderr
+        assert "--how-sorted, a switch for the tool's makers" in table.__doc__
+
+
 if __name__ == "__main__":
     from test_structure import run_all
 

@@ -33,10 +33,10 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { facesOf, timberVolume, wallShares, BEFORE_FACE_M, CARBON_SHARE_OF_DRY_WOOD, EXPECTS, NOT_YET, heldParam } from './account.mjs';
-import { OPENED, STANDING, grownFileOf, grownRun, openLibrary, speak as plantsSpeak, state } from './plants.mjs';
+import { facesOf, timberVolume, wallShares, BEFORE_FACE_M, CARBON_SHARE_OF_DRY_WOOD, EXPECTS, heldParam } from './account.mjs';
+import { GROW_COMMAND, OPENED, STANDING, growCommand, grownFileOf, kindName, grownRun, openLibrary, speak as plantsSpeak, state } from './plants.mjs';
 import { speak as sunSpeak } from './sun.mjs';
-import { keptAnswer, voiceLine, withKinds } from './taxa.mjs';
+import { keptAnswer, replantedOf, voiceLine, withKinds } from './taxa.mjs';
 
 export const SCHEMA = 'bower.voice/1';
 export const CALENDAR = 'gives.calendar';
@@ -112,13 +112,30 @@ function cite(id, s, extra = {}) {
  * One kind's year: for each month, its leaf ('L' in leaf all month, 'l' for part of it, '.' none, '?' not known)
  * and its flower ('F', '.', '?'), with what each rests on.
  */
-export function kindYear(profile, model) {
-  const habit = profile?.leafHabit?.value ?? null;
-  const flush = model?.params?.['phenology.leafFlushDoy'];
-  const fall = model?.params?.['phenology.leafFallDoy'];
+export function kindYear(profile, model, { annualPlantingDay = null } = {}) {
   const fm = profile?.flowering?.monthsUK;
   const flowerKnown = Array.isArray(fm?.value) && fm.value.length > 0;
   const flower = MONTHS.map((_, i) => (flowerKnown ? (fm.value.includes(i + 1) ? 'F' : '.') : '?'));
+  const fall = model?.params?.['phenology.leafFallDoy'];
+  // a kind put in new each year (taxa.mjs replantedOf) is in leaf only from the day the simulator plants it to its leaf
+  // fall, whatever its habit where it stands (a habit that never shows through a UK winter outdoors)
+  const stands = replantedOf(profile);
+  if (stands.replanted === true) {
+    const m = /^(\d\d)-(\d\d)$/.exec(annualPlantingDay ?? '');
+    const plantedDoy = m ? MONTH_START[Number(m[1]) - 1] + Number(m[2]) - 1 : null;
+    const haveFall = isNum(lowOf(fall?.value)) && isNum(highOf(fall?.value));
+    const leaf = MONTHS.map((_, i) => {
+      if (plantedDoy === null || !haveFall) return '?';
+      const s = MONTH_START[i];
+      const e = MONTH_END[i];
+      if (plantedDoy <= s && lowOf(fall.value) >= e) return 'L';
+      if (plantedDoy <= e && highOf(fall.value) >= s) return 'l';
+      return '.';
+    });
+    return { habit: 'replanted', replanted: stands, plantedDay: annualPlantingDay, plantedDoy, leaf, flower, flowerKnown, leafFrom: plantedDoy !== null && haveFall ? 'planted' : 'none', flush: null, fall, fm };
+  }
+  const habit = profile?.leafHabit?.value ?? null;
+  const flush = model?.params?.['phenology.leafFlushDoy'];
   const haveDays = isNum(lowOf(flush?.value)) && isNum(highOf(fall?.value));
   const leaf = MONTHS.map((_, i) => {
     if (habit === 'evergreen') return 'L';
@@ -221,7 +238,7 @@ export async function speak(folder, { library = null, grown = null } = {}) {
   // --- the calendar ---------------------------------------------------------------------
   book[CALENDAR] = `${libBook}: leaf habit and months in flower from each taxon.json (the RHS's), leaf days from each model.json`;
   {
-    const years = held.map((k) => ({ k, y: kindYear(k.t.profile, k.t.model) }));
+    const years = held.map((k) => ({ k, y: kindYear(k.t.profile, k.t.model, { annualPlantingDay: lib?.annualPlantingDay ?? null }) }));
     const leafRow = plantingRow([...years.map(({ y }) => y.leaf), ...notHeld.map(() => Array(12).fill('?'))], 'L');
     const flowerRow = plantingRow([...years.map(({ y }) => y.flower), ...notHeld.map(() => Array(12).fill('?'))], 'F');
     const rows = [`        ${INITIALS}`, `leaf    ${rowText(leafRow)}`, `flower  ${rowText(flowerRow)}`];
@@ -231,13 +248,20 @@ export async function speak(folder, { library = null, grown = null } = {}) {
     const noLeaf = leafRow.map((c, i) => (c === '.' ? i + 1 : null)).filter(Boolean);
     const flowerUnknown = [...years.filter(({ y }) => !y.flowerKnown).map(({ k }) => k), ...notHeld];
     const leafGuessed = years.filter(({ y }) => y.leafFrom === 'days');
-    const leafUnknown = [...years.filter(({ y }) => y.leafFrom === 'none' || (y.habit !== 'evergreen' && y.habit !== 'deciduous')).map(({ k }) => k), ...notHeld];
+    const leafUnknown = [...years.filter(({ y }) => y.leafFrom === 'none' || (y.habit !== 'evergreen' && y.habit !== 'deciduous' && y.habit !== 'replanted')).map(({ k }) => k), ...notHeld];
+    // a kind put in new each year: in leaf from the simulator's planting day to its leaf fall, a provisional guess
+    const dayWords = (d) => { const m = /^(\d\d)-(\d\d)$/.exec(d ?? ''); return m ? `${Number(m[2])} ${MONTHS[Number(m[1]) - 1]}` : 'a day not said'; };
+    const fallWords = (f) => `day ${lowOf(f.value)}${highOf(f.value) !== lowOf(f.value) ? ` to ${highOf(f.value)}` : ''} of the year (phenology.leafFallDoy, ${f.status === 'provisional_design_assumption' ? "the library's provisional guess" : STANDING[f.status] ?? 'its standing not said'})`;
+    const annualWords = ({ k, y }) => (y.leafFrom === 'planted'
+      ? `${nameOf(k)} (${k.plants.join(', ')}) is put in new each year, so it is in leaf only from its planting on ${dayWords(y.plantedDay)} (the simulator's planting day for a kind replanted each year) to its leaf fall, ${fallWords(y.fall)}, in each year it is put in, and none of it is there in winter`
+      : `${nameOf(k)} (${k.plants.join(', ')}) is put in new each year, and ${y.plantedDoy === null ? "the simulator's planting day for it could not be read" : 'the library gives no leaf-fall day for it'}, so its leaf months are not known`);
 
     const said = [];
     said.push(inFlower.length ? `In flower ${during(inFlower)} (the RHS's months, published).` : 'No month is known to have anything in flower.');
     if (noFlower.length) said.push(`Nothing is in flower ${during(noFlower)}.`);
     if (leafGuessed.length) said.push(`The leaf months are guesses: the library's own provisional assumptions of when the leaves open and fall${anyEvergreen ? '; an evergreen is in leaf all year (the RHS)' : ''}.`);
     else if (anyEvergreen) said.push('In leaf all year: an evergreen is (the RHS).');
+    for (const x of years.filter(({ y }) => y.habit === 'replanted')) said.push(`${annualWords(x)}.`);
     if (!anyEvergreen && noLeaf.length) said.push(`By those guesses nothing is in leaf ${during(noLeaf)}.`);
     if (flowerUnknown.length) said.push(`The library does not know when ${list(flowerUnknown.map(nameOf))} ${flowerUnknown.length > 1 ? 'flower' : 'flowers'}; that is not counted as no flower.`);
     const sameEachYear = phases.length > 1 ? 'The planting does not change with the years as modelled, so this calendar holds for every phase.' : null;
@@ -247,6 +271,7 @@ export async function speak(folder, { library = null, grown = null } = {}) {
       'L in leaf all month, l in leaf for part of it, F in flower, . none, ? not known.',
       ...(sameEachYear ? [sameEachYear] : []),
       ...years.map(({ k, y }) => {
+        if (y.habit === 'replanted') return `${annualWords({ k, y })}; ${y.flowerKnown ? `in flower ${during(y.fm.value)} (the RHS, published)` : 'months in flower not known'}.  leaf ${rowText(y.leaf)}  flower ${rowText(y.flower)}`;
         const leafWords = y.habit === 'evergreen' ? 'evergreen (the RHS), in leaf all year' : y.leafFrom === 'days'
           ? `${y.habit === 'deciduous' ? 'deciduous (the RHS)' : `${String(y.habit).replace('_', '-')} (the RHS)`}; leaves taken to open on day ${lowOf(y.flush.value)}${highOf(y.flush.value) !== lowOf(y.flush.value) ? ` to ${highOf(y.flush.value)}` : ''} and fall on day ${lowOf(y.fall.value)}${highOf(y.fall.value) !== lowOf(y.fall.value) ? ` to ${highOf(y.fall.value)}` : ''} of the year, a guess`
             : `${y.habit ?? 'leaf habit not known'}; when its leaves come and go is not in the library`;
@@ -257,8 +282,9 @@ export async function speak(folder, { library = null, grown = null } = {}) {
     ];
     const rests = [];
     for (const { k, y } of years) {
-      if (y.habit) rests.push(cite(`${k.id}.taxon.leafHabit`, k.t.profile.leafHabit));
+      if (y.habit && y.habit !== 'replanted') rests.push(cite(`${k.id}.taxon.leafHabit`, k.t.profile.leafHabit));
       if (y.flowerKnown) rests.push(cite(`${k.id}.taxon.flowering.monthsUK`, y.fm));
+      if (y.leafFrom === 'planted') rests.push(cite(`${k.id}.model.phenology.leafFallDoy`, y.fall));
       if (y.leafFrom === 'days') {
         rests.push(cite(`${k.id}.model.phenology.leafFlushDoy`, y.flush));
         rests.push(cite(`${k.id}.model.phenology.leafFallDoy`, y.fall));
@@ -292,7 +318,7 @@ export async function speak(folder, { library = null, grown = null } = {}) {
   }
 
   // --- wildlife ---------------------------------------------------------------------------
-  book[WILDLIFE] = `${libBook}: each taxon.json's ${EXPECTS.wildlife}, beside palette.role (${NOT_YET})`;
+  book[WILDLIFE] = `${libBook}: each taxon.json's ${EXPECTS.wildlife}, beside palette.role (its value to wildlife)`;
   const wildOf = (k) => k.t.profile?.[EXPECTS.wildlife] ?? k.t.profile?.palette?.[EXPECTS.wildlife] ?? null;
   if (held.length && !notHeld.length && held.every((k) => wildOf(k) !== null)) {
     const shown = (w) => (w && typeof w === 'object' && 'value' in w ? `${typeof w.value === 'string' ? w.value : JSON.stringify(w.value)} (${STANDING[w.status] ?? 'its standing not said'})` : typeof w === 'string' ? `${w} (its standing not said)` : `${JSON.stringify(w)} (its standing not said)`);
@@ -314,9 +340,10 @@ export async function speak(folder, { library = null, grown = null } = {}) {
       says: 'unknown',
       waits_on: 'library',
       short: 'no figure for who else lives on it',
-      text: `The library holds nothing on who else can live on ${held.some((k) => wildOf(k) !== null) ? list(held.filter((k) => wildOf(k) === null).map(nameOf)) : 'these plants'}, so nothing is said (${EXPECTS.wildlife} in taxon.json, beside palette.role: ${NOT_YET}).`,
+      missing: [EXPECTS.wildlife],
+      text: `The library holds nothing on who else can live on ${held.some((k) => wildOf(k) !== null) ? list(held.filter((k) => wildOf(k) === null).map(nameOf)) : 'these plants'}, so nothing is said (${EXPECTS.wildlife} in taxon.json, beside palette.role: its value to wildlife).`,
       more: [
-        `Its taxon files have no field for value to wildlife: whether a plant is on a list of plants for pollinators (such as the RHS Plants for Pollinators), which insects feed on it as larvae, or whose food its fruit is. The library's session expects it as ${EXPECTS.wildlife} in taxon.json, beside palette.role; it is not there yet.`,
+        `Its taxon files have no field for value to wildlife: whether a plant is on a list of plants for pollinators (such as the RHS Plants for Pollinators), which insects feed on it as larvae, or whose food its fruit is (${EXPECTS.wildlife} in taxon.json, beside palette.role).`,
         ...remarks,
       ],
       figures: {},
@@ -325,7 +352,7 @@ export async function speak(folder, { library = null, grown = null } = {}) {
   }
 
   // --- carbon -----------------------------------------------------------------------------
-  book[CARBON] = `${libBook}: each taxon's own wood density (model.json ${EXPECTS.density}, ${NOT_YET}; or observations.json basic_specific_gravity); a grown run's foot by year (npm run bonds, feet); about half of dry wood's mass carbon (ours, account.mjs); the timber's volume and the building book's density`;
+  book[CARBON] = `${libBook}: each taxon's own wood density (model.json ${EXPECTS.density}: kg of dry wood for each m3 green; or observations.json basic_specific_gravity); a grown run's foot by year (${GROW_COMMAND}, feet); about half of dry wood's mass carbon (ours, account.mjs); the timber's volume and the building book's density`;
   {
     const trainedPlants = new Set(members.map((m) => m.plant));
     const trainedKinds = [...kinds.values()].filter((k) => k.plants.some((id) => trainedPlants.has(id)));
@@ -343,8 +370,9 @@ export async function speak(folder, { library = null, grown = null } = {}) {
       const param = k.t.missing || k.t.absent ? null : heldParam(k.t, EXPECTS.density);
       const lacks = [];
       if (k.t.missing || k.t.absent) lacks.push(`${nameOf(k)} is not in the library`);
-      else if (!own.length && !param) lacks.push(relatives.length ? `a density of ${nameOf(k)}'s own wood (it holds only a relative's, of ${list(relatives.map((o) => o.subject.name))}, which is not this plant's)` : `a density of ${nameOf(k)}'s own wood (${EXPECTS.density}, ${NOT_YET})`);
+      else if (!own.length && !param) lacks.push(relatives.length ? `a density of ${nameOf(k)}'s own wood (it holds only a relative's, of ${list(relatives.map((o) => o.subject.name))}, which is not this plant's)` : `a density of ${nameOf(k)}'s own wood (${EXPECTS.density}: kg of dry wood for each m3 green)`);
       lacks.push('the share of dry wood that is carbon, which the library holds for no plant');
+      const lacksNames = [...(!k.t.missing && !k.t.absent && !own.length && !param ? [EXPECTS.density] : []), CARBON_SHARE_OF_DRY_WOOD.id];
       counts[CARBON].unknown += theirs.length;
       notes.push({
         check: CARBON,
@@ -352,6 +380,7 @@ export async function speak(folder, { library = null, grown = null } = {}) {
         group: `kind:${k.id}`,
         says: 'unknown',
         waits_on: 'library',
+        missing: lacksNames,
         short: 'no figure for the carbon in its wood',
         text: `How much carbon the trained stems of ${nameOf(k)} hold is not known. The library lacks ${lacks.length > 1 ? `${lacks.length === 2 ? 'two' : lacks.length} things: ` : ''}${lacks.join('; and ')}.`,
         more: relatives.map((o) => `A relative's figure, not used: ${o.subject.name}, basic specific gravity ${o.value} (${o.source ?? 'no source'}).`),
@@ -418,6 +447,22 @@ export async function speak(folder, { library = null, grown = null } = {}) {
     };
     const band = (a, b, unit) => (a === b ? `${a} ${unit}` : `${a} to ${b} ${unit}`);
     const last = phases.at(-1);
+    // a kind put in new each year stands at no year's end, so the figures by year (what stands, as cover reads it) count
+    // it 0; its one season is said BESIDE them, never added in (plants.cover figures.summer: m of its route, at the
+    // season's end). No note here reads the cover at midsummer (the timber's midsummer shade counts no plant), so none
+    // needs "little of it by midsummer".
+    const summerOf = new Map();
+    for (const n of pv.notes.filter((x) => x.check === 'plants.cover' && x.figures?.replanted && x.figures?.summer)) if (!summerOf.has(n.about[0])) summerOf.set(n.about[0], n.figures.summer);
+    const kindOfPlant = new Map(held.flatMap((k) => k.plants.map((id) => [id, k])));
+    const summerBeside = (ids) => {
+      const each = [...summerOf].filter(([id]) => !ids || ids.includes(id)).map(([id, s]) => {
+        const k = kindOfPlant.get(id);
+        const st = replantedOf(k?.t?.profile);
+        const when = st.months?.length ? `every ${st.months.map((x) => MONTHS[x - 1]).join(' or ')}` : 'every year';
+        return `each summer ${id} (${k?.t?.profile ? kindName(k.t) : 'a kind'}, put in new ${when}) adds up to ${band(s.slow_m, s.fast_m, 'm')} of cover on its route by the season's end, none in winter`;
+      });
+      return each.length ? ` Not in these figures, which are what stands at each year's end: ${list(each)}.` : '';
+    };
 
     // LEAF: the plants' own measure
     book[LEAF] = "the plants' voice (plants.leaf_area), from plants.cover";
@@ -427,7 +472,7 @@ export async function speak(folder, { library = null, grown = null } = {}) {
       const leafRests = leaf.figures.rests_on.map((id) => restById.get(id) ?? { id, status: 'guess', read: false });
       const guesses = leafRests.filter((r) => r.status === 'guess').length;
       const rows = phases.map((ph) => `${ph.id} ${band(leaf.figures.by_phase[ph.id].slow_m2, leaf.figures.by_phase[ph.id].fast_m2, 'm2')}`);
-      say(LEAF, leaf.about, { group: 'planting', says: 'fine', measure: true, waits_on: 'growth', short: 'leaf facing out, by year', text: `Leaf facing out, slow to fast growth: ${rows.join('; ')}. From plants.leaf_area: the furthest the library's growth figures allow, as broad as its side shoot and leaf figures, ${guesses} of the ${leafRests.length} of them guesses.${leaf.figures.not_counted.length ? ` ${leaf.figures.not_counted.join(', ')} not counted.` : ''}`, more: [leaf.text], figures: { by_phase: leaf.figures.by_phase, not_counted: leaf.figures.not_counted }, rests_on: leafRests, moves: [] });
+      say(LEAF, leaf.about, { group: 'planting', says: 'fine', measure: true, waits_on: 'growth', short: 'leaf facing out, by year', text: `Leaf facing out, slow to fast growth: ${rows.join('; ')}. From plants.leaf_area: the furthest the library's growth figures allow, as broad as its side shoot and leaf figures, ${guesses} of the ${leafRests.length} of them guesses.${leaf.figures.not_counted.length ? ` ${leaf.figures.not_counted.join(', ')} not counted.` : ''}${summerBeside(null)}`, more: [leaf.text], figures: { by_phase: leaf.figures.by_phase, not_counted: leaf.figures.not_counted, ...(summerOf.size ? { summer: Object.fromEntries(summerOf) } : {}) }, rests_on: leafRests, moves: [] });
       if (last) lines.push(`Leaf facing out by ${last.name ?? last.id}: ${band(leaf.figures.by_phase[last.id].slow_m2, leaf.figures.by_phase[last.id].fast_m2, 'm2')} (a guess on the library's figures).`);
     }
 
@@ -448,12 +493,12 @@ export async function speak(folder, { library = null, grown = null } = {}) {
       const under = held.filter((k) => k.plants.some((id) => leaf.about.includes(id))).map((k) => ({ k, f: heldParam(k.t, EXPECTS.leafAreaIndex) }));
       const without = under.filter((x) => !x.f);
       if (without.length || !under.length) {
-        say(SHADE, leaf.about, { group: 'planting', says: 'unknown', waits_on: 'library', short: 'no figure for how much light leaf stops', text: `What the cover adds to the shade is not known: the plant library holds no leaf area index (${EXPECTS.leafAreaIndex}, m2 of leaf for each m2 of cover: ${NOT_YET}) for ${list(without.map((x) => nameOf(x.k)))}, so the band plants.cover draws cannot be read as leaf. A grown run's grown.shade gives the shade where there are places and a run.`, figures: { missing: EXPECTS.leafAreaIndex, taxa: without.map((x) => x.k.id) }, rests_on: [], moves: [{ words: `A leaf area index by kind in the plant library (${EXPECTS.leafAreaIndex}) would answer this.` }] });
+        say(SHADE, leaf.about, { group: 'planting', says: 'unknown', waits_on: 'library', missing: [EXPECTS.leafAreaIndex], short: 'no figure for how much light leaf stops', text: `What the cover adds to the shade is not known: the plant library holds no leaf area index (${EXPECTS.leafAreaIndex}: m2 of leaf for each m2 of cover) for ${list(without.map((x) => nameOf(x.k)))}, so the band plants.cover draws cannot be read as leaf. A grown run's grown.shade gives the shade where there are places and a run.`, figures: { missing: EXPECTS.leafAreaIndex, taxa: without.map((x) => x.k.id) }, rests_on: [], moves: [{ words: `A leaf area index by kind in the plant library (${EXPECTS.leafAreaIndex}) would answer this.` }] });
       } else {
         const lo = Math.min(...under.map((x) => lowOf(x.f.value)));
         const hi = Math.max(...under.map((x) => highOf(x.f.value)));
         const byPhase = Object.fromEntries(phases.map((ph) => [ph.id, { leaf_low_m2: r1(leaf.figures.by_phase[ph.id].slow_m2 * lo), leaf_high_m2: r1(leaf.figures.by_phase[ph.id].fast_m2 * hi) }]));
-        say(SHADE, leaf.about, { group: 'planting', says: 'fine', measure: true, waits_on: 'growth', short: 'leaf in the cover, by year', text: `Leaf in the cover, slow to fast growth: ${phases.map((ph) => `${ph.id} ${band(byPhase[ph.id].leaf_low_m2, byPhase[ph.id].leaf_high_m2, 'm2')}`).join('; ')}: the cover facing out times the library's leaf area index (${EXPECTS.leafAreaIndex}, ${under.map((x) => `${nameOf(x.k)} ${STANDING[x.f.status] ?? 'its standing not said'}`).join(', ')}), the lowest of them with slow growth and the highest with fast. How much light that stops is not worked out here: a grown run's grown.shade gives it where there are places.`, figures: { by_phase: byPhase, leaf_area_index: Object.fromEntries(under.map((x) => [x.k.id, x.f.value])) }, rests_on: under.map((x) => cite(`${x.k.id}.model.${EXPECTS.leafAreaIndex}`, x.f)), moves: [] });
+        say(SHADE, leaf.about, { group: 'planting', says: 'fine', measure: true, waits_on: 'growth', short: 'leaf in the cover, by year', text: `Leaf in the cover, slow to fast growth: ${phases.map((ph) => `${ph.id} ${band(byPhase[ph.id].leaf_low_m2, byPhase[ph.id].leaf_high_m2, 'm2')}`).join('; ')}: the cover facing out times the library's leaf area index (${EXPECTS.leafAreaIndex}, ${under.map((x) => `${nameOf(x.k)} ${STANDING[x.f.status] ?? 'its standing not said'}`).join(', ')}), the lowest of them with slow growth and the highest with fast. How much light that stops is not worked out here: a grown run's grown.shade gives it where there are places.${summerBeside(null)}`, figures: { by_phase: byPhase, leaf_area_index: Object.fromEntries(under.map((x) => [x.k.id, x.f.value])), ...(summerOf.size ? { summer: Object.fromEntries(summerOf) } : {}) }, rests_on: under.map((x) => cite(`${x.k.id}.model.${EXPECTS.leafAreaIndex}`, x.f)), moves: [] });
       }
     }
 
@@ -465,7 +510,7 @@ export async function speak(folder, { library = null, grown = null } = {}) {
     for (const w of wallShares(facesOf(structure), covers, supports, phases)) {
       const pct = (x) => `${Math.round(x * 100)}%`;
       const rows = phases.map((ph) => `${ph.id} ${w.by_phase[ph.id].slow === w.by_phase[ph.id].fast ? pct(w.by_phase[ph.id].slow) : `${pct(w.by_phase[ph.id].slow)} to ${pct(w.by_phase[ph.id].fast)}`}`);
-      say(WALL, [w.block, ...w.plants], { group: `face:${w.block}:${w.face}`, says: 'fine', measure: true, waits_on: 'growth', short: 'share of a wall behind the cover', text: `The ${w.face} face of ${w.block} (${w.area_m2} m2): the share behind the cover's outline, seen straight on, slow to fast growth: ${rows.join('; ')}. An outline as broad as plants.cover gives, not leaves: how much light the leaves inside it let through is not held. A cover counts where its support is within ${BEFORE_FACE_M} m in front of the face (a choice here).`, figures: { block: w.block, face: w.face, area_m2: w.area_m2, by_phase: w.by_phase, before_face_m: BEFORE_FACE_M }, rests_on: [], moves: [] });
+      say(WALL, [w.block, ...w.plants], { group: `face:${w.block}:${w.face}`, says: 'fine', measure: true, waits_on: 'growth', short: 'share of a wall behind the cover', text: `The ${w.face} face of ${w.block} (${w.area_m2} m2): the share behind the cover's outline, seen straight on, slow to fast growth: ${rows.join('; ')}. An outline as broad as plants.cover gives, not leaves: how much light the leaves inside it let through is not held. A cover counts where its support is within ${BEFORE_FACE_M} m in front of the face (a choice here).${summerBeside(w.plants)}`, figures: { block: w.block, face: w.face, area_m2: w.area_m2, by_phase: w.by_phase, before_face_m: BEFORE_FACE_M, ...(w.plants.some((id) => summerOf.has(id)) ? { summer: Object.fromEntries([...summerOf].filter(([id]) => w.plants.includes(id))) } : {}) }, rests_on: [], moves: [] });
       if (last) lines.push(`The ${w.face} face of ${w.block}: ${pct(w.by_phase[last.id].slow)} to ${pct(w.by_phase[last.id].fast)} behind the cover's outline by ${last.name ?? last.id} (a guess).`);
     }
 
@@ -489,7 +534,7 @@ export async function speak(folder, { library = null, grown = null } = {}) {
       lines.push(`Timber: ${tv.volume_m3} m3, ${kg} kg at the book's density (${density.status}); at most ${atMost} kg of carbon stored, not saved (its moisture is not held).`);
     }
     // CARBON in the climbers: a density of the kind's own wood (its expected name) and each plant's foot by year from a
-    // grown run of this very state of the folder (npm run bonds, feet), along as far as plants.cover says it has got
+    // grown run of this very state of the folder (bower.table grow, feet), along as far as plants.cover says it has got
     const run = grownRun(grown ?? grownFileOf(folder, structure), of);
     const feet = run.run?.feet ?? null;
     const coverOf = new Map(pv.notes.filter((n) => n.check === 'plants.cover' && n.measure && n.figures?.by_phase && n.figures?.route).map((n) => [n.about[0], n.figures.by_phase]));
@@ -501,8 +546,8 @@ export async function speak(folder, { library = null, grown = null } = {}) {
       const density = heldParam(k.t, EXPECTS.density);
       const footed = feet && theirs.every((id) => Array.isArray(feet.plants?.[id]));
       const lacks = [
-        ...(density ? [] : [`a density of its own wood (${EXPECTS.density}, kg/m3: ${NOT_YET})`]),
-        ...(footed ? [] : [run.run && !feet ? 'a stem thickness at the foot by year: there is a grown run of this state, but no foot thickness in this run (it was grown before npm run bonds kept the foot of each plant; grown again, it gives one)' : feet ? `a stem thickness at the foot by year: the grown run of this state gives no foot for ${list(theirs.filter((id) => !Array.isArray(feet.plants?.[id])))}` : 'a stem thickness at the foot by year: from a grown run of this state of the folder (npm run bonds), or an observation of its foot diameter at a known age (observations.json stem_diameter)']),
+        ...(density ? [] : [`a density of its own wood (${EXPECTS.density}: kg of dry wood for each m3 green)`]),
+        ...(footed ? [] : [run.run && !feet ? `a stem thickness at the foot by year: there is a grown run of this state, but no foot thickness in this run (it was grown before a growth run kept the foot of each plant; grown again with ${growCommand(folder)}, it gives one)` : feet ? `a stem thickness at the foot by year: the grown run of this state gives no foot for ${list(theirs.filter((id) => !Array.isArray(feet.plants?.[id])))}` : `a stem thickness at the foot by year: from a grown run of this state of the folder (${growCommand(folder)}), or an observation of its foot diameter at a known age (observations.json stem_diameter)`]),
       ];
       if (lacks.length) {
         lacking.push({ k, theirs, lacks });
@@ -543,7 +588,9 @@ export async function speak(folder, { library = null, grown = null } = {}) {
     }
     if (lacking.length) {
       const words = lacking.map(({ k, lacks }) => `${nameOf(k)}: ${lacks.join('; and ')}`);
-      say(CARBON, lacking.flatMap((x) => x.theirs), { group: 'climbers', says: 'unknown', waits_on: 'library', short: 'no figure for the dry wood in them', text: `How much carbon the plants not trained along the timber hold is not known. For each kind, wanted: ${words.join('. ')}.${run.other ? ` ${run.other}` : ''}`, figures: { missing: words, taxa: lacking.map(({ k }) => k.id) }, rests_on: [], moves: [{ words: `A density of each kind's own wood in the plant library (${EXPECTS.density}), and a grown run of this state (npm run bonds), would answer this.` }] });
+      // where every kind's density is held and only the grown feet are lacking, it waits on a growth run, not the library
+      const noDensity = lacking.some(({ k }) => !heldParam(k.t, EXPECTS.density));
+      say(CARBON, lacking.flatMap((x) => x.theirs), { group: 'climbers', says: 'unknown', ...(noDensity ? { waits_on: 'library', missing: [EXPECTS.density], short: 'no figure for the dry wood in them' } : { waits_on: 'growth', short: 'no grown thickness for the dry wood in them' }), text: `How much carbon the plants not trained along the timber hold is not known. For each kind, wanted: ${words.join('. ')}.${run.other ? ` ${run.other}` : ''}${noDensity ? '' : ` The library holds the density of their wood; a growth run of this state (${growCommand(folder)}) gives the thickness at each foot, and with it the carbon.`}`, figures: { missing: words, taxa: lacking.map(({ k }) => k.id) }, rests_on: [], moves: [{ words: noDensity ? `A density of each kind's own wood in the plant library (${EXPECTS.density}), and a grown run of this state (${growCommand(folder)}), would answer this.` : `A growth run of this state (${growCommand(folder)}) would answer this.` }] });
       lines.push(`Carbon in the plants: not known (${lacking.some(({ lacks }) => lacks.length > 1 || lacks[0].startsWith('a density')) ? 'no density of their wood held' : 'no grown run of this state'}).`);
     }
 
@@ -552,7 +599,7 @@ export async function speak(folder, { library = null, grown = null } = {}) {
       const uses = held.map((k) => ({ k, f: heldParam(k.t, EXPECTS.transpiration) }));
       const none = [...uses.filter((x) => !x.f).map((x) => nameOf(x.k)), ...notHeld.map(nameOf)];
       if (none.length) {
-        say(WATER, plants.map((p) => p.id), { group: 'planting', says: 'unknown', waits_on: 'library', short: 'no figure for water moved by leaf', text: `How much water the plants move is not known: the plant library holds no season's water use of one plant (${EXPECTS.transpiration}, ${NOT_YET}) for ${list(none)}.`, figures: { missing: EXPECTS.transpiration, taxa: uses.filter((x) => !x.f).map((x) => x.k.id) }, rests_on: [], moves: [{ words: `A season's water use for one plant, by kind, in the plant library (${EXPECTS.transpiration}) would answer this.` }] });
+        say(WATER, plants.map((p) => p.id), { group: 'planting', says: 'unknown', waits_on: 'library', missing: [EXPECTS.transpiration], short: 'no figure for water moved by leaf', text: `How much water the plants move is not known: the plant library holds no season's water use of one plant (${EXPECTS.transpiration}: litres of water one plant uses in a growing season) for ${list(none)}.`, figures: { missing: EXPECTS.transpiration, taxa: uses.filter((x) => !x.f).map((x) => x.k.id) }, rests_on: [], moves: [{ words: `A season's water use for one plant, by kind, in the plant library (${EXPECTS.transpiration}) would answer this.` }] });
         lines.push('Water moved: not known (the library holds no figure).');
       } else {
         const lo = uses.reduce((a, x) => a + lowOf(x.f.value) * x.k.plants.length, 0);

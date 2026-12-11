@@ -43,10 +43,26 @@ GROUP_LINES = 3  # lines a group of what stops it shows before the rest is folde
 LINE_CHARS = 90  # a line shown is cut to this many characters at a word
 PIECE_THREADS = 3  # pieces drawn at once: light work, so a few side by side. A choice of this tool
 SECTIONS = ("What it is for", "What stops it", "Through the years", "Does it stand", "Can it be made", "Can it be put up", "What this page is not")
-GROUPS = (("designer", "Yours, with a move"), ("designer_cures_pending", "Yours, ways out being worked out"), ("designer_no_move", "Yours, with no move the table can make"), ("growth", "A growth run"), ("library", "The plant library"),
-          ("maker", "The fabricator"), ("engineer", "An engineer"), ("site", "The site"), ("unsorted", "Not sorted"), ("unanswered", "Not answered"),
-          ("costs", "Costs for you to accept"))  # as the table's headline counts them: costs after the open groups
-TABLE_HEADS = {"designer_cures_pending": "Yours, cures not looked for yet"}  # where a label is not how the table's own heading begins (its words name the table's machinery), the table's, to find its place
+SHORT_LABELS = {"designer": "Yours, with a move", "designer_cures_pending": "Yours, ways out being worked out", "designer_no_move": "Yours, with no move the table can make", "growth": "A growth run",
+                "library": "The plant library", "maker": "The fabricator", "engineer": "An engineer", "site": "The site", "unsorted": "Not sorted", "costs": "Costs for you to accept"}  # the page's shorter words for a group; any other group is said in the table's own
+
+
+def _stops_groups() -> tuple:
+    """The groups of what stops it, read from the table's own list (table.STOPS), so a group the table adds is shown with no change here: each (key, label), a label the page's short
+    words or else the table's title (the tool's own gaps say so in it), costs accepted left out (not open), and those not answered last; and where a label is not how the table's
+    heading begins, the table's heading, to find its place."""
+    try:
+        from bower import table as T
+        stops = list(T.STOPS)
+    except Exception:  # noqa: BLE001 - a table that cannot be read now: the page's own groups, with their short words
+        stops = [(k, v) for k, v in SHORT_LABELS.items()]
+    cap = lambda t: t[:1].upper() + t[1:]  # noqa: E731
+    groups = tuple((k, SHORT_LABELS.get(k, cap(t))) for k, t in stops if k != "accepted") + (("unanswered", "Not answered"),)
+    heads = {k: cap(t) for k, t in stops if k in SHORT_LABELS and not cap(t).startswith(SHORT_LABELS[k])}
+    return groups, heads
+
+
+GROUPS, TABLE_HEADS = _stops_groups()  # as the table says them: costs after the open groups
 SAYS_WORD = {"fine": "fine", "no": "no", "unknown": "not known", "costs": "costs", "measure": "measured"}
 CHECK_NAME = re.compile(r"\s*\[[a-z]+\.[a-z.]+\]|\s*\((?:[a-z]+\.)+[a-z]+\)")
 LIBRARY_KEY = re.compile(r"\b[a-z][a-z-]*\.(?:model\.)?[a-z]+\.?[a-z]*[A-Z]\w*")

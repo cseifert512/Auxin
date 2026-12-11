@@ -384,7 +384,9 @@ says a recorded day cannot be set against a year, with the move `python -m bower
 In `living.thick`, a measurement on or after the phase's day at or above the target makes that phase fine, resting
 on the measured figure; the note says it is the record's.
 
-**Growing a working copy.** `node table/grow.mjs <working folder>` runs `pipeline/bonds.mjs` on the folder (the
+**Growing a working copy.** A designer's one command for it is `python -m bower.table grow <folder>`, and every note
+and move that sends a designer to a growth run says that command and no other (`plants.mjs` `GROW_COMMAND`). The
+table runs `node table/grow.mjs <working folder>`, which runs `pipeline/bonds.mjs` on the folder (the
 script `npm run bonds` runs, called and not copied), with `--no-drawing` unless `--drawing` is given since the
 table reads only `bonds.json`; other options (`--planting-year=`, `--seed=`, `--out=`) pass through. It writes to
 `scenes/<the structure's name>/bonds/`, which is where the voice looks, stamped with the folder's state. Then it
@@ -616,6 +618,16 @@ and `bonds.json`:
   structure's `counts` (which does not say where along the stem it is meant), with the gap and angle the building
   side worked out;
 - where the plan and the prediction part, in a few lines.
+
+Beside them it writes `stems.json`, for the table's page to draw a grown planting in 3D: the grown stems of the run
+as modelled at each phase the cover is read at, taken at the same instant as `bonds.json`'s cover figures
+(`cover.mjs` `stemsNow`). Each stem standing then, cut to its points standing then, is
+`{plant, order, points}`. `order` is the simulator's own count (engine `axis.order`: 0 a stem from the bed, 1 a side
+shoot off it). A point is where the stem touches its support, or its middle where it stands free (engine
+`axis.contact`), in metres rounded to 0.01. The frame is the design's own (`"frame": "design"`): the conversion hands
+the simulator the structure's points as they are, so nothing is turned back. The file carries `of` as `bonds.json`
+does, and no thickness or leaves. The radius the simulator keeps is the last day's, not the phase's, so it would be
+untrue for an earlier year. One stem is written on each line of the file.
 
 **Leads.** A bed leads the simulator on to one place on the structure, its nearest joint or member end. A stool whose
 stems go to several lines (the grove: one bed, three blades for each plant), or a single stem on a line the bed does

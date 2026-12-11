@@ -50,7 +50,7 @@ import { chainGaps, joinSlackOf, stemLeadM } from '../pipeline/structure.mjs';
 import { LEAVES, LEAVES_UNSAID, apartGroups, hardinessOf, hardinessWords, heldTaxa, nearestTaxa, replantedOf, voiceLine, withKinds } from './taxa.mjs';
 import { containerBeds, containersOf, coveredOn, faceAt, lifeOf, nameOf, offOf, pointAlong, unionLength, waterRoutesOf } from './containers.mjs';
 import { eyesOf as hidesEyes } from '../pipeline/hides.mjs';
-import { EXPECTS, NOT_YET, heldParam } from './account.mjs';
+import { EXPECTS, heldParam } from './account.mjs';
 
 export const SCHEMA = 'bower.voice/1';
 export const HOLD = 'plants.hold';
@@ -354,7 +354,11 @@ export async function openLibrary(dir = process.env.HORTI_DIR ?? resolve(here, '
     return out;
   }
 
-  return { dir, assessAttachment, equivalentDiameterMm, taxon, atBandEnd, questions, observations, readWith, validated: !!readers, genericShoot, hardinessOrder: Array.isArray(RHS_HARDINESS) ? [...RHS_HARDINESS] : [] };
+  // the day the simulator puts in a kind replanted each year (sim/planting.ts ANNUAL_PLANTING_DAY, 'MM-DD'), read from
+  // its source as text, since planting.ts needs zod to load; null where it no longer says it so
+  let annualPlantingDay = null;
+  try { annualPlantingDay = /export const ANNUAL_PLANTING_DAY = '(\d\d-\d\d)';/.exec(readFileSync(join(core, 'sim', 'planting.ts'), 'utf8'))?.[1] ?? null; } catch { annualPlantingDay = null; }
+  return { dir, assessAttachment, equivalentDiameterMm, taxon, atBandEnd, questions, observations, readWith, validated: !!readers, genericShoot, hardinessOrder: Array.isArray(RHS_HARDINESS) ? [...RHS_HARDINESS] : [], annualPlantingDay };
 }
 
 // --- the structure -------------------------------------------------------------------------
@@ -762,7 +766,7 @@ function reachOf(t, generic) {
 }
 
 /** A kind in plain words and by its library name: "a chocolate vine (Akebia quinata)"; its library name alone where it gives no common one. */
-function kindName(t) {
+export function kindName(t) {
   const common = (t.profile.names.common ?? []).find((x) => typeof x === 'string' && x.trim());
   if (!common) return t.profile.names.label;
   const c = common.toLowerCase();
@@ -1957,6 +1961,13 @@ function joinFound(q, b, ends, standing) {
 // run ranks below anything measured and above nothing: its thickening is a provisional assumption, so every figure
 // from it is a guess. A run for any other state of the folder answers nothing.
 
+/**
+ * The designer's one command for a growth run, as a note or a move says it: the table's own (bower.table grow, which
+ * runs table/grow.mjs and the pipeline's bonds.mjs). Nothing a designer reads names the pipeline's npm script.
+ */
+export const GROW_COMMAND = 'python -m bower.table grow';
+export const growCommand = (folder) => `${GROW_COMMAND} ${folder ?? '<folder>'}`;
+
 /** The grown run beside a folder: usable only where it was grown from the folder as it now stands. */
 /**
  * How old the grown run in a folder is against the structure, in one line for the head of the answer: of this very
@@ -1970,17 +1981,17 @@ export function grownAge(file, of, folder) {
   let when = null;
   try { when = statSync(file).mtime; } catch {}
   const on = when ? when.toISOString().slice(0, 16).replace('T', ' ') : null;
-  if (r?.of === of) return { line: `The grown run (npm run bonds${on ? `, ${on} UTC` : ''}) is of this very state of the folder.`, same: true, moves_since: [], file, grown_on: on };
+  if (r?.of === of) return { line: `The grown run (${GROW_COMMAND}${on ? `, ${on} UTC` : ''}) is of this very state of the folder.`, same: true, moves_since: [], file, grown_on: on };
   let since = null;
   try {
     since = readFileSync(join(folder, 'journal.jsonl'), 'utf8').split(String.fromCharCode(10)).filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } })
       .filter((e) => e && when && Date.parse(e.at) > when.getTime()).map((e) => `${e.did} ${e.thing ?? ''}`.trim());
   } catch { since = null; }
   const moves = since === null ? 'the moves since are not in a journal' : since.length ? `${since.length} move${since.length === 1 ? '' : 's'} since: ${since.slice(0, 6).join(', ')}${since.length > 6 ? ` and ${since.length - 6} more` : ''}` : 'the journal records no move since it was written, so the folder was changed some other way';
-  return { line: `The grown run (npm run bonds${on ? `, ${on} UTC` : ''}) is of an earlier state of the folder, so it answers nothing here: ${moves}.`, same: false, moves_since: since, file, grown_on: on };
+  return { line: `The grown run (${GROW_COMMAND}${on ? `, ${on} UTC` : ''}) is of an earlier state of the folder, so it answers nothing here: ${moves}.`, same: false, moves_since: since, file, grown_on: on };
 }
 
-/** Where npm run bonds writes the grown run for a folder: scenes/<the structure's name>/bonds/bonds.json. */
+/** Where a growth run (bower.table grow, through pipeline/bonds.mjs) writes the grown run for a folder: scenes/<the structure's name>/bonds/bonds.json. */
 export function grownFileOf(folder, structure) {
   return join(here, '..', 'scenes', basename(String(structure?.name ?? basename(resolve(folder)))), 'bonds', 'bonds.json');
 }
@@ -1989,9 +2000,9 @@ export function grownRun(file, of) {
   if (!file || !existsSync(file)) return { run: null, other: null };
   try {
     const r = JSON.parse(readFileSync(file, 'utf8'));
-    if (r?.schema !== 'drawings-in-code.bonds/1' || !Array.isArray(r.members)) return { run: null, other: `${file} is not a report of npm run bonds` };
+    if (r?.schema !== 'drawings-in-code.bonds/1' || !Array.isArray(r.members)) return { run: null, other: `${file} is not a grown run's report (${GROW_COMMAND} writes one)` };
     if (r.of === of) return { run: r, other: null, file };
-    return { run: null, other: typeof r.of === 'string' ? 'A grown run exists (npm run bonds) for an earlier state of this folder, so it answers nothing here.' : 'A grown run exists (npm run bonds) that does not say which state of the folder it was grown from, so it answers nothing here.' };
+    return { run: null, other: typeof r.of === 'string' ? `A grown run exists (${GROW_COMMAND}) for an earlier state of this folder, so it answers nothing here.` : `A grown run exists (${GROW_COMMAND}) that does not say which state of the folder it was grown from, so it answers nothing here.` };
   } catch (error) {
     return { run: null, other: `The grown run at ${file} could not be read: ${error.message.split('\n')[0]}` };
   }
@@ -2013,6 +2024,54 @@ function grownAt(run, memId, phaseId) {
 
 /** Words for a foot figure that is not one stem's own (grownAt `shared`). */
 const sharedWords = (sh) => (sh.of === 'plant' ? `one figure for the plant's ${sh.stems} stems: the thickest` : `the thickest of the ${sh.stems} stems led this way`);
+
+/**
+ * What the simulator did to a plant, by the code a grown run's cover falls carry (bonds.mjs: the types of the
+ * gardener's events between the two phases, Horti-code-ture vocab.ts GARDENER_EVENT, and what engine.ts does for
+ * each), in plain words. TAKES_STEM: the events that cut stem away; the rest take none.
+ */
+export const TAKES_STEM = {
+  trim_to_bounds: 'the gardener trimmed it to bounds (free shoots standing out from the structure further than a set distance and holding nothing, cut off where they leave it)',
+  shorten_side_shoots: 'the gardener shortened its side shoots (each cut back, everything beyond the cut going with it)',
+  hard_prune: 'the gardener pruned it hard (whole stems, or every stem, taken back to a height)',
+  spur_prune: 'the gardener spur-pruned it (shoots cut back to two or three buds)',
+  cut_at: 'the gardener cut a stem through at a named place, and what was left with no way down to its roots went with it',
+  annual_replant: "it was taken out and set out new, as a kind replanted each year",
+  replace_failed_perennial: 'a dead plant was replaced with a new one',
+};
+const TAKES_NO_STEM = {
+  plant: 'planted it', train_leader: 'trained its leader', tie_in: 'tied it in', untie_or_reposition: 'untied or moved a stem', bind: 'bound two stems together',
+  loosen_tie: 'loosened a tie', monitor: 'looked it over', water: 'watered it', feed_or_mulch: 'fed or mulched it', deadhead_or_select_flowers: 'took off flowers',
+};
+// recorded by the simulator but not acted on (engine.ts: "the model does not yet act on this kind of event")
+const NOT_ACTED_ON = new Set(['thin_canopy', 'remove_problem_growth']);
+
+/** A grown run's fall in a support's cover as one sentence: what fell, between which phases, and why in plain words. */
+export function fallSentence(f, sid, mm = (x) => `${Math.round(x * 100) / 100} m`) {
+  const cut = [];
+  const other = [];
+  const unread = [];
+  let plain = null;
+  for (const raw of f.why ?? []) {
+    const m = /^(\S+): (.*)$/.exec(raw);
+    const [who, code] = !f.plant && m ? [m[1], m[2]] : [null, raw];
+    const of = who ? ` (${who})` : '';
+    if (TAKES_STEM[code]) cut.push(`${TAKES_STEM[code]}${of}`);
+    else if (TAKES_NO_STEM[code]) other.push(`${TAKES_NO_STEM[code]}${of}`);
+    else if (NOT_ACTED_ON.has(code)) other.push(`asked for ${code.replace(/_/g, ' ')}${of}, which the simulator records but does not act on`);
+    else if (/^the plant is (\w+)$/.test(code)) cut.push(`${who ?? 'the plant'} is ${/^the plant is (\w+)$/.exec(code)[1]} in the run`);
+    else if (code === 'the simulator records nothing that took stem away') plain = 'the simulator records nothing it did then that took stem away (a stem it let go of is not a cut), so why is not known here';
+    else unread.push(`${who ? `${who}: ` : ''}the simulator gives the reason as ${code}`);
+  }
+  const why = [
+    ...cut,
+    ...unread,
+    ...(plain ? [plain] : []),
+    ...(other.length ? [`${cut.length || unread.length || plain ? 'besides, the gardener ' : 'the gardener only '}${list(other)}${cut.length || unread.length || plain ? '' : ', which takes no stem away, so why is not known here'}`] : []),
+  ];
+  const run = f.run === 'as_modelled' ? 'as modelled' : `in the run at the ${f.run} end of the growth figures`;
+  return `${f.plant ? `${f.plant}'s cover of ${sid}` : `The cover of ${sid}`} falls from ${mm(f.from_m)} by ${f.from_phase} to ${mm(f.to_m)} by ${f.phase} (${run}): ${why.length ? why.join('; ') : 'the run gives no reason'}.`;
+}
 
 /** The same low and high rule over a grown run's bands: fine if every low is at or above the target, no if any high falls short. */
 export function grownWord(g, targetMm) {
@@ -2232,7 +2291,7 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
       const waits = waitsOn(check, found);
       const short = shortOf(check, found, waits);
       const group = found.group ?? (check === HOLD && plantIds.has(about[0]) ? `kind:${plantById.get(about[0])?.taxon ?? plantById.get(about[0])?.species ?? '?'}|${String(found.text).replace(/[0-9]+(\.[0-9]+)?/g, '#')}` : null);
-      grouped.set(key, { check, about: [...about], ...(group ? { group } : {}), says: found.says, ...(found.measure ? { measure: true } : {}), ...(waits ? { waits_on: waits } : {}), ...(short ? { short } : {}), text: found.text, ...(found.phase ? { phase: found.phase } : {}), ...(found.more?.length ? { more: [...found.more] } : {}), figures: found.figures, ...(found.figures_said ? { figures_said: found.figures_said } : {}), ...(found.wants_tried ? { wants_tried: found.wants_tried } : {}), rests_on: [...found.rests_on], moves: found.moves });
+      grouped.set(key, { check, about: [...about], ...(group ? { group } : {}), says: found.says, ...(found.measure ? { measure: true } : {}), ...(waits ? { waits_on: waits } : {}), ...(short ? { short } : {}), text: found.text, ...(found.phase ? { phase: found.phase } : {}), ...(found.more?.length ? { more: [...found.more] } : {}), figures: found.figures, ...(found.figures_said ? { figures_said: found.figures_said } : {}), ...(found.wants_tried ? { wants_tried: found.wants_tried } : {}), ...(Array.isArray(found.missing) && found.missing.length ? { missing: [...found.missing] } : {}), rests_on: [...found.rests_on], moves: found.moves });
     }
   };
   const MISSING_SHORT = { 'architecture.maxStemLengthM': 'no figure for how long its stems get', 'mechanics.searcherReachM': 'no figure for how far a shoot stands', 'attachment.maxGraspDiameterMm': 'no figure for what it can grasp', 'extension.leaderMPerSeason': "no figure for a year's growth", 'model.json': 'no growth model for it', 'organs.leafLengthM': 'no figure for the length of its leaf', 'sideShoots.lengthM': 'no figure for how long its side shoots get', 'sideShoots.bearingWoodAgeYears': 'no figure for what wood bears side shoots' };
@@ -2242,7 +2301,7 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
     const key = `missing\u0000${f.id}`;
     let note = grouped.get(key);
     if (!note) {
-      note = { check, about: [], group: `missing:${f.id}`, says: 'unknown', waits_on: 'library', short: MISSING_SHORT[f.id] ?? 'a figure the library does not hold', text: '', more: [], figures: { missing: f.id, taxa: [], checks: [], notes: [] }, rests_on: [], moves: [], _f: { words: f.words, labels: new Map(), asks: new Set() } };
+      note = { check, about: [], group: `missing:${f.id}`, says: 'unknown', waits_on: 'library', missing: [f.id], short: MISSING_SHORT[f.id] ?? 'a figure the library does not hold', text: '', more: [], figures: { missing: f.id, taxa: [], checks: [], notes: [] }, rests_on: [], moves: [], _f: { words: f.words, labels: new Map(), asks: new Set() } };
       grouped.set(key, note);
     }
     for (const id of about) if (!note.about.includes(id)) note.about.push(id);
@@ -3437,14 +3496,15 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
       if (!sized.length) continue;
       const inPots = lib.observations(id).list.filter((o) => o?.grown?.rootedIn === 'container');
       const amount = ([a, b], unit) => (a === b ? `${a} ${unit}` : `${a} to ${b} ${unit}`);
-      // the soil a plant of it needs by age: a series of observations under the name the library's session expects
+      // the soil a plant of it needs by age: a series of observations (roots.soilVolumeL, EXPECTS.soilVolume)
       const pair = (v) => (Array.isArray(v) && v.length === 2 && v.every(isNum) ? v : isNum(v) ? [v, v] : null);
       const soil = lib.observations(id).list.filter((o) => o?.quantity === EXPECTS.soilVolume && (o.subject?.relation ?? 'this_taxon') === 'this_taxon' && pair(o.age?.years) && pair(o.value));
       const used = heldParam(t, EXPECTS.transpiration);
       const missing = [
-        ...(soil.length ? [] : [`${id}: ${EXPECTS.soilVolume}, the litres of soil a plant of it needs, by age (${NOT_YET})`]),
-        ...(used ? [] : [`${id}: ${EXPECTS.transpiration}, the litres of water a plant of it uses in a growing season (${NOT_YET})`]),
+        ...(soil.length ? [] : [`${id}: ${EXPECTS.soilVolume}, the litres of soil a plant of it needs, by age`]),
+        ...(used ? [] : [`${id}: ${EXPECTS.transpiration}, the litres of water a plant of it uses in a growing season`]),
       ];
+      const missingNames = [...(soil.length ? [] : [EXPECTS.soilVolume]), ...(used ? [] : [EXPECTS.transpiration])];
       const judged = sized.map((u) => {
         const at = isNum(u.seasons) ? soil.find((o) => pair(o.age.years)[0] <= u.seasons && u.seasons <= pair(o.age.years)[1]) ?? null : null;
         if (!at) return { u, at: null, word: 'unknown' };
@@ -3463,6 +3523,7 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
       tell(POT, [...sized.map((u) => u.id), ...sized.flatMap((u) => u.plants)], {
         group: `kind:${id}`,
         says: word, ...(word === 'fine' ? { measure: true } : {}), waits_on: word === 'no' ? 'designer' : word === 'unknown' ? 'library' : undefined,
+        ...(word === 'unknown' && missingNames.length ? { missing: missingNames } : {}),
         text: said.join(' '),
         figures: { taxon: id, containers: sized, ...(missing.length ? { missing } : {}), judged: judged.map((j) => ({ container: j.u.id, seasons: j.u.seasons, volume_l: j.u.volume_l, needs_l: j.at ? pair(j.at.value) : null, says: j.word })), water_l_per_season: used ? used.value : null },
         rests_on: rests,
@@ -3603,7 +3664,7 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
           // a foot figure shared by several stems says nothing of this stem's own count
           const word = grownWord(g.shared ? { ...g, foot: null } : g, counts_.diameter_mm);
           const where = [...(g.gone ? ['cut away or dead at the foot'] : []), ...(g.foot ? [`at the foot ${bandMm(g.foot)}${g.shared ? ` (${sharedWords(g.shared)}, so not this stem's own)` : ''}`] : []), ...g.bonds.map((b) => `at ${b.id} ${bandMm(b)}`)];
-          const source = `npm run bonds (drawings-in-code/pipeline/bonds.mjs), grown from this state of the folder; the simulator ${G.run.simulator ?? 'at a commit not said'}, seed ${G.run.seed ?? 'not said'}`;
+          const source = `${GROW_COMMAND} (drawings-in-code/pipeline/bonds.mjs), grown from this state of the folder; the simulator ${G.run.simulator ?? 'at a commit not said'}, seed ${G.run.seed ?? 'not said'}`;
           const cite = (id, b) => ({ id, value: [r1(b.low), r1(b.high)], unit: 'mm', status: 'guess', their_status: 'provisional_design_assumption', read: false, source });
           const decided = found.says === 'fine' || found.says === 'no' || !!recorded;
           if (!decided) { // what the word rests on: where a measured range decides, the run is told and rests nothing
@@ -3787,7 +3848,7 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
         const h = H.run.hides;
         let when = 'on a day not said';
         try { when = `on ${statSync(H.file).mtime.toISOString().slice(0, 10)}`; } catch {}
-        const from = `From one grown run of this very state of the folder (npm run bonds, the run as modelled, seed ${h.seed ?? H.run.seed ?? 'not said'}, grown ${when}; the simulator ${H.run.simulator ?? 'at a commit not said'}): a scenario on provisional assumptions, not what the plants will do.`;
+        const from = `From one grown run of this very state of the folder (${GROW_COMMAND}, the run as modelled, seed ${h.seed ?? H.run.seed ?? 'not said'}, grown ${when}; the simulator ${H.run.simulator ?? 'at a commit not said'}): a scenario on provisional assumptions, not what the plants will do.`;
         const leafRule = `each leaf a disc of the silhouette its length gives, ${h.leafProjection?.value ?? 'a share'} of it in the way (light/model.ts leafProjection, a provisional assumption, so a guess)`;
         const pctOf = (x) => (x === null || x === undefined ? 'not read' : `${Math.round(100 * x)}%`);
         const rests = h.leafProjection ? [{ id: 'light.model.leafProjection', value: h.leafProjection.value, unit: 'share', status: STANDING[h.leafProjection.status] ?? 'guess', their_status: h.leafProjection.status, read: false }] : [];
@@ -3839,7 +3900,7 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
       const C = G.run.cover;
       let when = 'on a day not said';
       try { when = `on ${statSync(G.file).mtime.toISOString().slice(0, 10)}`; } catch {}
-      const from = `From the grown run of this very state of the folder (npm run bonds, ${C.from}, seed ${G.run.seed ?? 'not said'}, grown ${when}; the simulator ${G.run.simulator ?? 'at a commit not said'}): a scenario on provisional assumptions, not what the plants will do.`;
+      const from = `From the grown run of this very state of the folder (${GROW_COMMAND}, ${C.from}, seed ${G.run.seed ?? 'not said'}, grown ${when}; the simulator ${G.run.simulator ?? 'at a commit not said'}): a scenario on provisional assumptions, not what the plants will do.`;
       const mm = (x) => `${r3(x).toFixed(2)} m`;
       const bandOf = (b, L) => {
         if (!b || !isNum(b.as_modelled)) return 'not measured';
@@ -3856,6 +3917,9 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
         // it carries one, else the same reading of this state (pipeline/structure.mjs chainGaps)
         const notLed = s.not_led_onto ?? Object.fromEntries([...gapsOf].flatMap(([pid, gs]) => gs.filter((g) => g.not_led && g.onto === sid && s.plants.includes(pid)).map((g) => [pid, { after: g.after, gap_m: g.gap_m, joins_within_m: g.joins_within_m }])));
         const unledIds = Object.keys(notLed);
+        // the one sentence a designer reads for each plant the simulator did not lead onto it: in the text, and on its
+        // entry of not_led_onto (words), so a reader need not pick it out of the text
+        const unledWords = Object.fromEntries(unledIds.map((pid) => { const n = notLed[pid]; const last = s.by_phase.at(-1)?.plants?.[pid]; const got = last && isNum(last.as_modelled) ? ` the grown ${mm(Math.max(...[last.low, last.as_modelled, last.high].filter(isNum)))}` : ' the grown figure'; return [pid, `The simulator did not lead ${pid} onto ${sid}: it joins supports only where they touch (${Math.round(n.joins_within_m * 1000)} mm for these two) and ${n.after} passes ${Math.round(n.gap_m * 1000)} mm away; a gardener ties across such a gap, so${got} leaves ${pid} out and is not a reading of the design.`]; }));
         // the library's pace on this support, from plants.cover: each climber's stretch on it, a stretch two share counted once
         const recs = coverRecs.filter((r) => r.figures.route.some((x) => x.on === sid));
         const estimate = (ph) => {
@@ -3889,8 +3953,8 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
           }
         }
         // what the simulator did that took stem away, and what it was not given that bears on it
-        const falls = (C.falls ?? []).filter((f) => f.support === sid);
-        const fallWords = falls.map((f) => `${f.plant ? `${f.plant}'s cover` : 'the cover'} falls from ${mm(f.from_m)} by ${f.from_phase} to ${mm(f.to_m)} by ${f.phase} (${f.run === 'as_modelled' ? 'as modelled' : `the ${f.run} end`}): ${f.why.join('; ')}.`);
+        const falls = (C.falls ?? []).filter((f) => f.support === sid).map((f) => ({ ...f, words: fallSentence(f, sid, mm) }));
+        const fallWords = falls.map((f) => f.words);
         const notGiven = (C.not_given ?? []).filter((n) => s.plants.some((pid) => n.startsWith(`${pid} `) || n.startsWith(`${pid}'s `) || n.startsWith(`${pid}: `)));
         // what it rests on: each climber's growth figures in the library, which the run grows on and whose ends make the band
         const rests = [];
@@ -3941,13 +4005,31 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
             noneWords.push(`${pid} was given none of ${sid}, and the simulator said nothing of a stem of it stopping at ${sid}.`);
           }
         }
+        // everything the run said of a plant at this support (bonds.json simulator_said), one entry for each plant and
+        // each kind of thing said, from the run as modelled where it said it, else the low, else the high run; its words
+        // the very sentence the note's text holds for a plant given none of it (in_text), else one of its own, kept here only
+        const SAID_WORDS = { full_of_stems: 'found it already full of stems', crowded_off: 'had a shoot give up its place on it to the framework', no_way_on: 'had a stem find no way on there', not_tied: 'had a stem not tied on there', stopped: 'had a stem stop there' };
+        const saidOn = [];
+        if (runsSaid) for (const pid of s.plants) {
+          const seen = new Set();
+          for (const run of ['as_modelled', 'low', 'high']) for (const f of (runsSaid[run]?.[pid] ?? []).filter((x) => x.supports.includes(sid))) {
+            if (seen.has(f.what)) continue;
+            seen.add(f.what);
+            const years = f.first_year === f.last_year ? `${f.first_year}` : `${f.first_year} to ${f.last_year}`;
+            const ng = noneGiven[pid];
+            const fromNone = ng && ng.run === run && ng.why === f.what && ng.said === f.first_said ? noneWords.find((w) => w.startsWith(`${pid} was given none of ${sid}:`)) : null;
+            const words = fromNone ?? `Of ${pid} at ${sid}, the simulator ${SAID_WORDS[f.what] ?? `said ${f.what}`} (${run === 'as_modelled' ? 'as modelled' : `the ${run} end run`}, ${f.notes} time${f.notes === 1 ? '' : 's'}, year ${years}), in its words: "${f.first_said}".`;
+            // the text says the simulator's sentence only for a plant given none of the support; the rest is the field's
+            saidOn.push({ plant: pid, run, kind: f.what, years: [f.first_year, f.last_year], words, in_text: !!fromNone });
+          }
+        }
         tell(GCOVER, [sid, ...s.plants], {
           says: 'fine',
           measure: true,
           text: [
             `${sid} (a ${kindWords} ${mm(L)} long), climbed by ${list(s.plants)}: grown, ${rows.join('; ')}, the least to the most of the runs at each end of the growth models' extension and as modelled (the slow run can cover more of a support than the fast one).`,
             ...parts.map((p) => p.words),
-            ...unledIds.map((pid) => { const n = notLed[pid]; const last = s.by_phase.at(-1)?.plants?.[pid]; const got = last && isNum(last.as_modelled) ? ` the grown ${mm(Math.max(...[last.low, last.as_modelled, last.high].filter(isNum)))}` : ' the grown figure'; return `The simulator did not lead ${pid} onto ${sid}: it joins supports only where they touch (${Math.round(n.joins_within_m * 1000)} mm for these two) and ${n.after} passes ${Math.round(n.gap_m * 1000)} mm away; a gardener ties across such a gap, so${got} leaves ${pid} out and is not a reading of the design.`; }),
+            ...unledIds.map((pid) => unledWords[pid]),
             ...noneWords,
             ...fallWords,
             `Covered means a stretch of ${sid} a stem is held on in the simulator's own record, measured along it from its first point, a stretch two stems share counted once: plants.cover's measure, so the two can be set side by side.`,
@@ -3955,7 +4037,7 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
             ...(notGiven.length ? [`The simulator was not given: ${notGiven.join('; ')}.`] : []),
             from,
           ].join(' '),
-          figures: { support: sid, kind: s.kind, length_m: L, plants: s.plants, by_phase: byPhase, ...(parts.length ? { parts: parts.map(({ phase, way }) => ({ phase, way })) } : {}), falls, not_given: notGiven, rounding_m: COVER_ROUNDING_M, ...(unledIds.length ? { not_led_onto: notLed } : {}), ...(Object.keys(noneGiven).length ? { none_given: noneGiven } : {}) },
+          figures: { support: sid, kind: s.kind, length_m: L, plants: s.plants, by_phase: byPhase, ...(parts.length ? { parts: parts.map(({ phase, way }) => ({ phase, way })) } : {}), falls, not_given: notGiven, rounding_m: COVER_ROUNDING_M, ...(unledIds.length ? { not_led_onto: Object.fromEntries(unledIds.map((pid) => [pid, { ...notLed[pid], words: unledWords[pid] }])) } : {}), ...(Object.keys(noneGiven).length ? { none_given: noneGiven } : {}), ...(saidOn.length ? { simulator_said: saidOn } : {}) },
           rests_on: rests,
           moves: [],
         });
@@ -3975,9 +4057,9 @@ export async function speak(folder, lib = null, { grown = null, today = null, sh
   Object.assign(painted, livingPaint, bondPaint);
   // The climber's two questions are listed where a plant was asked them, or where there are no plants at all.
   const checks = plants.length && !asked ? [] : [HOLD, REACH].map((id) => ({ id, asks: ASKS[id], book, plants: counts[id] }));
-  if (Object.values(hideCounts).some(Boolean)) checks.push({ id: HIDES, asks: ASKS[HIDES], book: 'a grown run of this state of the folder (npm run bonds), pipeline/hides.mjs', measure: true, places: hideCounts });
-  if (Object.values(shadeCounts).some(Boolean)) checks.push({ id: SHADE, asks: ASKS[SHADE], book: 'a grown run of this state of the folder (npm run bonds), pipeline/hides.mjs', measure: true, places: shadeCounts });
-  if (Object.values(gcoverCounts).some(Boolean)) checks.push({ id: GCOVER, asks: ASKS[GCOVER], book: 'a grown run of this state of the folder (npm run bonds), pipeline/cover.mjs', measure: true, supports: gcoverCounts });
+  if (Object.values(hideCounts).some(Boolean)) checks.push({ id: HIDES, asks: ASKS[HIDES], book: `a grown run of this state of the folder (${GROW_COMMAND}), pipeline/hides.mjs`, measure: true, places: hideCounts });
+  if (Object.values(shadeCounts).some(Boolean)) checks.push({ id: SHADE, asks: ASKS[SHADE], book: `a grown run of this state of the folder (${GROW_COMMAND}), pipeline/hides.mjs`, measure: true, places: shadeCounts });
+  if (Object.values(gcoverCounts).some(Boolean)) checks.push({ id: GCOVER, asks: ASKS[GCOVER], book: `a grown run of this state of the folder (${GROW_COMMAND}), pipeline/cover.mjs`, measure: true, supports: gcoverCounts });
   if (Object.values(counts[LEAD]).some(Boolean)) checks.push({ id: LEAD, asks: ASKS[LEAD], book, plants: counts[LEAD] });
   if (Object.values(counts[COVER]).some(Boolean)) checks.push({ id: COVER, asks: ASKS[COVER], book, measure: true, plants: counts[COVER] });
   if (leafNote) checks.push({ id: LEAF, asks: ASKS[LEAF], book, measure: true, plants: { fine: leafNote.figures.plants.length, costs: 0, no: 0, unknown: 0 } });

@@ -124,11 +124,11 @@ test('the 24-stem grove converts with no refusal from the simulator\'s reading o
   assert.equal(sc.plantings.length, 8);
 });
 
-test('npm run bonds says it grew nothing only for a planting with no trained stem, and blames itself, not the simulator', async () => {
+test('a growth run says it grew nothing only for a planting with no trained stem, and blames itself, not the simulator', async () => {
   const { whyNothingGrown } = await import('./bonds.mjs');
   assert.equal(whyNothingGrown(9, []), null);
   assert.equal(whyNothingGrown(1, [], true), null, 'trained stems and no bind: grown plainly, so something was grown');
-  assert.match(whyNothingGrown(0, [], false), /^Nothing was grown: npm run bonds grows trained stems, and this planting has no stem trained along the structure\. .*not grown, not dead\.$/);
+  assert.match(whyNothingGrown(0, [], false), /^Nothing was grown: a growth run grows trained stems, and this planting has no stem trained along the structure\. .*not grown, not dead\.$/);
   assert.doesNotMatch(whyNothingGrown(0, [], false), /simulator/);
 });
 

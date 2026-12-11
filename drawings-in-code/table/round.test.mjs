@@ -582,7 +582,13 @@ test('grown cover in the plants\' voice: per support, by year, the band from a r
   assert.ok(c1.rests_on.some((r) => r.id === 'lonicera-periclymenum-graham-thomas.model.extension.leaderMPerSeason'));
   const c2 = notes.find((n) => n.about[0] === 'c2');
   assert.deepEqual([c2.figures.by_phase.y5.least_m, c2.figures.by_phase.y5.most_m], [1, 1.2]);
-  assert.match(c2.text, /P's cover falls from 0\.50 m by y2 to 0\.30 m by y5 \(the low end\): trim_to_bounds\./);
+  // each fall carries the one sentence the text holds for it: what fell, between which phases, the simulator's reason in plain words
+  assert.equal(c2.figures.falls.length, 1);
+  const fw = c2.figures.falls[0].words;
+  assert.equal(fw, "P's cover of c2 falls from 0.50 m by y2 to 0.30 m by y5 (in the run at the low end of the growth figures): the gardener trimmed it to bounds (free shoots standing out from the structure further than a set distance and holding nothing, cut off where they leave it).");
+  assert.ok(c2.text.includes(fw), c2.text);
+  assert.doesNotMatch(c2.text, /trim_to_bounds/, 'the code is not what a designer reads');
+  assert.deepEqual(c2.figures.falls[0].why, ['trim_to_bounds'], 'the code is kept beside the words');
   assert.match(c2.text, /The simulator was not given: P's route is stopped 1 m along c2/);
   assert.ok(!c2.text.includes('another plant'));
   // a stale run: no grown cover at all
@@ -628,11 +634,33 @@ test('grown cover says why a plant was given none of a support where the run kep
   assert.deepEqual(n.figures.none_given.Q.on_it, ['P']);
   assert.equal(n.figures.none_given.Q.limit.value, lim.value);
   assert.equal(n.figures.none_given.P, undefined, 'P covers some of it');
+  // what the run said of a plant on it, as a field: one entry for each plant and kind, its words the note's own sentence
+  assert.deepEqual(n.figures.simulator_said.map(({ plant, run, kind, years }) => ({ plant, run, kind, years })), [{ plant: 'Q', run: 'as_modelled', kind: 'full_of_stems', years: [1, 2] }]);
+  assert.ok(n.text.includes(n.figures.simulator_said[0].words) && n.figures.simulator_said[0].words.startsWith('Q was given none of c1: the simulator found it already full of stems'), n.figures.simulator_said[0].words);
+  assert.equal(n.figures.simulator_said[0].in_text, true);
+  // a plant that covers some of it and was still told something there: its own sentence, in the field only
+  const stop = { kind: 'stopped', what: 'stopped', notes: 1, stems: 1, first_year: 3, last_year: 3, supports: ['c1'], first_said: 'stopped at 2.70 m: the end of its support' };
+  writeFileSync(file, JSON.stringify({ schema: 'drawings-in-code.bonds/1', of: state(f), seed: 7, simulator: 'abc', members: [], cover, simulator_said: { ...said, runs: { ...said.runs, low: { Q: [fold], P: [stop] } } } }));
+  const n2 = (await plantsSpeak(f, null, { grown: file })).notes.find((x) => x.check === 'grown.cover' && x.about[0] === 'c1');
+  const p = n2.figures.simulator_said.find((x) => x.plant === 'P');
+  assert.deepEqual({ run: p.run, kind: p.kind, years: p.years }, { run: 'low', kind: 'stopped', years: [3, 3] });
+  assert.equal(p.words, 'Of P at c1, the simulator had a stem stop there (the low end run, 1 time, year 3), in its words: "stopped at 2.70 m: the end of its support".');
+  // the text holds the simulator's sentence only for a plant given none of the support: in_text says which
+  for (const e of n2.figures.simulator_said) assert.equal(n2.text.includes(e.words), e.in_text, `${e.plant} ${e.kind}: in_text ${e.in_text}`);
+  assert.equal(p.in_text, false);
   // a run that kept none of what the simulator said: why is not known, and growing again would say
   writeFileSync(file, JSON.stringify({ schema: 'drawings-in-code.bonds/1', of: state(f), seed: 7, simulator: 'abc', members: [], cover }));
   const old = (await plantsSpeak(f, null, { grown: file })).notes.find((x) => x.check === 'grown.cover' && x.about[0] === 'c1');
   assert.match(old.text, /Q was given none of c1 in the grown run, and the run kept none of what the simulator said, so why is not known here/);
   assert.equal(old.figures.none_given.Q.why, null);
+  // a plant the simulator did not lead onto it: its entry of not_led_onto carries the one sentence a designer reads, as in the text
+  const unled = { ...cover, supports: { c1: { ...cover.supports.c1, not_led_onto: { Q: { after: 'c0', gap_m: 0.086, joins_within_m: 0.026 } } } } };
+  writeFileSync(file, JSON.stringify({ schema: 'drawings-in-code.bonds/1', of: state(f), seed: 7, simulator: 'abc', members: [], cover: unled }));
+  const led = (await plantsSpeak(f, null, { grown: file })).notes.find((x) => x.check === 'grown.cover' && x.about[0] === 'c1');
+  const words = led.figures.not_led_onto.Q.words;
+  assert.equal(words, 'The simulator did not lead Q onto c1: it joins supports only where they touch (26 mm for these two) and c0 passes 86 mm away; a gardener ties across such a gap, so the grown 0.00 m leaves Q out and is not a reading of the design.');
+  assert.ok(led.text.includes(words));
+  assert.equal(led.figures.not_led_onto.Q.gap_m, 0.086);
 });
 
 test('more plants met on one cable than the library lets stems share it is an unknown waiting on the library, counted as the simulator counts; off until switched on', async () => {
@@ -1065,7 +1093,7 @@ test('a figure under the name the library\'s session expects is read, with its s
   assert.equal(one('gives.wildlife').rests_on[0].their_status, 'published_plant_profile');
 
   writeFileSync(file, JSON.stringify({ schema: 'drawings-in-code.bonds/1', of: 'an earlier state', members: [], feet: { from: 'x', plants: { P: [] } } }));
-  const stale = (await givesSpeak(f, { library: lib, grown: file })).notes.find((n) => n.check === 'gives.carbon' && n.about.includes('P') && n.waits_on === 'library');
+  const stale = (await givesSpeak(f, { library: lib, grown: file })).notes.find((n) => n.check === 'gives.carbon' && n.about.includes('P') && n.waits_on === 'growth');
   assert.equal(stale.says, 'unknown', 'a run of another state gives no thickness');
   assert.match(stale.text, /grown run of this state/);
   assert.doesNotMatch(stale.text, /basicDensityKgM3/, 'the density is held, so not asked for');
@@ -1096,10 +1124,37 @@ test('a grown run of this state with no feet: gives.carbon says plainly there is
   const file = join(f, 'bonds.json');
   writeFileSync(file, JSON.stringify({ schema: 'drawings-in-code.bonds/1', of: state(f), members: [] }));
   const out = await givesSpeak(f, { library: lib, grown: file });
-  const carbon = out.notes.find((n) => n.check === 'gives.carbon' && n.about.includes('P') && n.waits_on === 'library');
+  // the density is held: only a growth run's foot is lacking, so it waits on a growth run, with no library figure missing
+  const carbon = out.notes.find((n) => n.check === 'gives.carbon' && n.about.includes('P') && n.waits_on === 'growth');
   assert.equal(carbon.says, 'unknown');
+  assert.equal(carbon.missing, undefined);
+  assert.match(carbon.text, /a growth run of this state \(python -m bower\.table grow \S+\) gives the thickness at each foot/);
   assert.match(carbon.text, /no foot thickness in this run/);
   assert.ok(out.notes.some((n) => n.check === 'gives.account'), 'the account is still given');
+});
+
+test('a growth run is named one way to a designer, the table\'s own command: no note\'s or move\'s words hold "npm run", in the plants\' and the gives\' answers, with a run of this state, of an earlier one, or none', needs, async () => {
+  const { speak: givesSpeak } = await import('./gives.mjs');
+  const { state, GROW_COMMAND } = await import('./plants.mjs');
+  const lib = await libraryWith({ params: { 'wood.basicDensityKgM3': sourced(500) } });
+  const f = folderOf(facade(), lines6);
+  const file = join(f, 'bonds.json');
+  const said = (out) => JSON.stringify([out.notes, out.checks ?? null, out.grown_run ?? null]);
+  let grows = 0;
+  for (const run of [null, { schema: 'drawings-in-code.bonds/1', of: state(f), members: [] }, { schema: 'drawings-in-code.bonds/1', of: 'an earlier state', members: [], feet: { from: 'x', plants: { P: [] } } }]) {
+    if (run) writeFileSync(file, JSON.stringify(run));
+    const grown = run ? { grown: file } : {};
+    for (const out of [await plantsSpeak(f, lib, grown), await givesSpeak(f, { library: lib, ...grown })]) {
+      assert.doesNotMatch(said(out), /npm run/);
+      for (const m of out.notes.flatMap((n) => n.moves ?? []).filter((x) => x.do === 'grow')) {
+        grows += 1;
+        assert.ok(m.command.startsWith(`${GROW_COMMAND} `), m.command);
+      }
+    }
+  }
+  const out = await givesSpeak(f, { library: lib, grown: file });
+  assert.ok(out.notes.some((n) => n.text.includes(GROW_COMMAND)), 'the gives voice names the command where it sends a designer to a growth run');
+  return grows; // grow moves found and checked (none where the folder's notes offer none)
 });
 
 test('every note of the plants, sun and gives voices has a kind, and check + kind + about (sorted) is unique in one answer', needs, async () => {
@@ -1672,6 +1727,62 @@ test('an offer of a kind the design does not have carries its hardiness rating f
   }
 });
 
+test('a note that says the library lacks a figure names it in its missing field, and no note talks of the library\'s session', needs, async () => {
+  const { speak: givesSpeak } = await import('./gives.mjs');
+  const LACKS = /\b(the (plant )?library|it) (holds|gives|has) no\b|\blibrary holds nothing\b|\bnot held either\b|\blibrary lacks\b/i;
+  const s = climbing();
+  s.plants.push({ id: 'V', taxon: 'clematis-viticella-etoile-violette', bed: 'E', climbs: ['c1'] });
+  const notes = [];
+  for (const speak of [plantsSpeak, sunSpeak, givesSpeak]) notes.push(...(await speak(folderOf(s))).notes);
+  const lacking = notes.filter((n) => n.says !== 'fine' && LACKS.test(n.text));
+  assert.ok(lacking.length > 0, 'notes that say the library lacks a figure');
+  for (const n of lacking) {
+    assert.ok(Array.isArray(n.missing) && n.missing.length > 0 && n.missing.every((x) => typeof x === 'string' && x), `${n.check}: ${n.text}`);
+    assert.equal(n.waits_on, 'library', `${n.check}: ${n.text}`);
+  }
+  assert.ok(lacking.some((n) => n.check === 'gives.shade' && n.missing.includes('organs.leafAreaIndex')), 'the leaf area index by its name');
+  for (const n of notes) assert.ok(!/session/i.test(`${n.text} ${JSON.stringify(n.more ?? [])}`), n.text);
+});
+
+test('a kind offered in place of another, rated less hardy by the order of the library\'s own ratings, says so as a fact about two ratings', async () => {
+  const { hardinessOf } = await import('./taxa.mjs');
+  const order = (await openLibrary()).hardinessOrder;
+  assert.ok(order.length > 0, 'the library\'s ratings, in its own order');
+  const [was, now] = ['lonicera-henryi', 'trachelospermum-jasminoides'].map((id) => hardinessOf(json(join(LIBRARY, 'species', id, 'taxon.json'))));
+  assert.ok(was && now && order.indexOf(now.value) < order.indexOf(was.value), 'the ratings this test is made for');
+  // a route longer than every Lonicera henryi stem: the kinds that climb the same way and would reach are offered in its place
+  const s = { phases: [{ id: 'y5', year: 5 }], beds: [{ id: 'E', at_m: [0, -0.05, 0] }], cables: [{ id: 'S', diameter_mm: 6, surface: 'smooth', points_m: steps([0, 0, 0.1], [0, 0, 9.6], 19) }], plants: [{ id: 'P', taxon: 'lonicera-henryi', bed: 'E', climbs: ['S'] }] };
+  const moves = (await plantsSpeak(folderOf(s), null, { shown: 'w' })).notes.flatMap((n) => n.moves ?? []);
+  const swap = moves.find((mv) => (mv.command ?? '').startsWith('python -m bower.table plant w P trachelospermum-jasminoides '));
+  assert.ok(swap, moves.map((mv) => mv.command).join(' | '));
+  assert.deepEqual(swap.hardiness, now);
+  assert.ok(swap.words.endsWith(`Trachelospermum jasminoides: hardiness ${now.value} (RHS rating, from the library's record); this site's winter is not stated; rated ${now.value}, where the Lonicera henryi it replaces is rated ${was.value}.`), swap.words);
+});
+
+test('on a bare support no kind that stands gets onto by the year drawn, a kind put in new each year is offered, last, its words leading with what it gives', async () => {
+  // T from the bed up to 1.5 m, then S above it; year 0 only: a nursery plant of any kind that stands is not on S that
+  // day, while one summer of a kind put in new each year gets onto it
+  const s = {
+    phases: [{ id: 'y0', year: 0 }],
+    beds: [{ id: 'E', at_m: [0, -0.05, 0], radius_m: 0.3 }],
+    cables: [{ id: 'T', diameter_mm: 6, surface: 'smooth', points_m: steps([0, 0, 0.1], [0, 0, 1.5]) }, { id: 'S', diameter_mm: 6, surface: 'smooth', points_m: steps([0, 0.01, 1.5], [0, 0.01, 3.5]) }],
+    plants: [{ id: 'P', taxon: 'clematis-armandi', bed: 'E', climbs: ['T'] }],
+  };
+  const note = (await plantsSpeak(folderOf(s), null, { shown: 'w' })).notes.find((n) => n.check === COVER && n.about[0] === 'S' && n.figures?.cable === 'S');
+  const plantings = note.moves.filter((mv) => / plant w n\d+ /.test(mv.command ?? ''));
+  assert.ok(plantings.length > 0, 'something is offered');
+  const yearly = new Set(yearlyKinds());
+  const isYearly = (mv) => yearly.has(mv.command.split(' ')[6]);
+  const first = plantings.findIndex(isYearly);
+  assert.ok(first >= 0, plantings.map((mv) => mv.command).join(' | '));
+  assert.ok(plantings.slice(first).every(isYearly), 'after every kind that stands');
+  for (const mv of plantings.filter(isYearly)) {
+    assert.match(mv.words, /^Summer cover each year, none in winter: up to [\d.]+( to [\d.]+)? m of S each summer, gone by winter, put in new every year \(replanted every May: an annual in the UK by the library's record/);
+    assert.equal(mv.onto.replanted, true);
+    assert.deepEqual(mv.onto.cover_m_after, mv.onto.cover_m_before, 'nothing that stands at the year\'s end');
+  }
+});
+
 // --- a kind the library says is put in new each year (ukCultivation annual_replant) -------------------------------
 
 const REPLANT_WORDS = "an annual in the UK by the library's record";
@@ -1696,6 +1807,43 @@ test('a kind put in new each year adds nothing at a year\'s end, its one season 
   assert.match(c.text, /In summer each year it adds up to [\d.]+ m along its route, gone by winter/);
   const r = out.notes.find((n) => n.check === REACH && n.about[0] === 'Q');
   assert.ok(r.text.includes(REPLANT_WORDS), r.text);
+});
+
+test('gives: a kind put in new each year is in leaf only from the simulator\'s planting day to its leaf fall (said as a guess), whatever its habit; leaf by year counts what stands and says its summer beside, never added in', async () => {
+  const { speak: givesSpeak } = await import('./gives.mjs');
+  const lib = await openLibrary();
+  assert.match(lib.annualPlantingDay ?? '', /^\d\d-\d\d$/, "the simulator's planting day for an annual, read from sim/planting.ts");
+  const [mm, dd] = lib.annualPlantingDay.split('-').map(Number);
+  const MONTH = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const t = lib.taxon('thunbergia-alata');
+  assert.equal(t.profile.leafHabit.value, 'evergreen', 'the record gives its habit where it stands, which a UK winter never shows: what this test is about');
+  const fall = t.model.params['phenology.leafFallDoy'].value;
+  const base = { phases: [{ id: 'y1', year: 1 }, { id: 'y5', year: 5 }], beds: [{ id: 'E', at_m: [0, -0.05, 0] }, { id: 'F', at_m: [0.3, -0.05, 0] }], cables: [{ id: 'S', diameter_mm: 6, surface: 'smooth', points_m: steps([0, 0, 0], [0, 0, 6]) }] };
+  const Q = { id: 'Q', taxon: 'thunbergia-alata', bed: 'E', climbs: ['S'] };
+  const P = { id: 'P', taxon: 'lonicera-henryi', bed: 'F', climbs: ['S'] };
+  const alone = await givesSpeak(folderOf({ ...base, plants: [Q] }), { library: lib });
+  const cal = alone.notes.find((n) => n.check === 'gives.calendar');
+  const leafRow = cal.rows[1].split(/\s+/).slice(1);
+  // in leaf from planting to leaf fall; nothing of it in the months it is not there
+  const MONTH_START = [1, 32, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335];
+  const MONTH_END = [31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334, 365];
+  const planted = MONTH_START[mm - 1] + dd - 1;
+  leafRow.forEach((c, i) => {
+    const want = planted <= MONTH_START[i] && fall[0] >= MONTH_END[i] ? 'L' : planted <= MONTH_END[i] && fall.at(-1) >= MONTH_START[i] ? 'l' : '.';
+    assert.equal(c, want, `${MONTH[i]}: ${leafRow.join(' ')}`);
+  });
+  assert.equal(leafRow[0], '.', 'no leaf in January: it is not there');
+  assert.ok(cal.text.includes(`planting on ${dd} ${MONTH[mm - 1]}`) && /provisional guess/.test(cal.text), cal.text);
+  assert.doesNotMatch(cal.text, /In leaf all year/);
+  // leaf by year: the same figures with it as without it, its summer said beside
+  const without = await givesSpeak(folderOf({ ...base, plants: [P] }), { library: lib });
+  const both = await givesSpeak(folderOf({ ...base, plants: [Q, P] }), { library: lib });
+  const leaf = (out) => out.notes.find((n) => n.check === 'gives.leaf');
+  assert.deepEqual(leaf(both).figures.by_phase, leaf(without).figures.by_phase, 'what stands at each year\'s end: the annual adds nothing in');
+  const summer = (await plantsSpeak(folderOf({ ...base, plants: [Q, P] }), lib)).notes.find((n) => n.check === COVER && n.about[0] === 'Q' && n.figures?.summer).figures.summer;
+  assert.deepEqual(leaf(both).figures.summer.Q, summer);
+  assert.match(leaf(both).text, /Not in these figures, which are what stands at each year's end: each summer Q \(a black-eyed susan vine \(Thunbergia alata\), put in new every May\) adds up to [\d.]+( to [\d.]+)? m of cover on its route by the season's end, none in winter\./);
+  assert.doesNotMatch(leaf(without).text, /each summer/);
 });
 
 test('a kind put in new each year is never offered in place of a plant, nor under a want of cover; where it stands in the design the want says its summer beside the figure', needs, async () => {

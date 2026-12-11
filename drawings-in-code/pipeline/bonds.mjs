@@ -28,7 +28,7 @@ import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { PLANTING_YEAR_ASSUMED, entryLinesOf, phaseYears, simulatorInputs, stemsOf } from './structure.mjs';
 import { eyesOf, hidesOf } from './hides.mjs';
-import { coverKey, coverNow, fallsIn, simulatorSaid, supportsOf, whatTookIt } from './cover.mjs';
+import { coverKey, coverNow, fallsIn, simulatorSaid, stemsNow, supportsOf, whatTookIt } from './cover.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
@@ -210,12 +210,19 @@ export async function bondsReport(folder, { plantingYear = PLANTING_YEAR_ASSUMED
   // what the simulator said of each climber that bears on its cover, in each run whose cover is measured (cover.mjs simulatorSaid)
   const said = { low: null, as_modelled: null, high: null };
   const climberIds = (structure.plants ?? []).filter((p) => Array.isArray(p.climbs) && p.climbs.length).map((p) => p.id);
+  // the grown stems of the run as modelled, read at the very instant its cover is (cover.mjs stemsNow), for stems.json
+  const stemPhases = [];
   const measureCover = (end) => {
     if (!supports.size || !coverPhases.length) return undefined;
     const byPhase = {};
     coverRuns[end] = byPhase;
     return (sim, year) => {
-      for (const p of coverPhases.filter((x) => plantingYear + x.year - 1 === year)) byPhase[p.id] = { day: sim.day, cover: coverNow(sim, supports) };
+      for (const p of coverPhases.filter((x) => plantingYear + x.year - 1 === year)) {
+        byPhase[p.id] = { day: sim.day, cover: coverNow(sim, supports) };
+        if (end !== 'as_modelled') continue;
+        const stems = stemsNow(sim);
+        stemPhases.push({ phase: p.id, year: p.year, day: sim.day, counts: { stems: stems.length, points: stems.reduce((n, s) => n + s.points.length, 0) }, stems });
+      }
     };
   };
   /** Each fall in a run's cover from one phase to the next, with what the simulator did then to the plants it is of. */
@@ -357,7 +364,7 @@ export async function bondsReport(folder, { plantingYear = PLANTING_YEAR_ASSUMED
     folder: relativeTo(folder),
     of,
     plantingYear,
-    plantingYearStanding: { status: 'assumed', source: plantingYear === PLANTING_YEAR_ASSUMED ? `the default of npm run bonds: the structure gives no planting date` : 'given on the command line: the structure gives no planting date' },
+    plantingYearStanding: { status: 'assumed', source: plantingYear === PLANTING_YEAR_ASSUMED ? `the growth run's default (pipeline/structure.mjs PLANTING_YEAR_ASSUMED): the structure gives no planting date` : 'given on the command line: the structure gives no planting date' },
     plantingDay: S.planting.PLANTING_DAY,
     seed,
     until,
@@ -438,7 +445,33 @@ export async function bondsReport(folder, { plantingYear = PLANTING_YEAR_ASSUMED
     };
   }
   report.parting = partings(report);
-  return { report, text: formatBonds(report), inputs };
+  return { report, text: formatBonds(report), inputs, stems: stemsFile(of, stemPhases) };
+}
+
+/**
+ * stems.json: the grown stems of the run as modelled at each phase its cover is read at, for the table's page to draw
+ * in 3D. One entry a phase, read at the same instant as bonds.json's cover figures; metres in the design's own frame.
+ */
+export function stemsFile(of, phases) {
+  return {
+    what: `The grown stems of the run as modelled, at the end of each phase's year, read at the same instant as the cover figures in bonds.json: each stem standing then, as a line of points from its base, metres in the design's own x, y and z (a point is where the stem touches its support, or its middle where it stands free), rounded to 0.01 m; order 0 is a stem from the bed, 1 a side shoot off it, and so on (the simulator's own count).${phases.length ? '' : ' No phase is given: the run read no cover, because no plant is given a support to climb or the structure names no phase after planting.'}`,
+    of,
+    run: 'as_modelled',
+    frame: 'design',
+    not_drawn: ['the low and high runs', 'thickness', 'leaves'],
+    phases,
+  };
+}
+
+/** stems.json's text: one stem a line, so it is read by eye and compared line by line. JSON all the same. */
+export function stemsText(file) {
+  const { phases, ...head } = file;
+  const top = JSON.stringify(head, null, 1).replace(/\n}$/, '');
+  const phase = ({ stems, ...p }) => {
+    const body = stems.map((s) => `   ${JSON.stringify(s)}`).join(',\n');
+    return `  ${JSON.stringify(p).replace(/}$/, '')}, "stems": [${stems.length ? `\n${body}\n  ` : ''}]}`;
+  };
+  return `${top},\n "phases": [${phases.length ? `\n${phases.map(phase).join(',\n')}\n ` : ''}]\n}\n`;
 }
 
 /**
@@ -512,7 +545,7 @@ export function partings(report) {
  */
 export function whyNothingGrown(runs, bonds, trained = false) {
   if (runs > 0) return null;
-  return `Nothing was grown: npm run bonds grows trained stems, and ${trained ? 'its runs made nothing' : 'this planting has no stem trained along the structure'}. So no thickness is predicted for any stem; a stem with no figure is not grown, not dead.`;
+  return `Nothing was grown: a growth run grows trained stems, and ${trained ? 'its runs made nothing' : 'this planting has no stem trained along the structure'}. So no thickness is predicted for any stem; a stem with no figure is not grown, not dead.`;
 }
 
 /** Each year's end, for each plant: its foot (the thickest main stem, as join-sensitivity.ts footOf reads it) and each lead's own (the stems the engine marks led from the stool, axis.led), mm. */
@@ -752,9 +785,12 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const S = await openSimulator();
   const log = (s) => console.error(s);
   const t0 = performance.now();
-  const { report, text, inputs } = await bondsReport(folder, { plantingYear, seed, sim: S, onRun: (s) => log(`  ${((performance.now() - t0) / 1000).toFixed(0)} s  ${s}`) });
+  const { report, text, inputs, stems } = await bondsReport(folder, { plantingYear, seed, sim: S, onRun: (s) => log(`  ${((performance.now() - t0) / 1000).toFixed(0)} s  ${s}`) });
   const out = resolve(root, options.out ?? join('scenes', basename(report.structure), 'bonds'));
   mkdirSync(out, { recursive: true });
+  const t1 = performance.now();
+  writeFileSync(join(out, 'stems.json'), stemsText(stems));
+  log(`  stems.json: ${stems.phases.map((p) => `${p.phase} ${p.counts.stems} stems, ${p.counts.points} points`).join('; ') || 'no phase'} (${((performance.now() - t1) / 1000).toFixed(2)} s to write)`);
   writeFileSync(join(out, 'bower.json'), `${JSON.stringify(inputs.bower, null, 1)}\n`);
   writeFileSync(join(out, 'planting.json'), `${JSON.stringify(inputs.plan, null, 1)}\n`);
   writeFileSync(join(out, 'bonds.txt'), `${text}\n`);

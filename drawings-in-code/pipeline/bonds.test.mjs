@@ -378,6 +378,64 @@ test('a climber that meets its cable at the far end is tied there and grown back
   assert.equal(report.cover.supports.D, undefined);
 });
 
+/**
+ * How near the cable's own line a grown point on it must lie, m: the point is where the stem touches the cable, its
+ * radius (3 mm) off the line, and stems.json rounds each figure to 0.01 m (up to 9 mm off in three figures). A few
+ * centimetres covers both; a frame turned or moved puts the points metres away.
+ */
+const ON_CABLE_M = 0.03;
+
+test('stems.json: the grown stems at each cover phase, read at the same instant as the cover, in the design\'s own frame (a stem on the cable lies within a few centimetres of its line, the design standing far from the origin)', needs, async () => {
+  const at = [10, -5, 0];
+  const dir = cableFolder({
+    cables: [{ id: 'C', diameter_mm: 6, points_m: straight([at[0], at[1], 0.3], [at[0] + 2, at[1] + 1, 2.4]) }],
+    beds: [{ id: 'b1', at_m: [at[0], at[1], 0] }],
+    plants: [{ id: 'p1', taxon: CLIMBER, bed: 'b1', climbs: ['C'] }],
+  });
+  const { report, stems } = await bondsReport(dir, { sim: S });
+  const { stemsText } = await import('./bonds.mjs');
+  assert.deepEqual(JSON.parse(stemsText(stems)), stems, 'the text is the same JSON');
+  assert.equal(stems.of, report.of);
+  assert.equal(stems.run, 'as_modelled');
+  assert.equal(stems.frame, 'design');
+  assert.deepEqual(stems.not_drawn, ['the low and high runs', 'thickness', 'leaves']);
+  const c = report.cover.supports.C;
+  assert.deepEqual(stems.phases.map((p) => [p.phase, p.year]), c.by_phase.map((p) => [p.phase, p.year]));
+  const line = JSON.parse(readFileSync(join(dir, 'structure.json'), 'utf8')).cables[0].points_m;
+  const { alongOf } = await import('./cover.mjs');
+  const cum = [0];
+  for (let i = 1; i < line.length; i++) cum.push(cum[i - 1] + Math.hypot(...line[i].map((v, k) => v - line[i - 1][k])));
+  const off = (p) => {
+    const s = alongOf(line, cum, p);
+    let i = 1;
+    while (i < line.length - 1 && cum[i] < s) i++;
+    const t = (s - cum[i - 1]) / (cum[i] - cum[i - 1] || 1);
+    return { s, d: Math.hypot(...p.map((v, k) => v - (line[i - 1][k] + t * (line[i][k] - line[i - 1][k])))) };
+  };
+  let days = -Infinity;
+  for (const [k, ph] of stems.phases.entries()) {
+    assert.ok(ph.day > days, 'each phase later than the one before');
+    days = ph.day;
+    assert.equal(ph.counts.stems, ph.stems.length);
+    assert.equal(ph.counts.points, ph.stems.reduce((n, s) => n + s.points.length, 0));
+    for (const s of ph.stems) {
+      assert.equal(s.plant, 'p1');
+      assert.ok(Number.isInteger(s.order) && s.order >= 0);
+      assert.ok(s.points.length >= 2);
+      for (const p of s.points) for (const v of p) assert.equal(v, Math.round(v * 100) / 100);
+    }
+    assert.ok(ph.stems.some((s) => s.order === 0), 'a stem from the bed');
+    // the stretch of C the cover says is held: the stems' points lying on C's line span at least as much of it
+    const covered = c.by_phase[k].plants.p1.as_modelled;
+    const on = ph.stems.flatMap((s) => s.points.map(off)).filter((o) => o.d <= ON_CABLE_M).map((o) => o.s);
+    if (covered > 0.1) {
+      assert.ok(on.length > 0, `${ph.phase}: ${covered} m of C covered and no point on it`);
+      assert.ok(Math.max(...on) - Math.min(...on) >= covered - 0.05, `${ph.phase}: points on C span ${(Math.max(...on) - Math.min(...on)).toFixed(2)} m against ${covered} m covered`);
+    }
+  }
+  assert.ok(c.by_phase.at(-1).plants.p1.as_modelled > 0.1, 'something of C is covered by the last phase: what this test is about');
+});
+
 test('what the simulator said is kept: four climbers of one kind on one cable, and the one that covers none of it was told the cable was already full of stems', needs, async () => {
   const beds = [1, 2, 3, 4].map((k) => ({ id: `b${k}`, at_m: [(k - 1) * 0.1, -0.1, 0] }));
   const dir = cableFolder({

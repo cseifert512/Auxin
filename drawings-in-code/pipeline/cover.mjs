@@ -137,6 +137,36 @@ export function coverNow(sim, supports) {
   return out;
 }
 
+const r2 = (x) => Math.round(x * 100) / 100;
+
+/**
+ * The grown stems of a simulation on the day it stands at, for drawing: each stem of a living plant that is standing
+ * that day, cut to the points standing then (from its base, up to the first point a cut or a death has taken), as
+ * [{ plant, order, points: [[x, y, z], ...] }], metres rounded to 0.01. `order` is the simulator's own (engine
+ * axis.order: 0 a stem from the bed, 1 a side shoot off it, and so on). A point is where the stem touches its support,
+ * or its centre line where it stands free (engine axis.contact). The simulator's frame is the design's own: the
+ * conversion hands it the structure's points as they are (pipeline/structure.mjs bowerOf), so nothing is turned back.
+ * No thickness: the radius the simulator keeps is the last day's, not the day read.
+ */
+export function stemsNow(sim) {
+  const out = [];
+  for (const plant of sim.plants.values()) {
+    if (plant.status !== 'alive') continue;
+    for (const id of plant.axisIds) {
+      const a = sim.axes.get(id);
+      if (!a || a.removedDay !== null) continue;
+      const points = [];
+      for (let i = 0; i < a.alive; i++) {
+        if (a.removedDayAt[i] !== null && a.removedDayAt[i] !== undefined) break;
+        const c = a.contact[i];
+        points.push([r2(c.x), r2(c.y), r2(c.z)]);
+      }
+      if (points.length >= 2) out.push({ plant: plant.id, order: a.order, points });
+    }
+  }
+  return out;
+}
+
 /**
  * What the simulator said of each plant that bears on how much it covers: its own notes (engine `decisions`, each
  * { day, plantId, axisId, kind, text }) of a stem that found no way on or was not tied on (kind no_route) and of a stem

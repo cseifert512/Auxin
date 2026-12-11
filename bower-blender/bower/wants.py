@@ -94,6 +94,32 @@ WHAT = {
 }
 
 
+MEASURE_LINES = {  # each measure in one line a designer reads: what it is of, and how its figure is given
+    "cover": "of a cable or line, by a year: metres of it the plants reach (or a share of its length, typed as a percent, 100% to its end)",
+    "sun": "of a place: hours of direct sun at its middle on a clear midsummer day",
+    "shade": "of a place: the share of a midsummer afternoon (noon to six) shaded at its middle, typed 60% or 0.6",
+    "glue-lines": "of the structure: glue lines in all its curved timbers, a count",
+    "moves": "of a bound (timber-alone, trees-at-most, or structure for both), by a year: how far it moves at most, in millimetres",
+    "hums": "of a bound (timber-alone, trees-at-most, or structure for both), by a year: its first natural frequency, in hertz",
+    "largest-piece": "of the structure: the longest side, in metres, of the box its largest piece fills as it travels",
+    "clear-height": "of a place: metres from the ground to the lowest thing over it",
+    "apart": "of a block (a neighbour's wall, a tree): metres between it and the nearest part of the structure",
+    "hold-down": "of a foot: kilonewtons the foot must be held down by, at most, in its own weight and a steady wind",
+    "hidden": "of a block, by a year: the share of its face hidden from each eye by the grown planting, typed 60% or 0.6",
+    "flowerless-months": "of the structure, by a year: months of the year with nothing in flower, a count",
+}
+WANT_USAGE = ("python -m bower.table want <working folder> <id> <measure> <of> [--by=<phase>] [--least=<n>] [--most=<n>] [--note=<words>]   "
+              "what the design is for, as a figure a measure gives; given again, it is changed. unwant <working folder> <id> takes it away")
+
+
+def usage(what: str | None = None) -> str:
+    """For a want the table refuses: the want's own usage, then each measure in one line (what it is of, how its figure is given); where `what` is a measure, its line first."""
+    lines = [WANT_USAGE, "The measures:"]
+    order = ([what] if what in MEASURE_LINES else []) + [w for w in MEASURE_LINES if w != what]
+    lines += [f"    {w:<18} {MEASURE_LINES[w]}" for w in order if w in WHAT]
+    return "\n".join(lines)
+
+
 # --- reading the wants ---------------------------------------------------------------------
 
 def of_(s: Structure, folder=None) -> list:
@@ -186,14 +212,20 @@ def _faults(s: Structure, want, seen: set = frozenset()) -> list[str]:
         elif what != "cover":
             out.append("only a want of cover can be a share (of the cable's or line's own length)")
         elif any(_num(v) and not 0.0 <= v <= 1.0 for v in (least, most)):
-            out.append(f"a share of its length is from 0% to 100%, not {', '.join(f'{v * 100:g}%' for v in (least, most) if _num(v) and not 0.0 <= v <= 1.0)}")
-    if unit == "share" and what == "hidden" and any(_num(v) and not 0.0 <= v <= 1.0 for v in (least, most)):
-        out.append(f"hidden is a share of the neighbour's face, from 0% to 100%, not {', '.join(f'{v * 100:g}%' for v in (least, most) if _num(v) and not 0.0 <= v <= 1.0)}")
-    elif unit == "share" and any(_num(v) and not 0.0 <= v <= 1.0 for v in (least, most)):
-        out.append(f"{what} is a share of the afternoon, from 0% to 100%, not {', '.join(f'{v * 100:g}%' for v in (least, most) if _num(v) and not 0.0 <= v <= 1.0)}")
+            out.append(f"a share of its length is from 0% to 100%, not {', '.join(f'{v * 100:g}%' for v in (least, most) if _num(v) and not 0.0 <= v <= 1.0)}")  # typed with % always (the table makes a share only so)
+    if unit == "share" and any(_num(v) and not 0.0 <= v <= 1.0 for v in (least, most)):
+        of_what = "the neighbour's face" if what == "hidden" else "the afternoon"
+        out.append(f"{what} is a share of {of_what}, from 0% to 100%, not {', '.join(_share_misread(v) for v in (least, most) if _num(v) and not 0.0 <= v <= 1.0)}")
     if want.get("note") is not None and not isinstance(want.get("note"), str):
         out.append("its note is words, or left out")
     return out
+
+
+def _share_misread(v: float) -> str:
+    """A share out of range in words: a bare number over 1 is read as that many wholes, so 60 is 6000%; said with how to type what was likely meant."""
+    if 1.0 < v <= 100.0:
+        return f"{v * 100:g}% (a number without % is a fraction of the whole, so {v:g} is {v * 100:g}%; for {v:g}% type {v:g}% or {v / 100:g})"
+    return f"{v * 100:g}%"
 
 
 # --- words ---------------------------------------------------------------------------------
@@ -375,16 +407,7 @@ def _grown_cover(s, want: dict, notes: list, estimate) -> dict | None:
     if note is None:
         return None
     f, b = note["figures"], note["figures"]["by_phase"][by]
-    unled = f.get("not_led_onto")
-    if unled:  # the simulator could not lead a stem onto this support (it joins supports only where they touch): the grown figure does not judge it, the estimate stands
-        if isinstance(unled, dict):  # {plant: {after, gap_m, joins_within_m}}: led no further than `after`, so not onto this support
-            said = " or ".join(f"{p} onto {thing}" + (f" from {v['after']}" if isinstance(v, dict) and v.get("after") else "") for p, v in unled.items())
-        elif isinstance(unled, list):
-            said = ", ".join(f"{x.get('plant', '?')} onto {x.get('support') or x.get('onto') or thing}" if isinstance(x, dict) else f"{x} onto {thing}" for x in unled)
-        else:
-            said = f"a stem onto {thing}"
-        unled_words = f"the grown run could not lead {said} (the simulator joins supports only where they touch)"
-    length =f.get("length_m") if _num(f.get("length_m")) else (estimate.get("length") if isinstance(estimate, dict) else None)
+    length = f.get("length_m") if _num(f.get("length_m")) else (estimate.get("length") if isinstance(estimate, dict) else None)
     share = want.get("as") == "share"
     if share and (not _num(length) or length <= 0):
         return None
@@ -420,10 +443,6 @@ def _grown_cover(s, want: dict, notes: list, estimate) -> dict | None:
         lo_v, hi_v = lo, hi
         words = (f"{year.strip()} the grown run of this state covers {_fmt(lo, unit)} to {_fmt(hi, unit)} of {thing}{long}" if hi - lo > 0.0005
                  else f"{year.strip()} the grown run of this state covers {_fmt(lo, unit)} of {thing}{long}")
-    if unled:  # a stem the run could not lead onto it only takes cover away: held without it is held; anything else is not this run's to judge
-        if says != "fine" or want.get("most") is not None:
-            return {"not_judged": f"{unled_words}, so it does not judge this"}
-        verdict += f". Held even without the stems the grown run could not lead on ({said}: the simulator joins supports only where they touch)"
     if says == "no" and _num(hi) and hi < 0.0005:  # nothing grown on it: never a plain no without the plants' own words for it
         verdict += f". The grown run's own words for {thing}: {_first(note.get('text')) or 'none given'}"
     if says == "unknown":
@@ -431,7 +450,51 @@ def _grown_cover(s, want: dict, notes: list, estimate) -> dict | None:
     on = list(estimate.get("on") or []) if isinstance(estimate, dict) else []
     on = list(dict.fromkeys(on + [thing] + plants))
     return {"lo": lo_v, "hi": hi_v, **({"band": band} if band else {}), "judged": (says, verdict), "words": words, "caveat": caveat, "at": estimate.get("at") if isinstance(estimate, dict) else None,
-            "length": length, "on": on, "rests": [r for r in rests if r.get("status") == "guess"], "grown": True, "rests_on": rests, "unit": unit}
+            "length": length, "on": on, "rests": [r for r in rests if r.get("status") == "guess"], "grown": True, "rests_on": rests, "unit": unit, "grown_notes": [note]}
+
+
+UNLED_WHY = "the simulator joins supports only where they touch"  # why a grown run leaves a stem off a support: the simulator's limit, never the design's
+
+
+def not_led(grown_notes: list, thing: str | None = None) -> list[str]:
+    """What the grown run behind these notes could not lead a stem onto, each as "P1 onto S2 from C4", from each note's figures.not_led_onto:
+    {plant: {after, gap_m, joins_within_m, onto or support, words}} or [{plant, support or onto, words}]. `thing` is the support where a note is of one (grown.cover)."""
+    out = []
+    for note in grown_notes or []:
+        unled = ((note or {}).get("figures") or {}).get("not_led_onto") if isinstance(note, dict) else None
+        if not unled:
+            continue
+        if isinstance(unled, dict):
+            items = []
+            for k, v in unled.items():
+                if k == "words":
+                    continue
+                if isinstance(v, dict) and v and all(isinstance(x, dict) for x in v.values()) and not ({"after", "gap_m", "words", "onto", "support"} & set(v)):
+                    items += [dict(x, plant=p, support=k) for p, x in v.items()]  # {support: {plant: {...}}}, as grown.shade gives it: every support the run reads
+                else:
+                    items.append(dict(v, plant=k) if isinstance(v, dict) else {"plant": k})
+        elif isinstance(unled, list):
+            items = [x if isinstance(x, dict) else {"plant": x} for x in unled]
+        else:
+            items = [{}]
+        for x in items:
+            onto = x.get("support") or x.get("onto") or thing
+            said = (f"{x.get('plant') or 'a stem'} onto {onto or 'a support'}" + (f" from {x['after']}" if x.get("after") else "")) if (x.get("plant") or onto) else str(x.get("words") or "a stem onto a support")
+            if said not in out:
+                out.append(said)
+        if not out:
+            out.append(f"a stem onto {thing or 'a support'}")
+    return out
+
+
+def grown_judges(want: dict, says: str, grown_notes: list, thing: str | None = None) -> tuple[bool, str | None]:
+    """THE rule for every figure a want reads from a grown run (cover, shade, hidden, and any added later): where the run could not lead a stem onto a support it
+    reads, the grown figure judges nothing, except that a want of a least held even without those stems stays held (a stem left out only takes leaf away).
+    (judges, what was left out in words, or None where nothing was)."""
+    said = not_led(grown_notes, thing)
+    if not said:
+        return True, None
+    return says == "fine" and want.get("most") is None, said[0] if len(said) == 1 else ", ".join(said[:-1]) + " and " + said[-1]
 
 
 def _as_share(want: dict, reading):
@@ -1376,7 +1439,7 @@ def _hidden(s, want, mine):
         return f"grown.hides gives no figure for {thing}{_year(s, by)}"
     says, verdict = _by_guess(want, floors, guesses)
     lo = min((v for _, v in floors), default=0.0)
-    return {"lo": lo, "hi": 1.0, "judged": (says, verdict), "at": None, "guess_low": min((v for _, v in guesses), default=None),
+    return {"lo": lo, "hi": 1.0, "judged": (says, verdict), "at": None, "guess_low": min((v for _, v in guesses), default=None), "grown_notes": rows,
             "words": f"{_year(s, by).strip()} {thing} is hidden {'; '.join(words)}",
             "caveat": "with leaves is a guess from one grown run (each leaf a disc of the library's size); timber and stems alone are a floor"}
 
@@ -1393,7 +1456,7 @@ def _with_leaves(s, want: dict, reading, notes: list):
     bare = (f.get("afternoon_shaded_share_without_leaves_by_year") or {}).get(want["by"])
     says, verdict = _by_guess(want, [("the timber alone", reading["lo"])], [("with the grown leaves", float(guess))])
     more = f"; with the grown leaves {_fmt(guess, 'share')} by the one grown run" + (f" ({_fmt(bare, 'share')} without them)" if _num(bare) else "")
-    return {**reading, "judged": (says, verdict), "words": reading["words"] + more,
+    return {**reading, "judged": (says, verdict), "words": reading["words"] + more, "grown_notes": [note],
             "caveat": reading["caveat"] + "; with leaves is a guess from one grown run (each leaf a disc of the library's size)"}
 
 
@@ -1478,6 +1541,42 @@ def waits_on(want: dict, says: str, mine: list, waiting: str | None) -> str | No
     return "engineer" if kind.get("voice") == "standing" else None
 
 
+RELATED = {"shade": ("gives.shade", "grown.shade"), "sun": ("gives.shade",)}  # checks besides the measure's own that say why its figure is open: what leaves add to shade waits on the plant library's leaf area index (gives.shade)
+WAITS_ELSE = {"cover": "growth", "sun": "growth", "shade": "growth", "hidden": "growth", "flowerless-months": "library", "in-flower": "library",
+              "moves": "engineer", "hums": "engineer", "hold-down": "engineer", "glue-lines": "maker",
+              "largest-piece": "designer", "longest-timber": "designer", "gate": "designer", "made-on-site": "designer", "clear-height": "designer", "apart": "designer"}  # who answers an open want where no note says: what settles each measure's figure
+
+
+def _missing_of(n: dict) -> list:
+    """The figures a note says are missing, as it names them (its own `missing`, or its figures' `missing`): a list."""
+    out = []
+    for v in (n.get("missing"), (n.get("figures") or {}).get("missing") if isinstance(n.get("figures"), dict) else None):
+        out += [str(x) for x in (v if isinstance(v, list) else [v] if isinstance(v, str) and v else []) if str(x) not in out]
+    return out
+
+
+def answered_by(want: dict, says: str, who: str | None, mine: list, notes: list, waiting: bool = False) -> dict:
+    """Who answers an open want, as fields carried over from the notes of the check whose figure it reads: {"waits_on", "missing"}. `who` is what the want's own
+    reading found (waits_on); where it found none, the open notes of the checks that say why its figure is open (RELATED) vote, and else the measure's own (WAITS_ELSE),
+    unless the note waits for a check that runs apart (waits_for_check), which says it. `missing` is every figure those notes name as missing. Empty where nothing is open."""
+    if says not in ("no", "unknown"):
+        return {}
+    what = want.get("what")
+    near = [n for n in mine if want.get("of") in (n.get("about") or [])] or (mine if want.get("of") == "structure" else [])
+    related = [n for n in notes if isinstance(n, dict) and n.get("check") in RELATED.get(what, ()) and n.get("says") in ("no", "unknown")
+               and (want.get("of") in (n.get("about") or []) or (n.get("figures") or {}).get("place") in (None, want.get("of")))]
+    if not who and says == "unknown":
+        votes = [n.get("waits_on") for n in related if n.get("waits_on") in WAITERS]
+        who = max(WAITERS, key=votes.count) if votes else None
+    if not who and not waiting:
+        who = WAITS_ELSE.get(what, "designer" if says == "no" else "tool")
+    missing = []
+    if says == "unknown":
+        for n in near + related:
+            missing += [m for m in _missing_of(n) if m not in missing]
+    return {k: v for k, v in (("waits_on", who), ("missing", missing)) if v}
+
+
 # --- the check -----------------------------------------------------------------------------
 
 def check(s: Structure, notes: list, folder=None, cures: bool = True) -> tuple[list, list, dict]:
@@ -1505,18 +1604,29 @@ def check(s: Structure, notes: list, folder=None, cures: bool = True) -> tuple[l
         mine = [n for n in notes if isinstance(n, dict) and n.get("check") == kind["check"]]
         reading = READ[want["what"]](s, want, mine) if mine else _waiting(kind, notes)
         unit = kind["unit"]
+        estimate, estimate_unit = reading, unit  # what the want reads before any grown run: it stands where the run judges nothing
+        if want.get("as") == "share" and want["what"] == "cover":
+            estimate, estimate_unit = _as_share(want, reading), "share"
         grown = _grown_cover(s, want, notes, reading) if want["what"] == "cover" else None  # a grown run of this very state settles what the library's pace cannot
-        unled = isinstance(grown, dict) and bool(grown.get("not_judged"))
-        if unled:  # the run could not lead a stem onto it: the estimate stands, and says why in one clause
-            if isinstance(reading, dict):
-                reading = {**reading, "caveat": "; ".join(x for x in (grown["not_judged"], reading.get("caveat")) if x)}
-            grown = None
         if grown is not None:
             reading, unit = grown, grown["unit"]
-        elif want.get("as") == "share":  # cover as a share of its own length
-            reading, unit = _as_share(want, reading), "share"
+        else:
+            reading, unit = estimate, estimate_unit
         if want["what"] == "shade":
             reading = _with_leaves(s, want, reading, notes)
+        unled = False
+        if isinstance(reading, dict) and reading.get("grown_notes"):  # every figure read from a grown run goes through the one rule (grown_judges)
+            first_says = reading["judged"][0] if reading.get("judged") else _judge(reading["lo"], reading["hi"], want)
+            judges, left_out = grown_judges(want, first_says, reading["grown_notes"], want["of"] if want["what"] == "cover" else None)
+            if not judges:  # the run left a support out: its figure is not a reading of the design, so the estimate stands and says why in one clause
+                unled, why = True, f"the grown run could not lead {left_out} ({UNLED_WHY}), so it does not judge this"
+                base = estimate if estimate is not reading else None
+                if isinstance(base, dict) and not base.get("grown_notes"):
+                    reading, unit = {**base, "caveat": "; ".join(x for x in (why, base.get("caveat")) if x), "unled": left_out}, estimate_unit
+                else:
+                    reading = why
+            elif left_out:
+                reading = {**reading, "held_without": left_out}
         head = f"{wid} ({want['what']} of {want['of']}, {_wanted(want, unit)}{' of its length' if want.get('as') == 'share' else ''}{_year(s, want.get('by'))})"
         carried, said_as = [], {}
         if isinstance(reading, str):
@@ -1529,6 +1639,8 @@ def check(s: Structure, notes: list, folder=None, cures: bool = True) -> tuple[l
             cover_words = _cover_verdict(s, want, reading, says) if want["what"] == "cover" and want.get("as") != "share" else None
             if cover_words:  # where no growth run is made: what the library's pace does tell, never fine from a ceiling
                 verdict = cover_words
+            if reading.get("held_without") and verdict:
+                verdict += f". Held even without the stems the grown run could not lead on ({reading['held_without']}: {UNLED_WHY})"
             if verdict is None:
                 band = reading.get("band")
                 edges = [x for x in (want.get("least"), want.get("most")) if x is not None]
@@ -1571,8 +1683,14 @@ def check(s: Structure, notes: list, folder=None, cures: bool = True) -> tuple[l
         if grown_here:  # judged by a grown run: never waits on a growth run; a no is the designer's; a band either side waits on the library's range for a year's growth
             note["rests_on"] = reading["rests_on"]
             who = {"no": "designer", "unknown": "library"}.get(says)
+        if unled and says == "unknown":
+            who = "library"  # the simulator's limit, to be lifted in the plant library: another run would leave the same stem off
+        answer = answered_by(want, says, who, mine, notes, waiting=bool(note.get("waits_for_check")))
+        who = answer.get("waits_on")
         if who:
             note["waits_on"] = who
+        if answer.get("missing") and not note.get("missing"):
+            note["missing"] = answer["missing"]
         if grown_here and says == "unknown":
             guessed = [str(r["id"]) for r in reading.get("rests") or [] if r.get("id")]
             if guessed:  # what would narrow it, listed with the plant library's other figures to find
@@ -1581,7 +1699,7 @@ def check(s: Structure, notes: list, folder=None, cures: bool = True) -> tuple[l
         elif grown_here and says == "no":
             note["short"] = COVER_SHORT["grown no"]
         elif unled and says in ("no", "unknown"):
-            note["short"] = COVER_SHORT["not led"]
+            note["short"] = COVER_SHORT["not led"] if want["what"] == "cover" else f"{MEASURE_WORDS.get(want['what'], want['what'])} grown, a stem not led on"
         elif short_of(want, says, who):
             note["short"] = short_of(want, says, who)
         if at is not None:

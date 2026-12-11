@@ -8,8 +8,8 @@ const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 // a cover counts as standing before a face where its support is within this of the face, in front of it: a choice of
 // this voice, not a figure about plants
 /**
- * Figures the plant library does not hold yet, under the names its own session expects them to land with (9 December
- * 2026; vocabulary goes into its vocab.ts first). The voices look for each under exactly this name, so the day one
+ * Figures the plant library does not hold yet, under the names they are to be read by (9 December 2026; vocabulary
+ * goes into its vocab.ts first). A note that lacks one names it in its `missing` field. The voices look for each under exactly this name, so the day one
  * lands it is read, with its status, and nothing here changes. None is made up in the meantime.
  *   leafAreaIndex   model.json params: m2 of leaf for each m2 of cover
  *   transpiration   model.json params: litres of water one plant uses in a growing season
@@ -18,8 +18,6 @@ const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
  *   wildlife        taxon.json, beside palette.role (at the top or within palette): its value to wildlife
  */
 export const EXPECTS = { leafAreaIndex: 'organs.leafAreaIndex', transpiration: 'water.seasonTranspirationL', density: 'wood.basicDensityKgM3', soilVolume: 'roots.soilVolumeL', wildlife: 'wildlife' };
-/** The words said with a name the library does not hold yet. */
-export const NOT_YET = "the name the plant library's session expects it under; not there yet";
 
 /** A figure of a kind's model.json params, where it is there with a value: { value, status, source, ... }, else null. */
 export function heldParam(t, id) {
